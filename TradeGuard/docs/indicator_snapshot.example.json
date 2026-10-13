@@ -1,0 +1,57 @@
+{
+  "symbol": "EXAMPLEUSDT",
+  "interval": "15",
+  "timestamp": "2026-01-03T14:15:00Z",
+  "close": 250.0,
+  "confirmed": true,
+  "bars_processed": 250,
+  "history_start": "2026-01-01T00:00:00Z",
+  "vwap_session_complete": true,
+  "trend": {
+    "ema_9": 246.0,
+    "ema_20": 240.5,
+    "ema_50": 225.5,
+    "ema_100": 200.5,
+    "ema_200": 150.5,
+    "sma_50": 225.5,
+    "sma_200": 150.5,
+    "supertrend": 244.0,
+    "adx": 100.0,
+    "plus_di": 50.0,
+    "minus_di": 0.0
+  },
+  "momentum": {
+    "rsi": 100.0,
+    "stoch_rsi_k": null,
+    "stoch_rsi_d": null,
+    "macd": 7.0,
+    "macd_signal": 7.0,
+    "macd_histogram": 0.0,
+    "cci": 126.66666666666667,
+    "roc": 5.042016806722693,
+    "williams_r": -6.666666666666667,
+    "mfi": 100.0
+  },
+  "volatility": {
+    "atr": 2.0,
+    "atr_percent": 0.8,
+    "bb_upper": 252.0325625946708,
+    "bb_middle": 240.5,
+    "bb_lower": 228.9674374053292,
+    "bb_width": 9.590488644216876,
+    "keltner_upper": 244.5,
+    "keltner_middle": 240.5,
+    "keltner_lower": 236.5,
+    "donchian_high": 251.0,
+    "donchian_low": 230.0
+  },
+  "volume": {
+    "volume": 250.0,
+    "volume_sma": 240.5,
+    "relative_volume": 1.0395010395010396,
+    "volume_zscore": 1.647508942095828,
+    "obv": 31374.0,
+    "cmf": 0.0,
+    "vwap": 222.76523702031602
+  }
+}

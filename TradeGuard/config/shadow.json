@@ -1,0 +1,8 @@
+{
+  "enabled": true,
+  "simulator_enabled": true,
+  "pending_expiry_bars": 3,
+  "watcher_enabled": true,
+  "watch_interval_seconds": 10,
+  "watch": [{"symbol": "ADAUSDT", "setup_timeframe": "15", "entry_timeframe": "5"}]
+}

@@ -1,0 +1,57 @@
+{
+  "task": "9A",
+  "status": "COMPLETE",
+  "focused_tests": {
+    "command": ".venv/Scripts/python -m pytest tests/test_strategy_lab.py -q",
+    "passed": 36,
+    "seconds": 0.33
+  },
+  "fixture": {
+    "symbol": "ADAUSDT",
+    "start": "2026-09-21T00:20:00+00:00",
+    "end": "2026-09-22T00:20:00+00:00",
+    "signals": 38,
+    "metrics": {
+      "trades": 38,
+      "wins": 12,
+      "losses": 26,
+      "breakeven": 0,
+      "win_rate": 0.3157894736842105,
+      "gross_total_R": -6.000000000000031,
+      "net_total_R": -16.128534053333365,
+      "gross_expectancy_R": -0.1578947368421061,
+      "net_expectancy_R": -0.42443510666666745,
+      "profit_factor_net": 0.5099577306598055,
+      "max_drawdown_R": 16.261334133333367,
+      "max_consecutive_losses": 5,
+      "max_consecutive_wins": 2,
+      "average_trade_duration": 1310.5263157894738,
+      "median_trade_duration": 900.0,
+      "fees_total_R": 7.596400719999999,
+      "slippage_total_R": 2.5321333333333333,
+      "TP_exits": 12,
+      "STOP_exits": 26,
+      "STOP_AMBIGUOUS_exits": 0
+    },
+    "sha256": "115d8c0c5868cc870d9c2811e921a898e19b51d78c6381b31e1b8cdbdac771a1",
+    "runtime": {
+      "load_seconds": 0.12505909998435527,
+      "evaluation_seconds": 0.5117719999980181,
+      "total_seconds": 0.6368312999838963
+    },
+    "runs": 1
+  },
+  "baseline_fingerprint": "e23e5bb5afeb29e43727770d90e7483f0666e7a2b803c24dc7a949ac00becb8e",
+  "baseline_verification": "MATCH",
+  "isolation": "New offline module; no live integration, downloads, database writes or existing strategy edits",
+  "limitations": [
+    "Veles-style schema, not verified platform execution/formula parity",
+    "Fixed existing parameters except EMA/VolumeSpike",
+    "No liquidity/queue/funding/spread/market-impact model",
+    "Costs overlay fixed gross levels",
+    "OHLC ambiguity resolved conservatively; exit time is bar-close estimate",
+    "Closed-position metrics only; open positions not forced closed",
+    "In-memory cache is reusable but not bounded/persisted",
+    "Missing bars rejected; missing warmup/stale sources fail conditions"
+  ]
+}

@@ -1,0 +1,115 @@
+{
+  "group_weights": {
+    "STRUCTURE": 20.0,
+    "TREND": 15.0,
+    "MOMENTUM": 5.0,
+    "VOLUME": 10.0,
+    "ORDER_FLOW": 15.0,
+    "DERIVATIVES": 15.0,
+    "VOLATILITY": 5.0,
+    "LIQUIDITY": 5.0,
+    "PRICE_LOCATION": 5.0,
+    "MARKET_REGIME": 5.0
+  },
+  "min_history": 200,
+  "pattern_window": 20,
+  "retest_atr": 0.35,
+  "rvol_expansion": 1.5,
+  "volume_zscore": 2.0,
+  "oi_change_percent": 0.05,
+  "extended_atr": 1.5,
+  "chase_atr": 2.5,
+  "extreme_atr": 4.0,
+  "impulse_atr": 1.5,
+  "min_rr": 1.5,
+  "max_spread_percent": 0.1,
+  "setup_valid": 70.0,
+  "setup_strong": 85.0,
+  "entry_good": 75.0,
+  "entry_acceptable": 55.0,
+  "min_score_coverage": 0.5,
+  "confidence_high": 80.0,
+  "confidence_medium": 50.0,
+  "min_independent_groups": 4,
+  "macro_interval": "240",
+  "primary_interval": "60",
+  "execution_interval": "1",
+  "cache_seconds": 5.0,
+  "capacity": 24,
+  "max_events": 1000,
+  "setup_group_weights": {
+    "BREAKOUT_RETEST": {
+      "STRUCTURE": 40.0,
+      "PRICE_LOCATION": 25.0,
+      "VOLUME": 15.0,
+      "ORDER_FLOW": 10.0,
+      "DERIVATIVES": 10.0
+    },
+    "LIQUIDITY_SWEEP": {
+      "STRUCTURE": 40.0,
+      "LIQUIDITY": 30.0,
+      "ORDER_FLOW": 20.0,
+      "MOMENTUM": 10.0
+    },
+    "FALSE_BREAKOUT": {
+      "STRUCTURE": 45.0,
+      "LIQUIDITY": 25.0,
+      "VOLUME": 15.0,
+      "ORDER_FLOW": 15.0
+    },
+    "RANGE_BREAKOUT": {
+      "STRUCTURE": 40.0,
+      "MARKET_REGIME": 25.0,
+      "VOLUME": 25.0,
+      "ORDER_FLOW": 10.0
+    },
+    "TREND_PULLBACK": {
+      "STRUCTURE": 30.0,
+      "TREND": 35.0,
+      "PRICE_LOCATION": 25.0,
+      "ORDER_FLOW": 10.0
+    },
+    "VOLUME_EXPANSION": {
+      "VOLUME": 60.0,
+      "STRUCTURE": 25.0,
+      "MARKET_REGIME": 15.0
+    },
+    "OI_EXPANSION": {
+      "DERIVATIVES": 60.0,
+      "STRUCTURE": 25.0,
+      "ORDER_FLOW": 15.0
+    },
+    "CVD_DIVERGENCE": {
+      "ORDER_FLOW": 60.0,
+      "STRUCTURE": 30.0,
+      "LIQUIDITY": 10.0
+    },
+    "LIQUIDATION_REVERSAL": {
+      "DERIVATIVES": 40.0,
+      "STRUCTURE": 40.0,
+      "LIQUIDITY": 20.0
+    },
+    "SUPPORT_RESISTANCE_REJECTION": {
+      "STRUCTURE": 35.0,
+      "PRICE_LOCATION": 45.0,
+      "VOLUME": 20.0
+    },
+    "VOLATILITY_COMPRESSION_BREAKOUT": {
+      "VOLATILITY": 40.0,
+      "STRUCTURE": 35.0,
+      "VOLUME": 25.0
+    },
+    "TREND_CONTINUATION": {
+      "STRUCTURE": 45.0,
+      "TREND": 30.0,
+      "VOLUME": 15.0,
+      "ORDER_FLOW": 10.0
+    },
+    "REVERSAL_WATCH": {
+      "STRUCTURE": 50.0,
+      "LIQUIDITY": 20.0,
+      "ORDER_FLOW": 20.0,
+      "MOMENTUM": 10.0
+    }
+  }
+}

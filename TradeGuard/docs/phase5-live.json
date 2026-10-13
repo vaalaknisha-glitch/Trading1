@@ -1,0 +1,1910 @@
+{
+  "status": "PASS",
+  "checked_at": "2026-09-13T22:51:33.315726+00:00",
+  "samples": [
+    {
+      "symbol": "BTCUSDT",
+      "timestamp": "2026-09-13T22:51:12.083628Z",
+      "setup_interval": "15",
+      "entry_interval": "5",
+      "direction": "BULLISH",
+      "market_score": 38.84,
+      "setup_score": 65.67,
+      "entry_score": null,
+      "entry_state": "NO_ENTRY",
+      "reversal_watch_score": 60.0,
+      "reversal_confirmation_score": 35.0,
+      "reversal_stage": "CHOCH",
+      "opportunity_state": "NO_ENTRY",
+      "detected_patterns": [
+        {
+          "id": "BREAKOUT_RETEST:BOS:2026-09-13T22:00:00+00:00:LOW:2026-09-13T19:15:00+00:00:LOW:77176.3:SWING_LOW",
+          "symbol": "BTCUSDT",
+          "interval": "15",
+          "timestamp": "2026-09-13T22:51:12.083628Z",
+          "pattern_type": "BREAKOUT_RETEST",
+          "direction": "BEARISH",
+          "state": "CONFIRMING",
+          "stage": "BREAKOUT",
+          "confirmed_at": null,
+          "reference_price": 76700.0,
+          "quality": 60.33,
+          "evidence_for": [
+            "Confirmed structural close beyond 77176.3"
+          ],
+          "evidence_against": [],
+          "required_missing_confirmations": [
+            "Retest and acceptance of broken level"
+          ],
+          "invalidation_level": 77176.3,
+          "important_levels": [
+            77176.3
+          ],
+          "data_quality": {
+            "state": "PARTIAL",
+            "coverage": 0.6666666666666666,
+            "sources": {
+              "candles": "READY",
+              "structure": "READY",
+              "order_flow": "GAPPED",
+              "orderbook": "UNAVAILABLE",
+              "oi": "READY",
+              "funding": "READY",
+              "ratio": "READY",
+              "liquidations": "GAPPED",
+              "mtf": "READY"
+            },
+            "disabled": {
+              "order_flow": "GAPPED",
+              "orderbook": "UNAVAILABLE",
+              "liquidations": "GAPPED"
+            },
+            "reasons": [
+              "order_flow: GAPPED",
+              "orderbook: UNAVAILABLE",
+              "liquidations: GAPPED"
+            ]
+          },
+          "expected_groups": [
+            "STRUCTURE",
+            "PRICE_LOCATION",
+            "VOLUME",
+            "ORDER_FLOW",
+            "DERIVATIVES"
+          ]
+        },
+        {
+          "id": "LIQUIDITY_SWEEP:LIQUIDITY_SWEEP:2026-09-13T21:30:00+00:00::HIGH:77385.0:EQH",
+          "symbol": "BTCUSDT",
+          "interval": "15",
+          "timestamp": "2026-09-13T22:45:00Z",
+          "pattern_type": "LIQUIDITY_SWEEP",
+          "direction": "BEARISH",
+          "state": "CONFIRMED",
+          "stage": "",
+          "confirmed_at": "2026-09-13T22:15:00Z",
+          "reference_price": 76896.3,
+          "quality": 54.89,
+          "evidence_for": [
+            "Confirmed LIQUIDITY_SWEEP at 77385.0",
+            "BEARISH structure confirmation"
+          ],
+          "evidence_against": [],
+          "required_missing_confirmations": [],
+          "invalidation_level": 77394.1,
+          "important_levels": [
+            77385.0
+          ],
+          "data_quality": {
+            "state": "PARTIAL",
+            "coverage": 0.6666666666666666,
+            "sources": {
+              "candles": "READY",
+              "structure": "READY",
+              "order_flow": "GAPPED",
+              "orderbook": "UNAVAILABLE",
+              "oi": "READY",
+              "funding": "READY",
+              "ratio": "READY",
+              "liquidations": "GAPPED",
+              "mtf": "READY"
+            },
+            "disabled": {
+              "order_flow": "GAPPED",
+              "orderbook": "UNAVAILABLE",
+              "liquidations": "GAPPED"
+            },
+            "reasons": [
+              "order_flow: GAPPED",
+              "orderbook: UNAVAILABLE",
+              "liquidations: GAPPED"
+            ]
+          },
+          "expected_groups": [
+            "STRUCTURE",
+            "LIQUIDITY",
+            "ORDER_FLOW",
+            "MOMENTUM"
+          ]
+        },
+        {
+          "id": "FALSE_BREAKOUT:FALSE_BREAKOUT:2026-09-13T21:30:00+00:00:::77380.0:PROTECTED",
+          "symbol": "BTCUSDT",
+          "interval": "15",
+          "timestamp": "2026-09-13T22:45:00Z",
+          "pattern_type": "FALSE_BREAKOUT",
+          "direction": "BEARISH",
+          "state": "CONFIRMED",
+          "stage": "",
+          "confirmed_at": "2026-09-13T22:15:00Z",
+          "reference_price": 76896.3,
+          "quality": 64.33,
+          "evidence_for": [
+            "Confirmed FALSE_BREAKOUT at 77380.0",
+            "BEARISH structure confirmation"
+          ],
+          "evidence_against": [],
+          "required_missing_confirmations": [],
+          "invalidation_level": 77380.0,
+          "important_levels": [
+            77380.0
+          ],
+          "data_quality": {
+            "state": "PARTIAL",
+            "coverage": 0.6666666666666666,
+            "sources": {
+              "candles": "READY",
+              "structure": "READY",
+              "order_flow": "GAPPED",
+              "orderbook": "UNAVAILABLE",
+              "oi": "READY",
+              "funding": "READY",
+              "ratio": "READY",
+              "liquidations": "GAPPED",
+              "mtf": "READY"
+            },
+            "disabled": {
+              "order_flow": "GAPPED",
+              "orderbook": "UNAVAILABLE",
+              "liquidations": "GAPPED"
+            },
+            "reasons": [
+              "order_flow: GAPPED",
+              "orderbook: UNAVAILABLE",
+              "liquidations: GAPPED"
+            ]
+          },
+          "expected_groups": [
+            "STRUCTURE",
+            "LIQUIDITY",
+            "VOLUME",
+            "ORDER_FLOW"
+          ]
+        },
+        {
+          "id": "REVERSAL_WATCH:CHOCH:2026-09-13T21:15:00+00:00:HIGH:2026-09-13T19:00:00+00:00:HIGH:77380.0:PROTECTED",
+          "symbol": "BTCUSDT",
+          "interval": "15",
+          "timestamp": "2026-09-13T22:51:12.083628Z",
+          "pattern_type": "REVERSAL_WATCH",
+          "direction": "BULLISH",
+          "state": "CONFIRMING",
+          "stage": "CHOCH",
+          "confirmed_at": null,
+          "reference_price": 76700.0,
+          "quality": 50.11,
+          "evidence_for": [
+            "Reversal progression: CHOCH; watch 60, structure confirmation 35"
+          ],
+          "evidence_against": [],
+          "required_missing_confirmations": [
+            "Opposite CHOCH, later BOS, then a held retest"
+          ],
+          "invalidation_level": null,
+          "important_levels": [],
+          "data_quality": {
+            "state": "PARTIAL",
+            "coverage": 0.6666666666666666,
+            "sources": {
+              "candles": "READY",
+              "structure": "READY",
+              "order_flow": "GAPPED",
+              "orderbook": "UNAVAILABLE",
+              "oi": "READY",
+              "funding": "READY",
+              "ratio": "READY",
+              "liquidations": "GAPPED",
+              "mtf": "READY"
+            },
+            "disabled": {
+              "order_flow": "GAPPED",
+              "orderbook": "UNAVAILABLE",
+              "liquidations": "GAPPED"
+            },
+            "reasons": [
+              "order_flow: GAPPED",
+              "orderbook: UNAVAILABLE",
+              "liquidations: GAPPED"
+            ]
+          },
+          "expected_groups": [
+            "STRUCTURE",
+            "LIQUIDITY",
+            "ORDER_FLOW",
+            "MOMENTUM"
+          ]
+        },
+        {
+          "id": "VOLUME_EXPANSION:2026-09-13T22:00:00+00:00",
+          "symbol": "BTCUSDT",
+          "interval": "15",
+          "timestamp": "2026-09-13T22:15:00Z",
+          "pattern_type": "VOLUME_EXPANSION",
+          "direction": "BEARISH",
+          "state": "CONFIRMED",
+          "stage": "",
+          "confirmed_at": "2026-09-13T22:15:00Z",
+          "reference_price": 76896.3,
+          "quality": 92.5,
+          "evidence_for": [
+            "RVOL 9.10; volume Z 4.33 (one VOLUME group)"
+          ],
+          "evidence_against": [],
+          "required_missing_confirmations": [
+            "A structural setup; volume alone is not an opportunity"
+          ],
+          "invalidation_level": null,
+          "important_levels": [],
+          "data_quality": {
+            "state": "PARTIAL",
+            "coverage": 0.6666666666666666,
+            "sources": {
+              "candles": "READY",
+              "structure": "READY",
+              "order_flow": "GAPPED",
+              "orderbook": "UNAVAILABLE",
+              "oi": "READY",
+              "funding": "READY",
+              "ratio": "READY",
+              "liquidations": "GAPPED",
+              "mtf": "READY"
+            },
+            "disabled": {
+              "order_flow": "GAPPED",
+              "orderbook": "UNAVAILABLE",
+              "liquidations": "GAPPED"
+            },
+            "reasons": [
+              "order_flow: GAPPED",
+              "orderbook: UNAVAILABLE",
+              "liquidations: GAPPED"
+            ]
+          },
+          "expected_groups": [
+            "VOLUME",
+            "STRUCTURE",
+            "MARKET_REGIME"
+          ]
+        },
+        {
+          "id": "FALSE_BREAKOUT:FALSE_BREAKOUT:2026-09-13T13:30:00+00:00:::76568.6965:ZONE",
+          "symbol": "BTCUSDT",
+          "interval": "15",
+          "timestamp": "2026-09-13T18:45:00Z",
+          "pattern_type": "FALSE_BREAKOUT",
+          "direction": "BULLISH",
+          "state": "CONFIRMED",
+          "stage": "",
+          "confirmed_at": "2026-09-13T14:15:00Z",
+          "reference_price": 76972.9,
+          "quality": 65.67,
+          "evidence_for": [
+            "Confirmed FALSE_BREAKOUT at 76568.6965",
+            "BULLISH structure confirmation"
+          ],
+          "evidence_against": [],
+          "required_missing_confirmations": [],
+          "invalidation_level": 76568.6965,
+          "important_levels": [
+            76568.6965
+          ],
+          "data_quality": {
+            "state": "PARTIAL",
+            "coverage": 0.6666666666666666,
+            "sources": {
+              "candles": "READY",
+              "structure": "READY",
+              "order_flow": "GAPPED",
+              "orderbook": "UNAVAILABLE",
+              "oi": "READY",
+              "funding": "READY",
+              "ratio": "READY",
+              "liquidations": "GAPPED",
+              "mtf": "READY"
+            },
+            "disabled": {
+              "order_flow": "GAPPED",
+              "orderbook": "UNAVAILABLE",
+              "liquidations": "GAPPED"
+            },
+            "reasons": [
+              "order_flow: GAPPED",
+              "orderbook: UNAVAILABLE",
+              "liquidations: GAPPED"
+            ]
+          },
+          "expected_groups": [
+            "STRUCTURE",
+            "LIQUIDITY",
+            "VOLUME",
+            "ORDER_FLOW"
+          ]
+        },
+        {
+          "id": "LIQUIDITY_SWEEP:LIQUIDITY_SWEEP:2026-09-13T22:00:00+00:00::LOW:76831.15:EQL",
+          "symbol": "BTCUSDT",
+          "interval": "15",
+          "timestamp": "2026-09-13T22:45:00Z",
+          "pattern_type": "LIQUIDITY_SWEEP",
+          "direction": "BULLISH",
+          "state": "INVALIDATED",
+          "stage": "",
+          "confirmed_at": null,
+          "reference_price": 76700.0,
+          "quality": null,
+          "evidence_for": [
+            "Confirmed LIQUIDITY_SWEEP at 76831.15"
+          ],
+          "evidence_against": [
+            "Invalidation crossed"
+          ],
+          "required_missing_confirmations": [
+            "Later BULLISH structure break; the event alone is insufficient"
+          ],
+          "invalidation_level": 76781.0,
+          "important_levels": [
+            76831.15
+          ],
+          "data_quality": {
+            "state": "PARTIAL",
+            "coverage": 0.6666666666666666,
+            "sources": {
+              "candles": "READY",
+              "structure": "READY",
+              "order_flow": "GAPPED",
+              "orderbook": "UNAVAILABLE",
+              "oi": "READY",
+              "funding": "READY",
+              "ratio": "READY",
+              "liquidations": "GAPPED",
+              "mtf": "READY"
+            },
+            "disabled": {
+              "order_flow": "GAPPED",
+              "orderbook": "UNAVAILABLE",
+              "liquidations": "GAPPED"
+            },
+            "reasons": [
+              "order_flow: GAPPED",
+              "orderbook: UNAVAILABLE",
+              "liquidations: GAPPED"
+            ]
+          },
+          "expected_groups": [
+            "STRUCTURE",
+            "LIQUIDITY",
+            "ORDER_FLOW",
+            "MOMENTUM"
+          ]
+        }
+      ],
+      "market_regime": "TRANSITION",
+      "multi_timeframe_context": {
+        "frames": {
+          "240": {
+            "interval": "240",
+            "timestamp": "2026-09-13T20:00:00Z",
+            "direction": "BEARISH",
+            "regime": "TRANSITION",
+            "confirmed": true
+          },
+          "60": {
+            "interval": "60",
+            "timestamp": "2026-09-13T22:00:00Z",
+            "direction": "NEUTRAL",
+            "regime": "COMPRESSION",
+            "confirmed": true
+          },
+          "5": {
+            "interval": "5",
+            "timestamp": "2026-09-13T22:50:00Z",
+            "direction": "NEUTRAL",
+            "regime": "TRANSITION",
+            "confirmed": true
+          },
+          "1": {
+            "interval": "1",
+            "timestamp": "2026-09-13T22:51:00Z",
+            "direction": "NEUTRAL",
+            "regime": "TRANSITION",
+            "confirmed": true
+          },
+          "15": {
+            "interval": "15",
+            "timestamp": "2026-09-13T22:45:00Z",
+            "direction": "NEUTRAL",
+            "regime": "TRANSITION",
+            "confirmed": true
+          }
+        },
+        "alignment": "ALIGNED",
+        "conflicts": [],
+        "missing": [],
+        "dominant_timeframe": "240",
+        "entry_timeframe_state": "NEUTRAL"
+      },
+      "hard_gates": [
+        {
+          "code": "CVD_GAPPED",
+          "effect": "WAIT",
+          "reason": "CVD confirmation is disabled after known observation gaps"
+        },
+        {
+          "code": "ORDERBOOK_UNAVAILABLE",
+          "effect": "NO_ENTRY",
+          "reason": "Complete live book window is unavailable; entry geometry cannot be validated"
+        }
+      ],
+      "evidence_for": [
+        "Confirmed liquidity event; not standalone direction confirmation",
+        "Confirmed FALSE_BREAKOUT at 76568.6965",
+        "BULLISH structure confirmation"
+      ],
+      "evidence_against": [
+        "RSI 26.1; high RSI is not reversal confirmation",
+        "Closed candle RVOL 1.12",
+        "order_flow: GAPPED",
+        "orderbook: UNAVAILABLE",
+        "liquidations: GAPPED",
+        "CVD confirmation is disabled after known observation gaps",
+        "Complete live book window is unavailable; entry geometry cannot be validated"
+      ],
+      "waiting_for": [
+        "Entry needs ATR, EMA20, structural invalidation and a live complete book window"
+      ],
+      "invalidation_level": 76568.6965,
+      "important_levels": [
+        76568.6965
+      ],
+      "data_quality": {
+        "state": "PARTIAL",
+        "coverage": 0.6666666666666666,
+        "sources": {
+          "candles": "READY",
+          "structure": "READY",
+          "order_flow": "GAPPED",
+          "orderbook": "UNAVAILABLE",
+          "oi": "READY",
+          "funding": "READY",
+          "ratio": "READY",
+          "liquidations": "GAPPED",
+          "mtf": "READY"
+        },
+        "disabled": {
+          "order_flow": "GAPPED",
+          "orderbook": "UNAVAILABLE",
+          "liquidations": "GAPPED"
+        },
+        "reasons": [
+          "order_flow: GAPPED",
+          "orderbook: UNAVAILABLE",
+          "liquidations: GAPPED"
+        ]
+      },
+      "confidence": "LOW",
+      "classification_confidence": 20.4,
+      "groups": [
+        {
+          "group": "STRUCTURE",
+          "value": 0.0,
+          "available": true,
+          "reasons": [
+            "Confirmed structure: TRANSITION"
+          ]
+        },
+        {
+          "group": "TREND",
+          "value": 0.0,
+          "available": true,
+          "reasons": [
+            "EMA20/50/200 alignment (one TREND contribution)"
+          ]
+        },
+        {
+          "group": "MOMENTUM",
+          "value": -0.4776519181266457,
+          "available": true,
+          "reasons": [
+            "RSI 26.1; high RSI is not reversal confirmation"
+          ]
+        },
+        {
+          "group": "VOLUME",
+          "value": -0.7440996728415258,
+          "available": true,
+          "reasons": [
+            "Closed candle RVOL 1.12"
+          ]
+        },
+        {
+          "group": "ORDER_FLOW",
+          "value": null,
+          "available": false,
+          "reasons": [
+            "No usable observation"
+          ]
+        },
+        {
+          "group": "DERIVATIVES",
+          "value": 0.0,
+          "available": true,
+          "reasons": [
+            "Aligned price/OI: MIXED; funding modifies only this group"
+          ]
+        },
+        {
+          "group": "VOLATILITY",
+          "value": 0.0,
+          "available": true,
+          "reasons": [
+            "Volatility regime NORMAL"
+          ]
+        },
+        {
+          "group": "LIQUIDITY",
+          "value": 0.5,
+          "available": true,
+          "reasons": [
+            "Confirmed liquidity event; not standalone direction confirmation"
+          ]
+        },
+        {
+          "group": "PRICE_LOCATION",
+          "value": -0.0,
+          "available": true,
+          "reasons": [
+            "EMA20 distance -3.42 ATR"
+          ]
+        },
+        {
+          "group": "MARKET_REGIME",
+          "value": 0.0,
+          "available": true,
+          "reasons": [
+            "Observed regime TRANSITION"
+          ]
+        }
+      ],
+      "score_details": {
+        "market": {
+          "value": 38.84,
+          "coverage": 0.85,
+          "contributions": {
+            "STRUCTURE": 10.0,
+            "TREND": 7.5,
+            "MOMENTUM": 1.3059,
+            "VOLUME": 1.2795,
+            "DERIVATIVES": 7.5,
+            "VOLATILITY": 2.5,
+            "LIQUIDITY": 3.75,
+            "PRICE_LOCATION": 2.5,
+            "MARKET_REGIME": 2.5
+          },
+          "missing_groups": [
+            "ORDER_FLOW"
+          ],
+          "explanation": "Full configured denominator; missing groups earn no points and remain missing. Not probability."
+        },
+        "setup": {
+          "value": 65.67,
+          "coverage": 0.85,
+          "contributions": {
+            "STRUCTURE": 45.0,
+            "LIQUIDITY": 18.75,
+            "VOLUME": 1.9193
+          },
+          "missing_groups": [
+            "ORDER_FLOW"
+          ],
+          "explanation": "Full configured denominator; missing groups earn no points and remain missing. Not probability."
+        },
+        "entry": {
+          "value": null,
+          "coverage": 0.0,
+          "contributions": {},
+          "missing_groups": [],
+          "explanation": "Entry needs ATR, EMA20, structural invalidation and a live complete book window"
+        }
+      },
+      "geometry": {
+        "price": 76683.8,
+        "invalidation": 76568.6965,
+        "risk_atr": null,
+        "reward_risk": null,
+        "extension_atr": 3.109193691693867,
+        "target": null
+      },
+      "note": "Scores measure rule agreement, not win probability. No order execution."
+    },
+    {
+      "symbol": "ETHUSDT",
+      "timestamp": "2026-09-13T22:51:31.993801Z",
+      "setup_interval": "15",
+      "entry_interval": "5",
+      "direction": "BEARISH",
+      "market_score": 56.76,
+      "setup_score": 45.12,
+      "entry_score": null,
+      "entry_state": "NO_ENTRY",
+      "reversal_watch_score": 60.0,
+      "reversal_confirmation_score": 35.0,
+      "reversal_stage": "CHOCH",
+      "opportunity_state": "NO_ENTRY",
+      "detected_patterns": [
+        {
+          "id": "LIQUIDITY_SWEEP:LIQUIDITY_SWEEP:2026-09-13T22:15:00+00:00::LOW:2476.5699999999997:EQL",
+          "symbol": "ETHUSDT",
+          "interval": "15",
+          "timestamp": "2026-09-13T22:51:31.993801Z",
+          "pattern_type": "LIQUIDITY_SWEEP",
+          "direction": "BULLISH",
+          "state": "DEVELOPING",
+          "stage": "",
+          "confirmed_at": null,
+          "reference_price": 2473.52,
+          "quality": 40.88,
+          "evidence_for": [
+            "Confirmed LIQUIDITY_SWEEP at 2476.5699999999997"
+          ],
+          "evidence_against": [],
+          "required_missing_confirmations": [
+            "Later BULLISH structure break; the event alone is insufficient"
+          ],
+          "invalidation_level": 2473.01,
+          "important_levels": [
+            2476.5699999999997
+          ],
+          "data_quality": {
+            "state": "PARTIAL",
+            "coverage": 0.6666666666666666,
+            "sources": {
+              "candles": "READY",
+              "structure": "READY",
+              "order_flow": "GAPPED",
+              "orderbook": "UNAVAILABLE",
+              "oi": "READY",
+              "funding": "READY",
+              "ratio": "READY",
+              "liquidations": "INITIALIZING",
+              "mtf": "READY"
+            },
+            "disabled": {
+              "order_flow": "GAPPED",
+              "orderbook": "UNAVAILABLE",
+              "liquidations": "INITIALIZING"
+            },
+            "reasons": [
+              "order_flow: GAPPED",
+              "orderbook: UNAVAILABLE",
+              "liquidations: INITIALIZING"
+            ]
+          },
+          "expected_groups": [
+            "STRUCTURE",
+            "LIQUIDITY",
+            "ORDER_FLOW",
+            "MOMENTUM"
+          ]
+        },
+        {
+          "id": "LIQUIDITY_SWEEP:LIQUIDITY_SWEEP:2026-09-13T22:30:00+00:00::LOW:2473.0066666666667:EQL",
+          "symbol": "ETHUSDT",
+          "interval": "15",
+          "timestamp": "2026-09-13T22:51:31.993801Z",
+          "pattern_type": "LIQUIDITY_SWEEP",
+          "direction": "BULLISH",
+          "state": "DEVELOPING",
+          "stage": "",
+          "confirmed_at": null,
+          "reference_price": 2473.52,
+          "quality": 40.88,
+          "evidence_for": [
+            "Confirmed LIQUIDITY_SWEEP at 2473.0066666666667"
+          ],
+          "evidence_against": [],
+          "required_missing_confirmations": [
+            "Later BULLISH structure break; the event alone is insufficient"
+          ],
+          "invalidation_level": 2472.0,
+          "important_levels": [
+            2473.0066666666667
+          ],
+          "data_quality": {
+            "state": "PARTIAL",
+            "coverage": 0.6666666666666666,
+            "sources": {
+              "candles": "READY",
+              "structure": "READY",
+              "order_flow": "GAPPED",
+              "orderbook": "UNAVAILABLE",
+              "oi": "READY",
+              "funding": "READY",
+              "ratio": "READY",
+              "liquidations": "INITIALIZING",
+              "mtf": "READY"
+            },
+            "disabled": {
+              "order_flow": "GAPPED",
+              "orderbook": "UNAVAILABLE",
+              "liquidations": "INITIALIZING"
+            },
+            "reasons": [
+              "order_flow: GAPPED",
+              "orderbook: UNAVAILABLE",
+              "liquidations: INITIALIZING"
+            ]
+          },
+          "expected_groups": [
+            "STRUCTURE",
+            "LIQUIDITY",
+            "ORDER_FLOW",
+            "MOMENTUM"
+          ]
+        },
+        {
+          "id": "REVERSAL_WATCH:CHOCH:2026-09-13T22:00:00+00:00:LOW:2026-09-13T19:30:00+00:00:LOW:2501.95:PROTECTED",
+          "symbol": "ETHUSDT",
+          "interval": "15",
+          "timestamp": "2026-09-13T22:51:31.993801Z",
+          "pattern_type": "REVERSAL_WATCH",
+          "direction": "BEARISH",
+          "state": "CONFIRMING",
+          "stage": "CHOCH",
+          "confirmed_at": null,
+          "reference_price": 2473.52,
+          "quality": 45.12,
+          "evidence_for": [
+            "Reversal progression: CHOCH; watch 60, structure confirmation 35"
+          ],
+          "evidence_against": [],
+          "required_missing_confirmations": [
+            "Opposite CHOCH, later BOS, then a held retest"
+          ],
+          "invalidation_level": null,
+          "important_levels": [],
+          "data_quality": {
+            "state": "PARTIAL",
+            "coverage": 0.6666666666666666,
+            "sources": {
+              "candles": "READY",
+              "structure": "READY",
+              "order_flow": "GAPPED",
+              "orderbook": "UNAVAILABLE",
+              "oi": "READY",
+              "funding": "READY",
+              "ratio": "READY",
+              "liquidations": "INITIALIZING",
+              "mtf": "READY"
+            },
+            "disabled": {
+              "order_flow": "GAPPED",
+              "orderbook": "UNAVAILABLE",
+              "liquidations": "INITIALIZING"
+            },
+            "reasons": [
+              "order_flow: GAPPED",
+              "orderbook: UNAVAILABLE",
+              "liquidations: INITIALIZING"
+            ]
+          },
+          "expected_groups": [
+            "STRUCTURE",
+            "LIQUIDITY",
+            "ORDER_FLOW",
+            "MOMENTUM"
+          ]
+        },
+        {
+          "id": "VOLUME_EXPANSION:2026-09-13T22:00:00+00:00",
+          "symbol": "ETHUSDT",
+          "interval": "15",
+          "timestamp": "2026-09-13T22:15:00Z",
+          "pattern_type": "VOLUME_EXPANSION",
+          "direction": "BEARISH",
+          "state": "CONFIRMED",
+          "stage": "",
+          "confirmed_at": "2026-09-13T22:15:00Z",
+          "reference_price": 2486.99,
+          "quality": 92.5,
+          "evidence_for": [
+            "RVOL 8.21; volume Z 4.29 (one VOLUME group)"
+          ],
+          "evidence_against": [],
+          "required_missing_confirmations": [
+            "A structural setup; volume alone is not an opportunity"
+          ],
+          "invalidation_level": null,
+          "important_levels": [],
+          "data_quality": {
+            "state": "PARTIAL",
+            "coverage": 0.6666666666666666,
+            "sources": {
+              "candles": "READY",
+              "structure": "READY",
+              "order_flow": "GAPPED",
+              "orderbook": "UNAVAILABLE",
+              "oi": "READY",
+              "funding": "READY",
+              "ratio": "READY",
+              "liquidations": "INITIALIZING",
+              "mtf": "READY"
+            },
+            "disabled": {
+              "order_flow": "GAPPED",
+              "orderbook": "UNAVAILABLE",
+              "liquidations": "INITIALIZING"
+            },
+            "reasons": [
+              "order_flow: GAPPED",
+              "orderbook: UNAVAILABLE",
+              "liquidations: INITIALIZING"
+            ]
+          },
+          "expected_groups": [
+            "VOLUME",
+            "STRUCTURE",
+            "MARKET_REGIME"
+          ]
+        }
+      ],
+      "market_regime": "TRANSITION",
+      "multi_timeframe_context": {
+        "frames": {
+          "240": {
+            "interval": "240",
+            "timestamp": "2026-09-13T20:00:00Z",
+            "direction": "NEUTRAL",
+            "regime": "CONSOLIDATION",
+            "confirmed": true
+          },
+          "60": {
+            "interval": "60",
+            "timestamp": "2026-09-13T22:00:00Z",
+            "direction": "BEARISH",
+            "regime": "PULLBACK",
+            "confirmed": true
+          },
+          "5": {
+            "interval": "5",
+            "timestamp": "2026-09-13T22:50:00Z",
+            "direction": "NEUTRAL",
+            "regime": "TRANSITION",
+            "confirmed": true
+          },
+          "1": {
+            "interval": "1",
+            "timestamp": "2026-09-13T22:51:00Z",
+            "direction": "NEUTRAL",
+            "regime": "TRANSITION",
+            "confirmed": true
+          },
+          "15": {
+            "interval": "15",
+            "timestamp": "2026-09-13T22:45:00Z",
+            "direction": "NEUTRAL",
+            "regime": "TRANSITION",
+            "confirmed": true
+          }
+        },
+        "alignment": "ALIGNED",
+        "conflicts": [],
+        "missing": [],
+        "dominant_timeframe": "60",
+        "entry_timeframe_state": "NEUTRAL"
+      },
+      "hard_gates": [
+        {
+          "code": "CVD_GAPPED",
+          "effect": "WAIT",
+          "reason": "CVD confirmation is disabled after known observation gaps"
+        },
+        {
+          "code": "ORDERBOOK_UNAVAILABLE",
+          "effect": "NO_ENTRY",
+          "reason": "Complete live book window is unavailable; entry geometry cannot be validated"
+        }
+      ],
+      "evidence_for": [
+        "EMA20/50/200 alignment (one TREND contribution)",
+        "RSI 23.8; high RSI is not reversal confirmation",
+        "Closed candle RVOL 1.45",
+        "Aligned price/OI: PRICE_DOWN_OI_DOWN; funding modifies only this group",
+        "Reversal progression: CHOCH; watch 60, structure confirmation 35"
+      ],
+      "evidence_against": [
+        "Confirmed liquidity event; not standalone direction confirmation",
+        "order_flow: GAPPED",
+        "orderbook: UNAVAILABLE",
+        "liquidations: INITIALIZING",
+        "CVD confirmation is disabled after known observation gaps",
+        "Complete live book window is unavailable; entry geometry cannot be validated"
+      ],
+      "waiting_for": [
+        "Opposite CHOCH, later BOS, then a held retest",
+        "Entry needs ATR, EMA20, structural invalidation and a live complete book window"
+      ],
+      "invalidation_level": null,
+      "important_levels": [],
+      "data_quality": {
+        "state": "PARTIAL",
+        "coverage": 0.6666666666666666,
+        "sources": {
+          "candles": "READY",
+          "structure": "READY",
+          "order_flow": "GAPPED",
+          "orderbook": "UNAVAILABLE",
+          "oi": "READY",
+          "funding": "READY",
+          "ratio": "READY",
+          "liquidations": "INITIALIZING",
+          "mtf": "READY"
+        },
+        "disabled": {
+          "order_flow": "GAPPED",
+          "orderbook": "UNAVAILABLE",
+          "liquidations": "INITIALIZING"
+        },
+        "reasons": [
+          "order_flow: GAPPED",
+          "orderbook: UNAVAILABLE",
+          "liquidations: INITIALIZING"
+        ]
+      },
+      "confidence": "LOW",
+      "classification_confidence": 31.5,
+      "groups": [
+        {
+          "group": "STRUCTURE",
+          "value": 0.0,
+          "available": true,
+          "reasons": [
+            "Confirmed structure: TRANSITION"
+          ]
+        },
+        {
+          "group": "TREND",
+          "value": -1.0,
+          "available": true,
+          "reasons": [
+            "EMA20/50/200 alignment (one TREND contribution)"
+          ]
+        },
+        {
+          "group": "MOMENTUM",
+          "value": -0.5241596473547157,
+          "available": true,
+          "reasons": [
+            "RSI 23.8; high RSI is not reversal confirmation"
+          ]
+        },
+        {
+          "group": "VOLUME",
+          "value": -0.9640858916747906,
+          "available": true,
+          "reasons": [
+            "Closed candle RVOL 1.45"
+          ]
+        },
+        {
+          "group": "ORDER_FLOW",
+          "value": null,
+          "available": false,
+          "reasons": [
+            "No usable observation"
+          ]
+        },
+        {
+          "group": "DERIVATIVES",
+          "value": -0.25,
+          "available": true,
+          "reasons": [
+            "Aligned price/OI: PRICE_DOWN_OI_DOWN; funding modifies only this group"
+          ]
+        },
+        {
+          "group": "VOLATILITY",
+          "value": 0.0,
+          "available": true,
+          "reasons": [
+            "Volatility regime NORMAL"
+          ]
+        },
+        {
+          "group": "LIQUIDITY",
+          "value": 0.5,
+          "available": true,
+          "reasons": [
+            "Confirmed liquidity event; not standalone direction confirmation"
+          ]
+        },
+        {
+          "group": "PRICE_LOCATION",
+          "value": -0.0,
+          "available": true,
+          "reasons": [
+            "EMA20 distance -3.70 ATR"
+          ]
+        },
+        {
+          "group": "MARKET_REGIME",
+          "value": 0.0,
+          "available": true,
+          "reasons": [
+            "Observed regime TRANSITION"
+          ]
+        }
+      ],
+      "score_details": {
+        "market": {
+          "value": 56.76,
+          "coverage": 0.85,
+          "contributions": {
+            "STRUCTURE": 10.0,
+            "TREND": 15.0,
+            "MOMENTUM": 3.8104,
+            "VOLUME": 9.8204,
+            "DERIVATIVES": 9.375,
+            "VOLATILITY": 2.5,
+            "LIQUIDITY": 1.25,
+            "PRICE_LOCATION": 2.5,
+            "MARKET_REGIME": 2.5
+          },
+          "missing_groups": [
+            "ORDER_FLOW"
+          ],
+          "explanation": "Full configured denominator; missing groups earn no points and remain missing. Not probability."
+        },
+        "setup": {
+          "value": 45.12,
+          "coverage": 0.8,
+          "contributions": {
+            "STRUCTURE": 32.5,
+            "LIQUIDITY": 5.0,
+            "MOMENTUM": 7.6208
+          },
+          "missing_groups": [
+            "ORDER_FLOW"
+          ],
+          "explanation": "Full configured denominator; missing groups earn no points and remain missing. Not probability."
+        },
+        "entry": {
+          "value": null,
+          "coverage": 0.0,
+          "contributions": {},
+          "missing_groups": [],
+          "explanation": "Entry needs ATR, EMA20, structural invalidation and a live complete book window"
+        }
+      },
+      "geometry": {
+        "price": 2476.54,
+        "invalidation": null,
+        "risk_atr": null,
+        "reward_risk": null,
+        "extension_atr": 2.8013030011588786,
+        "target": null
+      },
+      "note": "Scores measure rule agreement, not win probability. No order execution."
+    },
+    {
+      "symbol": "LSKUSDT",
+      "timestamp": "2026-09-13T22:51:32.565698Z",
+      "setup_interval": "15",
+      "entry_interval": "5",
+      "direction": "BEARISH",
+      "market_score": 33.41,
+      "setup_score": 96.1,
+      "entry_score": null,
+      "entry_state": "NO_ENTRY",
+      "reversal_watch_score": 0.0,
+      "reversal_confirmation_score": 0.0,
+      "reversal_stage": "TREND_HEALTHY",
+      "opportunity_state": "NO_ENTRY",
+      "detected_patterns": [
+        {
+          "id": "BREAKOUT_RETEST:ZONE_BREAK:2026-09-13T22:15:00+00:00:::0.9920628309599585:ZONE",
+          "symbol": "LSKUSDT",
+          "interval": "15",
+          "timestamp": "2026-09-13T22:51:32.565698Z",
+          "pattern_type": "BREAKOUT_RETEST",
+          "direction": "BEARISH",
+          "state": "CONFIRMING",
+          "stage": "BREAKOUT",
+          "confirmed_at": null,
+          "reference_price": 0.95792,
+          "quality": 64.32,
+          "evidence_for": [
+            "Confirmed structural close beyond 0.9920628309599585"
+          ],
+          "evidence_against": [],
+          "required_missing_confirmations": [
+            "Retest and acceptance of broken level"
+          ],
+          "invalidation_level": 0.9920628309599585,
+          "important_levels": [
+            0.9920628309599585
+          ],
+          "data_quality": {
+            "state": "PARTIAL",
+            "coverage": 0.6666666666666666,
+            "sources": {
+              "candles": "READY",
+              "structure": "READY",
+              "order_flow": "GAPPED",
+              "orderbook": "FUTURE",
+              "oi": "READY",
+              "funding": "READY",
+              "ratio": "READY",
+              "liquidations": "INITIALIZING",
+              "mtf": "READY"
+            },
+            "disabled": {
+              "order_flow": "GAPPED",
+              "orderbook": "FUTURE",
+              "liquidations": "INITIALIZING"
+            },
+            "reasons": [
+              "order_flow: GAPPED",
+              "orderbook: FUTURE",
+              "liquidations: INITIALIZING"
+            ]
+          },
+          "expected_groups": [
+            "STRUCTURE",
+            "PRICE_LOCATION",
+            "VOLUME",
+            "ORDER_FLOW",
+            "DERIVATIVES"
+          ]
+        },
+        {
+          "id": "LIQUIDITY_SWEEP:LIQUIDITY_SWEEP:2026-09-13T22:00:00+00:00::HIGH:1.01108:SWING_HIGH",
+          "symbol": "LSKUSDT",
+          "interval": "15",
+          "timestamp": "2026-09-13T22:51:32.565698Z",
+          "pattern_type": "LIQUIDITY_SWEEP",
+          "direction": "BEARISH",
+          "state": "DEVELOPING",
+          "stage": "",
+          "confirmed_at": null,
+          "reference_price": 0.95792,
+          "quality": 43.68,
+          "evidence_for": [
+            "Confirmed LIQUIDITY_SWEEP at 1.01108"
+          ],
+          "evidence_against": [],
+          "required_missing_confirmations": [
+            "Later BEARISH structure break; the event alone is insufficient"
+          ],
+          "invalidation_level": 1.01113,
+          "important_levels": [
+            1.01108
+          ],
+          "data_quality": {
+            "state": "PARTIAL",
+            "coverage": 0.6666666666666666,
+            "sources": {
+              "candles": "READY",
+              "structure": "READY",
+              "order_flow": "GAPPED",
+              "orderbook": "FUTURE",
+              "oi": "READY",
+              "funding": "READY",
+              "ratio": "READY",
+              "liquidations": "INITIALIZING",
+              "mtf": "READY"
+            },
+            "disabled": {
+              "order_flow": "GAPPED",
+              "orderbook": "FUTURE",
+              "liquidations": "INITIALIZING"
+            },
+            "reasons": [
+              "order_flow: GAPPED",
+              "orderbook: FUTURE",
+              "liquidations: INITIALIZING"
+            ]
+          },
+          "expected_groups": [
+            "STRUCTURE",
+            "LIQUIDITY",
+            "ORDER_FLOW",
+            "MOMENTUM"
+          ]
+        },
+        {
+          "id": "LIQUIDITY_SWEEP:LIQUIDITY_SWEEP:2026-09-13T22:15:00+00:00::HIGH:1.0082849999999999:EQH",
+          "symbol": "LSKUSDT",
+          "interval": "15",
+          "timestamp": "2026-09-13T22:51:32.565698Z",
+          "pattern_type": "LIQUIDITY_SWEEP",
+          "direction": "BEARISH",
+          "state": "DEVELOPING",
+          "stage": "",
+          "confirmed_at": null,
+          "reference_price": 0.95792,
+          "quality": 43.68,
+          "evidence_for": [
+            "Confirmed LIQUIDITY_SWEEP at 1.0082849999999999"
+          ],
+          "evidence_against": [],
+          "required_missing_confirmations": [
+            "Later BEARISH structure break; the event alone is insufficient"
+          ],
+          "invalidation_level": 1.00948,
+          "important_levels": [
+            1.0082849999999999
+          ],
+          "data_quality": {
+            "state": "PARTIAL",
+            "coverage": 0.6666666666666666,
+            "sources": {
+              "candles": "READY",
+              "structure": "READY",
+              "order_flow": "GAPPED",
+              "orderbook": "FUTURE",
+              "oi": "READY",
+              "funding": "READY",
+              "ratio": "READY",
+              "liquidations": "INITIALIZING",
+              "mtf": "READY"
+            },
+            "disabled": {
+              "order_flow": "GAPPED",
+              "orderbook": "FUTURE",
+              "liquidations": "INITIALIZING"
+            },
+            "reasons": [
+              "order_flow: GAPPED",
+              "orderbook: FUTURE",
+              "liquidations: INITIALIZING"
+            ]
+          },
+          "expected_groups": [
+            "STRUCTURE",
+            "LIQUIDITY",
+            "ORDER_FLOW",
+            "MOMENTUM"
+          ]
+        },
+        {
+          "id": "FALSE_BREAKOUT:FALSE_BREAKOUT:2026-09-13T19:15:00+00:00:::0.92285:SWING_LOW",
+          "symbol": "LSKUSDT",
+          "interval": "15",
+          "timestamp": "2026-09-13T22:51:32.565698Z",
+          "pattern_type": "FALSE_BREAKOUT",
+          "direction": "BULLISH",
+          "state": "DEVELOPING",
+          "stage": "",
+          "confirmed_at": null,
+          "reference_price": 0.95792,
+          "quality": 27.18,
+          "evidence_for": [
+            "Confirmed FALSE_BREAKOUT at 0.92285"
+          ],
+          "evidence_against": [],
+          "required_missing_confirmations": [
+            "Later BULLISH structure break; the event alone is insufficient"
+          ],
+          "invalidation_level": 0.92285,
+          "important_levels": [
+            0.92285
+          ],
+          "data_quality": {
+            "state": "PARTIAL",
+            "coverage": 0.6666666666666666,
+            "sources": {
+              "candles": "READY",
+              "structure": "READY",
+              "order_flow": "GAPPED",
+              "orderbook": "FUTURE",
+              "oi": "READY",
+              "funding": "READY",
+              "ratio": "READY",
+              "liquidations": "INITIALIZING",
+              "mtf": "READY"
+            },
+            "disabled": {
+              "order_flow": "GAPPED",
+              "orderbook": "FUTURE",
+              "liquidations": "INITIALIZING"
+            },
+            "reasons": [
+              "order_flow: GAPPED",
+              "orderbook: FUTURE",
+              "liquidations: INITIALIZING"
+            ]
+          },
+          "expected_groups": [
+            "STRUCTURE",
+            "LIQUIDITY",
+            "VOLUME",
+            "ORDER_FLOW"
+          ]
+        },
+        {
+          "id": "SUPPORT_RESISTANCE_REJECTION:HIGH:2026-09-13T13:30:00+00:00:2026-09-13T22:15:00+00:00",
+          "symbol": "LSKUSDT",
+          "interval": "15",
+          "timestamp": "2026-09-13T22:30:00Z",
+          "pattern_type": "SUPPORT_RESISTANCE_REJECTION",
+          "direction": "BEARISH",
+          "state": "CONFIRMED",
+          "stage": "",
+          "confirmed_at": "2026-09-13T22:30:00Z",
+          "reference_price": 0.98455,
+          "quality": 96.1,
+          "evidence_for": [
+            "Previously confirmed zone rejected; 3 pivot touches"
+          ],
+          "evidence_against": [],
+          "required_missing_confirmations": [],
+          "invalidation_level": 1.0392165466247572,
+          "important_levels": [
+            0.9920628309599585,
+            1.0392165466247572
+          ],
+          "data_quality": {
+            "state": "PARTIAL",
+            "coverage": 0.6666666666666666,
+            "sources": {
+              "candles": "READY",
+              "structure": "READY",
+              "order_flow": "GAPPED",
+              "orderbook": "FUTURE",
+              "oi": "READY",
+              "funding": "READY",
+              "ratio": "READY",
+              "liquidations": "INITIALIZING",
+              "mtf": "READY"
+            },
+            "disabled": {
+              "order_flow": "GAPPED",
+              "orderbook": "FUTURE",
+              "liquidations": "INITIALIZING"
+            },
+            "reasons": [
+              "order_flow: GAPPED",
+              "orderbook: FUTURE",
+              "liquidations: INITIALIZING"
+            ]
+          },
+          "expected_groups": [
+            "STRUCTURE",
+            "PRICE_LOCATION",
+            "VOLUME"
+          ]
+        },
+        {
+          "id": "LIQUIDITY_SWEEP:LIQUIDITY_SWEEP:2026-09-13T17:30:00+00:00::HIGH:1.00549:SWING_HIGH",
+          "symbol": "LSKUSDT",
+          "interval": "15",
+          "timestamp": "2026-09-13T21:30:00Z",
+          "pattern_type": "LIQUIDITY_SWEEP",
+          "direction": "BEARISH",
+          "state": "CONFIRMED",
+          "stage": "",
+          "confirmed_at": "2026-09-13T19:15:00Z",
+          "reference_price": 0.92051,
+          "quality": 67.68,
+          "evidence_for": [
+            "Confirmed LIQUIDITY_SWEEP at 1.00549",
+            "BEARISH structure confirmation"
+          ],
+          "evidence_against": [],
+          "required_missing_confirmations": [],
+          "invalidation_level": 1.01673,
+          "important_levels": [
+            1.00549
+          ],
+          "data_quality": {
+            "state": "PARTIAL",
+            "coverage": 0.6666666666666666,
+            "sources": {
+              "candles": "READY",
+              "structure": "READY",
+              "order_flow": "GAPPED",
+              "orderbook": "FUTURE",
+              "oi": "READY",
+              "funding": "READY",
+              "ratio": "READY",
+              "liquidations": "INITIALIZING",
+              "mtf": "READY"
+            },
+            "disabled": {
+              "order_flow": "GAPPED",
+              "orderbook": "FUTURE",
+              "liquidations": "INITIALIZING"
+            },
+            "reasons": [
+              "order_flow: GAPPED",
+              "orderbook: FUTURE",
+              "liquidations: INITIALIZING"
+            ]
+          },
+          "expected_groups": [
+            "STRUCTURE",
+            "LIQUIDITY",
+            "ORDER_FLOW",
+            "MOMENTUM"
+          ]
+        },
+        {
+          "id": "SUPPORT_RESISTANCE_REJECTION:HIGH:2026-09-13T13:30:00+00:00:2026-09-13T20:15:00+00:00",
+          "symbol": "LSKUSDT",
+          "interval": "15",
+          "timestamp": "2026-09-13T20:30:00Z",
+          "pattern_type": "SUPPORT_RESISTANCE_REJECTION",
+          "direction": "BEARISH",
+          "state": "CONFIRMED",
+          "stage": "",
+          "confirmed_at": "2026-09-13T20:30:00Z",
+          "reference_price": 0.97453,
+          "quality": 96.1,
+          "evidence_for": [
+            "Previously confirmed zone rejected; 2 pivot touches"
+          ],
+          "evidence_against": [],
+          "required_missing_confirmations": [],
+          "invalidation_level": 1.0392165466247572,
+          "important_levels": [
+            0.9920628309599585,
+            1.0392165466247572
+          ],
+          "data_quality": {
+            "state": "PARTIAL",
+            "coverage": 0.6666666666666666,
+            "sources": {
+              "candles": "READY",
+              "structure": "READY",
+              "order_flow": "GAPPED",
+              "orderbook": "FUTURE",
+              "oi": "READY",
+              "funding": "READY",
+              "ratio": "READY",
+              "liquidations": "INITIALIZING",
+              "mtf": "READY"
+            },
+            "disabled": {
+              "order_flow": "GAPPED",
+              "orderbook": "FUTURE",
+              "liquidations": "INITIALIZING"
+            },
+            "reasons": [
+              "order_flow: GAPPED",
+              "orderbook: FUTURE",
+              "liquidations: INITIALIZING"
+            ]
+          },
+          "expected_groups": [
+            "STRUCTURE",
+            "PRICE_LOCATION",
+            "VOLUME"
+          ]
+        },
+        {
+          "id": "LIQUIDITY_SWEEP:LIQUIDITY_SWEEP:2026-09-13T17:15:00+00:00::HIGH:1.00549:SWING_HIGH",
+          "symbol": "LSKUSDT",
+          "interval": "15",
+          "timestamp": "2026-09-13T20:00:00Z",
+          "pattern_type": "LIQUIDITY_SWEEP",
+          "direction": "BEARISH",
+          "state": "CONFIRMED",
+          "stage": "",
+          "confirmed_at": "2026-09-13T19:15:00Z",
+          "reference_price": 0.92051,
+          "quality": 67.68,
+          "evidence_for": [
+            "Confirmed LIQUIDITY_SWEEP at 1.00549",
+            "BEARISH structure confirmation"
+          ],
+          "evidence_against": [],
+          "required_missing_confirmations": [],
+          "invalidation_level": 1.022,
+          "important_levels": [
+            1.00549
+          ],
+          "data_quality": {
+            "state": "PARTIAL",
+            "coverage": 0.6666666666666666,
+            "sources": {
+              "candles": "READY",
+              "structure": "READY",
+              "order_flow": "GAPPED",
+              "orderbook": "FUTURE",
+              "oi": "READY",
+              "funding": "READY",
+              "ratio": "READY",
+              "liquidations": "INITIALIZING",
+              "mtf": "READY"
+            },
+            "disabled": {
+              "order_flow": "GAPPED",
+              "orderbook": "FUTURE",
+              "liquidations": "INITIALIZING"
+            },
+            "reasons": [
+              "order_flow: GAPPED",
+              "orderbook: FUTURE",
+              "liquidations: INITIALIZING"
+            ]
+          },
+          "expected_groups": [
+            "STRUCTURE",
+            "LIQUIDITY",
+            "ORDER_FLOW",
+            "MOMENTUM"
+          ]
+        },
+        {
+          "id": "OI_EXPANSION:2026-09-13T22:45:00+00:00",
+          "symbol": "LSKUSDT",
+          "interval": "15",
+          "timestamp": "2026-09-13T22:51:32.565698Z",
+          "pattern_type": "OI_EXPANSION",
+          "direction": "BEARISH",
+          "state": "CONFIRMED",
+          "stage": "",
+          "confirmed_at": "2026-09-13T22:51:32.565698Z",
+          "reference_price": 0.95792,
+          "quality": 85.0,
+          "evidence_for": [
+            "OI increased 0.299%; aligned price/OI: PRICE_DOWN_OI_UP"
+          ],
+          "evidence_against": [],
+          "required_missing_confirmations": [
+            "Structural setup; OI does not identify future direction"
+          ],
+          "invalidation_level": null,
+          "important_levels": [],
+          "data_quality": {
+            "state": "PARTIAL",
+            "coverage": 0.6666666666666666,
+            "sources": {
+              "candles": "READY",
+              "structure": "READY",
+              "order_flow": "GAPPED",
+              "orderbook": "FUTURE",
+              "oi": "READY",
+              "funding": "READY",
+              "ratio": "READY",
+              "liquidations": "INITIALIZING",
+              "mtf": "READY"
+            },
+            "disabled": {
+              "order_flow": "GAPPED",
+              "orderbook": "FUTURE",
+              "liquidations": "INITIALIZING"
+            },
+            "reasons": [
+              "order_flow: GAPPED",
+              "orderbook: FUTURE",
+              "liquidations: INITIALIZING"
+            ]
+          },
+          "expected_groups": [
+            "DERIVATIVES",
+            "STRUCTURE",
+            "ORDER_FLOW"
+          ]
+        },
+        {
+          "id": "BREAKOUT_RETEST:ZONE_BREAK:2026-09-13T21:15:00+00:00:::0.9771728332738966:ZONE",
+          "symbol": "LSKUSDT",
+          "interval": "15",
+          "timestamp": "2026-09-13T22:45:00Z",
+          "pattern_type": "BREAKOUT_RETEST",
+          "direction": "BULLISH",
+          "state": "INVALIDATED",
+          "stage": "BREAKOUT",
+          "confirmed_at": null,
+          "reference_price": 0.95792,
+          "quality": null,
+          "evidence_for": [
+            "Confirmed structural close beyond 0.9771728332738966"
+          ],
+          "evidence_against": [
+            "Close returned through invalidation",
+            "Invalidation crossed"
+          ],
+          "required_missing_confirmations": [],
+          "invalidation_level": 0.9771728332738966,
+          "important_levels": [
+            0.9771728332738966
+          ],
+          "data_quality": {
+            "state": "PARTIAL",
+            "coverage": 0.6666666666666666,
+            "sources": {
+              "candles": "READY",
+              "structure": "READY",
+              "order_flow": "GAPPED",
+              "orderbook": "FUTURE",
+              "oi": "READY",
+              "funding": "READY",
+              "ratio": "READY",
+              "liquidations": "INITIALIZING",
+              "mtf": "READY"
+            },
+            "disabled": {
+              "order_flow": "GAPPED",
+              "orderbook": "FUTURE",
+              "liquidations": "INITIALIZING"
+            },
+            "reasons": [
+              "order_flow: GAPPED",
+              "orderbook: FUTURE",
+              "liquidations: INITIALIZING"
+            ]
+          },
+          "expected_groups": [
+            "STRUCTURE",
+            "PRICE_LOCATION",
+            "VOLUME",
+            "ORDER_FLOW",
+            "DERIVATIVES"
+          ]
+        }
+      ],
+      "market_regime": "COMPRESSION",
+      "multi_timeframe_context": {
+        "frames": {
+          "240": {
+            "interval": "240",
+            "timestamp": "2026-09-13T20:00:00Z",
+            "direction": "BULLISH",
+            "regime": "TRANSITION",
+            "confirmed": true
+          },
+          "60": {
+            "interval": "60",
+            "timestamp": "2026-09-13T22:00:00Z",
+            "direction": "NEUTRAL",
+            "regime": "TRANSITION",
+            "confirmed": true
+          },
+          "5": {
+            "interval": "5",
+            "timestamp": "2026-09-13T22:50:00Z",
+            "direction": "NEUTRAL",
+            "regime": "TRANSITION",
+            "confirmed": true
+          },
+          "1": {
+            "interval": "1",
+            "timestamp": "2026-09-13T22:51:00Z",
+            "direction": "BULLISH",
+            "regime": "TRANSITION",
+            "confirmed": true
+          },
+          "15": {
+            "interval": "15",
+            "timestamp": "2026-09-13T22:45:00Z",
+            "direction": "BULLISH",
+            "regime": "COMPRESSION",
+            "confirmed": true
+          }
+        },
+        "alignment": "ALIGNED",
+        "conflicts": [],
+        "missing": [],
+        "dominant_timeframe": "240",
+        "entry_timeframe_state": "NEUTRAL"
+      },
+      "hard_gates": [
+        {
+          "code": "CVD_GAPPED",
+          "effect": "WAIT",
+          "reason": "CVD confirmation is disabled after known observation gaps"
+        },
+        {
+          "code": "ORDERBOOK_UNAVAILABLE",
+          "effect": "NO_ENTRY",
+          "reason": "Complete live book window is unavailable; entry geometry cannot be validated"
+        }
+      ],
+      "evidence_for": [
+        "RSI 48.2; high RSI is not reversal confirmation",
+        "Closed candle RVOL 0.91",
+        "Aligned price/OI: PRICE_DOWN_OI_UP; funding modifies only this group",
+        "Confirmed liquidity event; not standalone direction confirmation",
+        "Previously confirmed zone rejected; 3 pivot touches"
+      ],
+      "evidence_against": [
+        "Confirmed structure: BULLISH",
+        "EMA20/50/200 alignment (one TREND contribution)",
+        "EMA20 distance -0.27 ATR",
+        "Observed regime COMPRESSION",
+        "order_flow: GAPPED",
+        "orderbook: FUTURE",
+        "liquidations: INITIALIZING",
+        "CVD confirmation is disabled after known observation gaps",
+        "Complete live book window is unavailable; entry geometry cannot be validated"
+      ],
+      "waiting_for": [
+        "Entry needs ATR, EMA20, structural invalidation and a live complete book window"
+      ],
+      "invalidation_level": 1.0392165466247572,
+      "important_levels": [
+        0.9920628309599585,
+        1.0392165466247572
+      ],
+      "data_quality": {
+        "state": "PARTIAL",
+        "coverage": 0.6666666666666666,
+        "sources": {
+          "candles": "READY",
+          "structure": "READY",
+          "order_flow": "GAPPED",
+          "orderbook": "FUTURE",
+          "oi": "READY",
+          "funding": "READY",
+          "ratio": "READY",
+          "liquidations": "INITIALIZING",
+          "mtf": "READY"
+        },
+        "disabled": {
+          "order_flow": "GAPPED",
+          "orderbook": "FUTURE",
+          "liquidations": "INITIALIZING"
+        },
+        "reasons": [
+          "order_flow: GAPPED",
+          "orderbook: FUTURE",
+          "liquidations: INITIALIZING"
+        ]
+      },
+      "confidence": "LOW",
+      "classification_confidence": 34.8,
+      "groups": [
+        {
+          "group": "STRUCTURE",
+          "value": 1.0,
+          "available": true,
+          "reasons": [
+            "Confirmed structure: BULLISH"
+          ]
+        },
+        {
+          "group": "TREND",
+          "value": 1.0,
+          "available": true,
+          "reasons": [
+            "EMA20/50/200 alignment (one TREND contribution)"
+          ]
+        },
+        {
+          "group": "MOMENTUM",
+          "value": -0.036972654259731993,
+          "available": true,
+          "reasons": [
+            "RSI 48.2; high RSI is not reversal confirmation"
+          ]
+        },
+        {
+          "group": "VOLUME",
+          "value": -0.6096251215771692,
+          "available": true,
+          "reasons": [
+            "Closed candle RVOL 0.91"
+          ]
+        },
+        {
+          "group": "ORDER_FLOW",
+          "value": null,
+          "available": false,
+          "reasons": [
+            "No usable observation"
+          ]
+        },
+        {
+          "group": "DERIVATIVES",
+          "value": -1.0,
+          "available": true,
+          "reasons": [
+            "Aligned price/OI: PRICE_DOWN_OI_UP; funding modifies only this group"
+          ]
+        },
+        {
+          "group": "VOLATILITY",
+          "value": 0.0,
+          "available": true,
+          "reasons": [
+            "Volatility regime LOW"
+          ]
+        },
+        {
+          "group": "LIQUIDITY",
+          "value": -0.5,
+          "available": true,
+          "reasons": [
+            "Confirmed liquidity event; not standalone direction confirmation"
+          ]
+        },
+        {
+          "group": "PRICE_LOCATION",
+          "value": 0.8925533350591737,
+          "available": true,
+          "reasons": [
+            "EMA20 distance -0.27 ATR"
+          ]
+        },
+        {
+          "group": "MARKET_REGIME",
+          "value": 0.5,
+          "available": true,
+          "reasons": [
+            "Observed regime COMPRESSION"
+          ]
+        }
+      ],
+      "score_details": {
+        "market": {
+          "value": 33.41,
+          "coverage": 0.85,
+          "contributions": {
+            "STRUCTURE": 0.0,
+            "TREND": 0.0,
+            "MOMENTUM": 2.5924,
+            "VOLUME": 8.0481,
+            "DERIVATIVES": 15.0,
+            "VOLATILITY": 2.5,
+            "LIQUIDITY": 3.75,
+            "PRICE_LOCATION": 0.2686,
+            "MARKET_REGIME": 1.25
+          },
+          "missing_groups": [
+            "ORDER_FLOW"
+          ],
+          "explanation": "Full configured denominator; missing groups earn no points and remain missing. Not probability."
+        },
+        "setup": {
+          "value": 96.1,
+          "coverage": 1.0,
+          "contributions": {
+            "STRUCTURE": 35.0,
+            "PRICE_LOCATION": 45.0,
+            "VOLUME": 16.0963
+          },
+          "missing_groups": [],
+          "explanation": "Full configured denominator; missing groups earn no points and remain missing. Not probability."
+        },
+        "entry": {
+          "value": null,
+          "coverage": 0.0,
+          "contributions": {},
+          "missing_groups": [],
+          "explanation": "Entry needs ATR, EMA20, structural invalidation and a live complete book window"
+        }
+      },
+      "geometry": {
+        "price": 0.96657,
+        "invalidation": 1.0392165466247572,
+        "risk_atr": null,
+        "reward_risk": null,
+        "extension_atr": 0.42176788707830043,
+        "target": null
+      },
+      "note": "Scores measure rule agreement, not win probability. No order execution."
+    }
+  ]
+}

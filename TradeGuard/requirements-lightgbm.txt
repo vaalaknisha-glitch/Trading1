@@ -1,0 +1,2 @@
+# Optional forecast candidate; install into existing TradeGuard environment.
+lightgbm==4.7.0

@@ -1,0 +1,49 @@
+app:
+  name: TradeGuard
+  environment: local
+  log_level: INFO
+
+market:
+  exchange: bybit
+  category: linear
+  quote_currency: USDT
+
+scanner:
+  min_24h_turnover_usd: 5000000
+  max_symbols_tier2: 30
+
+timeframes:
+  macro: 4h
+  trend: 1h
+  setup: 15m
+  entry: 5m
+  execution: 1m
+
+risk:
+  risk_per_trade_pct: 0.50
+  max_daily_loss_pct: 2.00
+  max_trades_per_day: 5
+  max_consecutive_losses: 2
+  cooldown_minutes_after_limit: 30
+  minimum_reward_risk: 2.0
+  minimum_setup_score: 70
+
+anti_tilt:
+  enable_fomo_detector: true
+  enable_revenge_detector: true
+  enable_overtrading_detector: true
+  max_entry_extension_atr: 1.5
+
+scoring:
+  structure: 20
+  trend: 15
+  volume_orderflow: 20
+  derivatives: 15
+  momentum: 10
+  volatility: 10
+  market_context: 5
+  news: 5
+
+storage:
+  parquet_dir: data/market
+  sqlite_path: data/tradeguard.db

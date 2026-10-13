@@ -1,0 +1,878 @@
+{
+  "status": "PASS",
+  "symbol": "LSKUSDT",
+  "interval": "5",
+  "candles": 712,
+  "start": "2026-09-11T06:15:00+00:00",
+  "end": "2026-09-13T17:30:00+00:00",
+  "minimum_close": 0.11791,
+  "maximum_close": 1.9692,
+  "contiguous": true,
+  "batch_sequential_equal": true,
+  "prefix_no_lookahead_checks": 3,
+  "confirmed_event_count": 136,
+  "pattern_transitions": {
+    "BREAKOUT_RETEST": 169,
+    "TREND_CONTINUATION": 44,
+    "REVERSAL_WATCH": 260,
+    "LIQUIDITY_SWEEP": 157,
+    "FALSE_BREAKOUT": 62,
+    "SUPPORT_RESISTANCE_REJECTION": 114,
+    "VOLUME_EXPANSION": 63,
+    "RANGE_BREAKOUT": 2
+  },
+  "continuation_stages": {
+    "PULLBACK": 47,
+    "HL": 31,
+    "REACCELERATION": 3,
+    "CONTINUATION_WATCH": 11,
+    "CONTINUATION_CONFIRMED": 148,
+    "IMPULSE": 4
+  },
+  "regimes": {
+    "BASE": 21,
+    "TRANSITION": 486,
+    "BREAKOUT": 44,
+    "CONSOLIDATION": 36,
+    "PULLBACK": 83,
+    "COMPRESSION": 10,
+    "IMPULSE": 13,
+    "CLIMAX": 4,
+    "POST_CLIMAX": 3,
+    "EXPANSION": 12
+  },
+  "stress_checks": {
+    "pullback_samples": 83,
+    "extreme_extension_samples": 13,
+    "high_rsi_intact_structure_samples": 7
+  },
+  "phase_samples": [
+    {
+      "timestamp": "2026-09-11T06:20:00+00:00",
+      "close": 0.13889,
+      "regime": "BASE",
+      "rsi": null,
+      "extension_atr": null,
+      "reversal_stage": "UNAVAILABLE",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "DATA_UNUSABLE",
+        "INSUFFICIENT_HISTORY",
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-11T08:35:00+00:00",
+      "close": 0.13706,
+      "regime": "BREAKOUT",
+      "rsi": 53.6172266697163,
+      "extension_atr": 0.9067366713161862,
+      "reversal_stage": "UNAVAILABLE",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "DATA_UNUSABLE",
+        "INSUFFICIENT_HISTORY",
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-11T09:15:00+00:00",
+      "close": 0.13481,
+      "regime": "PULLBACK",
+      "rsi": 46.52956039361648,
+      "extension_atr": -0.09143527641790813,
+      "reversal_stage": "UNAVAILABLE",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "DATA_UNUSABLE",
+        "INSUFFICIENT_HISTORY",
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-11T11:05:00+00:00",
+      "close": 0.13224,
+      "regime": "BREAKOUT",
+      "rsi": 40.48509784861167,
+      "extension_atr": -1.087399644694014,
+      "reversal_stage": "UNAVAILABLE",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "DATA_UNUSABLE",
+        "INSUFFICIENT_HISTORY",
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-11T12:45:00+00:00",
+      "close": 0.12969,
+      "regime": "PULLBACK",
+      "rsi": 48.34029470110156,
+      "extension_atr": 0.07619179494843058,
+      "reversal_stage": "UNAVAILABLE",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "DATA_UNUSABLE",
+        "INSUFFICIENT_HISTORY",
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-11T13:30:00+00:00",
+      "close": 0.12772,
+      "regime": "BREAKOUT",
+      "rsi": 40.13002086096928,
+      "extension_atr": -0.9013209550627286,
+      "reversal_stage": "UNAVAILABLE",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "DATA_UNUSABLE",
+        "INSUFFICIENT_HISTORY",
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-11T14:00:00+00:00",
+      "close": 0.12976,
+      "regime": "PULLBACK",
+      "rsi": 52.99352714161813,
+      "extension_atr": 0.5597556483614456,
+      "reversal_stage": "UNAVAILABLE",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "DATA_UNUSABLE",
+        "INSUFFICIENT_HISTORY",
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-11T14:35:00+00:00",
+      "close": 0.1251,
+      "regime": "BREAKOUT",
+      "rsi": 35.49048216282307,
+      "extension_atr": -1.5856037767581328,
+      "reversal_stage": "UNAVAILABLE",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "DATA_UNUSABLE",
+        "INSUFFICIENT_HISTORY",
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-11T16:10:00+00:00",
+      "close": 0.12247,
+      "regime": "PULLBACK",
+      "rsi": 50.1818969097605,
+      "extension_atr": 0.5115666651359969,
+      "reversal_stage": "UNAVAILABLE",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "DATA_UNUSABLE",
+        "INSUFFICIENT_HISTORY",
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-11T17:15:00+00:00",
+      "close": 0.12139,
+      "regime": "BREAKOUT",
+      "rsi": 45.15836189261959,
+      "extension_atr": -0.5416293811442031,
+      "reversal_stage": "UNAVAILABLE",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "DATA_UNUSABLE",
+        "INSUFFICIENT_HISTORY",
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-11T18:15:00+00:00",
+      "close": 0.12122,
+      "regime": "PULLBACK",
+      "rsi": 49.57956430040857,
+      "extension_atr": 0.21342621498049552,
+      "reversal_stage": "UNAVAILABLE",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "DATA_UNUSABLE",
+        "INSUFFICIENT_HISTORY",
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-11T18:55:00+00:00",
+      "close": 0.11893,
+      "regime": "BREAKOUT",
+      "rsi": 34.38627000788203,
+      "extension_atr": -1.8662122703644275,
+      "reversal_stage": "UNAVAILABLE",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "DATA_UNUSABLE",
+        "INSUFFICIENT_HISTORY",
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-11T19:25:00+00:00",
+      "close": 0.12043,
+      "regime": "PULLBACK",
+      "rsi": 50.6751054314493,
+      "extension_atr": 0.38601074163083465,
+      "reversal_stage": "UNAVAILABLE",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "DATA_UNUSABLE",
+        "INSUFFICIENT_HISTORY",
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-11T19:40:00+00:00",
+      "close": 0.12254,
+      "regime": "BREAKOUT",
+      "rsi": 61.7164324058575,
+      "extension_atr": 1.9007284215171298,
+      "reversal_stage": "UNAVAILABLE",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "DATA_UNUSABLE",
+        "INSUFFICIENT_HISTORY",
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-11T19:45:00+00:00",
+      "close": 0.12211,
+      "regime": "PULLBACK",
+      "rsi": 58.941532107166275,
+      "extension_atr": 1.4206436552821793,
+      "reversal_stage": "UNAVAILABLE",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "DATA_UNUSABLE",
+        "INSUFFICIENT_HISTORY",
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-11T20:05:00+00:00",
+      "close": 0.12487,
+      "regime": "BREAKOUT",
+      "rsi": 69.53970630891948,
+      "extension_atr": 2.8430048804212062,
+      "reversal_stage": "UNAVAILABLE",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "DATA_UNUSABLE",
+        "INSUFFICIENT_HISTORY",
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-11T20:10:00+00:00",
+      "close": 0.12725,
+      "regime": "IMPULSE",
+      "rsi": 75.96687946242469,
+      "extension_atr": 3.7771770896895918,
+      "reversal_stage": "UNAVAILABLE",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "DATA_UNUSABLE",
+        "INSUFFICIENT_HISTORY",
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-11T21:05:00+00:00",
+      "close": 0.13146,
+      "regime": "BREAKOUT",
+      "rsi": 72.64990119249907,
+      "extension_atr": 2.5620780030046966,
+      "reversal_stage": "UNAVAILABLE",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "DATA_UNUSABLE",
+        "INSUFFICIENT_HISTORY",
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-12T00:30:00+00:00",
+      "close": 0.14598,
+      "regime": "IMPULSE",
+      "rsi": 80.4530694799183,
+      "extension_atr": 3.190643722443247,
+      "reversal_stage": "STRUCTURE_WEAKENING",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-12T00:40:00+00:00",
+      "close": 0.15428,
+      "regime": "CLIMAX",
+      "rsi": 84.10521066207656,
+      "extension_atr": 4.6574333667004675,
+      "reversal_stage": "STRUCTURE_WEAKENING",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE",
+        "EXTREME_EXTENSION",
+        "CLIMAX_ACTIVE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-12T00:50:00+00:00",
+      "close": 0.16178,
+      "regime": "POST_CLIMAX",
+      "rsi": 80.99048574397277,
+      "extension_atr": 4.509369234053696,
+      "reversal_stage": "STRUCTURE_WEAKENING",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE",
+        "EXTREME_EXTENSION",
+        "CLIMAX_ACTIVE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-12T02:10:00+00:00",
+      "close": 0.17459,
+      "regime": "BREAKOUT",
+      "rsi": 78.19951086195374,
+      "extension_atr": 3.780846433283815,
+      "reversal_stage": "REVERSAL_WATCH",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-12T02:15:00+00:00",
+      "close": 0.18317,
+      "regime": "IMPULSE",
+      "rsi": 82.19865410493,
+      "extension_atr": 4.515479354149698,
+      "reversal_stage": "REVERSAL_WATCH",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE",
+        "EXTREME_EXTENSION"
+      ]
+    },
+    {
+      "timestamp": "2026-09-12T03:20:00+00:00",
+      "close": 0.19169,
+      "regime": "BREAKOUT",
+      "rsi": 73.25497100775851,
+      "extension_atr": 2.387933087858566,
+      "reversal_stage": "EXTENDED",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-12T05:05:00+00:00",
+      "close": 0.18738,
+      "regime": "PULLBACK",
+      "rsi": 43.80711753444277,
+      "extension_atr": -1.0975518618755886,
+      "reversal_stage": "TREND_HEALTHY",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-12T06:55:00+00:00",
+      "close": 0.21019,
+      "regime": "BREAKOUT",
+      "rsi": 69.91912404665456,
+      "extension_atr": 2.469950598109942,
+      "reversal_stage": "STRUCTURE_WEAKENING",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-12T08:45:00+00:00",
+      "close": 0.19739,
+      "regime": "PULLBACK",
+      "rsi": 50.00273057248863,
+      "extension_atr": 0.05608116152243198,
+      "reversal_stage": "TREND_HEALTHY",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-12T09:30:00+00:00",
+      "close": 0.20119,
+      "regime": "BREAKOUT",
+      "rsi": 58.173163478982275,
+      "extension_atr": 0.9692062047386633,
+      "reversal_stage": "STRUCTURE_WEAKENING",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-12T10:40:00+00:00",
+      "close": 0.22527,
+      "regime": "IMPULSE",
+      "rsi": 82.6192098421393,
+      "extension_atr": 3.5279692825485998,
+      "reversal_stage": "REVERSAL_WATCH",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-12T12:00:00+00:00",
+      "close": 0.2138,
+      "regime": "BREAKOUT",
+      "rsi": 50.898172667735935,
+      "extension_atr": -0.19720536133218083,
+      "reversal_stage": "STRUCTURE_WEAKENING",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-12T12:35:00+00:00",
+      "close": 0.21548,
+      "regime": "PULLBACK",
+      "rsi": 54.12474989111061,
+      "extension_atr": 0.3021055760130922,
+      "reversal_stage": "TREND_HEALTHY",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-12T12:55:00+00:00",
+      "close": 0.22139,
+      "regime": "BREAKOUT",
+      "rsi": 63.18427849815127,
+      "extension_atr": 1.2309685423428365,
+      "reversal_stage": "TREND_HEALTHY",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-12T13:05:00+00:00",
+      "close": 0.23571,
+      "regime": "IMPULSE",
+      "rsi": 76.44005576187406,
+      "extension_atr": 3.0950692992655493,
+      "reversal_stage": "CHOCH",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-12T14:20:00+00:00",
+      "close": 0.24642,
+      "regime": "BREAKOUT",
+      "rsi": 71.2275628608034,
+      "extension_atr": 1.9442016771737356,
+      "reversal_stage": "BOS",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-12T14:45:00+00:00",
+      "close": 0.26331,
+      "regime": "IMPULSE",
+      "rsi": 79.14160664649802,
+      "extension_atr": 2.981348930155533,
+      "reversal_stage": "STRUCTURE_WEAKENING",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-12T15:25:00+00:00",
+      "close": 0.24656,
+      "regime": "BREAKOUT",
+      "rsi": 50.92520566730504,
+      "extension_atr": -0.2804334551425502,
+      "reversal_stage": "TREND_HEALTHY",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-12T15:30:00+00:00",
+      "close": 0.24611,
+      "regime": "PULLBACK",
+      "rsi": 50.476432272113236,
+      "extension_atr": -0.30713100593255577,
+      "reversal_stage": "TREND_HEALTHY",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-12T16:30:00+00:00",
+      "close": 0.24143,
+      "regime": "BREAKOUT",
+      "rsi": 43.02318948090283,
+      "extension_atr": -0.957311338334149,
+      "reversal_stage": "TREND_HEALTHY",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-12T19:10:00+00:00",
+      "close": 0.25809,
+      "regime": "PULLBACK",
+      "rsi": 52.295031370351076,
+      "extension_atr": -0.019531407672607748,
+      "reversal_stage": "TREND_HEALTHY",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-12T20:05:00+00:00",
+      "close": 0.24687,
+      "regime": "BREAKOUT",
+      "rsi": 38.016409712708096,
+      "extension_atr": -1.3367998968821089,
+      "reversal_stage": "TREND_HEALTHY",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-12T20:10:00+00:00",
+      "close": 0.24706,
+      "regime": "PULLBACK",
+      "rsi": 38.35247307070215,
+      "extension_atr": -1.2175829080492973,
+      "reversal_stage": "TREND_HEALTHY",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-12T20:30:00+00:00",
+      "close": 0.23542,
+      "regime": "BREAKOUT",
+      "rsi": 31.289064669807615,
+      "extension_atr": -2.2486618622255037,
+      "reversal_stage": "CHOCH",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-12T22:50:00+00:00",
+      "close": 0.28655,
+      "regime": "IMPULSE",
+      "rsi": 77.69062939294975,
+      "extension_atr": 4.117853812768692,
+      "reversal_stage": "REVERSAL_WATCH",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE",
+        "EXTREME_EXTENSION"
+      ]
+    },
+    {
+      "timestamp": "2026-09-13T00:20:00+00:00",
+      "close": 0.31007,
+      "regime": "PULLBACK",
+      "rsi": 51.851078962786595,
+      "extension_atr": -0.25220995897951143,
+      "reversal_stage": "TREND_HEALTHY",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-13T00:55:00+00:00",
+      "close": 0.38405,
+      "regime": "BREAKOUT",
+      "rsi": 72.05469209797192,
+      "extension_atr": 2.502908834208771,
+      "reversal_stage": "STRUCTURE_WEAKENING",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-13T01:05:00+00:00",
+      "close": 0.477,
+      "regime": "CLIMAX",
+      "rsi": 83.88316533567402,
+      "extension_atr": 4.871521321012311,
+      "reversal_stage": "STRUCTURE_WEAKENING",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE",
+        "EXTREME_EXTENSION",
+        "CLIMAX_ACTIVE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-13T01:10:00+00:00",
+      "close": 0.52805,
+      "regime": "POST_CLIMAX",
+      "rsi": 87.13956076911772,
+      "extension_atr": 4.8174236292928825,
+      "reversal_stage": "STRUCTURE_WEAKENING",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE",
+        "EXTREME_EXTENSION",
+        "CLIMAX_ACTIVE",
+        "VOLATILITY_SHOCK"
+      ]
+    },
+    {
+      "timestamp": "2026-09-13T02:40:00+00:00",
+      "close": 0.61235,
+      "regime": "BREAKOUT",
+      "rsi": 69.81492494464514,
+      "extension_atr": 1.922053407933785,
+      "reversal_stage": "STRUCTURE_WEAKENING",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-13T03:15:00+00:00",
+      "close": 1.01899,
+      "regime": "CLIMAX",
+      "rsi": 88.9982099732003,
+      "extension_atr": 4.185387698033866,
+      "reversal_stage": "STRUCTURE_WEAKENING",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE",
+        "EXTREME_EXTENSION",
+        "CLIMAX_ACTIVE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-13T03:20:00+00:00",
+      "close": 1.43578,
+      "regime": "POST_CLIMAX",
+      "rsi": 93.90741382868201,
+      "extension_atr": 4.711465201963959,
+      "reversal_stage": "STRUCTURE_WEAKENING",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE",
+        "EXTREME_EXTENSION",
+        "CLIMAX_ACTIVE",
+        "VOLATILITY_SHOCK"
+      ]
+    },
+    {
+      "timestamp": "2026-09-13T03:30:00+00:00",
+      "close": 1.88439,
+      "regime": "IMPULSE",
+      "rsi": 86.41724269963544,
+      "extension_atr": 3.506721982729739,
+      "reversal_stage": "STRUCTURE_WEAKENING",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE",
+        "VOLATILITY_SHOCK"
+      ]
+    },
+    {
+      "timestamp": "2026-09-13T04:00:00+00:00",
+      "close": 1.13046,
+      "regime": "PULLBACK",
+      "rsi": 51.90623711600796,
+      "extension_atr": -0.12321056483433114,
+      "reversal_stage": "TREND_HEALTHY",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE",
+        "VOLATILITY_SHOCK"
+      ]
+    },
+    {
+      "timestamp": "2026-09-13T05:25:00+00:00",
+      "close": 0.87394,
+      "regime": "BREAKOUT",
+      "rsi": 40.96158751998487,
+      "extension_atr": -1.0470244902934578,
+      "reversal_stage": "STRUCTURE_WEAKENING",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-13T06:40:00+00:00",
+      "close": 0.87893,
+      "regime": "PULLBACK",
+      "rsi": 48.64018140796028,
+      "extension_atr": 0.04866360989826326,
+      "reversal_stage": "TREND_HEALTHY",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-13T08:45:00+00:00",
+      "close": 0.83046,
+      "regime": "BREAKOUT",
+      "rsi": 52.06709189451993,
+      "extension_atr": 0.36388753731025403,
+      "reversal_stage": "STRUCTURE_WEAKENING",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-13T09:15:00+00:00",
+      "close": 0.78772,
+      "regime": "PULLBACK",
+      "rsi": 42.74197798849651,
+      "extension_atr": -0.5860843458943742,
+      "reversal_stage": "TREND_HEALTHY",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-13T10:15:00+00:00",
+      "close": 0.93178,
+      "regime": "IMPULSE",
+      "rsi": 69.99762365953609,
+      "extension_atr": 2.2879919699556783,
+      "reversal_stage": "CHOCH",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-13T12:20:00+00:00",
+      "close": 1.00925,
+      "regime": "BREAKOUT",
+      "rsi": 62.40747293455528,
+      "extension_atr": 1.4197721545491329,
+      "reversal_stage": "TREND_HEALTHY",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-13T12:25:00+00:00",
+      "close": 0.99361,
+      "regime": "PULLBACK",
+      "rsi": 60.09729100864923,
+      "extension_atr": 1.1086891121889655,
+      "reversal_stage": "TREND_HEALTHY",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-13T15:05:00+00:00",
+      "close": 0.93929,
+      "regime": "IMPULSE",
+      "rsi": 54.52729528898978,
+      "extension_atr": 0.6686898551845378,
+      "reversal_stage": "CHOCH",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-13T16:10:00+00:00",
+      "close": 1.07629,
+      "regime": "BREAKOUT",
+      "rsi": 71.96321604767391,
+      "extension_atr": 2.4345389050378943,
+      "reversal_stage": "STRUCTURE_WEAKENING",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-13T16:45:00+00:00",
+      "close": 0.99503,
+      "regime": "PULLBACK",
+      "rsi": 49.856972502516825,
+      "extension_atr": -0.24658038528482737,
+      "reversal_stage": "TREND_HEALTHY",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-13T17:25:00+00:00",
+      "close": 0.96399,
+      "regime": "BREAKOUT",
+      "rsi": 44.03207329383031,
+      "extension_atr": -0.7831666261484913,
+      "reversal_stage": "TREND_HEALTHY",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    },
+    {
+      "timestamp": "2026-09-13T17:30:00+00:00",
+      "close": 0.97114,
+      "regime": "PULLBACK",
+      "rsi": 45.44220085233827,
+      "extension_atr": -0.6062432138055011,
+      "reversal_stage": "TREND_HEALTHY",
+      "opportunity": "NO_ENTRY",
+      "gates": [
+        "ORDERBOOK_UNAVAILABLE"
+      ]
+    }
+  ],
+  "limitations": [
+    "Historical public flow, book and liquidation snapshots not archived at each candle; those groups remain disabled.",
+    "Actual observed regimes are reported; the requested narrative is not forced onto historical candles.",
+    "This is causal classification replay, not a profitability backtest. Separate unit fixtures cover complete-data gates and entry geometry."
+  ]
+}

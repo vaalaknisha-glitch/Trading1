@@ -1,0 +1,22 @@
+# Large research data (re-downloadable) — keep scripts and FINDINGS only
+_research/data/
+_research/csv/
+_research/binance_flow/
+_research/flow5m/
+_research/*.npz
+_research/*.zip
+_research/*.csv
+_research/*.pkl
+
+# Safety net (TradeGuard/.gitignore also excludes data/, .secrets/, .venv/)
+**/.secrets/
+**/.env
+**/.venv/
+**/data/
+*.sqlite
+*.sqlite-*
+*.log
+*.lock
+__pycache__/
+.pytest_cache/
+node_modules/

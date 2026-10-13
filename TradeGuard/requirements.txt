@@ -1,0 +1,16 @@
+# Phase 1 baseline. Codex may refine this list after implementation.
+fastapi
+uvicorn
+httpx
+websockets
+pydantic
+pydantic-settings
+polars
+pyarrow
+duckdb
+sqlalchemy
+PyYAML
+structlog
+pytest
+pytest-asyncio
+tzdata

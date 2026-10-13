@@ -1,0 +1,73 @@
+"""Successor PAPER training cycles; always use the activated sequential teacher."""
+import os
+if __name__=='__main__':
+    os.environ['OMP_NUM_THREADS']='2'
+    os.environ['OPENBLAS_NUM_THREADS']='2'
+import json
+import time
+from pathlib import Path
+import numpy as np
+from .config import HOME
+from .paper_exit_router import write_json
+
+
+def prepare_next(router):
+    """Called by service only when no competing training process is running."""
+    if not router.enabled or not router.activation or router.error:
+        return None
+    active=router.activation
+    if router.control.get('pending_root')!=active['experiment']:
+        pending=Path(router.control.get('pending_root','')).resolve()
+        if pending.is_relative_to((HOME/'sequential_exit_cycles').resolve()) and not (pending/'summary.json').exists():
+            path=pending/'progress.json'
+            progress=json.loads(path.read_text(encoding='utf8')) if path.exists() else {}
+            if progress.get('state')!='ERROR':return pending
+        return None
+    old=json.loads((Path(active['experiment'])/'manifest.json').read_text(encoding='utf8'))
+    bundle=router.policy(active['version']).bundle
+    cutoff=float(bundle['meta']['observed_until'])
+    previous_end=max(s['end'] for s in old['sources'])
+    audit_start=max(previous_end,cutoff+3*86400)
+    required_end=audit_start+86400+router.settings.max_hold_hours*3600
+    files=sorted((HOME/'candles').glob('*.npy'))
+    if not files:
+        return None
+    try:
+        ends={p:float(np.load(p,mmap_mode='r')[-1,0]+60) for p in files}
+        latest=max(ends.values())
+    except (OSError,ValueError):
+        return None
+    write_json(router.root/'next_training.json',dict(state='COLLECTING',latest_candle_end=latest,
+               required_candle_end=required_end,teacher_version=active['version']))
+    files=[p for p in files if ends[p]>=required_end]
+    if len(files)<2:
+        return None
+    latest=min(ends[p] for p in files)
+    root=HOME/'sequential_exit_cycles'/f'{int(latest)}_{active["version"][:12]}'
+    root.mkdir(parents=True,exist_ok=True)
+    target=root/'teacher.joblib'
+    if not target.exists():
+        tmp=target.with_suffix('.tmp')
+        tmp.write_bytes((router.root/'versions'/(active['version']+'.joblib')).read_bytes())
+        tmp.replace(target)
+    inventory=root/'source_inventory.json'
+    if not inventory.exists():
+        write_json(inventory,dict(files=[p.name for p in files],previous_experiment_end=previous_end))
+    router.control={**router.control,'pending_root':str(root)}
+    write_json(router.root/'control.json',router.control)
+    return root
+
+
+if __name__=='__main__':
+    import argparse,msvcrt
+    from .sequential_exit_training import run
+    parser=argparse.ArgumentParser();parser.add_argument('root');args=parser.parse_args()
+    root=Path(args.root).resolve()
+    if not root.is_relative_to((HOME/'sequential_exit_cycles').resolve()):
+        raise SystemExit('Unexpected cycle directory')
+    root.mkdir(parents=True,exist_ok=True)
+    lock=(root/'run.lock').open('a+b');lock.seek(0)
+    try:msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
+    except OSError:raise SystemExit('Sequential cycle already running')
+    try:run(root=root)
+    finally:lock.close()

@@ -1,0 +1,316 @@
+"""Explicitly armed Binance USDT-M execution. Credentials exist only in memory.
+
+One owned position, one-way isolated 1x; durable intent before every market order.
+Unknown submissions are reconciled by client ID, never blindly retried.
+"""
+import asyncio
+import copy
+from decimal import Decimal,ROUND_DOWN,ROUND_UP
+import hashlib
+import hmac
+import time
+import uuid
+from urllib.parse import urlencode
+import httpx
+from pydantic import BaseModel,Field,ConfigDict
+from .config import HOME
+from .store import Store
+from .dynamic_exit import apply_action,trail,target_hit
+
+class LiveError(Exception):
+    def __init__(self,code='NETWORK'):
+        self.code=code
+        super().__init__(f'Binance: {code}') # Never include signed URL, request or raw exchange message.
+
+class Client:
+    def __init__(self,key,secret,transport=None):
+        if not isinstance(key,str) or not isinstance(secret,str):
+            raise LiveError('CREDENTIAL_FORMAT')
+        # Browser/clipboard input can carry leading/trailing whitespace or invisible BOM/ZWSP.
+        # Binance returns -2014 when X-MBX-APIKEY has an invalid format, so normalize only
+        # characters that cannot be part of a normal API credential.
+        key=key.strip().replace('\ufeff','').replace('\u200b','')
+        secret=secret.strip().replace('\ufeff','').replace('\u200b','')
+        if not key or not secret:
+            raise LiveError('EMPTY_CREDENTIALS')
+        if any(ch.isspace() for ch in key):
+            raise LiveError('API_KEY_HAS_WHITESPACE')
+        self.key=key;self.secret=secret;self.offset=0
+        self.http=httpx.AsyncClient(base_url='https://fapi.binance.com',trust_env=False,
+            follow_redirects=False,timeout=10,transport=transport)
+    async def call(self,method,path,params=None,signed=True):
+        params=dict(params or {});headers={}
+        if signed:
+            params.update(timestamp=int(time.time()*1000+self.offset),recvWindow=10000)
+            q=urlencode(params);params['signature']=hmac.new(self.secret.encode(),q.encode(),hashlib.sha256).hexdigest()
+            headers['X-MBX-APIKEY']=self.key
+        try:
+            r=await self.http.request(method,path,params=params,headers=headers)
+            body=r.json()
+        except (httpx.HTTPError,ValueError):raise LiveError() from None
+        if r.status_code>=400 or isinstance(body,dict) and body.get('code',0)<0:
+            raise LiveError(body.get('code',r.status_code) if isinstance(body,dict) else r.status_code)
+        return body
+    async def clock(self):
+        start=time.time()*1000;r=await self.call('GET','/fapi/v1/time',signed=False)
+        self.offset=r['serverTime']-(start+time.time()*1000)/2
+    async def close(self):
+        self.key='';self.secret='';await self.http.aclose()
+
+def quantize(value,step,up=False):
+    v=Decimal(str(value));s=Decimal(str(step))
+    if not v.is_finite() or not s.is_finite() or s<=0 or v<0:raise LiveError('INVALID_NUMBER')
+    return format((v/s).to_integral_value(rounding=ROUND_UP if up else ROUND_DOWN)*s,'f')
+
+class LiveSettings(BaseModel):
+    model_config=ConfigDict(extra='forbid',allow_inf_nan=False)
+    budget_usdt:float=Field(20,gt=0)
+    max_notional:float=Field(20,gt=0)
+    leverage:int=Field(1,ge=1,le=125,strict=True)
+    risk_percent:float=Field(5,gt=0,le=100)
+    daily_loss_percent:float=Field(50,gt=0,le=100)
+    @property
+    def risk_usdt(self):return self.budget_usdt*self.risk_percent/100
+    @property
+    def daily_loss_usdt(self):return self.budget_usdt*self.daily_loss_percent/100
+
+def order_size(info,price,atr,available,cap,risk,fee,leverage=1,initial_atr=2):
+    f={v['filterType']:v for v in info['filters']}
+    lot=f.get('MARKET_LOT_SIZE',f['LOT_SIZE']);step=lot['stepSize']
+    if Decimal(step)<=0:lot=f['LOT_SIZE'];step=lot['stepSize']
+    qty=quantize(min(cap/price,available*.95/(price/leverage+price*(fee+.0002)),risk/(initial_atr*atr+price*2*(fee+.0002)),float(lot['maxQty'])),step)
+    minimum=float(f.get('MIN_NOTIONAL',{}).get('notional',f.get('NOTIONAL',{}).get('minNotional',0)))
+    if float(qty)<float(lot['minQty']) or float(qty)*price<minimum:raise LiveError('BELOW_EXCHANGE_MINIMUM')
+    return qty,f['PRICE_FILTER']['tickSize']
+
+class Live:
+    def __init__(self,config,path=None):
+        self.config=config;self.store=Store(path or HOME/'live.sqlite');self.client=None
+        self.store.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS live_fill_once ON trades(symbol,json_extract(body,'$.entry_order_id'))")
+        self.store.db.commit()
+        self.armed=False;self.lock=asyncio.Lock();self.state=self.store.get('state',{})
+        self.note='Ключ не подключён';self.available=None;self.daily=None;self.exchange={};self.hedge_mode=False
+        self.limits=LiveSettings(**self.store.get('limits',{}));self.last_sync=0
+        if self.state.get('position'):self.state['position']['quality']='GAPPED'
+    def save(self):self.store.set('state',self.state)
+    @property
+    def max_notional(self):return self.limits.max_notional
+    @property
+    def risk(self):return self.limits.risk_usdt
+    @property
+    def daily_limit(self):return self.limits.daily_loss_usdt
+    async def configure(self,limits):
+        async with self.lock:
+            if self.armed or self.state.get('position') or self.state.get('intent'):raise LiveError('PAUSE_AND_FLATTEN_BEFORE_SETTINGS')
+            self.limits=LiveSettings.model_validate(limits)
+            self.store.set('limits',self.limits.model_dump())
+            return self.status()
+    def status(self):
+        return dict(connected=self.client is not None,armed=self.armed,note=self.note,
+            position=self.state.get('position'),pending=self.state.get('intent') is not None,
+            available_usdt=self.available,account_daily_net_usdt=self.daily,
+            max_notional=self.max_notional,risk=self.risk,daily_limit=self.daily_limit,
+            leverage=self.limits.leverage,settings=self.limits.model_dump(),max_positions=1,last_sync=self.last_sync,
+            trades=self.store.trades(),mode='REAL',position_mode='HEDGE' if self.hedge_mode else 'ONE_WAY',automatic_exit_retraining=True,
+            exit_training_labels='Observed quote counterfactuals; modeled costs, not actual execution PnL')
+    async def connect(self,key,secret):
+        async with self.lock:
+            if self.client:raise LiveError('ALREADY_CONNECTED')
+            c=Client(key,secret)
+            try:
+                await c.clock();account=await c.call('GET','/fapi/v3/account')
+                config=await c.call('GET','/fapi/v1/accountConfig')
+                mode=await c.call('GET','/fapi/v1/positionSide/dual')
+                multi=await c.call('GET','/fapi/v1/multiAssetsMargin')
+                if config.get('canTrade') is False:raise LiveError('TRADING_PERMISSION_REQUIRED')
+                self.hedge_mode=bool(mode.get('dualSidePosition'))
+                if multi.get('multiAssetsMargin') is True:raise LiveError('SINGLE_ASSET_MODE_REQUIRED')
+                identity=hashlib.sha256(key.encode()).hexdigest()
+                if self.state and self.store.get('key_identity')!=identity:raise LiveError('RECONNECT_ORIGINAL_KEY')
+                self.exchange={r['symbol']:r for r in (await c.call('GET','/fapi/v1/exchangeInfo',signed=False))['symbols']}
+                self.store.set('key_identity',identity);self.client=c
+                await self.reconcile();self.note='Подключено. Реальные входы выключены'
+            except Exception:
+                self.client=None;await c.close();raise
+    async def arm(self,enabled):
+        async with self.lock:
+            if not enabled:self.armed=False;self.note='Новые реальные входы остановлены; защита позиции работает';return
+            if not self.client:raise LiveError('CONNECT_KEY_FIRST')
+            await self.reconcile()
+            if self.state.get('intent'):raise LiveError('UNRESOLVED_ORDER')
+            if self.state.get('position') and self.state['position'].get('uncertain'):raise LiveError('POSITION_REQUIRES_REVIEW')
+            await self.ensure_exclusive()
+            self.armed=True;self.note='Реальная торговля включена'
+    def position_side(self,side):
+        return side if self.hedge_mode else 'BOTH'
+    async def ensure_exclusive(self):
+        p=self.state.get('position');owned_side=self.position_side(p['side']) if p else None
+        for r in await self.client.call('GET','/fapi/v3/positionRisk'):
+            if float(r['positionAmt']) and (not p or r['symbol']!=p['symbol'] or r.get('positionSide','BOTH')!=owned_side):raise LiveError('OTHER_ACCOUNT_POSITIONS')
+        for r in await self.client.call('GET','/fapi/v1/openOrders'):
+            raise LiveError('OTHER_ACCOUNT_ORDERS')
+        for r in await self.client.call('GET','/fapi/v1/openAlgoOrders'):
+            if r.get('clientAlgoId') not in self.state.get('guards',[]):raise LiveError('OTHER_ACCOUNT_ALGO_ORDERS')
+    async def cancel_guards(self,keep=()):
+        for cid in list(self.state.get('guards',[])):
+            if cid in keep:continue
+            try:await self.client.call('DELETE','/fapi/v1/algoOrder',{'clientAlgoId':cid})
+            except LiveError as exc:
+                if exc.code not in (-2011,-2013):raise
+            self.state['guards'].remove(cid);self.save()
+    async def protect(self):
+        p=self.state['position'];desired=quantize(p['stop'],p['tick'],up=p['side']=='LONG')
+        # Never cancel the previous confirmed stop before the replacement is confirmed.
+        if desired==p.get('exchange_stop') and self.state.get('guards'):return
+        cid='tgmm-s-'+uuid.uuid4().hex[:24]
+        self.state.setdefault('guards',[]).append(cid);self.save()
+        params=dict(symbol=p['symbol'],side='SELL' if p['side']=='LONG' else 'BUY',
+            algoType='CONDITIONAL',type='STOP_MARKET',positionSide=p.get('position_side',self.position_side(p['side'])),quantity=p['qty'],
+            triggerPrice=desired,workingType='CONTRACT_PRICE',clientAlgoId=cid)
+        if not self.hedge_mode:params['reduceOnly']='true'
+        await self.client.call('POST','/fapi/v1/algoOrder',params)
+        confirmed=await self.client.call('GET','/fapi/v1/algoOrder',{'clientAlgoId':cid})
+        if confirmed.get('algoStatus') not in ('NEW','WORKING'):raise LiveError('STOP_NOT_CONFIRMED')
+        p['exchange_stop']=desired;self.save();await self.cancel_guards(keep=(cid,))
+    async def submit_market(self,kind,params,context=None):
+        cid='tgmm-'+kind+'-'+uuid.uuid4().hex[:23]
+        params={**params,'type':'MARKET','newClientOrderId':cid,'newOrderRespType':'RESULT'}
+        params.setdefault('positionSide','BOTH')
+        self.state['intent']=dict(kind=kind,cid=cid,symbol=params['symbol'],created=time.time(),context=context);self.save()
+        try:await self.client.call('POST','/fapi/v1/order',params)
+        except LiveError:
+            # Response may be lost after exchange acceptance. Resolve by the same ID.
+            self.armed=False;self.note='Проверяем неизвестный результат ордера; повторный вход запрещён'
+        await self.resolve_intent()
+    async def resolve_intent(self):
+        intent=self.state.get('intent')
+        if not intent:return
+        try:r=await self.client.call('GET','/fapi/v1/order',dict(symbol=intent['symbol'],origClientOrderId=intent['cid']))
+        except LiveError:
+            self.armed=False;raise LiveError('ORDER_RESULT_UNKNOWN') from None
+        if r['status'] not in ('FILLED','CANCELED','EXPIRED','REJECTED','EXPIRED_IN_MATCH'):
+            # Cancel remaining quantity before adopting a partial fill. No duplicate entry.
+            self.armed=False
+            await self.client.call('DELETE','/fapi/v1/order',dict(symbol=intent['symbol'],origClientOrderId=intent['cid']))
+            r=await self.client.call('GET','/fapi/v1/order',dict(symbol=intent['symbol'],origClientOrderId=intent['cid']))
+            if r['status'] not in ('FILLED','CANCELED','EXPIRED','REJECTED','EXPIRED_IN_MATCH'):raise LiveError('ORDER_NOT_FINAL')
+        quantity=float(r.get('executedQty',0))
+        if intent['kind']=='entry' and quantity>0:
+            ctx=intent['context'];price=float(r.get('avgPrice',0))
+            if price<=0:raise LiveError('FILL_PRICE_UNKNOWN')
+            d=1 if ctx['side']=='LONG' else -1;distance=self.config.initial_atr*ctx['atr']
+            p=dict(symbol=intent['symbol'],side=ctx['side'],position_side=self.position_side(ctx['side']),qty=r['executedQty'],entry=price,
+                opened=float(r.get('updateTime',int(time.time()*1000)))/1000,stop=price-d*distance,
+                initial_stop=price-d*distance,target=price+d*self.config.reward_r*distance,
+                best=price,atr=ctx['atr'],tick=ctx['tick'],quality='OBSERVED_QUOTES',last_quote=time.time(),
+                submitted=intent['created'],limits=ctx.get('limits',self.limits.model_dump()),
+                entry_order_id=r['orderId'],signal_id=ctx['signal_id'],decision=ctx['decision'],unrealized=0.)
+            self.state['position']=p;self.store.event('REAL_ENTRY',p)
+        self.state.pop('intent',None);self.save()
+        if intent['kind']=='exit' and self.state.get('position'):
+            self.state['position']['awaiting_flat']=True;self.save()
+        if intent['kind']=='entry' and quantity>0:
+            try:await self.protect()
+            except LiveError:
+                self.armed=False;self.note='Не подтверждён биржевой стоп: закрываем только позицию бота'
+                await self.close_position('PROTECTION_FAILURE')
+    async def close_position(self,reason):
+        p=self.state.get('position')
+        if not p or self.state.get('intent'):return
+        p['close_reason']=reason;self.save()
+        params=dict(symbol=p['symbol'],side='SELL' if p['side']=='LONG' else 'BUY',quantity=p['qty'],positionSide=p.get('position_side',self.position_side(p['side'])))
+        if not self.hedge_mode:params['reduceOnly']='true'
+        await self.submit_market('exit',params)
+    async def reconcile(self):
+        if not self.client:return
+        await self.client.clock()
+        await self.resolve_intent()
+        account=await self.client.call('GET','/fapi/v3/account');self.available=float(account['availableBalance'])
+        now=time.time();income=await self.client.call('GET','/fapi/v1/income',dict(startTime=int(now//86400*86400*1000),limit=1000))
+        if len(income)>=1000:raise LiveError('INCOME_PAGINATION_REQUIRED')
+        self.daily=sum(float(r['income']) for r in income if r.get('asset')=='USDT' and r['incomeType'] in ('REALIZED_PNL','COMMISSION','FUNDING_FEE'))
+        p=self.state.get('position')
+        if p:
+            rows=await self.client.call('GET','/fapi/v3/positionRisk',{'symbol':p['symbol']})
+            expected_side=p.get('position_side',self.position_side(p['side']))
+            current=next((r for r in rows if r.get('positionSide','BOTH')==expected_side),{})
+            amount=float(current.get('positionAmt',0));expected=float(p['qty'])*(1 if p['side']=='LONG' else -1)
+            if amount==0:
+                await self.cancel_guards()
+                fills=await self.client.call('GET','/fapi/v1/userTrades',dict(symbol=p['symbol'],startTime=int(p.get('submitted',p['opened'])*1000)-1000,limit=1000))
+                # Dedicated-symbol ownership is required. Preserve fills and their currencies explicitly.
+                if len(fills)>=1000:raise LiveError('FILL_PAGINATION_REQUIRED')
+                owned=[r for r in fills if r.get('positionSide','BOTH')==p.get('position_side',self.position_side(p['side']))]
+                if not owned or not any(r['orderId']==p['entry_order_id'] for r in owned):raise LiveError('FILLS_NOT_READY')
+                if abs(sum(float(r['qty'])*(1 if r['side']=='BUY' else -1) for r in owned))>1e-8:raise LiveError('FILLS_INCOMPLETE')
+                fees=sum(float(r['commission']) for r in owned if r.get('commissionAsset')=='USDT')
+                pnl=sum(float(r['realizedPnl']) for r in owned)-fees
+                foreign_fees=any(r.get('commissionAsset')!='USDT' and float(r['commission'])!=0 for r in owned)
+                trade={**p,'closed':now,'reason':p.get('close_reason','EXCHANGE_EXIT'),'pnl':None if foreign_fees else pnl,
+                    'fees_usdt':fees,'funding_included':False,'fills':[{k:r.get(k) for k in ('id','orderId','price','qty','commission','commissionAsset','realizedPnl','time','positionSide')} for r in owned]}
+                with self.store.db:self.store.db.execute('INSERT OR IGNORE INTO trades(symbol,opened,closed,body) VALUES (?,?,?,?)',
+                    (p['symbol'],p['opened'],now,__import__('json').dumps(trade)))
+                self.state.pop('position');self.save()
+            elif abs(amount-expected)>max(1e-9,abs(expected)*1e-8):
+                p['uncertain']=True;self.save();self.armed=False;raise LiveError('POSITION_CHANGED_EXTERNALLY')
+            else:
+                p['unrealized']=float(current.get('unRealizedProfit',0));self.save()
+                if not p.get('uncertain'):
+                    guards=await self.client.call('GET','/fapi/v1/openAlgoOrders',{'symbol':p['symbol']})
+                    if not any(r.get('clientAlgoId') in self.state.get('guards',[]) for r in guards):
+                        p.pop('exchange_stop',None);await self.protect()
+        if self.daily<=-self.daily_limit:
+            self.armed=False;self.note='Дневной предел убытка достигнут'
+        self.last_sync=time.time()
+    async def enter(self,signal):
+        async with self.lock:
+            if not self.armed or not self.client or self.state.get('position') or self.state.get('intent'):return
+            if time.time()-signal['created']>15:return
+            await self.reconcile();await self.ensure_exclusive()
+            if not self.armed:return
+            symbol=signal['symbol'];info=self.exchange.get(symbol,{})
+            if info.get('status')!='TRADING' or info.get('quoteAsset')!='USDT':raise LiveError('SYMBOL_UNAVAILABLE')
+            fees=await self.client.call('GET','/fapi/v1/commissionRate',{'symbol':symbol})
+            quote=await self.client.call('GET','/fapi/v1/ticker/bookTicker',{'symbol':symbol},signed=False)
+            bid,ask=float(quote['bidPrice']),float(quote['askPrice'])
+            if not 0<bid<=ask or (ask-bid)/bid*10000>self.config.max_spread_bps:raise LiveError('SPREAD_TOO_WIDE')
+            price=ask if signal['side']=='LONG' else bid
+            qty,tick=order_size(info,price,signal['atr'],min(self.available,self.limits.budget_usdt),self.max_notional,min(self.risk,self.daily_limit+self.daily),float(fees['takerCommissionRate']),self.limits.leverage,self.config.initial_atr)
+            try:await self.client.call('POST','/fapi/v1/marginType',{'symbol':symbol,'marginType':'ISOLATED'})
+            except LiveError as exc:
+                if exc.code!=-4046:raise
+            confirmed=await self.client.call('POST','/fapi/v1/leverage',{'symbol':symbol,'leverage':self.limits.leverage})
+            if confirmed.get('leverage')!=self.limits.leverage:raise LiveError('LEVERAGE_NOT_CONFIRMED')
+            if float(qty)*price>float(confirmed.get('maxNotionalValue','inf')):raise LiveError('EXCHANGE_NOTIONAL_LIMIT')
+            await self.submit_market('entry',dict(symbol=symbol,side='BUY' if signal['side']=='LONG' else 'SELL',quantity=qty,positionSide=self.position_side(signal['side'])),{**signal,'tick':tick,'limits':self.limits.model_dump()})
+    async def tick(self,s,q,now,policy):
+        async with self.lock:
+            p=self.state.get('position')
+            if not self.client or not p or self.state.get('intent') or p.get('uncertain') or p.get('awaiting_flat'):return
+            if s['symbol']!=p['symbol'] or now-q['received']>10 or not -2<=now-q['t']<=10:return
+            d=1 if p['side']=='LONG' else -1;price=q['bid'] if d==1 else q['ask'];a=s.get('atr') or p['atr']
+            if now-p['last_quote']>15:p['quality']='GAPPED'
+            p['last_quote']=now
+            reason='STOP' if d*(price-p['stop'])<=0 else 'TARGET' if target_hit(p,price) else 'TIME' if now-p['opened']>=self.config.max_hold_hours*3600 else None
+            if reason:await self.close_position(reason);return
+            if now-p['opened']>=300 and 0<=now-s.get('t',0)<=90 and s.get('t',0)>p.get('last_policy_candle',0):
+                state={**p,'d':d,'risk':abs(p['entry']-p['initial_stop']),'config':self.config.model_dump()}
+                choice=policy.decide(s['features'],state,price,now,a,research=True)
+                p['last_policy_candle']=s['t']
+                if choice:
+                    p['exit_decision']=choice;self.store.event('REAL_AI_EXIT_DECISION',dict(symbol=p['symbol'],t=now,decision=choice))
+                    if choice['action']=='CLOSE':await self.close_position('LEARNED_EXIT');return
+                    apply_action(p,choice['action'],price,a)
+            trail(p,price,a)
+            if p.get('dynamic_trail_atr') is None and d*(price-p['entry'])>=abs(p['entry']-p['initial_stop']):
+                candidate=p['best']-d*self.config.trail_atr*a
+                p['stop']=max(p['stop'],candidate) if d==1 else min(p['stop'],candidate)
+            self.save()
+            if d*(price-p['stop'])<=0:await self.close_position('TRAIL_STOP');return
+            await self.protect()
+    def error(self,exc):
+        self.armed=False;self.note=str(exc) if isinstance(exc,LiveError) else 'Сбой реального режима; новые входы остановлены'
+    async def shutdown(self):
+        self.armed=False;self.save()
+        if self.client:await self.client.close()
+        self.store.db.close()

@@ -1,0 +1,3 @@
+# Optional isolated research dependency; installed from the official CPU wheel index.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.14.1+cpu

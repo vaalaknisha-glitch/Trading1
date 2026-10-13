@@ -1,0 +1,358 @@
+{
+  "phase": 5,
+  "status": "COMPLETE",
+  "checked_at": "2026-09-14T08:09:36.895626+00:00",
+  "scope": "Resume existing Phase 5 only; no Phase 6, orders, news, positions, Anti-Tilt or journal analytics.",
+  "inspection": {
+    "git_repository": false,
+    "baseline_tests": 115,
+    "baseline_result": "PASS",
+    "integration_files": [
+      "backend/market/service.py",
+      "backend/api/app.py",
+      "frontend/src/main.tsx",
+      "frontend/src/style.css",
+      "frontend/package.json",
+      "frontend/package-lock.json"
+    ],
+    "unfinished_files_remaining": []
+  },
+  "backend": {
+    "command": "python -m pytest -q --junitxml=docs/phase5-tests.xml",
+    "status": "PASS",
+    "tests": 129,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "seconds": 15.27,
+    "phase1_4_tests": 93,
+    "phase5_tests": 36,
+    "evidence": "docs/phase5-tests.xml"
+  },
+  "frontend_build": {
+    "command": "npm.cmd run build",
+    "directory": "frontend",
+    "status": "PASS",
+    "typescript": true,
+    "vite": "7.3.6",
+    "modules": 40,
+    "bundle": "dist/assets/index-CC907uHJ.js",
+    "bundle_kb": 439.26,
+    "final_rerun": "2026-09-14T08:09:36.895626+00:00"
+  },
+  "live": {
+    "status": "PASS",
+    "checked_at": "2026-09-13T22:51:33.315726+00:00",
+    "symbols": [
+      "BTCUSDT",
+      "ETHUSDT",
+      "LSKUSDT"
+    ],
+    "endpoints": [
+      "/markets/{symbol}/decision?setup_interval=15&entry_interval=5",
+      "/markets/{symbol}/patterns?setup_interval=15&entry_interval=5"
+    ],
+    "samples": [
+      {
+        "symbol": "BTCUSDT",
+        "timestamp": "2026-09-13T22:51:12.083628Z",
+        "market_score": 38.84,
+        "setup_score": 65.67,
+        "entry_score": null,
+        "opportunity": "NO_ENTRY",
+        "disabled_sources": {
+          "order_flow": "GAPPED",
+          "orderbook": "UNAVAILABLE",
+          "liquidations": "GAPPED"
+        },
+        "gates": [
+          "CVD_GAPPED",
+          "ORDERBOOK_UNAVAILABLE"
+        ]
+      },
+      {
+        "symbol": "ETHUSDT",
+        "timestamp": "2026-09-13T22:51:31.993801Z",
+        "market_score": 56.76,
+        "setup_score": 45.12,
+        "entry_score": null,
+        "opportunity": "NO_ENTRY",
+        "disabled_sources": {
+          "order_flow": "GAPPED",
+          "orderbook": "UNAVAILABLE",
+          "liquidations": "INITIALIZING"
+        },
+        "gates": [
+          "CVD_GAPPED",
+          "ORDERBOOK_UNAVAILABLE"
+        ]
+      },
+      {
+        "symbol": "LSKUSDT",
+        "timestamp": "2026-09-13T22:51:32.565698Z",
+        "market_score": 33.41,
+        "setup_score": 96.1,
+        "entry_score": null,
+        "opportunity": "NO_ENTRY",
+        "disabled_sources": {
+          "order_flow": "GAPPED",
+          "orderbook": "FUTURE",
+          "liquidations": "INITIALIZING"
+        },
+        "gates": [
+          "CVD_GAPPED",
+          "ORDERBOOK_UNAVAILABLE"
+        ]
+      }
+    ],
+    "evidence": "docs/phase5-live.json",
+    "note": "Actual incomplete public observations; full-data directional setups are additionally validated with explicit synthetic unit fixtures."
+  },
+  "replay": {
+    "status": "PASS",
+    "symbol": "LSKUSDT",
+    "interval": "5",
+    "candles": 712,
+    "start": "2026-09-11T06:15:00+00:00",
+    "end": "2026-09-13T17:30:00+00:00",
+    "minimum_close": 0.11791,
+    "maximum_close": 1.9692,
+    "contiguous": true,
+    "batch_sequential_equal": true,
+    "prefix_no_lookahead_checks": 3,
+    "confirmed_event_count": 136,
+    "pattern_transitions": {
+      "BREAKOUT_RETEST": 169,
+      "TREND_CONTINUATION": 44,
+      "REVERSAL_WATCH": 260,
+      "LIQUIDITY_SWEEP": 157,
+      "FALSE_BREAKOUT": 62,
+      "SUPPORT_RESISTANCE_REJECTION": 114,
+      "VOLUME_EXPANSION": 63,
+      "RANGE_BREAKOUT": 2
+    },
+    "continuation_stages": {
+      "PULLBACK": 47,
+      "HL": 31,
+      "REACCELERATION": 3,
+      "CONTINUATION_WATCH": 11,
+      "CONTINUATION_CONFIRMED": 148,
+      "IMPULSE": 4
+    },
+    "regimes": {
+      "BASE": 21,
+      "TRANSITION": 486,
+      "BREAKOUT": 44,
+      "CONSOLIDATION": 36,
+      "PULLBACK": 83,
+      "COMPRESSION": 10,
+      "IMPULSE": 13,
+      "CLIMAX": 4,
+      "POST_CLIMAX": 3,
+      "EXPANSION": 12
+    },
+    "stress_checks": {
+      "pullback_samples": 83,
+      "extreme_extension_samples": 13,
+      "high_rsi_intact_structure_samples": 7
+    },
+    "limitations": [
+      "Historical public flow, book and liquidation snapshots not archived at each candle; those groups remain disabled.",
+      "Actual observed regimes are reported; the requested narrative is not forced onto historical candles.",
+      "This is causal classification replay, not a profitability backtest. Separate unit fixtures cover complete-data gates and entry geometry."
+    ]
+  },
+  "scoring": {
+    "status": "PASS",
+    "detectors_tested": 13,
+    "groups": 10,
+    "opportunity_states_tested": 9,
+    "setup_entry_independent": true,
+    "correlated_indicators_do_not_add_votes": true,
+    "reversal_watch_separate_from_confirmation": true,
+    "complete_data_example": [
+      {
+        "fixture": "synthetic complete-data breakout/retest",
+        "price": 101,
+        "setup": 99.15,
+        "entry": 87.25,
+        "entry_state": "GOOD",
+        "opportunity": "STRONG_SETUP",
+        "gates": []
+      },
+      {
+        "fixture": "synthetic complete-data breakout/retest",
+        "price": 104.5,
+        "setup": 99.15,
+        "entry": 31.07,
+        "entry_state": "LATE",
+        "opportunity": "SKIP",
+        "gates": [
+          "POOR_RR_GEOMETRY"
+        ]
+      }
+    ]
+  },
+  "data_quality": {
+    "status": "PASS",
+    "tested": [
+      "LIVE",
+      "STALE",
+      "GAPPED",
+      "INITIALIZING",
+      "UNAVAILABLE",
+      "PARTIAL",
+      "FUTURE",
+      "UNUSABLE"
+    ],
+    "null_is_not_zero": true,
+    "observed_zero_valid": true,
+    "gapped_cvd_disabled": true,
+    "incomplete_book_disables_entry": true,
+    "missing_ema_disables_entry": true,
+    "future_derivative_observations_disabled": true,
+    "unusable_candles_cannot_label_reversal_confirmed": true,
+    "historical_realtime_evidence_fabricated": false
+  },
+  "frontend_validation": {
+    "status": "PASS",
+    "method": "Actual in-app browser interaction and screenshots",
+    "markets_observed": [
+      "BTCUSDT",
+      "LSKUSDT"
+    ],
+    "entry_timeframe_switch": [
+      "5",
+      "1",
+      "5"
+    ],
+    "main_timeframe_switch": [
+      "15",
+      "5",
+      "15"
+    ],
+    "top_decision_panel": true,
+    "hard_gates_visible_without_expansion": true,
+    "null_entry_rendered_as_dash": true,
+    "for_against_waiting_visible": true,
+    "phase1_4_panels_preserved": true,
+    "chart_view": {
+      "status": "PASS",
+      "action": "Mouse wheel zoom, horizontal drag and manual price-axis scale on LSK 15m",
+      "observation": "Same September 9-13 visible time window and -0.20..1.40 price scale at 01:41:35 and 01:43:48 local while quote/status/decision timestamps updated; current view restored afterward."
+    },
+    "javascript_errors_observed": 0,
+    "optional_pattern_markers": "Not started; not added as permitted by resume request."
+  },
+  "known_limitations": [
+    "Heuristic scores are not calibrated probabilities or profitability statistics.",
+    "Archived contemporaneous Phase 4 evidence and MTF are unavailable for the LSK replay; sources stay disabled.",
+    "No PARABOLIC label in this replay; 13 extreme ATR observations were gated. Second impulse and violent pullback have no separate detector labels.",
+    "Live CVD was GAPPED; book was unavailable, partial or FUTURE relative to local observation time; all three live decisions correctly returned NO_ENTRY with null Entry.",
+    "Exchange/local clock differences can exclude book evidence as FUTURE.",
+    "Initial multi-timeframe warming can take tens of seconds and the adapter serializes requests; bounded caches are in memory.",
+    "No complete historical pattern archive, visual replay control or optional Phase 5 chart markers.",
+    "Long/Short ratio is displayed and quality-checked but does not yet modify the derivatives group score."
+  ],
+  "files": [
+    "backend/patterns/__init__.py",
+    "backend/patterns/breakout_retest.py",
+    "backend/patterns/common.py",
+    "backend/patterns/config.py",
+    "backend/patterns/continuation.py",
+    "backend/patterns/cvd_divergence.py",
+    "backend/patterns/engine.py",
+    "backend/patterns/false_breakout.py",
+    "backend/patterns/liquidation_reversal.py",
+    "backend/patterns/liquidity_sweep.py",
+    "backend/patterns/models.py",
+    "backend/patterns/multitimeframe.py",
+    "backend/patterns/oi_expansion.py",
+    "backend/patterns/quality.py",
+    "backend/patterns/range_breakout.py",
+    "backend/patterns/reversal.py",
+    "backend/patterns/service.py",
+    "backend/patterns/support_resistance_rejection.py",
+    "backend/patterns/trend_pullback.py",
+    "backend/patterns/volatility_breakout.py",
+    "backend/patterns/volume_expansion.py",
+    "backend/scoring/__init__.py",
+    "backend/scoring/engine.py",
+    "backend/scoring/evidence.py",
+    "backend/scoring/gates.py",
+    "backend/scoring/scores.py",
+    "config/phase5.example.json",
+    "frontend/src/DecisionPanel.tsx",
+    "tests/test_patterns.py",
+    "tests/test_decision_api.py",
+    "scripts/validate_phase5_replay.py",
+    "scripts/validate_phase5_live.py",
+    "docs/PHASE5.md",
+    "docs/PATTERNS.md",
+    "docs/SCORING.md",
+    "docs/DECISION_ENGINE.md",
+    "docs/phase5-validation.json",
+    "docs/phase5-replay.json",
+    "docs/phase5-live.json",
+    "docs/phase5-score-example.json",
+    "docs/phase5-tests.xml"
+  ],
+  "source_sha256": {
+    "backend/patterns/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "backend/patterns/breakout_retest.py": "de8d9f346846c9e837aa1bf5c1638e760b47b85a2c32881d9c59d63ec8c2c769",
+    "backend/patterns/common.py": "95426f9f41293ac3f2fd16d23fa59897c6a04c0608f9f3b9b46f94789163a944",
+    "backend/patterns/config.py": "baf6b88bfcbdd0fdda04a58838af9342f6716fa3adb55872d113bb7da313e772",
+    "backend/patterns/continuation.py": "16c6888ffadd0c802fd7589a55a50496574eb98c4b1caa717649f3ba3dd22991",
+    "backend/patterns/cvd_divergence.py": "d1c9e45a45d4eef59bd434d7be109c7aac2bfdae68df9e8d1c78755510391071",
+    "backend/patterns/engine.py": "94fa88d150845730b7a06b3079ca7572d74cb9c43174d2a139886298095208c3",
+    "backend/patterns/false_breakout.py": "7aee1a1cbad53750ed9b9ff0ccd09a31388abdb6789e6b20b7e8fc40ab89fb9d",
+    "backend/patterns/liquidation_reversal.py": "3656ef35a31879e55116e0d6dde35dffc1da06cb599abb489b6ebafd2ce9ef21",
+    "backend/patterns/liquidity_sweep.py": "eca1ec05dafaf0bda4a63d848c339f1a518c72d61bfa998f38409590b978f2f6",
+    "backend/patterns/models.py": "f37f6eb2332a43cf45dc2b114c9c2b6cfe515a93bc429b459b9842474c282b6a",
+    "backend/patterns/multitimeframe.py": "70f41f9213b38259c48461afda76f61aee56af17e477a3fc28d2158b6db2f07d",
+    "backend/patterns/oi_expansion.py": "08c09e99f1c7a3d8cdcd3da14ca5a5fde757d660dc9b2530602901be23d06d1d",
+    "backend/patterns/quality.py": "3aba6e8a4fe155a4680891615de25f2ba5831ff2379d9a960f1933bf49742cfb",
+    "backend/patterns/range_breakout.py": "eb54a732e4c383b8c7180d21d37a831771a6fff364098c5be40a18a44cbeb278",
+    "backend/patterns/reversal.py": "3bec55062ff90d1f65009d9814a01f2a287aa79c29f45f76139fe144e3f312f2",
+    "backend/patterns/service.py": "e51df2ef8d5ad37cc78d5cf0de9d007938b0ede0c479f8111b0af679ce9c2d64",
+    "backend/patterns/support_resistance_rejection.py": "35e1121c3a1b246092d923566db3fcd331f02dcc9460986cc55a09a95b639776",
+    "backend/patterns/trend_pullback.py": "a4992b12bb67049ffc5f1e64863ad7ea5bc6b09c8399d6dfc6ef72d08d834394",
+    "backend/patterns/volatility_breakout.py": "ef56d8987f22aa55a5b941d6b6b461b2f821037a1c75873d17a34e8a0ef16184",
+    "backend/patterns/volume_expansion.py": "38c12c93162cc58d302cc1ea171ca27e7de3f56d472430a77e3cbf08d05bd459",
+    "backend/scoring/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "backend/scoring/engine.py": "793279832dbabd7fb726a502d34e864592ee09496c1bd399617724ecf91b0977",
+    "backend/scoring/evidence.py": "8d3178d4437c24e292dd3be31c25788f76cba2ba2c0dd7fd93e6c4a1e80cf847",
+    "backend/scoring/gates.py": "1b8ca904f86464316813b43d163cbe794ad5224a80c518a336b5e967dcf72ca7",
+    "backend/scoring/scores.py": "9477ce80a7f0d6b10975aa00bde4d738c7ea7f7fba414d390b6bb52a1fd01085",
+    "frontend/src/DecisionPanel.tsx": "b310c111cde497094645cb2e729b3ab26a9e3cc4950268694c617c8a5ad74c25",
+    "tests/test_patterns.py": "43d3adcc80593625149f783146a730fb85a84593838b86446d38c68f301704d6",
+    "tests/test_decision_api.py": "2e82dedeb607a465a204d84081452bb4349649ba5d196f4032b5864ee3f01e05",
+    "scripts/validate_phase5_replay.py": "756a555dc33ecb46eff2f68f9bac91676cb1840fc1575fb7ab3550ab19c4c65e",
+    "scripts/validate_phase5_live.py": "31544b3b26a6d9f59f7c6e508bbff5d22bebed44c8b087fa609bdb699db75788"
+  },
+  "hard_gate_validation": {
+    "status": "PASS",
+    "setup_score_preserved": true,
+    "effects_tested": [
+      "WAIT",
+      "SKIP",
+      "NO_ENTRY"
+    ],
+    "evidence": [
+      "test_regime_gate_preserves_setup_and_blocks_entry",
+      "test_strong_setup_bad_entry_and_gates_do_not_change_setup",
+      "test_all_nine_opportunity_states",
+      "test_missing_book_never_zero_imbalance_and_null_entry",
+      "test_cvd_divergence_and_gap_disables_confirmation"
+    ],
+    "replay_extreme_extension_cases": 13
+  },
+  "final_checks": {
+    "documentation_consistent": true,
+    "source_hashes_unchanged": true,
+    "backend_http_status": 200,
+    "frontend_http_status": 200,
+    "application_left_running": true,
+    "phase6_started": false
+  }
+}

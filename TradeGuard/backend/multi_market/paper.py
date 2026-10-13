@@ -1,0 +1,76 @@
+import time
+from .config import Settings
+from .dynamic_exit import apply_action,trail,target_hit
+
+class Paper:
+    def __init__(self,store,config:Settings):
+        self.store=store;self.config=config;self.positions=store.get('positions',{})
+        self.enabled=store.get('paper_enabled',True)
+        for p in self.positions.values():p['quality']='GAPPED';p['gap_reason']='Restart: unsampled path unknown'
+        self.save()
+    def save(self):self.store.set('positions',self.positions)
+    def pnl_today(self,now):
+        start=now//86400*86400
+        rows=self.store.db.execute('SELECT body FROM trades WHERE closed>=?',(start,)).fetchall()
+        import json
+        return sum(json.loads(r[0])['pnl'] for r in rows)
+    def realized_pnl(self):
+        return self.store.db.execute("SELECT COALESCE(SUM(json_extract(body,'$.pnl')),0) FROM trades").fetchone()[0]
+    def open(self,symbol,side,bid,ask,atr,now,decision):
+        c=self.config
+        if not self.enabled or symbol in self.positions or len(self.positions)>=c.max_positions:return False
+        if not (0<bid<=ask and atr>0) or side not in ('LONG','SHORT'):return False
+        if (ask-bid)/bid*10000>c.max_spread_bps:return False
+        if c.paper_daily_loss_enabled and self.pnl_today(now)<=-c.daily_loss:return False
+        last=self.store.get('last_entry_'+symbol,0)
+        if now-last<1800:return False
+        direction=1 if side=='LONG' else -1
+        entry=(ask if direction==1 else bid)*(1+direction*c.slippage)
+        occupied=sum(p['qty']*p['entry'] for p in self.positions.values())
+        free=max(0,c.capital+self.realized_pnl()-occupied+sum(min(0,p.get('unrealized',0)) for p in self.positions.values()))
+        risk_left=(max(0,c.daily_loss+self.pnl_today(now)-sum(max(0,-p.get('unrealized',0)) for p in self.positions.values()))
+            if c.paper_daily_loss_enabled else c.risk_usdt)
+        distance=c.initial_atr*atr;qty=min(c.max_notional/entry,free/entry,min(c.risk_usdt,risk_left)/(distance+2*entry*(c.fee+c.slippage)))
+        if qty<=0:return False
+        p=dict(symbol=symbol,side=side,entry=entry,qty=qty,opened=now,stop=entry-direction*distance,
+            initial_stop=entry-direction*distance,target=entry+direction*c.reward_r*distance,
+            best=entry,atr=atr,quality='OBSERVED_QUOTES',last_quote=now,decision=decision,unrealized=-entry*qty*c.fee)
+        self.positions[symbol]=p;self.store.set('last_entry_'+symbol,now);self.save();self.store.event('PAPER_OPEN',p);return True
+    def tick(self,symbol,bid,ask,now,atr=None,opposite=False,learned_close=False,exit_decision=None):
+        p=self.positions.get(symbol)
+        if not p or not (0<bid<=ask):return
+        c=self.config;d=1 if p['side']=='LONG' else -1;price=bid if d==1 else ask
+        if now-p.get('last_quote',now)>15:p['quality']='GAPPED';p['gap_reason']='Quote gap: intragap stop/target unknown'
+        p['last_quote']=now
+        stop=d*(price-p['stop'])<=0;target=target_hit(p,price)
+        if exit_decision and exit_decision['action']=='CLOSE':learned_close=True
+        reason='STOP' if stop else 'TARGET' if target else 'TIME' if now-p['opened']>=c.max_hold_hours*3600 else 'LEARNED_EXIT' if learned_close and now-p['opened']>=300 else 'MODEL_REVERSAL' if opposite and now-p['opened']>=300 else None
+        if reason:
+            if reason=='LEARNED_EXIT' and exit_decision:
+                p['exit_decision']=exit_decision;p['exit_action']='CLOSE'
+                self.store.event('PAPER_DYNAMIC_EXIT',dict(symbol=symbol,t=now,decision=exit_decision))
+            exit_price=price*(1-d*c.slippage);fees=(p['entry']+exit_price)*p['qty']*c.fee
+            trade=dict(**p,closed=now,exit=exit_price,reason=reason,pnl=d*(exit_price-p['entry'])*p['qty']-fees,fees=fees)
+            with self.store.db:self.store.db.execute('INSERT INTO trades(symbol,opened,closed,body) VALUES (?,?,?,?)',
+                (symbol,p['opened'],now,__import__('json').dumps(trade,ensure_ascii=False)))
+            del self.positions[symbol];self.save();return trade
+        p['best']=max(p['best'],price) if d==1 else min(p['best'],price)
+        a=atr if atr and atr>0 else p['atr']
+        if exit_decision and now-p['opened']>=300:
+            before=dict(stop=p['stop'],target=p.get('target'))
+            apply_action(p,exit_decision['action'],price,a)
+            p['exit_decision']=exit_decision
+            self.store.event('PAPER_DYNAMIC_EXIT',dict(symbol=symbol,t=now,before=before,stop=p['stop'],target=p.get('target'),decision=exit_decision))
+        trail(p,price,a)
+        if p.get('dynamic_trail_atr') is None and d*(price-p['entry'])>=abs(p['entry']-p['initial_stop']):
+            candidate=p['best']-d*c.trail_atr*a
+            p['stop']=max(p['stop'],candidate) if d==1 else min(p['stop'],candidate)
+        p['unrealized']=d*(price-p['entry'])*p['qty']-(price+p['entry'])*p['qty']*c.fee
+        self.save()
+    def status(self,now):
+        trades=self.store.trades();total=self.store.db.execute('SELECT count(*) FROM trades').fetchone()[0]
+        return dict(enabled=self.enabled,positions=list(self.positions.values()),trades=trades,closed_count=total,
+                    daily_loss_limit=self.config.daily_loss if self.config.paper_daily_loss_enabled else None,
+                    daily_pnl=self.pnl_today(now),realized_pnl=self.realized_pnl(),
+                    equity=self.config.capital+self.realized_pnl()+sum(p.get('unrealized',0) for p in self.positions.values()),
+                    mode='PAPER — simulated quotes, no exchange orders')

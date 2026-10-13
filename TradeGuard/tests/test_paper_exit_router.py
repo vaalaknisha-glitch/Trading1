@@ -1,0 +1,100 @@
+import hashlib
+import json
+from types import SimpleNamespace
+import joblib
+import numpy as np
+import pytest
+from backend.multi_market.paper_exit_router import PaperExitRouter,write_json,digest
+from backend.multi_market.config import Settings
+from backend.multi_market.dynamic_exit import ACTIONS
+from backend.multi_market.exit_learning import ExitPolicy
+from backend.multi_market.experience import new_episode
+from backend.multi_market.store import dump
+
+
+class Constant:
+    def __init__(self,value):self.value=value
+    def predict(self,x):return np.full(len(x),self.value)
+
+
+def bundle(action='KEEP'):
+    c=Settings()
+    return dict(names=['f_5m_atr_fraction'],models={a:Constant(1 if a==action else -1) for a in ACTIONS[:-1]},
+                meta=dict(created=100.,active=False,observed_until=100.,
+                          contract={k:c.model_dump()[k] for k in ('initial_atr','trail_atr','reward_r','max_hold_hours','fee','slippage')}))
+
+
+def setup(tmp_path):
+    root=tmp_path/'router';experiment=tmp_path/'experiment';experiment.mkdir()
+    legacy=ExitPolicy();legacy.bundle=bundle()
+    write_json(root/'control.json',dict(enabled=True,pending_root=str(experiment)))
+    return root,experiment,legacy
+
+
+def candidate(experiment,b=None):
+    b=b or bundle('PROTECT')
+    manifest=dict(version='FORCE_ACTION_THEN_REDECIDE_5M_V2',names=b['names'])
+    protocol=hashlib.sha256(dump(manifest).encode()).hexdigest()
+    write_json(experiment/'manifest.json',manifest)
+    joblib.dump(b,experiment/'candidate.joblib')
+    sha=digest(experiment/'candidate.joblib')
+    write_json(experiment/'candidate.json',dict(sha256=sha,protocol_sha256=protocol))
+    write_json(experiment/'summary.json',dict(state='EVALUATED_NOT_DEPLOYED',candidate_sha256=sha,
+        protocol_sha256=protocol,audit=dict(pairs=184,candidate_mean_r=-.1)))
+
+
+def position():
+    return new_episode('X','LONG',100,100,1,0,Settings(),{})
+
+
+def test_disabled_and_waiting_do_not_change_legacy_or_pinned_positions(tmp_path):
+    root,experiment,legacy=setup(tmp_path)
+    p=position();r=PaperExitRouter(legacy,Settings(),tmp_path/'disabled')
+    assert not r.load({'X':p}) and 'exit_policy_version' not in p
+    r=PaperExitRouter(legacy,Settings(),root)
+    assert r.load({'X':p}) and r.status()['state']=='WAITING'
+    assert p['exit_policy_mode']=='LEGACY'
+    assert r.decide({'f_5m_atr_fraction':.01},p,100,300,1)['action']=='KEEP'
+
+
+def test_activate_only_new_positions_and_restore_immutable_old_versions(tmp_path):
+    root,experiment,legacy=setup(tmp_path);candidate(experiment)
+    old=position();r=PaperExitRouter(legacy,Settings(),root)
+    assert r.load({'X':old})
+    assert r.status()['state']=='SEQUENTIAL_PAPER'
+    new=position();r.pin(new)
+    assert new['exit_policy_version']!=old['exit_policy_version']
+    assert new['exit_policy_mode']=='SEQUENTIAL_PAPER'
+    assert r.decide({},old,100,300,1)['action']=='KEEP'
+    assert r.decide({},new,100,300,1)['action']=='PROTECT'
+    legacy.bundle=bundle('RIDE')
+    restored=PaperExitRouter(legacy,Settings(),root);restored.load({'X':old,'Y':new})
+    assert restored.decide({},old,100,300,1)['action']=='KEEP'
+    assert restored.decide({},new,100,300,1)['action']=='PROTECT'
+    assert legacy.bundle['models']['RIDE'].value==1  # PAPER never overwrote REAL/legacy.
+
+
+@pytest.mark.parametrize('fault',['hash','contract','incomplete','invalidated','protocol'])
+def test_bad_candidates_never_activate(tmp_path,fault):
+    root,experiment,legacy=setup(tmp_path)
+    b=bundle('PROTECT')
+    if fault=='contract':b['meta']['contract']['fee']=.002
+    candidate(experiment,b)
+    if fault=='hash':(experiment/'candidate.joblib').write_bytes(b'bad')
+    if fault=='invalidated':write_json(experiment/'validation_rejection.json',{})
+    if fault in ('incomplete','protocol'):
+        path=experiment/'summary.json';value=json.loads(path.read_text())
+        if fault=='incomplete':value['audit']['pairs']=0
+        else:value['protocol_sha256']='wrong'
+        write_json(path,value)
+    r=PaperExitRouter(legacy,Settings(),root);p=position();r.load({'X':p})
+    assert r.status()['state']=='ERROR' and not r.activation
+    assert p['exit_policy_mode']=='LEGACY'
+
+
+def test_missing_pinned_policy_does_not_silently_switch_model(tmp_path):
+    root,experiment,legacy=setup(tmp_path);candidate(experiment)
+    r=PaperExitRouter(legacy,Settings(),root);r.load({})
+    p=position();p['exit_policy_version']='0'*64
+    assert r.decide({},p,100,300,1) is None
+    assert r.error

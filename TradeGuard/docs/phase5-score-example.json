@@ -1,0 +1,22 @@
+[
+  {
+    "fixture": "synthetic complete-data breakout/retest",
+    "price": 101,
+    "setup": 99.15,
+    "entry": 87.25,
+    "entry_state": "GOOD",
+    "opportunity": "STRONG_SETUP",
+    "gates": []
+  },
+  {
+    "fixture": "synthetic complete-data breakout/retest",
+    "price": 104.5,
+    "setup": 99.15,
+    "entry": 31.07,
+    "entry_state": "LATE",
+    "opportunity": "SKIP",
+    "gates": [
+      "POOR_RR_GEOMETRY"
+    ]
+  }
+]

@@ -1,0 +1,2 @@
+# Optional offline search dependency; 9A evaluation remains dependency-compatible.
+numpy==2.5.3

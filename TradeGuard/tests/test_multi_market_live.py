@@ -1,0 +1,249 @@
+import asyncio
+import json
+import time
+import httpx
+import pytest
+from backend.multi_market.binance_live import Client,Live,LiveError,quantize,order_size
+from backend.multi_market.config import Settings
+
+INFO={'symbol':'XUSDT','status':'TRADING','quoteAsset':'USDT','filters':[
+    {'filterType':'LOT_SIZE','stepSize':'.1','minQty':'.1','maxQty':'10000'},
+    {'filterType':'MARKET_LOT_SIZE','stepSize':'.1','minQty':'.1','maxQty':'10000'},
+    {'filterType':'PRICE_FILTER','tickSize':'.01'}, {'filterType':'MIN_NOTIONAL','notional':'5'}]}
+
+@pytest.mark.parametrize('allowed',[True,False])
+def test_connect_uses_account_config_not_v3_balance_response(monkeypatch,tmp_path,allowed):
+    import backend.multi_market.binance_live as module
+    async def run():
+        calls=[]
+        class Connection:
+            async def clock(self):pass
+            async def close(self):pass
+            async def call(self,method,path,**kwargs):
+                calls.append((method,path))
+                return {
+                    '/fapi/v3/account':{'availableBalance':'20'},
+                    '/fapi/v1/accountConfig':{'canTrade':allowed},
+                    '/fapi/v1/positionSide/dual':{'dualSidePosition':False},
+                    '/fapi/v1/multiAssetsMargin':{'multiAssetsMargin':False},
+                    '/fapi/v1/exchangeInfo':{'symbols':[INFO]},
+                }[path]
+        connection=Connection()
+        monkeypatch.setattr(module,'Client',lambda key,secret:connection)
+        live=Live(Settings(),tmp_path/'connect.sqlite')
+        async def reconcile():pass
+        monkeypatch.setattr(live,'reconcile',reconcile)
+        if allowed:
+            await live.connect('TEST_KEY','TEST_SECRET')
+            assert live.client is connection and not live.armed
+        else:
+            with pytest.raises(LiveError,match='TRADING_PERMISSION_REQUIRED'):
+                await live.connect('TEST_KEY','TEST_SECRET')
+            assert live.client is None and not live.armed
+        assert ('GET','/fapi/v1/accountConfig') in calls
+        assert all(method=='GET' for method,path in calls)
+        await live.shutdown()
+    asyncio.run(run())
+
+class Exchange:
+    def __init__(self):
+        self.calls=[];self.orders={};self.guards={};self.amount=0.;self.lost=False;self.reject_stop=False;self.foreign=False
+    async def clock(self):pass
+    async def close(self):pass
+    async def call(self,method,path,params=None,signed=True):
+        p=params or {};self.calls.append((method,path,p.copy()))
+        if path=='/fapi/v3/account':return {'availableBalance':'20','canTrade':True}
+        if path=='/fapi/v1/income':return []
+        if path=='/fapi/v1/commissionRate':return {'takerCommissionRate':'.0005'}
+        if path=='/fapi/v1/ticker/bookTicker':return {'bidPrice':'1','askPrice':'1'}
+        if path=='/fapi/v3/positionRisk':return [{'symbol':'OTHER' if self.foreign else 'XUSDT','positionSide':'BOTH','positionAmt':str(self.amount),'unRealizedProfit':'0'}]
+        if path=='/fapi/v1/openOrders':return []
+        if path=='/fapi/v1/openAlgoOrders':return list(self.guards.values())
+        if path=='/fapi/v1/marginType':return {}
+        if path=='/fapi/v1/leverage':return {'leverage':p['leverage'],'maxNotionalValue':'100000'}
+        if path=='/fapi/v1/order':
+            if method=='POST':
+                qty=float(p['quantity']);qty=qty if p['side']=='BUY' else -qty
+                if p.get('reduceOnly')=='true':
+                    assert self.amount*qty<0
+                    self.amount=0.
+                else:self.amount+=qty
+                r={'orderId':len(self.orders)+1,'status':'FILLED','executedQty':p['quantity'],'avgPrice':'1','updateTime':int(time.time()*1000)}
+                self.orders[p['newClientOrderId']]=r
+                if self.lost:self.lost=False;raise LiveError('NETWORK')
+                return r
+            return self.orders[p['origClientOrderId']]
+        if path=='/fapi/v1/algoOrder':
+            cid=p['clientAlgoId']
+            if method=='POST':
+                if self.reject_stop:raise LiveError(-2021)
+                self.guards[cid]={'clientAlgoId':cid,'algoStatus':'NEW'};return self.guards[cid]
+            if method=='GET':return self.guards[cid]
+            self.guards.pop(cid,None);return {}
+        if path=='/fapi/v1/userTrades':return [{'id':i+1,'orderId':i+1,'side':side,'price':'1','qty':'19','commission':'.005','commissionAsset':'USDT','realizedPnl':str(i*.5),'time':int(time.time()*1000)} for i,side in enumerate(('BUY','SELL'))]
+        raise AssertionError((method,path,p))
+
+def setup(tmp_path):
+    live=Live(Settings(),tmp_path/'live.sqlite');exchange=Exchange();live.client=exchange;live.exchange={'XUSDT':INFO};live.armed=True
+    signal=dict(symbol='XUSDT',side='LONG',atr=.01,created=time.time(),signal_id='X:1',decision={})
+    return live,exchange,signal
+
+def test_rounding_and_minimum_notional_never_increase_budget():
+    qty,tick=order_size(INFO,1,.01,20,20,1,.0005)
+    assert float(qty)<=19 and tick=='.01'
+    assert quantize(1.231,.01,True)=='1.24' and quantize(1.239,.01)=='1.23'
+    with pytest.raises(LiveError):order_size(INFO,1,.01,2,20,1,.0005)
+
+def test_lost_entry_response_reconciled_once_and_protected(tmp_path):
+    async def run():
+        l,e,s=setup(tmp_path);e.lost=True
+        await l.enter(s)
+        assert l.state['position']['entry']==1 and e.guards and not l.armed
+        assert len([c for c in e.calls if c[:2]==('POST','/fapi/v1/order')])==1
+        await l.enter(s)
+        assert len(e.orders)==1
+        assert l.state.get('intent') is None
+        await l.shutdown()
+    asyncio.run(run())
+
+def test_stop_install_failure_emergency_reduce_only_close(tmp_path):
+    async def run():
+        l,e,s=setup(tmp_path);e.reject_stop=True;await l.enter(s)
+        orders=[c[2] for c in e.calls if c[:2]==('POST','/fapi/v1/order')]
+        assert len(orders)==2 and orders[1]['reduceOnly']=='true' and e.amount==0 and not l.armed
+        await l.reconcile();assert l.state.get('position') is None
+        assert l.store.trades()[0]['reason']=='PROTECTION_FAILURE'
+        await l.shutdown()
+    asyncio.run(run())
+
+def test_stop_replacement_confirmed_before_old_cancel(tmp_path):
+    async def run():
+        l,e,s=setup(tmp_path);await l.enter(s);old=list(e.guards)[0];e.calls.clear()
+        l.state['position']['stop']=.99;await l.protect()
+        sequence=[(m,p) for m,p,v in e.calls]
+        assert sequence==[('POST','/fapi/v1/algoOrder'),('GET','/fapi/v1/algoOrder'),('DELETE','/fapi/v1/algoOrder')]
+        assert old not in e.guards and len(e.guards)==1
+        await l.shutdown()
+    asyncio.run(run())
+
+def test_foreign_position_blocks_entry_without_writes(tmp_path):
+    async def run():
+        l,e,s=setup(tmp_path);e.amount=1;e.foreign=True
+        with pytest.raises(LiveError,match='OTHER_ACCOUNT_POSITIONS'):await l.enter(s)
+        assert not any(m!='GET' for m,p,v in e.calls)
+        await l.shutdown()
+    asyncio.run(run())
+
+def test_stale_signal_and_disarmed_cannot_trade(tmp_path):
+    async def run():
+        l,e,s=setup(tmp_path);s['created']-=100;await l.enter(s);assert not e.calls
+        s['created']=time.time();l.armed=False;await l.enter(s);assert not e.calls
+        await l.shutdown()
+    asyncio.run(run())
+
+def test_unknown_submission_persisted_and_no_second_post(tmp_path):
+    async def run():
+        l,e,s=setup(tmp_path)
+        original=e.call
+        async def unknown(method,path,params=None,signed=True):
+            if path=='/fapi/v1/order':
+                e.calls.append((method,path,params))
+                raise LiveError('NETWORK')
+            return await original(method,path,params,signed)
+        e.call=unknown
+        with pytest.raises(LiveError,match='ORDER_RESULT_UNKNOWN'):await l.enter(s)
+        cid=l.state['intent']['cid'];assert not l.armed
+        await l.enter(s);assert len([c for c in e.calls if c[:2]==('POST','/fapi/v1/order')])==1
+        await l.shutdown()
+        restored=Live(Settings(),tmp_path/'live.sqlite');assert not restored.armed and restored.state['intent']['cid']==cid
+        await restored.shutdown()
+    asyncio.run(run())
+
+def test_live_dynamic_close_and_real_fill_ledger(tmp_path):
+    async def run():
+        l,e,s=setup(tmp_path);await l.enter(s);p=l.state['position'];now=time.time();p['opened']=now-310;p['last_quote']=now
+        class Policy:
+            def decide(self,*args,**kw):
+                assert kw['research'] is True
+                return {'action':'CLOSE','values_r':{}}
+        await l.tick({'symbol':'XUSDT','t':now,'atr':.01,'features':{}},{'bid':1,'ask':1,'t':now,'received':now},now,Policy())
+        assert e.amount==0
+        await l.reconcile();trade=l.store.trades()[0]
+        assert trade['pnl']==pytest.approx(.49) and trade['reason']=='LEARNED_EXIT'
+        assert l.status()['position'] is None
+        await l.shutdown()
+    asyncio.run(run())
+
+def test_signed_error_never_exposes_secret_or_signed_url():
+    async def run():
+        def handler(request):
+            assert request.headers['X-MBX-APIKEY']=='SAMPLE_KEY'
+            assert 'signature' in request.url.params
+            return httpx.Response(400,json={'code':-2015,'msg':'SAMPLE_SECRET SAMPLE_KEY signed_url'})
+        client=Client('SAMPLE_KEY','SAMPLE_SECRET',httpx.MockTransport(handler))
+        with pytest.raises(LiveError) as caught:await client.call('GET','/fapi/v3/account')
+        assert str(caught.value)=='Binance: -2015'
+        await client.close();assert client.key==client.secret==''
+    asyncio.run(run())
+
+def test_real_api_requires_same_origin(monkeypatch,tmp_path):
+    from fastapi.testclient import TestClient
+    import backend.multi_market.service as module
+    class S:pass
+    s=S();s.live=Live(Settings(),tmp_path/'api.sqlite');monkeypatch.setattr(module,'service',s)
+    client=TestClient(module.app)
+    assert client.post('/api/real/armed/true').status_code==403
+    response=client.post('/api/real/connect',headers={'Origin':'http://127.0.0.1:8780'},json={'api_key':['SAMPLE_SECRET']})
+    assert response.status_code==400 and 'SAMPLE_SECRET' not in response.text
+    response=client.post('/api/real/armed/true',headers={'Origin':'http://127.0.0.1:8780'})
+    assert response.status_code==400 and not s.live.armed
+    asyncio.run(s.live.shutdown())
+
+def test_percentage_settings_scale_and_persist_without_orders(tmp_path):
+    async def run():
+        l,e,s=setup(tmp_path);l.armed=False
+        settings=dict(budget_usdt=100,max_notional=200,leverage=10,risk_percent=2,daily_loss_percent=8)
+        await l.configure(settings)
+        assert l.risk==2 and l.daily_limit==8 and not e.calls
+        await l.configure({**settings,'budget_usdt':200})
+        assert l.risk==4 and l.daily_limit==16
+        await l.shutdown()
+        restored=Live(Settings(),tmp_path/'live.sqlite')
+        assert restored.limits.leverage==10 and restored.risk==4 and not restored.armed
+        await restored.shutdown()
+    asyncio.run(run())
+
+@pytest.mark.parametrize('field,value',[('leverage',0),('leverage',1.5),('leverage',126),('budget_usdt',float('nan')),('risk_percent',0),('daily_loss_percent',101)])
+def test_invalid_settings_rejected(tmp_path,field,value):
+    async def run():
+        l,e,s=setup(tmp_path);l.armed=False;before=l.limits.model_dump()
+        with pytest.raises(ValueError):await l.configure({**before,field:value})
+        assert l.limits.model_dump()==before and not e.calls
+        await l.shutdown()
+    asyncio.run(run())
+
+def test_settings_cannot_change_armed_or_open_trade(tmp_path):
+    async def run():
+        l,e,s=setup(tmp_path)
+        with pytest.raises(LiveError):await l.configure(l.limits.model_dump())
+        await l.enter(s);l.armed=False
+        with pytest.raises(LiveError):await l.configure(l.limits.model_dump())
+        await l.shutdown()
+    asyncio.run(run())
+
+def test_leverage_expands_margin_capacity_not_stop_risk():
+    a,_=order_size(INFO,1,.01,20,200,100,.0005,leverage=1)
+    b,_=order_size(INFO,1,.01,20,200,100,.0005,leverage=10)
+    assert float(b)>float(a) and float(b)/10+float(b)*.0007<=19
+    c,_=order_size(INFO,1,.01,20,200,.2,.0005,leverage=10)
+    assert float(c)*(.02+.0014)<=.2
+
+def test_selected_leverage_sent_and_saved_on_entry(tmp_path):
+    async def run():
+        l,e,s=setup(tmp_path);l.armed=False
+        await l.configure(dict(budget_usdt=100,max_notional=50,leverage=5,risk_percent=1,daily_loss_percent=5))
+        l.armed=True;await l.enter(s)
+        assert any(path=='/fapi/v1/leverage' and p['leverage']==5 for m,path,p in e.calls)
+        assert l.state['position']['limits']['leverage']==5
+        await l.shutdown()
+    asyncio.run(run())
