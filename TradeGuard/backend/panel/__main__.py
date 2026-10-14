@@ -35,7 +35,7 @@ CTRL = DATA / "control"
 REPORTS = {  # whitelist: url -> file
     "/report/capitulation": DATA / "capitulation" / "report.html",
     "/report/rotation/paper": DATA / "rotation" / "paper_report.html",
-    "/report/rotation/compact": DATA / "rotation" / "compact_report.html",
+    "/report/rotation/compact30": DATA / "rotation" / "compact30_report.html",
 }
 RESTART = {"capitulation": "capitulation.restart", "scanner": "multi_market.restart"}
 
@@ -118,7 +118,7 @@ def restart_log(lines: int = 30) -> list[str]:
 
 def summary() -> dict:
     return {"now": datetime.now().strftime("%d.%m %H:%M:%S"), "scanner": scanner(), "capitulation": capitulation(),
-            "rotation": {n: rotation(n) for n in ("paper", "compact")},
+            "rotation": {n: rotation(n) for n in ("paper", "compact30")},
             "restart_log": restart_log(), "helper": (CTRL / "restart.log").exists()}
 
 

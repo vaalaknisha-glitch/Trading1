@@ -56,7 +56,7 @@ pre{background:var(--card);border:1px solid var(--line);border-radius:8px;paddin
   <section id="scan" class="frame"><iframe data-src="http://127.0.0.1:8780/"></iframe></section>
   <section id="cap" class="frame"><iframe data-src="/report/capitulation"></iframe></section>
   <section id="rot" class="frame">
-    <div class="bar"><button data-rot="paper" class="on">Основной (1x)</button><button data-rot="compact">Компактный (2x, для сравнения)</button></div>
+    <div class="bar"><button data-rot="paper" class="on">Основной (1x)</button><button data-rot="compact30">30 монет (1x)</button></div>
     <iframe id="rotframe" data-src="/report/rotation/paper"></iframe>
   </section>
   <section id="svc"><div class="pad">
@@ -106,7 +106,7 @@ $$('[data-restart]').forEach(b=>b.onclick=async()=>{
 async function load(){
   let d; try{d=await (await fetch('/api/summary')).json();}catch(e){$('#upd').textContent='пульт не отвечает'; return;}
   $('#upd').textContent='обновлено '+d.now;
-  const s=d.scanner, c=d.capitulation, rp=d.rotation.paper, rc=d.rotation.compact;
+  const s=d.scanner, c=d.capitulation, rp=d.rotation.paper, rc=d.rotation.compact30;
   const brain=(b,name)=>b?row(name,`${b.closed} сделок, ${sgn(b.pnl)}${b.closed?`, прибыльных ${Math.round(b.win/b.closed*100)} %`:''}${b.open?`, открыто ${b.open}`:''}`):'';
   const rot=(r,name,key)=>card(name,'rot:'+key,r.ok,[
     row('Баланс',usd(r.equity)+pct(r.equity,r.capital)),
@@ -124,7 +124,7 @@ async function load(){
       brain(c.ai,'ИИ (тень)'),
       row('Последний цикл',ago(c.last_cycle_age))],c.ok?null:c.error),
     rot(rp,'Ротация — основная (1x)','paper'),
-    rot(rc,'Ротация — компактная (2x)','compact'),
+    rot(rc,'Ротация — 30 монет (1x)','compact30'),
   ].join('');
   $('#rlog').textContent=d.restart_log.length?d.restart_log.join('\n'):(d.helper?'пусто':'журнала нет: помощник перезапуска, похоже, не установлен');
 }
