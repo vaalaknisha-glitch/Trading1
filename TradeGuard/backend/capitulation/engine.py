@@ -73,6 +73,12 @@ class Bot:
             if j is not None:
                 for k, v in vals.items():
                     m[k][j] = v
+        # Binance publishes some 5m stats (taker ratio) one bar late: carry the last known value
+        # forward for at most 2 bars so 1h windows are not wiped out by a single missing point.
+        for a in m.values():
+            for j in range(max(1, len(a) - 2), len(a)):
+                if not np.isfinite(a[j]) and np.isfinite(a[j - 1]):
+                    a[j] = a[j - 1]
         return m
 
     def _cost(self) -> float:
