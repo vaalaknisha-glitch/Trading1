@@ -126,7 +126,9 @@ class Service:
             # News fetching is disabled: not part of the user-facing trading workspace.
             # Persist aggregate continuity checkpoint; restart explicitly marks the gap.
             self.store.set('flow', {s:{k:v for k,v in f.items() if k!='trades'} for s,f in self.feed.flow.items()})
-            await asyncio.sleep(15)
+            # Depth(limit=1000) costs 20 weight: keep the order-book refresh near <=1200 weight/min
+            # whatever the number of watched markets (Binance IP limit is 2400/min, shared with other bots).
+            await asyncio.sleep(max(15,len(self.markets)*0.7))
     async def execution(self):
         while True:
             now=self.feed.now()
