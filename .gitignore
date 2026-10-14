@@ -21,3 +21,4 @@ __pycache__/
 .pytest_cache/
 node_modules/
 _research/binance_all/
+_research/bybit_funding/
