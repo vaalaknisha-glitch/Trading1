@@ -1,0 +1,274 @@
+{
+ "results": {
+  "SURVIVORS old_window": {
+   "ann": 0.17,
+   "sharpe": 0.777,
+   "maxdd": -0.293,
+   "mpos": 0.571,
+   "years": {
+    "2023": -0.088,
+    "2024": 0.388,
+    "2025": 0.132,
+    "2026": -0.046
+   },
+   "gross_ann": 0.225,
+   "fund_ann": 0.014,
+   "cost_ann": 0.069
+  },
+  "SURVIVORS full": {
+   "ann": 0.172,
+   "sharpe": 0.656,
+   "maxdd": -0.311,
+   "mpos": 0.543,
+   "years": {
+    "2021": 0.611,
+    "2022": 0.009,
+    "2023": -0.106,
+    "2024": 0.388,
+    "2025": 0.132,
+    "2026": -0.046
+   },
+   "gross_ann": 0.229,
+   "fund_ann": 0.013,
+   "cost_ann": 0.07
+  },
+  "SURVIVORS full x2 costs": {
+   "ann": 0.103,
+   "sharpe": 0.391,
+   "maxdd": -0.407,
+   "mpos": 0.486,
+   "years": {
+    "2021": 0.539,
+    "2022": -0.06,
+    "2023": -0.177,
+    "2024": 0.321,
+    "2025": 0.064,
+    "2026": -0.12
+   }
+  },
+  "SURVIVORS full long leg only": {
+   "ann": 0.456,
+   "sharpe": 1.133,
+   "maxdd": -0.517,
+   "mpos": 0.6,
+   "years": {
+    "2021": 1.63,
+    "2022": -0.483,
+    "2023": 0.401,
+    "2024": 0.645,
+    "2025": 0.055,
+    "2026": 0.499
+   }
+  },
+  "SURVIVORS full short leg only": {
+   "ann": -0.237,
+   "sharpe": -0.553,
+   "maxdd": -0.857,
+   "mpos": 0.486,
+   "years": {
+    "2021": -1.187,
+    "2022": 0.632,
+    "2023": -0.5,
+    "2024": -0.109,
+    "2025": 0.148,
+    "2026": -0.454
+   }
+  },
+  "SURVIVORS full without best 3 coins": {
+   "ann": 0.046,
+   "sharpe": 0.185,
+   "maxdd": -0.501,
+   "mpos": 0.471,
+   "years": {
+    "2021": 0.041,
+    "2022": -0.116,
+    "2023": -0.165,
+    "2024": 0.379,
+    "2025": 0.115,
+    "2026": 0.012
+   }
+  },
+  "POINT-IN-TIME old_window": {
+   "ann": 0.212,
+   "sharpe": 0.755,
+   "maxdd": -0.243,
+   "mpos": 0.571,
+   "years": {
+    "2023": 0.862,
+    "2024": 0.213,
+    "2025": 0.193,
+    "2026": 0.197
+   },
+   "gross_ann": 0.153,
+   "fund_ann": 0.145,
+   "cost_ann": 0.086
+  },
+  "POINT-IN-TIME full": {
+   "ann": 0.209,
+   "sharpe": 0.735,
+   "maxdd": -0.259,
+   "mpos": 0.6,
+   "years": {
+    "2021": 0.444,
+    "2022": 0.075,
+    "2023": 0.132,
+    "2024": 0.213,
+    "2025": 0.193,
+    "2026": 0.197
+   },
+   "gross_ann": 0.193,
+   "fund_ann": 0.1,
+   "cost_ann": 0.083
+  },
+  "POINT-IN-TIME full x2 costs": {
+   "ann": 0.126,
+   "sharpe": 0.442,
+   "maxdd": -0.367,
+   "mpos": 0.586,
+   "years": {
+    "2021": 0.364,
+    "2022": -0.006,
+    "2023": 0.048,
+    "2024": 0.13,
+    "2025": 0.109,
+    "2026": 0.105
+   }
+  },
+  "POINT-IN-TIME full long leg only": {
+   "ann": 0.292,
+   "sharpe": 0.656,
+   "maxdd": -0.564,
+   "mpos": 0.471,
+   "years": {
+    "2021": 1.404,
+    "2022": -0.565,
+    "2023": 0.597,
+    "2024": 0.233,
+    "2025": -0.015,
+    "2026": 0.043
+   }
+  },
+  "POINT-IN-TIME full short leg only": {
+   "ann": -0.033,
+   "sharpe": -0.069,
+   "maxdd": -0.761,
+   "mpos": 0.543,
+   "years": {
+    "2021": -0.891,
+    "2022": 0.628,
+    "2023": -0.43,
+    "2024": -0.071,
+    "2025": 0.369,
+    "2026": 0.264
+   }
+  },
+  "POINT-IN-TIME full without best 3 coins": {
+   "ann": 0.129,
+   "sharpe": 0.458,
+   "maxdd": -0.304,
+   "mpos": 0.586,
+   "years": {
+    "2021": 0.203,
+    "2022": 0.032,
+    "2023": 0.107,
+    "2024": 0.206,
+    "2025": 0.175,
+    "2026": 0.025
+   }
+  },
+  "SURVIVORS compact 2x (median weekday)": {
+   "ann": 0.165,
+   "sharpe": 0.681,
+   "maxdd": -0.285,
+   "mpos": 0.357,
+   "years": {
+    "2021": 0.0,
+    "2022": 0.0,
+    "2023": 0.089,
+    "2024": 0.262,
+    "2025": 0.719,
+    "2026": -0.15
+   }
+  },
+  "POINT-IN-TIME compact 2x (median weekday)": {
+   "ann": 0.161,
+   "sharpe": 0.35,
+   "maxdd": -0.645,
+   "mpos": 0.557,
+   "years": {
+    "2021": -0.188,
+    "2022": -0.122,
+    "2023": 0.126,
+    "2024": -0.015,
+    "2025": 0.932,
+    "2026": 0.255
+   }
+  }
+ },
+ "extra": {
+  "SURVIVORS": {
+   "best5": {
+    "BTCUSDT": 0.145,
+    "UNIUSDT": 0.173,
+    "AVAXUSDT": 0.21,
+    "SANDUSDT": 0.227,
+    "SOLUSDT": 0.297
+   },
+   "worst5": {
+    "RLCUSDT": -0.208,
+    "LTCUSDT": -0.197,
+    "QNTUSDT": -0.155,
+    "BRUSDT": -0.121,
+    "LINKUSDT": -0.091
+   }
+  },
+  "POINT-IN-TIME": {
+   "best5": {
+    "XRPUSDT": 0.121,
+    "AXSUSDT": 0.148,
+    "LUNAUSDT": 0.152,
+    "BEATUSDT": 0.156,
+    "FTMUSDT": 0.16
+   },
+   "worst5": {
+    "EOSUSDT": -0.106,
+    "XLMUSDT": -0.085,
+    "LTCUSDT": -0.075,
+    "BCHUSDT": -0.072,
+    "ENAUSDT": -0.069
+   }
+  },
+  "delisted": {
+   "coins_in_universe_ever": 76,
+   "coins_held_ever": 76,
+   "pnl_from_delisted": 0.43,
+   "worst_delisted": {
+    "EOSUSDT": -0.106,
+    "WAVESUSDT": -0.044,
+    "STORJUSDT": -0.041,
+    "TONUSDT": -0.029,
+    "COCOSUSDT": -0.025
+   }
+  },
+  "universe_coins_ever": 440,
+  "survivors_share_of_pit_days": 0.442,
+  "SURVIVORS_compact_ann_by_weekday": [
+   0.169,
+   0.088,
+   0.065,
+   0.18,
+   0.165,
+   0.188,
+   0.156
+  ],
+  "POINT-IN-TIME_compact_ann_by_weekday": [
+   0.099,
+   0.209,
+   0.071,
+   0.161,
+   0.212,
+   -0.017,
+   0.229
+  ]
+ }
+}
