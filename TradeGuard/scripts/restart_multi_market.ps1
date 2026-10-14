@@ -1,4 +1,4 @@
-param([switch]$CheckOnly)
+param([switch]$CheckOnly, [switch]$Yes)
 $ErrorActionPreference = 'Stop'
 $taskRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $python = Join-Path $taskRoot '.venv\Scripts\pythonw.exe'
@@ -37,7 +37,7 @@ try {
         if ($CheckOnly) { Write-Host 'CHECK OK: recognized server; no active real position/order. No processes changed.'; return }
         Write-Host 'Restart disconnects the API key. Enter it again afterwards.'
         Write-Host 'Saved history/models remain. Open virtual observations will be marked as interrupted.'
-        if ((Read-Host 'Type RESTART to continue') -cne 'RESTART') { Write-Host 'Cancelled.'; return }
+        if (-not $Yes -and (Read-Host 'Type RESTART to continue') -cne 'RESTART') { Write-Host 'Cancelled.'; return }
         # Recheck immediately before stopping; do not stop unrelated Python workers.
         Assert-RestartSafe (Read-Status)
         $fresh = Get-CimInstance Win32_Process -Filter "ProcessId=$($target.ProcessId)"

@@ -212,12 +212,16 @@ def main() -> None:
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--out", default=str(OUT))
     ap.add_argument("--test", action="store_true", help="BTCUSDT, Sept 2026 only, to check that everything works")
+    ap.add_argument("--kinds", default="klines_1m,metrics,bookDepth,funding", help="subset of data kinds to download")
+    ap.add_argument("--symbols-file", help="file with comma/line separated symbols")
     a = ap.parse_args()
     out = Path(a.out)
     if a.test:
         symbols, start, end_month, out = ["BTCUSDT"], "2026-09-01", "2026-09", out / "_test"
     else:
         symbols = a.symbols.split(",") if a.symbols else DEFAULT_SYMBOLS
+        if a.symbols_file:
+            symbols = [x.strip() for x in Path(a.symbols_file).read_text(encoding="utf-8").replace("\n", ",").split(",") if x.strip()]
         start, end_month = a.start, date.today().strftime("%Y-%m")
     out.mkdir(parents=True, exist_ok=True)
     print(f"Планирую загрузку: {len(symbols)} монет с {start} -> {out}")
@@ -225,6 +229,8 @@ def main() -> None:
     with cf.ThreadPoolExecutor(a.workers) as ex:
         for sym, js in zip(symbols, ex.map(lambda s: plan(s, start, end_month), symbols)):
             (jobs.extend(js) if js else absent.append(sym))
+    kinds = set(a.kinds.split(","))
+    jobs = [j for j in jobs if j[1] in kinds]
     if a.test:
         jobs = [j for j in jobs if j[2] == "2026-09"]
         jobs = [(s, k, m, ks[:3], h, f, c) for s, k, m, ks, h, f, c in jobs]
