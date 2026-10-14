@@ -5,7 +5,7 @@ HOME=Path(__file__).resolve().parents[2]/'data/multi_market'
 PORT=8780
 
 class Settings(BaseModel):
-    watch_count:int=Field(8,ge=2,le=24)
+    watch_count:int=Field(8,ge=2,le=60)
     min_turnover:float=Field(10_000_000,ge=0)
     capital:float=Field(1000,gt=0)
     risk_usdt:float=Field(1,gt=0,le=10)
