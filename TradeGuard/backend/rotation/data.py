@@ -25,6 +25,22 @@ def _excluded(symbol: str, cfg: RotationConfig) -> bool:
     return b in cfg.excluded_bases or b.lstrip("0123456789") in cfg.excluded_bases
 
 
+TRADFI_SINCE_DAY = 20393          # 2025-11-01: Bybit/Binance start listing stock/commodity perpetuals
+TRADFI_WEEKEND_RATIO = 0.55        # research FINDINGS §13: crypto >= 0.55, stocks/ETF/commodities <= 0.53
+
+
+def looks_tradfi(days: np.ndarray, turnover: np.ndarray, launch_day: int) -> bool:
+    """Stock/ETF/commodity perpetual: its weekend turnover collapses, crypto's does not."""
+    if launch_day < TRADFI_SINCE_DAY:
+        return False
+    ok = np.isfinite(turnover) & (turnover > 0)
+    weekend = ((days + 3) % 7) >= 5          # day 0 (1970-01-01) was a Thursday
+    we, wd = turnover[ok & weekend], turnover[ok & ~weekend]
+    if we.size < 2 or wd.size < 5:
+        return False
+    return float(np.median(we)) < TRADFI_WEEKEND_RATIO * float(np.median(wd))
+
+
 # ----------------------------------------------------------------------------- live
 async def _instruments(client) -> dict[str, dict]:
     out: dict[str, dict] = {}
@@ -112,16 +128,17 @@ async def fetch_live(cfg: RotationConfig, first_day: int, last_day: int, held: s
                 closes[d - first_day, j] = c
                 turn[d - first_day, j] = tv
         avg_turn = np.nanmean(turn[-30:], axis=0) if len(days) else np.zeros(len(symbols))
-        cand_idx = [symbols.index(s) for s in candidates]
-        top = sorted(cand_idx, key=lambda j: -np.nan_to_num(avg_turn[j]))[:cfg.universe_size]
-        universe = np.zeros(len(symbols), bool)
-        universe[top] = True
         launch = []
         for j, s in enumerate(symbols):
             lt = int(inst.get(s, {}).get("launchTime") or 0)
             fv = np.flatnonzero(np.isfinite(closes[:, j]))
             first_seen = int(days[fv[0]]) if fv.size else last_day + 1
             launch.append(lt // DAY_MS if lt else first_seen)
+        tradfi = [s for j, s in enumerate(symbols) if s in candidates and looks_tradfi(days, turn[:, j], launch[j])]
+        cand_idx = [symbols.index(s) for s in candidates if s not in tradfi]
+        top = sorted(cand_idx, key=lambda j: -np.nan_to_num(avg_turn[j]))[:cfg.universe_size]
+        universe = np.zeros(len(symbols), bool)
+        universe[top] = True
         fund_syms = [s for j, s in enumerate(symbols) if universe[j] or s in held]
 
         async def fone(s):
@@ -129,7 +146,8 @@ async def fetch_live(cfg: RotationConfig, first_day: int, last_day: int, held: s
                 return s, await _funding(client, s, funding_from if funding_from is not None else last_day, last_day)
         funding = dict(await asyncio.gather(*(fone(s) for s in fund_syms)))
         md = MarketData(symbols, days, closes, universe, np.array(launch), funding)
-        info = dict(universe=[symbols[j] for j in top], candidates=len(candidates), symbols=len(symbols))
+        info = dict(universe=[symbols[j] for j in top], candidates=len(candidates), symbols=len(symbols),
+                    tradfi_excluded=tradfi)
         return md, observed, info
     finally:
         if own:
