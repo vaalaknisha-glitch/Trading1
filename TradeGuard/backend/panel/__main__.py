@@ -1,0 +1,209 @@
+"""python -m backend.panel {open|serve}
+
+One local page for all PAPER bots: summary, scanner, capitulation, rotation, service.
+It only READS the bots' reports and databases (SQLite in read-only mode) and the scanner API.
+The only thing it can change: drop a restart flag for scripts/restart_helper.py (button + confirmation).
+
+open  — start the panel in the background if it is not running and open it as a separate window (Edge app mode).
+serve — run the panel server in the foreground on http://127.0.0.1:8790.
+"""
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import sqlite3
+import subprocess
+import sys
+import time
+import urllib.request
+import webbrowser
+
+from backend.capitulation.config import BotConfig
+
+PORT = 8790
+URL = f"http://127.0.0.1:{PORT}/"
+SCANNER = "http://127.0.0.1:8780"
+ROOT = Path(__file__).resolve().parents[2]
+DATA = ROOT / "data"
+CTRL = DATA / "control"
+REPORTS = {  # whitelist: url -> file
+    "/report/capitulation": DATA / "capitulation" / "report.html",
+    "/report/rotation/paper": DATA / "rotation" / "paper_report.html",
+    "/report/rotation/compact": DATA / "rotation" / "compact_report.html",
+}
+RESTART = {"capitulation": "capitulation.restart", "scanner": "multi_market.restart"}
+
+
+def _ro(path: Path) -> sqlite3.Connection | None:
+    if not path.exists():
+        return None
+    db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=5)
+    db.row_factory = sqlite3.Row
+    return db
+
+
+def _age(ms: float | None) -> float | None:
+    return None if not ms else round(time.time() - ms / 1000)
+
+
+def scanner() -> dict:
+    try:
+        with urllib.request.urlopen(SCANNER + "/api/status", timeout=4) as r:
+            s = json.loads(r.read())
+    except Exception as e:
+        return {"ok": False, "error": f"сканер не отвечает ({type(e).__name__})"}
+    p = s.get("paper") or {}
+    markets = s.get("markets") or []
+    return {"ok": s.get("state") not in ("ERROR", "STOPPED"), "state": s.get("state"), "error": s.get("error"),
+            "capital": (s.get("settings") or {}).get("capital", 1000), "equity": p.get("equity"),
+            "realized": p.get("realized_pnl"), "today": p.get("daily_pnl"), "closed": p.get("closed_count"),
+            "open": len(p.get("positions") or []), "paper_on": p.get("enabled"),
+            "markets": len(markets), "live": sum(m.get("quote_quality") == "LIVE" for m in markets)}
+
+
+def capitulation() -> dict:
+    try:
+        db = _ro(DATA / "capitulation" / "bot.sqlite")
+        if db is None:
+            return {"ok": False, "error": "нет базы бота"}
+        with db:
+            brains = {}
+            cfg = BotConfig()
+            for key, brain, cap in (("rule", "RULE", cfg.rule_capital), ("ai", "AI", cfg.ai_capital)):
+                r = db.execute("SELECT COUNT(*) n, COALESCE(SUM(pnl),0) pnl, COALESCE(SUM(pnl>0),0) win, "
+                               "AVG(ret) avg FROM trades WHERE brain=? AND closed_ms IS NOT NULL", (brain,)).fetchone()
+                o = db.execute("SELECT COUNT(*) FROM trades WHERE brain=? AND closed_ms IS NULL", (brain,)).fetchone()[0]
+                brains[key] = {"closed": r["n"], "pnl": r["pnl"], "win": r["win"], "avg_ret": r["avg"],
+                                 "open": o, "equity": cap + r["pnl"], "capital": cap}
+            c = db.execute("SELECT ms, error FROM cycles ORDER BY ms DESC LIMIT 1").fetchone()
+        age = _age(c["ms"]) if c else None
+        err = (c["error"] or (f"бот молчит {age // 60} мин — похоже, остановлен" if age >= 900 else None)) if c \
+            else "ещё не было ни одного цикла"
+        return {"ok": err is None, "last_cycle_age": age, "error": err, **brains}
+    except Exception as e:
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+
+def rotation(name: str) -> dict:
+    try:
+        db = _ro(DATA / "rotation" / f"{name}.sqlite")
+        if db is None:
+            return {"ok": False, "error": "портфель ещё не создан"}
+        with db:
+            cap = float((db.execute("SELECT v FROM meta WHERE k='initial_capital'").fetchone() or ["1000"])[0])
+            d = db.execute("SELECT date, equity, processed_at FROM days ORDER BY day DESC LIMIT 1").fetchone()
+            n = db.execute("SELECT COUNT(*) FROM days").fetchone()[0]
+        if not d:
+            return {"ok": True, "capital": cap, "equity": cap, "days": 0, "date": None}
+        done = datetime.fromisoformat(d["processed_at"])
+        age_h = (datetime.now(timezone.utc) - done).total_seconds() / 3600
+        return {"ok": age_h < 36, "capital": cap, "equity": d["equity"], "days": n, "date": d["date"],
+                "error": None if age_h < 36 else f"не обновлялся {age_h:.0f} ч"}
+    except Exception as e:
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+
+def restart_log(lines: int = 30) -> list[str]:
+    p = CTRL / "restart.log"
+    if not p.exists():
+        return []
+    return p.read_text(encoding="utf-8", errors="replace").splitlines()[-lines:][::-1]
+
+
+def summary() -> dict:
+    return {"now": datetime.now().strftime("%d.%m %H:%M:%S"), "scanner": scanner(), "capitulation": capitulation(),
+            "rotation": {n: rotation(n) for n in ("paper", "compact")},
+            "restart_log": restart_log(), "helper": (CTRL / "restart.log").exists()}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a):  # quiet
+        pass
+
+    def _send(self, code: int, body: bytes, ctype: str) -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, obj, code: int = 200) -> None:
+        self._send(code, json.dumps(obj, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+
+    def _local(self) -> bool:
+        return self.headers.get("Host", "").split(":")[0] in ("127.0.0.1", "localhost")
+
+    def do_GET(self):
+        if not self._local():
+            return self._json({"error": "local only"}, 400)
+        path = self.path.split("?")[0]
+        if path == "/":
+            return self._send(200, (Path(__file__).with_name("panel.html")).read_bytes(), "text/html; charset=utf-8")
+        if path == "/api/summary":
+            return self._json(summary())
+        if path in REPORTS:
+            f = REPORTS[path]
+            if f.exists():
+                return self._send(200, f.read_bytes(), "text/html; charset=utf-8")
+            return self._send(200, "<p style='font:16px sans-serif;padding:24px'>Отчёт ещё не создан.</p>".encode(),
+                              "text/html; charset=utf-8")
+        self._json({"error": "not found"}, 404)
+
+    def do_POST(self):
+        if not self._local() or self.headers.get("Origin") not in (URL.rstrip("/"), f"http://localhost:{PORT}"):
+            return self._json({"error": "same origin required"}, 403)
+        name = self.path.removeprefix("/api/restart/")
+        if name not in RESTART:
+            return self._json({"error": "unknown"}, 404)
+        CTRL.mkdir(parents=True, exist_ok=True)
+        (CTRL / RESTART[name]).write_text(datetime.now().isoformat(), encoding="utf-8")
+        self._json({"ok": True, "message": "Запрос отправлен, перезапуск в течение ~15–30 секунд."})
+
+
+def running() -> bool:
+    try:
+        with socket.create_connection(("127.0.0.1", PORT), timeout=1):
+            return True
+    except OSError:
+        return False
+
+
+def open_window() -> None:
+    if not running():
+        exe = Path(sys.executable)
+        pyw = exe.with_name("pythonw.exe")
+        flags = 0x00000008 | 0x08000000 if os.name == "nt" else 0  # DETACHED_PROCESS | CREATE_NO_WINDOW
+        subprocess.Popen([str(pyw if pyw.exists() else exe), "-m", "backend.panel", "serve"], cwd=ROOT,
+                         creationflags=flags, close_fds=True)
+        for _ in range(30):
+            if running():
+                break
+            time.sleep(0.3)
+    edge = shutil.which("msedge") or next((p for p in (
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe") if Path(p).exists()), None)
+    if edge:
+        subprocess.Popen([edge, f"--app={URL}", "--window-size=1500,950"])
+    else:
+        webbrowser.open(URL)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("cmd", choices=["open", "serve"], nargs="?", default="open")
+    a = ap.parse_args()
+    if a.cmd == "serve":
+        ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+    else:
+        open_window()
+
+
+if __name__ == "__main__":
+    main()

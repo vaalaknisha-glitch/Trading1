@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Пульт ботов</title>
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--text:#1d2228;--muted:#6b7380;--line:#dde1e6;--accent:#2563eb;--ok:#15803d;--bad:#b91c1c;--warn:#b45309}
+@media (prefers-color-scheme:dark){:root{--bg:#14171c;--card:#1d2128;--text:#e6e8eb;--muted:#9aa3ae;--line:#2c323b;--accent:#60a5fa;--ok:#4ade80;--bad:#f87171;--warn:#fbbf24}}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,"Segoe UI",sans-serif}
+body{display:flex;flex-direction:column}
+nav{display:flex;gap:4px;align-items:center;padding:8px 12px;background:var(--card);border-bottom:1px solid var(--line);flex-wrap:wrap}
+nav b{margin-right:12px}
+nav button{border:0;background:none;color:var(--muted);padding:7px 12px;border-radius:6px;font:inherit;cursor:pointer}
+nav button.on{background:var(--accent);color:#fff}
+nav .sub{margin-left:auto;color:var(--muted);font-size:12px}
+main{flex:1;min-height:0;position:relative}
+section{display:none;height:100%;overflow:auto}
+section.on{display:block}
+section.frame{overflow:hidden;display:none;flex-direction:column}
+section.frame.on{display:flex}
+iframe{flex:1;width:100%;border:0;background:#fff}
+.pad{padding:16px;max-width:1100px}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px}
+.card h3{margin:0 0 8px;font-size:15px;display:flex;justify-content:space-between;gap:8px}
+.card h3 a{color:var(--accent);font-weight:400;font-size:13px;cursor:pointer;text-decoration:none}
+.row{display:flex;justify-content:space-between;padding:3px 0;border-bottom:1px dashed var(--line)}
+.row:last-child{border:0}
+.row span:first-child{color:var(--muted)}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;background:var(--muted)}
+.dot.ok{background:var(--ok)}.dot.bad{background:var(--bad)}
+.pos{color:var(--ok)}.neg{color:var(--bad)}
+.err{color:var(--bad);font-size:13px;margin-top:6px}
+.note{color:var(--muted);font-size:13px;margin:12px 0}
+.bar{display:flex;gap:8px;padding:6px 12px;background:var(--card);border-bottom:1px solid var(--line)}
+.bar button,.btn{border:1px solid var(--line);background:var(--card);color:var(--text);padding:6px 12px;border-radius:6px;font:inherit;cursor:pointer}
+.bar button.on{border-color:var(--accent);color:var(--accent)}
+pre{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;font-size:12px;white-space:pre-wrap;margin:0}
+</style>
+</head>
+<body>
+<nav>
+  <b>Пульт ботов · PAPER</b>
+  <button data-tab="sum" class="on">Сводка</button>
+  <button data-tab="scan">Сканер</button>
+  <button data-tab="cap">Капитуляция</button>
+  <button data-tab="rot">Ротация</button>
+  <button data-tab="svc">Служебное</button>
+  <span class="sub" id="upd"></span>
+</nav>
+<main>
+  <section id="sum" class="on"><div class="pad"><div class="cards" id="cards"></div>
+    <p class="note">Всё в режиме PAPER: виртуальные деньги, реальных ордеров нет. Сводка обновляется каждые 15 секунд.</p></div></section>
+  <section id="scan" class="frame"><iframe data-src="http://127.0.0.1:8780/"></iframe></section>
+  <section id="cap" class="frame"><iframe data-src="/report/capitulation"></iframe></section>
+  <section id="rot" class="frame">
+    <div class="bar"><button data-rot="paper" class="on">Основной (1x)</button><button data-rot="compact">Компактный (2x, для сравнения)</button></div>
+    <iframe id="rotframe" data-src="/report/rotation/paper"></iframe>
+  </section>
+  <section id="svc"><div class="pad">
+    <div class="cards">
+      <div class="card"><h3>Перезапуск</h3>
+        <p class="note" style="margin-top:0">Работает через «помощник перезапуска» (задача Windows). Перезапуск сканера не выполнится, если включена реальная торговля или открыта реальная позиция.</p>
+        <button class="btn" data-restart="capitulation">Перезапустить «Капитуляцию»</button>
+        <button class="btn" data-restart="scanner">Перезапустить сканер</button>
+        <div id="rmsg" class="note"></div></div>
+      <div class="card"><h3>Ярлыки (.bat в C:\Trading\TradeGuard)</h3>
+        <div class="row"><span>Trading-Panel.bat</span><span>этот пульт</span></div>
+        <div class="row"><span>Start-Multi-Market.bat</span><span>запуск сканера</span></div>
+        <div class="row"><span>Capitulation-Bot.bat</span><span>запуск «Капитуляции»</span></div>
+        <div class="row"><span>Rotation-Update.cmd</span><span>обновить ротацию вручную</span></div>
+        <div class="row"><span>Install-Restart-Helper.bat</span><span>установить помощник</span></div></div>
+    </div>
+    <h3>Журнал перезапусков (новые сверху)</h3>
+    <pre id="rlog">—</pre>
+  </div></section>
+</main>
+<script>
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const usd=v=>v==null?'—':(+v).toFixed(2)+' USDT';
+const sgn=v=>v==null?'—':`<span class="${v>=0?'pos':'neg'}">${v>=0?'+':''}${(+v).toFixed(2)} USDT</span>`;
+const pct=(e,c)=>e==null||!c?'':` <span class="${e>=c?'pos':'neg'}">(${e>=c?'+':''}${((e/c-1)*100).toFixed(2)} %)</span>`;
+const ago=s=>s==null?'—':s<120?`${s} с назад`:s<7200?`${Math.round(s/60)} мин назад`:`${Math.round(s/3600)} ч назад`;
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const row=(k,v)=>`<div class="row"><span>${k}</span><span>${v}</span></div>`;
+const card=(title,tab,ok,rows,err)=>`<div class="card"><h3><span><span class="dot ${ok?'ok':'bad'}"></span>${title}</span>${tab?`<a data-go="${tab}">открыть →</a>`:''}</h3>${rows.join('')}${err?`<div class="err">${esc(err)}</div>`:''}</div>`;
+
+function show(tab){
+  $$('nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab));
+  $$('main section').forEach(s=>s.classList.toggle('on',s.id===tab));
+  const f=$('#'+tab+' iframe'); if(f&&!f.src) f.src=f.dataset.src;
+  try{localStorage.setItem('tab',tab)}catch(e){}
+}
+$$('nav button').forEach(b=>b.onclick=()=>show(b.dataset.tab));
+document.addEventListener('click',e=>{const g=e.target.closest('[data-go]'); if(g){show(g.dataset.go.split(':')[0]); const r=g.dataset.go.split(':')[1]; if(r) setRot(r);}});
+function setRot(n){$$('[data-rot]').forEach(b=>b.classList.toggle('on',b.dataset.rot===n)); const f=$('#rotframe'); f.dataset.src='/report/rotation/'+n; f.src=f.dataset.src;}
+$$('[data-rot]').forEach(b=>b.onclick=()=>setRot(b.dataset.rot));
+$$('[data-restart]').forEach(b=>b.onclick=async()=>{
+  if(!confirm(b.textContent+'?')) return;
+  try{const r=await fetch('/api/restart/'+b.dataset.restart,{method:'POST'}); $('#rmsg').textContent=(await r.json()).message||'Ошибка';}
+  catch(e){$('#rmsg').textContent='Пульт не ответил';}
+});
+
+async function load(){
+  let d; try{d=await (await fetch('/api/summary')).json();}catch(e){$('#upd').textContent='пульт не отвечает'; return;}
+  $('#upd').textContent='обновлено '+d.now;
+  const s=d.scanner, c=d.capitulation, rp=d.rotation.paper, rc=d.rotation.compact;
+  const brain=(b,name)=>b?row(name,`${b.closed} сделок, ${sgn(b.pnl)}${b.closed?`, прибыльных ${Math.round(b.win/b.closed*100)} %`:''}${b.open?`, открыто ${b.open}`:''}`):'';
+  const rot=(r,name,key)=>card(name,'rot:'+key,r.ok,[
+    row('Баланс',usd(r.equity)+pct(r.equity,r.capital)),
+    row('Дней в работе',r.days??'—'),
+    row('Последний день',r.date||'—')],r.error);
+  $('#cards').innerHTML=[
+    card('Сканер рынка (5m)','scan',s.ok,s.equity===undefined?[]:[
+      row('Баланс',usd(s.equity)+pct(s.equity,s.capital)),
+      row('Сегодня',sgn(s.today)),
+      row('Закрыто сделок',s.closed??'—'),
+      row('Открыто позиций',s.open),
+      row('Монет на связи',`${s.live} из ${s.markets}`)],s.error),
+    card('Капитуляция','cap',c.ok,[
+      brain(c.rule,'Правило (торгует)'),
+      brain(c.ai,'ИИ (тень)'),
+      row('Последний цикл',ago(c.last_cycle_age))],c.ok?null:c.error),
+    rot(rp,'Ротация — основная (1x)','paper'),
+    rot(rc,'Ротация — компактная (2x)','compact'),
+  ].join('');
+  $('#rlog').textContent=d.restart_log.length?d.restart_log.join('\n'):(d.helper?'пусто':'журнала нет: помощник перезапуска, похоже, не установлен');
+}
+try{const t=localStorage.getItem('tab'); if(t&&$('#'+t)) show(t);}catch(e){}
+load(); setInterval(load,15000);
+</script>
+</body>
+</html>
