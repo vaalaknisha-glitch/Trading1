@@ -52,7 +52,7 @@ try {
     do {
         Start-Sleep -Milliseconds 500
         try { $ready = Read-Status } catch { $ready = $null }
-        if ($ready) { Write-Host "TradeGuard restarted: $url"; exit 0 }
+        if ($ready) { Remove-Item -LiteralPath (Join-Path $taskRoot 'data\control\scanner.disabled') -ErrorAction SilentlyContinue; Write-Host "TradeGuard restarted: $url"; exit 0 }
     } while ([DateTime]::UtcNow -lt $deadline)
     throw 'Startup not confirmed. See data\multi_market\server.err. Do not start duplicate processes.'
 } catch {

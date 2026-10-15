@@ -4,12 +4,15 @@ $ErrorActionPreference = 'Stop'
 $taskRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $python = Join-Path $taskRoot '.venv\Scripts\pythonw.exe'
 $url = 'http://127.0.0.1:8780'
+# Marker for the restart helper's watchdog: the owner wants the scanner off, do not start it automatically.
+$offMarker = Join-Path $taskRoot 'data\control\scanner.disabled'
+function Set-OffMarker { New-Item -ItemType Directory -Force (Split-Path $offMarker) | Out-Null; Set-Content -LiteralPath $offMarker -Value (Get-Date -Format s) }
 function Get-Owners {
     @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object LocalPort -eq 8780 | Select-Object -ExpandProperty OwningProcess -Unique)
 }
 try {
     $owners = @(Get-Owners)
-    if ($owners.Count -eq 0) { Write-Host 'Scanner is not running. Nothing to stop.'; exit 0 }
+    if ($owners.Count -eq 0) { Set-OffMarker; Write-Host 'Scanner is not running. Nothing to stop.'; exit 0 }
     if ($owners.Count -gt 1) { throw 'More than one port owner; nothing stopped.' }
     $target = Get-CimInstance Win32_Process -Filter "ProcessId=$($owners[0])"
     $parent = Get-CimInstance Win32_Process -Filter "ProcessId=$($target.ParentProcessId)"
@@ -25,6 +28,7 @@ try {
     $deadline = [DateTime]::UtcNow.AddSeconds(15)
     while (@(Get-Owners).Count -gt 0 -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 300 }
     if (@(Get-Owners).Count -gt 0) { throw 'Port did not close.' }
+    Set-OffMarker
     Write-Host 'Scanner stopped. Its database and models are kept. Start again: Start-Multi-Market.bat'
     exit 0
 } catch {
