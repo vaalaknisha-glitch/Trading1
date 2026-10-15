@@ -38,6 +38,8 @@ class Service:
         self.exit_experience=ExitExperience(self.store);self.exit_process=None;self.last_exit_attempt=0
         self.live=Live(self.settings);self.real_signals=asyncio.Queue(maxsize=16)
         self.paper_exit_policy=PaperExitRouter(self.exit_policy,self.settings)
+        from collections import deque
+        self.loop_lags=deque(maxlen=500);self.loop_seconds=None;self.gap_log=deque(maxlen=20)
     def load_model(self):
         if MODEL.exists() and MODEL.stat().st_mtime!=self.model_stamp:
             self.model=joblib.load(MODEL);self.model_stamp=MODEL.stat().st_mtime
@@ -131,10 +133,14 @@ class Service:
             await asyncio.sleep(max(15,len(self.markets)*0.7))
     async def execution(self):
         while True:
-            now=self.feed.now()
+            now=self.feed.now();loop_started=time.perf_counter()
             for symbol,s in list(self.markets.items()):
                 q=self.feed.quotes.get(symbol);p=s.get('prediction')
                 if not q or now-q['received']>10 or not -2<=now-q['t']<=10:continue
+                gapped=self.paper.positions.get(symbol)
+                if gapped and now-gapped.get('last_quote',now)>15:
+                    await self.replay_quote_gap(symbol,gapped);now=self.feed.now();q=self.feed.quotes.get(symbol)
+                    if not q or now-q['received']>10:continue
                 if hasattr(self,'exit_experience'):
                     self.exit_experience.tick(s,q['bid'],q['ask'],now)
                     if self.exit_policy.bundle:
@@ -187,7 +193,29 @@ class Service:
                 if opened and hasattr(self,'exit_comparison'):self.exit_comparison.observe_entry(self.paper.positions[symbol])
                 if opened and self.experience:self.experience.observe(s,q['bid'],q['ask'],now,force=True)
                 s['reason']='Виртуальный вход '+side if opened else 'Лимит позиций, риска, спреда или пауза'
+            self.loop_seconds=round(time.perf_counter()-loop_started,2)
             await asyncio.sleep(2)
+    async def replay_quote_gap(self,symbol,position):
+        start=position['last_quote'];now=self.feed.now()
+        info=dict(symbol=symbol,t=now,seconds=round(now-start,1),restart=bool(position.get('restart_gap')),
+            loop_lag_peak=self.loop_lag_peak(),loop_seconds=self.loop_seconds,ws=dict(self.feed.ws),
+            reconnects={k:v['reconnects'] for k,v in self.feed.continuity.items()})
+        try:
+            if now-start>1400*60:raise ValueError('gap longer than one klines request')
+            rows=await asyncio.wait_for(self.feed.get('/fapi/v1/klines',symbol=symbol,interval='1m',
+                startTime=int(start//60*60*1000),endTime=int(now*1000),limit=1500),20)
+            bars=[(r[0]/1000,float(r[1]),float(r[2]),float(r[3]),float(r[4])) for r in rows]
+            result=self.paper.replay_gap(symbol,bars,self.feed.now())
+            info['result']='INCOMPLETE_CANDLES' if result is None else 'CLOSED_'+result['reason'] if result else 'NO_STOP_OR_TARGET'
+        except Exception as exc:info['result']='FAILED: '+type(exc).__name__
+        self.gap_log.append(info);self.store.event('PAPER_QUOTE_GAP',info)
+    def loop_lag_peak(self):
+        now=time.monotonic();return round(max((lag for t,lag in self.loop_lags if now-t<=300),default=0),2)
+    async def lag_monitor(self):
+        while True:
+            started=time.monotonic();await asyncio.sleep(1)
+            lag=time.monotonic()-started-1
+            if lag>.5:self.loop_lags.append((time.monotonic(),lag))
     async def real_execution(self):
         while True:
             try:
@@ -249,6 +277,7 @@ class Service:
         training=json.loads((HOME/'training.json').read_text(encoding='utf8')) if (HOME/'training.json').exists() else {'state':'NOT_STARTED'}
         return clean(dict(state=self.state,error=self.error,now=now,started=self.started,rest=self.feed.rest,ws=self.feed.ws,
             stream_continuity=self.feed.continuity,
+            loop_health=dict(lag_peak_5m=self.loop_lag_peak(),execution_loop_seconds=self.loop_seconds,recent_quote_gaps=list(self.gap_log)),
             compute=dict(training_threads=TRAIN_THREADS,analysis_workers=ANALYSIS_WORKERS,threads_per_worker=WORKER_THREADS,last_analysis_seconds=self.analysis_seconds),
             markets=rows,universe=len(self.ranking),paper=self.paper.status(now),real=self.live.status(),settings=self.settings.model_dump(),training=training,
             action_learning=self.policy.status(),dynamic_exit={**self.exit_policy.status(),'paper_research_enabled':True,
@@ -274,7 +303,7 @@ async def lifespan(app):
     try:msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
     except OSError:
         lock.close();raise RuntimeError('Multi-market service already running')
-    service=Service();tasks=[asyncio.create_task(f()) for f in (service.candles,service.context,service.execution,service.learning,service.real_execution)]
+    service=Service();tasks=[asyncio.create_task(f()) for f in (service.candles,service.context,service.execution,service.learning,service.real_execution,service.lag_monitor)]
     yield
     for task in tasks+service.feed.tasks:task.cancel()
     await asyncio.gather(*tasks,*service.feed.tasks,return_exceptions=True)

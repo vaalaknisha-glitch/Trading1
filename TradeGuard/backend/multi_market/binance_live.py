@@ -1,6 +1,6 @@
 """Explicitly armed Binance USDT-M execution. Credentials exist only in memory.
 
-One owned position, one-way isolated 1x; durable intent before every market order.
+One owned position, one-way, isolated by default (cross only if the owner switches it); durable intent before every market order.
 Unknown submissions are reconciled by client ID, never blindly retried.
 """
 import asyncio
@@ -9,6 +9,7 @@ from decimal import Decimal,ROUND_DOWN,ROUND_UP
 import hashlib
 import hmac
 import time
+from typing import Literal
 import uuid
 from urllib.parse import urlencode
 import httpx
@@ -69,6 +70,8 @@ class LiveSettings(BaseModel):
     leverage:int=Field(1,ge=1,le=125,strict=True)
     risk_percent:float=Field(5,gt=0,le=100)
     daily_loss_percent:float=Field(50,gt=0,le=100)
+    stop_after_loss:bool=Field(True,strict=True)  # owner's switch: no new entries after a losing trade
+    margin_mode:Literal['ISOLATED','CROSSED']='ISOLATED'  # CROSSED puts the whole futures balance behind the position
     @property
     def risk_usdt(self):return self.budget_usdt*self.risk_percent/100
     @property
@@ -251,6 +254,8 @@ class Live:
                 with self.store.db:self.store.db.execute('INSERT OR IGNORE INTO trades(symbol,opened,closed,body) VALUES (?,?,?,?)',
                     (p['symbol'],p['opened'],now,__import__('json').dumps(trade)))
                 self.state.pop('position');self.save()
+                if self.limits.stop_after_loss and (trade['pnl'] is None or trade['pnl']<0):
+                    self.armed=False;self.note='Сделка закрыта в минус: новые входы остановлены (включена остановка после стоп-лосса)'
             elif abs(amount-expected)>max(1e-9,abs(expected)*1e-8):
                 p['uncertain']=True;self.save();self.armed=False;raise LiveError('POSITION_CHANGED_EXTERNALLY')
             else:
@@ -276,7 +281,7 @@ class Live:
             if not 0<bid<=ask or (ask-bid)/bid*10000>self.config.max_spread_bps:raise LiveError('SPREAD_TOO_WIDE')
             price=ask if signal['side']=='LONG' else bid
             qty,tick=order_size(info,price,signal['atr'],min(self.available,self.limits.budget_usdt),self.max_notional,min(self.risk,self.daily_limit+self.daily),float(fees['takerCommissionRate']),self.limits.leverage,self.config.initial_atr)
-            try:await self.client.call('POST','/fapi/v1/marginType',{'symbol':symbol,'marginType':'ISOLATED'})
+            try:await self.client.call('POST','/fapi/v1/marginType',{'symbol':symbol,'marginType':self.limits.margin_mode})
             except LiveError as exc:
                 if exc.code!=-4046:raise
             confirmed=await self.client.call('POST','/fapi/v1/leverage',{'symbol':symbol,'leverage':self.limits.leverage})

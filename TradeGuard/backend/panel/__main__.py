@@ -21,14 +21,17 @@ import sqlite3
 import subprocess
 import sys
 import time
+import urllib.parse
 import urllib.request
 import webbrowser
 
 from backend.capitulation.config import BotConfig
+from backend.panel import scanner_trades
 
 PORT = 8790
 URL = f"http://127.0.0.1:{PORT}/"
 SCANNER = "http://127.0.0.1:8780"
+SCANNER_ORIGINS = (SCANNER, "http://localhost:8780")
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data"
 CTRL = DATA / "control"
@@ -60,7 +63,10 @@ def scanner() -> dict:
         return {"ok": False, "error": f"сканер не отвечает ({type(e).__name__})"}
     p = s.get("paper") or {}
     markets = s.get("markets") or []
+    cfg = s.get("settings") or {}
     return {"ok": s.get("state") not in ("ERROR", "STOPPED"), "state": s.get("state"), "error": s.get("error"),
+            "settings": {k: cfg.get(k) for k in ("capital", "risk_usdt", "max_notional", "max_positions", "initial_atr",
+                                                  "reward_r", "max_hold_hours", "fee", "watch_count")},
             "capital": (s.get("settings") or {}).get("capital", 1000), "equity": p.get("equity"),
             "realized": p.get("realized_pnl"), "today": p.get("daily_pnl"), "closed": p.get("closed_count"),
             "open": len(p.get("positions") or []), "paper_on": p.get("enabled"),
@@ -130,6 +136,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Cache-Control", "no-store")
+        if self.headers.get("Origin") in SCANNER_ORIGINS and self.path.startswith("/api/scanner-trades"):
+            self.send_header("Access-Control-Allow-Origin", self.headers["Origin"])  # scanner page reads its stats
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -148,6 +156,17 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, (Path(__file__).with_name("panel.html")).read_bytes(), "text/html; charset=utf-8")
         if path == "/api/summary":
             return self._json(summary())
+        if path == "/api/scanner-trades":
+            q = dict(urllib.parse.parse_qsl(self.path.partition("?")[2]))
+            try:
+                num = lambda k, d, lo, hi: min(hi, max(lo, float(q.get(k, d))))
+                return self._json(scanner_trades.report(
+                    mode="scanner" if q.get("mode") == "scanner" else "sim",
+                    deposit=num("deposit", 20, 1, 1e6), margin=num("margin", 20, 0.1, 1e6) if q.get("margin") else None,
+                    leverage=num("leverage", 10, 1, 100), fee=num("fee", 0.055, 0, 1), mmr=num("mmr", 0.5, 0, 5),
+                    since=num("since", 0, 0, 1e10), clean_only=q.get("clean") == "1"))
+            except Exception as e:
+                return self._json({"error": f"{type(e).__name__}: {e}"}, 500)
         if path in REPORTS:
             f = REPORTS[path]
             if f.exists():
