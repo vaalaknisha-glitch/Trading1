@@ -5,7 +5,7 @@ These labels are simulated continuations, never claimed to be real exchange fill
 import copy
 import json
 import math
-from .store import dump
+from .store import dump,SlowCount
 from .experience import close_r
 from .dynamic_exit import ACTIONS,apply_action,trail,target_hit
 from .exit_learning import state_vector
@@ -75,7 +75,8 @@ class ExitExperience:
             for key,r in self.pending.items():self.store.db.execute('UPDATE exit_observations SET body=? WHERE id=?',(dump(r),key))
 
     def status(self):
-        total,usable,gapped=self.store.db.execute("SELECT count(*),sum(closed IS NOT NULL AND quality='OBSERVED_QUOTES'),sum(quality='GAPPED') FROM exit_observations").fetchone()
+        if not hasattr(self,'_counts'):self._counts=SlowCount(self.store,"SELECT count(*),sum(closed IS NOT NULL AND quality='OBSERVED_QUOTES'),sum(quality='GAPPED') FROM exit_observations")
+        total,usable,gapped=self._counts.get()
         return dict(total=total,usable=usable or 0,gapped=gapped or 0,pending=len(self.pending),
             automatic=True,minimum_new_states=400,minimum_new_time_groups=40,
             type='Modeled exit continuations from PAPER/REAL states, not independent executed trades')

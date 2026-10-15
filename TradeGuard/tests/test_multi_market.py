@@ -57,10 +57,26 @@ def test_paper_both_directions_accounting(store,side,exit_price):
     assert not p.positions
 
 def test_stop_gap_and_restore_explicit(store):
+    # Without exchange candles a restart gap stays explicit: the next quote marks it GAPPED.
     p=Paper(store,Settings(slippage=0));p.open('TEST','LONG',100,100,1,200000,{})
-    p=Paper(store,Settings(slippage=0));assert p.positions['TEST']['quality']=='GAPPED'
+    p=Paper(store,Settings(slippage=0));assert p.positions['TEST']['restart_gap']
     trade=p.tick('TEST',95,95,200050)
     assert trade['exit']==95 and trade['quality']=='GAPPED' and trade['reason']=='STOP'
+    assert trade['gap_reason']=='Restart: unsampled path unknown' and 'restart_gap' not in trade
+
+def test_quote_gap_replayed_on_minute_candles(store):
+    p=Paper(store,Settings(slippage=0,initial_atr=1,reward_r=2));p.open('TEST','LONG',100,100,1,200040,{})
+    # Candles cover the gap without touching stop 99 or target 102: position stays observed.
+    assert p.replay_gap('TEST',[(200040,100,101,99.5,100.5),(200100,100.5,101,100,100.8)],200150)=={}
+    assert p.positions['TEST']['quality']=='OBSERVED_QUOTES' and p.positions['TEST']['last_quote']==200150
+    # Candle opening below the stop fills at its open, not at the stale stop price.
+    trade=p.replay_gap('TEST',[(200100,100.5,101,100,100.8),(200160,98,98.5,97,98)],200200)
+    assert trade['reason']=='STOP' and trade['exit']==98 and trade['gap_fill']=='KLINES_1M'
+
+def test_quote_gap_replay_conservative_and_incomplete(store):
+    p=Paper(store,Settings(slippage=0,initial_atr=1,reward_r=2));p.open('TEST','LONG',100,100,1,200040,{})
+    assert p.replay_gap('TEST',[(200100,100,101,99.5,100)],200150) is None  # first minute missing
+    assert p.replay_gap('TEST',[(200040,100,103,98,100)],200090)['reason']=='STOP'  # stop and target in one candle
 
 def test_trailing_never_loosens_and_pause_manages_open(store):
     p=Paper(store,Settings(slippage=0,reward_r=4));p.open('TEST','LONG',100,100,1,200000,{})
@@ -132,3 +148,16 @@ def test_causal_features_closed_htf():
     t3,x3,_,_=build(m[:3617])
     np.testing.assert_allclose(x3[-1],x[np.flatnonzero(t==t3[-1])[0]],equal_nan=True)
     assert len(names)==243 and not any(n.startswith('o_') for n in names)
+
+def test_slow_count_serves_cached_rows_and_refreshes_in_background(tmp_path):
+    import time as clock
+    from backend.multi_market.store import Store,SlowCount
+    s=Store(tmp_path/'s.sqlite');s.event('A',{})
+    c=SlowCount(s,'SELECT count(*) FROM events',every=.05)
+    assert c.get()==(1,)
+    s.event('B',{})
+    assert c.get()==(1,)  # the status call never recounts on the caller's thread
+    for _ in range(100):
+        if c.get()==(2,):break
+        clock.sleep(.02)
+    assert c.get()==(2,)

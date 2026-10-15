@@ -1,5 +1,6 @@
 import json
 import sqlite3
+import threading
 import time
 from .config import HOME
 
@@ -15,8 +16,15 @@ def dump(value):return json.dumps(clean(value),ensure_ascii=False,allow_nan=Fals
 class Store:
     def __init__(self,path=None):
         HOME.mkdir(parents=True,exist_ok=True)
-        self.db=sqlite3.connect(path or HOME/'state.sqlite',check_same_thread=False)
+        self.path=path or HOME/'state.sqlite'
+        self.db=sqlite3.connect(self.path,check_same_thread=False)
         self.db.execute('PRAGMA journal_mode=WAL')
+        if path is None:
+            # Scanner state (not live money state): every commit used to fsync, and every ~1000 pages the commit also
+            # copied the WAL into the 5.8 GB file, stalling the price loop for 3-38 s. NORMAL keeps WAL crash-safe
+            # (a power cut may lose only the last commits) and the copy now runs in a background thread.
+            self.db.execute('PRAGMA synchronous=NORMAL');self.db.execute('PRAGMA wal_autocheckpoint=0')
+            threading.Thread(target=self.checkpoints,daemon=True,name='wal-checkpoint').start()
         self.db.executescript('''
         CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY,v TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS samples(symbol TEXT,t REAL,price REAL,atr REAL,features TEXT,outcome INTEGER,PRIMARY KEY(symbol,t));
@@ -28,6 +36,12 @@ class Store:
         # filter reads the whole table and blocks the price loop for seconds (quote gaps).
         try:self.db.execute('CREATE INDEX IF NOT EXISTS samples_outcome ON samples(outcome,symbol,t)');self.db.commit()
         except sqlite3.OperationalError:pass  # another process holds the write lock: the next start retries
+    def checkpoints(self):
+        db=sqlite3.connect(self.path,check_same_thread=False)
+        while True:
+            time.sleep(30)
+            try:db.execute('PRAGMA wal_checkpoint(PASSIVE)')
+            except sqlite3.Error:pass
     def get(self,k,default=None):
         r=self.db.execute('SELECT v FROM kv WHERE k=?',(k,)).fetchone();return json.loads(r[0]) if r else default
     def set(self,k,v):
@@ -52,3 +66,20 @@ class Store:
                 label=1 if u<d else 0 if d<u else 2 if u==30 else 3
                 self.db.execute('UPDATE samples SET outcome=? WHERE symbol=? AND t=?',(label,symbol,t))
     def trades(self):return [json.loads(r[0]) for r in self.db.execute('SELECT body FROM trades ORDER BY id DESC LIMIT 100')]
+
+class SlowCount:
+    """A slow aggregate (count over a big table) for status pages. The first call counts in place; later calls
+    return the last result while a background thread on its own connection recounts, so the price loop never waits."""
+    def __init__(self,store,sql,every=120):
+        self.store=store;self.sql=sql;self.every=every;self.rows=None
+    def get(self):
+        if self.rows is None:
+            self.rows=self.store.db.execute(self.sql).fetchone()
+            threading.Thread(target=self.refresh,daemon=True,name='slow-count').start()
+        return self.rows
+    def refresh(self):
+        db=sqlite3.connect(self.store.path,check_same_thread=False)
+        while True:
+            time.sleep(self.every)
+            try:self.rows=db.execute(self.sql).fetchone()
+            except sqlite3.Error:pass

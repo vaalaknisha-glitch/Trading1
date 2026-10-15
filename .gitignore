@@ -23,3 +23,6 @@ node_modules/
 _research/binance_all/
 _research/bybit_funding/
 _research/bybit_funding_pack.tgz
+
+# Local backups (scripts/backup_project.py)
+_backups/
