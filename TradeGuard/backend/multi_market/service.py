@@ -211,9 +211,25 @@ class Service:
         self.gap_log.append(info);self.store.event('PAPER_QUOTE_GAP',info)
     def loop_lag_peak(self):
         now=time.monotonic();return round(max((lag for t,lag in self.loop_lags if now-t<=300),default=0),2)
+    def stall_watchdog(self,main_id):
+        # Diagnostic only: when the event loop stops ticking for >3 s, write where the main thread is stuck.
+        import sys,threading,traceback
+        def run():
+            reported=0.
+            while True:
+                time.sleep(1);beat=self.loop_beat
+                if time.monotonic()-beat>3 and beat!=reported:
+                    reported=beat;frame=sys._current_frames().get(main_id)
+                    if frame is None:continue
+                    stack=''.join(traceback.format_stack(frame)[-12:])
+                    with (HOME/'stalls.log').open('a',encoding='utf8') as f:
+                        f.write(time.strftime('%Y-%m-%d %H:%M:%S')+' loop blocked >3 s at:\n'+stack+'\n')
+        threading.Thread(target=run,daemon=True,name='stall-watchdog').start()
     async def lag_monitor(self):
+        import threading
+        self.loop_beat=time.monotonic();self.stall_watchdog(threading.get_ident())
         while True:
-            started=time.monotonic();await asyncio.sleep(1)
+            started=time.monotonic();await asyncio.sleep(1);self.loop_beat=time.monotonic()
             lag=time.monotonic()-started-1
             if lag>.5:self.loop_lags.append((time.monotonic(),lag))
     async def real_execution(self):
@@ -227,7 +243,17 @@ class Service:
                         s=self.markets.get(p['symbol']);q=self.feed.quotes.get(p['symbol'])
                         if s and q:await self.live.tick(s,q,self.feed.now(),self.exit_policy)
                     while not self.real_signals.empty():await self.live.enter(self.real_signals.get_nowait())
-            except Exception as exc:self.live.error(exc)
+                if self.live.net_failures:
+                    self.live.net_failures=0
+                    if self.live.armed:self.live.note='Реальная торговля включена'
+            except Exception as exc:
+                # Up to two failed cycles in a row with no answer from Binance keep live mode on (entries wait); the third stops it.
+                if getattr(exc,'code',None)=='NETWORK' and self.live.armed and self.live.net_failures<2:
+                    self.live.net_failures+=1;self.live.note=f'Нет связи с Binance, пробуем снова ({self.live.net_failures}/3): {exc.detail}'
+                    self.store.event('REAL_NETWORK_RETRY',dict(attempt=self.live.net_failures,detail=exc.detail))
+                else:
+                    self.live.net_failures=0;self.live.error(exc)
+                    self.store.event('REAL_STOPPED',dict(reason=str(exc)))
             await asyncio.sleep(2)
     async def learning(self):
         import subprocess,sys

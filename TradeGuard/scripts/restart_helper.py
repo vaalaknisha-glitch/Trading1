@@ -9,8 +9,23 @@ Runs hidden (pythonw) at Windows logon. Every 15 s it looks into data/control/:
   rotation.update       -> Rotation-Update.cmd (the same daily PAPER recalculation as the 03:20 task)
 The flag is deleted before acting; the outcome is appended to data/control/restart.log.
 Nothing else can be triggered: unknown files are ignored.
+
+Watchdog (owner's decision 15.10.2026), every 2 minutes; writes data/control/health.json, logs only changes:
+  - scanner (port 8780) down on two checks in a row -> started, unless data/control/scanner.disabled exists
+    (written when the scanner is stopped on purpose: Stop-Scanner.bat or multi_market.stop).
+    A started scanner never trades for real: the API key lives only in memory, so real trading stays
+    off until the owner enters the key again. A running scanner is never stopped or restarted here.
+  - panel server (port 8790) down -> started (read-only viewer).
+  - capitulation bot / flow recorder: their lock file is free (process gone) -> started via their
+    Windows task (direct start as a fallback).
+  - at most 3 automatic starts per service per hour.
+  - free disk space < 30 GB -> log line.
+  - once a day after 04:00 -> scripts/backup_project.py (zip without large databases, last 5 kept).
 """
 import datetime as dt
+import json
+import os
+import shutil
 import socket
 import subprocess
 import time
@@ -24,6 +39,8 @@ NOWIN = 0x08000000  # CREATE_NO_WINDOW
 DETACHED = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
 PS = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass"]
 PYW = str(ROOT / ".venv" / "Scripts" / "pythonw.exe")
+PY = str(ROOT / ".venv" / "Scripts" / "python.exe")
+SCANNER_OFF = CTRL / "scanner.disabled"  # the owner stopped the scanner on purpose: the watchdog leaves it off
 
 CAPIT = ("$p = Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'python*' -and "
          "$_.CommandLine -like '*backend.capitulation run*' }; $p | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }; "
@@ -34,11 +51,16 @@ CAPIT = ("$p = Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'pyt
          "Write-Output ('stopped ' + @($p).Count + ', started')")
 
 
-def start_scanner() -> str:
+def port_open(port: int) -> bool:
     with socket.socket() as s:
         s.settimeout(2)
-        if s.connect_ex(("127.0.0.1", 8780)) == 0:
-            return "already running (port 8780 busy), nothing started"
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def start_scanner() -> str:
+    SCANNER_OFF.unlink(missing_ok=True)
+    if port_open(8780):
+        return "already running (port 8780 busy), nothing started"
     p = subprocess.Popen([PYW, "-m", "backend.multi_market"], cwd=ROOT, creationflags=DETACHED | NOWIN, close_fds=True)
     return f"started pid {p.pid}"
 
@@ -65,11 +87,150 @@ def run(name: str) -> None:
     r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=timeout, creationflags=NOWIN)
     out = " ".join((r.stdout + " " + r.stderr).split())[:400]
     log(f"{name}: exit {r.returncode} {out}")
+    if name == "multi_market.restart" and r.returncode == 0:
+        SCANNER_OFF.unlink(missing_ok=True)
+
+
+# ---------------- watchdog ----------------
+WATCH_EVERY = 120
+DISK_MIN_GB = 30
+BACKUP_AFTER_HOUR = 4
+HEALTH = CTRL / "health.json"
+SERVICES = {  # name: (lock file held by the running bot, Windows task, module)
+    "capitulation": (ROOT / "data" / "capitulation" / "bot.lock", "TradeGuard Capitulation PAPER", "backend.capitulation"),
+    "flow": (ROOT / "data" / "flow" / "recorder.lock", "TradeGuard-Flow-Recorder", "backend.flow_recorder"),
+}
+
+
+def lock_free(path: Path) -> bool:
+    """True only when nobody holds the bot's lock (the bot is not running). Probes byte 0 like the bots do."""
+    if not path.exists():
+        return True
+    try:
+        import msvcrt
+        with path.open("a+b") as f:
+            f.seek(0)
+            try:
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError:
+                return False
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+            return True
+    except Exception:
+        return False  # cannot tell: do nothing
+
+
+class Watchdog:
+    def __init__(self) -> None:
+        self.state: dict = {}
+        self.down = 0
+        self.starts: dict[str, list[float]] = {}
+        try:
+            self.last_backup = json.loads(HEALTH.read_text(encoding="utf-8")).get("last_backup_date")
+        except Exception:
+            self.last_backup = None
+
+    def note(self, key: str, value: str) -> None:
+        if self.state.get(key) != value:
+            log(f"watchdog: {key} {value}")
+        self.state[key] = value
+
+    def may_start(self, name: str) -> bool:
+        now = time.time()
+        recent = [t for t in self.starts.get(name, []) if now - t < 3600]
+        self.starts[name] = recent
+        if len(recent) >= 3:
+            self.note(name, "keeps stopping: 3 automatic starts in the last hour, waiting")
+            return False
+        recent.append(now)
+        return True
+
+    def scanner(self) -> None:
+        if SCANNER_OFF.exists():
+            self.down = 0
+            self.note("scanner", "stopped by the owner, left off (Start-Multi-Market.bat starts it)")
+            return
+        if port_open(8780):
+            self.down = 0
+            self.note("scanner", "ok")
+            return
+        self.down += 1
+        if self.down < 2:  # it may be starting up or restarting right now
+            return
+        if self.may_start("scanner"):
+            self.down = 0
+            log(f"watchdog: scanner was down, {start_scanner()}; real trading stays off until the key is entered")
+            self.state["scanner"] = "started by watchdog"
+
+    def panel(self) -> None:
+        if port_open(8790):
+            self.note("panel", "ok")
+            return
+        if self.may_start("panel"):
+            p = subprocess.Popen([PYW, "-m", "backend.panel", "serve"], cwd=ROOT, creationflags=DETACHED | NOWIN, close_fds=True)
+            log(f"watchdog: panel server was down, started pid {p.pid}")
+            self.state["panel"] = "started by watchdog"
+
+    def service(self, name: str) -> None:
+        lock, task, module = SERVICES[name]
+        if not lock_free(lock):
+            self.note(name, "ok")
+            return
+        if not self.may_start(name):
+            return
+        r = subprocess.run(["schtasks", "/Run", "/TN", task], capture_output=True, text=True, timeout=30, creationflags=NOWIN)
+        if r.returncode == 0:
+            how = f"task '{task}' started"
+        else:
+            p = subprocess.Popen([PYW, "-m", module, "run"], cwd=ROOT, creationflags=DETACHED | NOWIN, close_fds=True)
+            how = f"started pid {p.pid}"
+        log(f"watchdog: {name} was not running, {how}")
+        self.state[name] = "started by watchdog"
+
+    def disk(self) -> dict:
+        free = shutil.disk_usage(ROOT).free / 1e9
+        db = ROOT / "data" / "multi_market" / "state.sqlite"
+        size = db.stat().st_size / 1e9 if db.exists() else 0
+        self.note("disk", "ok" if free >= DISK_MIN_GB else f"LOW: {free:.0f} GB free (scanner DB {size:.1f} GB)")
+        return {"disk_free_gb": round(free, 1), "scanner_db_gb": round(size, 2)}
+
+    def backup(self) -> None:
+        today = dt.date.today().isoformat()
+        if self.last_backup == today or dt.datetime.now().hour < BACKUP_AFTER_HOUR:
+            return
+        self.last_backup = today
+        r = subprocess.run([PY, str(ROOT / "scripts" / "backup_project.py")], cwd=ROOT, capture_output=True, text=True,
+                           timeout=1800, creationflags=NOWIN)
+        out = " ".join((r.stdout + " " + r.stderr).split())[:300]
+        log(f"watchdog: daily backup exit {r.returncode} {out}")
+
+    def check(self) -> None:
+        extra = {}
+        steps = [("scanner", self.scanner), ("panel", self.panel),
+                 ("capitulation", lambda: self.service("capitulation")), ("flow", lambda: self.service("flow")),
+                 ("backup", self.backup)]
+        for name, step in steps:
+            try:
+                step()
+            except Exception as e:  # never die: one broken check must not stop the others
+                log(f"watchdog: {name} ERROR {type(e).__name__}: {e}")
+        try:
+            extra = self.disk()
+        except Exception as e:
+            log(f"watchdog: disk ERROR {type(e).__name__}: {e}")
+        health = {"checked": dt.datetime.now().isoformat(timespec="seconds"), **self.state, **extra,
+                  "last_backup_date": self.last_backup}
+        tmp = HEALTH.with_suffix(".tmp")
+        tmp.write_text(json.dumps(health, ensure_ascii=False, indent=1), encoding="utf-8")
+        os.replace(tmp, HEALTH)
 
 
 def main() -> None:
     CTRL.mkdir(parents=True, exist_ok=True)
-    log(f"helper started, actions: {', '.join(JOBS)}")
+    log(f"helper started, actions: {', '.join(JOBS)}; watchdog every {WATCH_EVERY} s")
+    dog = Watchdog()
+    next_check = time.time() + 30
     while True:
         for name in JOBS:
             flag = CTRL / name
@@ -79,6 +240,12 @@ def main() -> None:
                     run(name)
                 except Exception as e:  # never die: keep serving later requests
                     log(f"{name}: ERROR {type(e).__name__}: {e}")
+        if time.time() >= next_check:
+            try:
+                dog.check()
+            except Exception as e:
+                log(f"watchdog: ERROR {type(e).__name__}: {e}")
+            next_check = time.time() + WATCH_EVERY
         time.sleep(15)
 
 

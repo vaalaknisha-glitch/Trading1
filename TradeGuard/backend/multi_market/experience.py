@@ -2,7 +2,7 @@
 import hashlib
 import json
 import math
-from .store import dump
+from .store import dump,SlowCount
 
 STATE_NAMES=['position_side','position_age_fraction','position_close_r','position_best_r','position_stop_distance_r','position_atr_ratio']
 
@@ -85,6 +85,8 @@ class Experience:
         with self.store.db:
             for id,p in self.pending.items():self.store.db.execute('UPDATE policy_episodes SET body=?,quality=? WHERE id=?',(dump(p),p['quality'],id))
     def status(self):
-        rows=self.store.db.execute('SELECT count(*),sum(closed IS NOT NULL),sum(closed IS NOT NULL AND quality="OBSERVED_QUOTES"),sum(quality="GAPPED") FROM policy_episodes').fetchone()
+        # The full policy_episodes scan blocked the event loop for seconds on every /api/status poll.
+        if not hasattr(self,'_counts'):self._counts=SlowCount(self.store,'SELECT count(*),sum(closed IS NOT NULL),sum(closed IS NOT NULL AND quality="OBSERVED_QUOTES"),sum(quality="GAPPED") FROM policy_episodes')
+        rows=self._counts.get()
         return dict(total=rows[0],closed=rows[1] or 0,usable=rows[2] or 0,gapped=rows[3] or 0,pending=len(self.pending),
             type='COUNTERFACTUAL_PAPER, not actual executed orders or independent trades')

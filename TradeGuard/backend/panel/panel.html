@@ -107,7 +107,7 @@ pre{background:var(--card);border:1px solid var(--line);border-radius:8px;paddin
     <div class="bar"><button data-rot="paper" class="on">Основной (1x)</button><button data-rot="compact30">30 монет (1x)</button></div>
     <iframe id="rotframe" data-src="/report/rotation/paper"></iframe>
   </section>
-  <section id="real" class="frame"><div class="bar" style="background:#7c2d12;color:#fff;border-color:#9a3412"><b>НАСТОЯЩИЕ ДЕНЬГИ.</b>&nbsp;Реальная торговля на Binance. Все остальные вкладки — виртуальные деньги.</div><iframe data-src="http://127.0.0.1:8780/?view=real"></iframe></section>
+  <section id="real" class="frame"><div class="bar" id="realBar" style="background:#7f1d1d;color:#fff;border-color:#b91c1c"><b id="realBarState">Реальная торговля: проверяем состояние…</b>&nbsp;Binance. Все остальные вкладки — виртуальные деньги.</div><iframe data-src="http://127.0.0.1:8780/?view=real"></iframe></section>
   <section id="svc"><div class="pad">
     <div class="cards">
       <div class="card"><h3>Перезапуск</h3>
@@ -292,6 +292,12 @@ function renderScan(){
 loadScanStats(); setInterval(loadScanStats,60000);
 try{const t=localStorage.getItem('tab'); if(t&&$('#'+t)) show(t);}catch(e){}
 load(); setInterval(load,15000);
+</script>
+<script>
+// the real-trading page reports its on/off state; green = live entries on, red = off
+addEventListener('message',e=>{const r=e.data&&e.data.vivalyReal;if(!r||!/^http:\/\/(127\.0\.0\.1|localhost):8780$/.test(e.origin))return;
+  const bar=document.getElementById('realBar');bar.style.background=r.armed?'#14532d':'#7f1d1d';bar.style.borderColor=r.armed?'#22c55e':'#b91c1c';
+  document.getElementById('realBarState').textContent=r.armed?'Реальная торговля ВКЛЮЧЕНА.':'Реальная торговля ВЫКЛЮЧЕНА.';});
 </script>
 </body>
 </html>

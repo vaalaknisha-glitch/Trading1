@@ -8,6 +8,7 @@ import copy
 from decimal import Decimal,ROUND_DOWN,ROUND_UP
 import hashlib
 import hmac
+import json
 import time
 from typing import Literal
 import uuid
@@ -19,9 +20,10 @@ from .store import Store
 from .dynamic_exit import apply_action,trail,target_hit
 
 class LiveError(Exception):
-    def __init__(self,code='NETWORK'):
-        self.code=code
-        super().__init__(f'Binance: {code}') # Never include signed URL, request or raw exchange message.
+    def __init__(self,code='NETWORK',detail=''):
+        self.code=code;self.detail=detail
+        # Never include signed URL, query, request or raw exchange message: detail is only error type + method + path.
+        super().__init__(f'Binance: {code}'+(f' ({detail})' if detail else ''))
 
 class Client:
     def __init__(self,key,secret,transport=None):
@@ -39,22 +41,40 @@ class Client:
         self.key=key;self.secret=secret;self.offset=0
         self.http=httpx.AsyncClient(base_url='https://fapi.binance.com',trust_env=False,
             follow_redirects=False,timeout=10,transport=transport)
-    async def call(self,method,path,params=None,signed=True):
+    async def call(self,method,path,params=None,signed=True,retried=False):
         params=dict(params or {});headers={}
         if signed:
             params.update(timestamp=int(time.time()*1000+self.offset),recvWindow=10000)
             q=urlencode(params);params['signature']=hmac.new(self.secret.encode(),q.encode(),hashlib.sha256).hexdigest()
             headers['X-MBX-APIKEY']=self.key
-        try:
-            r=await self.http.request(method,path,params=params,headers=headers)
-            body=r.json()
-        except (httpx.HTTPError,ValueError):raise LiveError() from None
+        for attempt in range(3):
+            try:
+                r=await self.http.request(method,path,params=params,headers=headers)
+                body=r.json();break
+            except (httpx.HTTPError,ValueError) as exc:
+                # A read (GET) changes nothing on the exchange, so a short network failure is retried twice.
+                # Orders and settings (POST/DELETE) are never resent here: their unknown result is reconciled by client ID.
+                if method!='GET' or attempt==2:raise LiveError('NETWORK',f'{type(exc).__name__}, {method} {path}') from None
+                await asyncio.sleep(.5*(attempt+1))
+                if signed:
+                    params.pop('signature',None);params.update(timestamp=int(time.time()*1000+self.offset))
+                    q=urlencode(params);params['signature']=hmac.new(self.secret.encode(),q.encode(),hashlib.sha256).hexdigest()
         if r.status_code>=400 or isinstance(body,dict) and body.get('code',0)<0:
-            raise LiveError(body.get('code',r.status_code) if isinstance(body,dict) else r.status_code)
+            code=body.get('code',r.status_code) if isinstance(body,dict) else r.status_code
+            # -1021: timestamp outside recvWindow (PC clock drift or a delayed send). Binance rejects such a
+            # request before acting on it, so one retry with a fresh clock offset is safe for orders too.
+            if code==-1021 and signed and not retried:
+                await self.clock();params.pop('signature',None);return await self.call(method,path,params,signed,retried=True)
+            raise LiveError(code)
         return body
     async def clock(self):
-        start=time.time()*1000;r=await self.call('GET','/fapi/v1/time',signed=False)
-        self.offset=r['serverTime']-(start+time.time()*1000)/2
+        # Keep the offset from the fastest of up to three round trips: a slow one skews the midpoint.
+        best=None
+        for _ in range(3):
+            start=time.time()*1000;r=await self.call('GET','/fapi/v1/time',signed=False);end=time.time()*1000
+            if best is None or end-start<best[0]:best=(end-start,r['serverTime']-(start+end)/2)
+            if end-start<1000:break
+        self.offset=best[1]
     async def close(self):
         self.key='';self.secret='';await self.http.aclose()
 
@@ -93,7 +113,7 @@ class Live:
         self.store.db.commit()
         self.armed=False;self.lock=asyncio.Lock();self.state=self.store.get('state',{})
         self.note='Ключ не подключён';self.available=None;self.daily=None;self.exchange={};self.hedge_mode=False
-        self.limits=LiveSettings(**self.store.get('limits',{}));self.last_sync=0
+        self.limits=LiveSettings(**self.store.get('limits',{}));self.last_sync=0;self.net_failures=0;self.fees_backfilled=False
         if self.state.get('position'):self.state['position']['quality']='GAPPED'
     def save(self):self.store.set('state',self.state)
     @property
@@ -171,9 +191,17 @@ class Live:
             algoType='CONDITIONAL',type='STOP_MARKET',positionSide=p.get('position_side',self.position_side(p['side'])),quantity=p['qty'],
             triggerPrice=desired,workingType='CONTRACT_PRICE',clientAlgoId=cid)
         if not self.hedge_mode:params['reduceOnly']='true'
-        await self.client.call('POST','/fapi/v1/algoOrder',params)
-        confirmed=await self.client.call('GET','/fapi/v1/algoOrder',{'clientAlgoId':cid})
-        if confirmed.get('algoStatus') not in ('NEW','WORKING'):raise LiveError('STOP_NOT_CONFIRMED')
+        created=await self.client.call('POST','/fapi/v1/algoOrder',params)
+        status=created.get('algoStatus') if isinstance(created,dict) else None
+        # The create response already carries the status. Binance's algo service can answer "not found" to a query
+        # sent milliseconds after creation, so a query is only a fallback and is retried briefly.
+        for wait in (0,.3,.7,1.5):
+            if status in ('NEW','WORKING'):break
+            await asyncio.sleep(wait)
+            try:status=(await self.client.call('GET','/fapi/v1/algoOrder',{'clientAlgoId':cid})).get('algoStatus')
+            except LiveError as exc:
+                if exc.code not in (-2013,-2011):raise
+        else:raise LiveError('STOP_NOT_CONFIRMED',f'algoStatus={status}')
         p['exchange_stop']=desired;self.save();await self.cancel_guards(keep=(cid,))
     async def submit_market(self,kind,params,context=None):
         cid='tgmm-'+kind+'-'+uuid.uuid4().hex[:23]
@@ -213,10 +241,32 @@ class Live:
         if intent['kind']=='exit' and self.state.get('position'):
             self.state['position']['awaiting_flat']=True;self.save()
         if intent['kind']=='entry' and quantity>0:
-            try:await self.protect()
-            except LiveError:
-                self.armed=False;self.note='Не подтверждён биржевой стоп: закрываем только позицию бота'
-                await self.close_position('PROTECTION_FAILURE')
+            for attempt in (1,2):
+                try:await self.protect();break
+                except LiveError as exc:
+                    self.store.event('REAL_PROTECTION_FAILURE',dict(attempt=attempt,symbol=intent['symbol'],error=str(exc)))
+                    if attempt==2:
+                        self.armed=False;self.note=f'Не подтверждён биржевой стоп ({exc}): позиция бота закрыта'
+                        await self.close_position('PROTECTION_FAILURE')
+    async def convert_fees(self,trade):
+        # Fees paid in BNB (Binance fee discount) are converted to USDT at the current BNB price, as Binance's own
+        # position history does; the rate is stored with the trade. Without a rate the result stays unknown.
+        try:
+            rates={}
+            for f in trade['fills']:
+                a=f.get('commissionAsset')
+                if a and a!='USDT' and a not in rates:
+                    rates[a]=float((await self.client.call('GET','/fapi/v1/ticker/price',{'symbol':a+'USDT'},signed=False))['price'])
+            fees=sum(float(f['commission'])*(1 if f.get('commissionAsset')=='USDT' else rates[f['commissionAsset']]) for f in trade['fills'])
+            trade['fees_usdt']=fees;trade['fee_rates_usdt']=rates
+            trade['pnl']=sum(float(f['realizedPnl']) for f in trade['fills'])-fees
+        except (LiveError,KeyError,ValueError,TypeError):pass
+    async def backfill_fees(self):
+        rows=self.store.db.execute("SELECT id,body FROM trades WHERE json_extract(body,'$.pnl') IS NULL AND json_extract(body,'$.fills') IS NOT NULL").fetchall()
+        for id,body in rows:
+            trade=json.loads(body);await self.convert_fees(trade)
+            if trade.get('pnl') is not None:
+                with self.store.db:self.store.db.execute('UPDATE trades SET body=? WHERE id=?',(json.dumps(trade),id))
     async def close_position(self,reason):
         p=self.state.get('position')
         if not p or self.state.get('intent'):return
@@ -251,6 +301,7 @@ class Live:
                 foreign_fees=any(r.get('commissionAsset')!='USDT' and float(r['commission'])!=0 for r in owned)
                 trade={**p,'closed':now,'reason':p.get('close_reason','EXCHANGE_EXIT'),'pnl':None if foreign_fees else pnl,
                     'fees_usdt':fees,'funding_included':False,'fills':[{k:r.get(k) for k in ('id','orderId','price','qty','commission','commissionAsset','realizedPnl','time','positionSide')} for r in owned]}
+                if foreign_fees:await self.convert_fees(trade)
                 with self.store.db:self.store.db.execute('INSERT OR IGNORE INTO trades(symbol,opened,closed,body) VALUES (?,?,?,?)',
                     (p['symbol'],p['opened'],now,__import__('json').dumps(trade)))
                 self.state.pop('position');self.save()
@@ -264,6 +315,7 @@ class Live:
                     guards=await self.client.call('GET','/fapi/v1/openAlgoOrders',{'symbol':p['symbol']})
                     if not any(r.get('clientAlgoId') in self.state.get('guards',[]) for r in guards):
                         p.pop('exchange_stop',None);await self.protect()
+        if not self.fees_backfilled:self.fees_backfilled=True;await self.backfill_fees()
         if self.daily<=-self.daily_limit:
             self.armed=False;self.note='Дневной предел убытка достигнут'
         self.last_sync=time.time()

@@ -121,7 +121,7 @@ def test_stop_replacement_confirmed_before_old_cancel(tmp_path):
         l,e,s=setup(tmp_path);await l.enter(s);old=list(e.guards)[0];e.calls.clear()
         l.state['position']['stop']=.99;await l.protect()
         sequence=[(m,p) for m,p,v in e.calls]
-        assert sequence==[('POST','/fapi/v1/algoOrder'),('GET','/fapi/v1/algoOrder'),('DELETE','/fapi/v1/algoOrder')]
+        assert sequence==[('POST','/fapi/v1/algoOrder'),('DELETE','/fapi/v1/algoOrder')]  # create response confirms NEW
         assert old not in e.guards and len(e.guards)==1
         await l.shutdown()
     asyncio.run(run())
@@ -245,5 +245,71 @@ def test_selected_leverage_sent_and_saved_on_entry(tmp_path):
         l.armed=True;await l.enter(s)
         assert any(path=='/fapi/v1/leverage' and p['leverage']==5 for m,path,p in e.calls)
         assert l.state['position']['limits']['leverage']==5
+        await l.shutdown()
+    asyncio.run(run())
+
+def test_timestamp_rejection_resyncs_clock_and_retries_once():
+    calls=[]
+    def handler(request):
+        if request.url.path=='/fapi/v1/time':return httpx.Response(200,json={'serverTime':int(time.time()*1000)+60000})
+        calls.append(dict(request.url.params))
+        if len(calls)==1:return httpx.Response(400,json={'code':-1021,'msg':'Timestamp outside recvWindow'})
+        return httpx.Response(200,json={'ok':True})
+    c=Client('key','secret',httpx.MockTransport(handler))
+    assert asyncio.run(c.call('GET','/fapi/v3/account'))=={'ok':True}
+    assert len(calls)==2 and int(calls[1]['timestamp'])-int(calls[0]['timestamp'])>50000  # second try uses Binance time
+    def always(request):
+        if request.url.path=='/fapi/v1/time':return httpx.Response(200,json={'serverTime':int(time.time()*1000)})
+        return httpx.Response(400,json={'code':-1021})
+    with pytest.raises(LiveError,match='-1021'):asyncio.run(Client('key','secret',httpx.MockTransport(always)).call('GET','/fapi/v3/account'))
+
+def test_network_failure_retries_reads_only_and_names_the_request():
+    calls=[]
+    def flaky(request):
+        calls.append((request.method,request.url.path,dict(request.url.params)))
+        if len(calls)<3:raise httpx.ReadTimeout('slow',request=request)
+        return httpx.Response(200,json={'ok':True})
+    c=Client('key','secret',httpx.MockTransport(flaky))
+    assert asyncio.run(c.call('GET','/fapi/v3/account'))=={'ok':True}
+    assert len(calls)==3 and calls[0][2]['signature']!=calls[2][2]['signature']  # re-signed with a fresh timestamp
+    posts=[]
+    def down(request):
+        posts.append(request.method);raise httpx.ConnectError('down',request=request)
+    with pytest.raises(LiveError) as err:asyncio.run(Client('key','secret',httpx.MockTransport(down)).call('POST','/fapi/v1/order',{'symbol':'BTCUSDT'}))
+    assert posts==['POST'] and err.value.code=='NETWORK'  # an order is never resent blindly
+    assert str(err.value)=='Binance: NETWORK (ConnectError, POST /fapi/v1/order)' and 'secret' not in str(err.value)
+
+
+def test_stop_confirmed_when_algo_query_lags_behind_creation(tmp_path):
+    async def run():
+        l,e,s=setup(tmp_path);original=e.call;misses=[]
+        async def lagging(method,path,params=None,signed=True):
+            r=await original(method,path,params,signed)
+            if path=='/fapi/v1/algoOrder' and method=='POST':return {'clientAlgoId':r['clientAlgoId']}  # no status in the answer
+            if path=='/fapi/v1/algoOrder' and method=='GET' and len(misses)<2:misses.append(1);raise LiveError(-2013)
+            return r
+        e.call=lagging;await l.enter(s)
+        assert l.state['position'] and l.state['position']['exchange_stop'] and len(misses)==2
+        assert len([c for c in e.calls if c[:2]==('POST','/fapi/v1/order')])==1  # no safety close
+        await l.shutdown()
+    asyncio.run(run())
+
+def test_protection_failure_is_logged_and_bnb_fees_give_a_result(tmp_path):
+    async def run():
+        l,e,s=setup(tmp_path);e.reject_stop=True;original=e.call
+        async def bnb(method,path,params=None,signed=True):
+            if path=='/fapi/v1/ticker/price':return {'symbol':params['symbol'],'price':'600'}
+            r=await original(method,path,params,signed)
+            if path=='/fapi/v1/userTrades':
+                for f in r:f['commission']='.00001';f['commissionAsset']='BNB'
+            return r
+        e.call=bnb;await l.enter(s)
+        posts=[c for c in e.calls if c[:2]==('POST','/fapi/v1/algoOrder')]
+        assert len(posts)==2  # one more try before the safety close
+        failures=l.store.db.execute("SELECT body FROM events WHERE kind='REAL_PROTECTION_FAILURE'").fetchall()
+        assert len(failures)==2 and '-2021' in failures[0][0] and '-2021' in l.note
+        await l.reconcile();t=l.store.trades()[0]
+        assert t['reason']=='PROTECTION_FAILURE' and t['fee_rates_usdt']=={'BNB':600.0}
+        assert t['pnl']==pytest.approx(.5-2*.00001*600)
         await l.shutdown()
     asyncio.run(run())
