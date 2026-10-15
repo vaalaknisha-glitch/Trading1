@@ -313,3 +313,46 @@ def test_protection_failure_is_logged_and_bnb_fees_give_a_result(tmp_path):
         assert t['pnl']==pytest.approx(.5-2*.00001*600)
         await l.shutdown()
     asyncio.run(run())
+
+def test_exit_refused_after_exchange_stop_closed_position_is_booked_not_unknown(tmp_path):
+    async def run():
+        l,e,s=setup(tmp_path);await l.enter(s);original=e.call
+        async def stopped_first(method,path,params=None,signed=True):
+            if path=='/fapi/v1/order' and method=='POST':
+                e.calls.append((method,path,params));e.amount=0.;raise LiveError(-2022)  # exchange stop filled a moment earlier
+            if path=='/fapi/v1/order' and method=='GET' and params['origClientOrderId'] not in e.orders:raise LiveError(-2013)
+            return await original(method,path,params,signed)
+        e.call=stopped_first
+        await l.close_position('STOP')
+        assert l.state.get('intent') is None and l.state['position']['exit_rejected_at']
+        await l.reconcile()
+        assert l.state.get('position') is None and l.store.trades()[0]['reason']=='STOP'
+        await l.shutdown()
+    asyncio.run(run())
+
+def test_order_missing_on_exchange_long_after_sending_is_dropped(tmp_path):
+    async def run():
+        l,e,s=setup(tmp_path);original=e.call
+        async def missing(method,path,params=None,signed=True):
+            if path=='/fapi/v1/order' and method=='GET':raise LiveError(-2013)
+            return await original(method,path,params,signed)
+        e.call=missing
+        l.state['intent']=dict(kind='exit',cid='tgmm-exit-x',symbol='XUSDT',created=time.time(),context=None)
+        with pytest.raises(LiveError,match=r'ORDER_RESULT_UNKNOWN \(-2013\)'):await l.resolve_intent()
+        l.state['intent']['created']-=60
+        await l.resolve_intent();assert l.state.get('intent') is None
+        await l.shutdown()
+    asyncio.run(run())
+
+def test_stop_hit_waits_for_exchange_stop_before_market_close(tmp_path):
+    async def run():
+        l,e,s=setup(tmp_path);await l.enter(s);p=l.state['position'];now=time.time();p['last_quote']=now
+        e.calls.clear();price=p['stop']-.001
+        quote=lambda t:{'bid':price,'ask':price,'t':t,'received':t}
+        mk={'symbol':'XUSDT','t':now-600,'atr':.01,'features':{}}
+        await l.tick(mk,quote(now),now,None)
+        assert not [c for c in e.calls if c[:2]==('POST','/fapi/v1/order')] and p['close_reason']=='STOP'
+        await l.tick(mk,quote(now+13),now+13,None)
+        assert [c for c in e.calls if c[:2]==('POST','/fapi/v1/order')]
+        await l.shutdown()
+    asyncio.run(run())
