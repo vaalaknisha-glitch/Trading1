@@ -222,7 +222,7 @@ $('paperHistorySymbol').onchange=()=>{paperResults.symbol=$('paperHistorySymbol'
 $('paperHistoryPrev').onclick=()=>{paperResults.offset=Math.max(0,paperResults.offset-paperResults.limit);requestPaperResults(true);};
 $('paperHistoryNext').onclick=()=>{paperResults.offset+=paperResults.limit;requestPaperResults(true);};
 $('paperHistoryRefresh').onclick=()=>{paperResults.offset=0;paperResults.snapshotId=null;requestPaperResults(true);};
-async function update(){try{const r=await fetch('/api/status');if(!r.ok)throw Error(r.status);const s=await r.json();$('status').textContent=(s.state==='RUNNING'?'Бот работает':s.state==='STARTING'?'Запускаемся':'Есть перебои с данными')+' · Обновлено '+fmt(s.now);const live=s.real||{};realArmed=!!live.armed;if(live.settings&&!realConfigReady){for(const [k,v] of Object.entries(live.settings))$('realSettings').elements.namedItem(k).value=v;realConfigReady=true;previewLimits();}const locked=live.armed||!!live.position||live.pending;$('realSettingsFields').disabled=locked;$('realSettingsNote').textContent=locked?'Изменение параметров доступно после остановки новых входов и закрытия реальной позиции.':'Настройки сохраняются для следующих реальных входов.';$('realStatus').textContent=(live.armed?'РЕАЛЬНАЯ торговля включена. ':live.connected?'Подключено, новые реальные входы выключены. ':'Ключ не подключён. ')+(live.note||'')+' · Доступно: '+number(live.available_usdt)+' USDT · Дневной результат аккаунта: '+number(live.account_daily_net_usdt,4)+' USDT';$('realToggle').disabled=!live.connected||(!live.armed&&live.pending);$('realToggle').textContent=live.armed?'Остановить новые реальные входы':'Запустить РЕАЛЬНУЮ торговлю';renderTrades('realPositions',live.position?[live.position]:[],false);renderTrades('realTrades',live.trades||[],true);const ex=s.dynamic_exit, obs=ex?.observations, rt=ex?.retraining; $('exitLearning').textContent=obs ? 'Автообучение выходов: '+({COLLECTING:'сбор новых примеров',TRAINING:'обучение кандидата',PROMOTED:'модель обновлена',CANDIDATE_REJECTED:'кандидат не прошёл проверку, текущая модель сохранена',ERROR:'ошибка обучения — действующая модель сохранена'}[rt?.state]||'ожидание')+'. Готовых наблюдений: '+obs.usable+'; ожидают исхода: '+obs.pending+'; исключено из-за разрывов: '+obs.gapped+'. Для нового цикла нужно от 400 новых состояний из 40 групп времени входа.' : 'Автообучение выходов начнёт сбор после перезапуска приложения.';const p=s.paper;$('paperLimit').textContent=p.daily_loss_limit===null?'Виртуальная торговля: дневной предел убытка отключён. Риск одной сделки и виртуальный баланс учитываются.':'Дневной предел виртуального убытка: '+number(p.daily_loss_limit??s.settings.daily_loss)+' USDT'; const dr=s.retraining, al=s.action_learning, heads=al?.heads||{}; $('learningStatus').textContent='Обучение направления: '+(dr?.state==='CANDIDATE_REJECTED'?'последний кандидат отклонён, прежняя модель сохранена':dr?.state||'сбор данных')+(dr?.created?' ('+fmt(dr.created)+')':'')+'. Размечено примеров: '+s.resolved+'. '+actionLearningStatus(al);$('open').textContent=p.positions.length;$('closed').textContent=p.closed_count;$('pnl').textContent=number(p.realized_pnl,4);$('floating').textContent=number(p.positions.reduce((sum,v)=>sum+(v.unrealized||0),0),4);enabled=p.enabled;$('pause').textContent=enabled?'Пауза новых входов':'Разрешить виртуальные входы';renderTrades('positions',p.positions,false);if(paperResults.apiUnavailable&&!paperResults.history){renderTrades('trades',p.trades,true);$('paperHistoryNote').textContent='Пока показаны только последние '+p.trades.length+' из '+p.closed_count+' сделок. Полная история и фильтр монеты подключатся после перезапуска TradeGuard.';}$('exitStatus').textContent=s.dynamic_exit?.state==='READY'?'ИИ пересматривает сопровождение после закрытия каждой 5-минутной свечи. Защитный стоп отслеживается по текущим ценам.':'Подготовка ИИ; позиции пока сопровождаются защитными правилами.';
+async function update(){try{const r=await fetch('/api/status');if(!r.ok)throw Error(r.status);const s=await r.json();$('status').textContent=(s.state==='RUNNING'?'Бот работает':s.state==='STARTING'?'Запускаемся':'Есть перебои с данными')+' · Обновлено '+fmt(s.now);const live=s.real||{};realArmed=!!live.armed;if(live.settings&&!realConfigReady){for(const [k,v] of Object.entries(live.settings)){const el=$('realSettings').elements.namedItem(k);if(el)el.value=v;}realConfigReady=true;previewLimits();}const locked=live.armed||!!live.position||live.pending;$('realSettingsFields').disabled=locked;$('realSettingsNote').textContent=locked?'Изменение параметров доступно после остановки новых входов и закрытия реальной позиции.':'Настройки сохраняются для следующих реальных входов.';$('realStatus').textContent=(live.armed?'РЕАЛЬНАЯ торговля включена. ':live.connected?'Подключено, новые реальные входы выключены. ':'Ключ не подключён. ')+(live.note||'')+' · Доступно: '+number(live.available_usdt)+' USDT · Дневной результат аккаунта: '+number(live.account_daily_net_usdt,4)+' USDT';$('realToggle').disabled=!live.connected||(!live.armed&&live.pending);$('realToggle').textContent=live.armed?'Остановить новые реальные входы':'Запустить РЕАЛЬНУЮ торговлю';renderTrades('realPositions',live.position?[live.position]:[],false);renderTrades('realTrades',live.trades||[],true);const ex=s.dynamic_exit, obs=ex?.observations, rt=ex?.retraining; $('exitLearning').textContent=obs ? 'Автообучение выходов: '+({COLLECTING:'сбор новых примеров',TRAINING:'обучение кандидата',PROMOTED:'модель обновлена',CANDIDATE_REJECTED:'кандидат не прошёл проверку, текущая модель сохранена',ERROR:'ошибка обучения — действующая модель сохранена'}[rt?.state]||'ожидание')+'. Готовых наблюдений: '+obs.usable+'; ожидают исхода: '+obs.pending+'; исключено из-за разрывов: '+obs.gapped+'. Для нового цикла нужно от 400 новых состояний из 40 групп времени входа.' : 'Автообучение выходов начнёт сбор после перезапуска приложения.';const p=s.paper;$('paperLimit').textContent=p.daily_loss_limit===null?'Виртуальная торговля: дневной предел убытка отключён. Риск одной сделки и виртуальный баланс учитываются.':'Дневной предел виртуального убытка: '+number(p.daily_loss_limit??s.settings.daily_loss)+' USDT'; const dr=s.retraining, al=s.action_learning, heads=al?.heads||{}; $('learningStatus').textContent='Обучение направления: '+(dr?.state==='CANDIDATE_REJECTED'?'последний кандидат отклонён, прежняя модель сохранена':dr?.state||'сбор данных')+(dr?.created?' ('+fmt(dr.created)+')':'')+'. Размечено примеров: '+s.resolved+'. '+actionLearningStatus(al);$('open').textContent=p.positions.length;$('closed').textContent=p.closed_count;$('pnl').textContent=number(p.realized_pnl,4);$('floating').textContent=number(p.positions.reduce((sum,v)=>sum+(v.unrealized||0),0),4);enabled=p.enabled;$('pause').textContent=enabled?'Пауза новых входов':'Разрешить виртуальные входы';renderTrades('positions',p.positions,false);if(paperResults.apiUnavailable&&!paperResults.history){renderTrades('trades',p.trades,true);$('paperHistoryNote').textContent='Пока показаны только последние '+p.trades.length+' из '+p.closed_count+' сделок. Полная история и фильтр монеты подключатся после перезапуска TradeGuard.';}$('exitStatus').textContent=s.dynamic_exit?.state==='READY'?'ИИ пересматривает сопровождение после закрытия каждой 5-минутной свечи. Защитный стоп отслеживается по текущим ценам.':'Подготовка ИИ; позиции пока сопровождаются защитными правилами.';
 const routing=s.dynamic_exit?.paper_policy;if(routing?.enabled){const active=routing.activation?.version;const busy=['LABELING','TRAINING','EVALUATING','PREPARING_SOURCE'].includes(routing.progress?.state);$('exitLearning').textContent=routing.error?'Ошибка обновления выхода: '+routing.error:busy?'Последовательное обучение выходов: '+(routing.progress.completed_jobs??0)+' эпизодов обработано. Работающая версия сохраняется.':active?'Последовательное обучение выходов подключено. Следующий цикл запустится автоматически после накопления нового временного блока. Старый способ обучения выходов для PAPER отключён.':'Готовится новая модель последовательных выходов.';$('exitStatus').textContent=active?'Новые виртуальные позиции используют последовательную модель '+active.slice(0,8)+'. Решение пересматривается каждые 5 минут. Уже открытые позиции сохраняют свою версию. Это виртуальный эксперимент, прибыльность пока не подтверждена.':'До завершения обучения новые виртуальные позиции используют прежнюю модель.';}
 const c=s.settings;$('rules').innerHTML=facts([['Начальная защита',c.initial_atr+' ATR от входа'],['Начальная цель',number(c.initial_atr*c.reward_r)+' ATR от входа'],['Выбор ИИ','Сохранить условия, подтянуть стоп, перенести цель, убрать фиксированный тейк или закрыть'],['Стоп после входа','Может подтягиваться; первоначальный риск не увеличивается'],['Предельное удержание',c.max_hold_hours+' ч'],['Плановый риск на сделку',number(c.risk_usdt)+' USDT'],['Обновление модели выхода',s.dynamic_exit?.automatic_retraining?'Автоматически после накопления новых пригодных наблюдений и проверки кандидата':'Ожидает запуска обновлённого сервиса']]);$('markets').innerHTML=s.markets.map(m=>`<tr data-symbol="${esc(m.symbol)}"><td>${esc(m.symbol)}</td><td>${number(m.price,6)}</td><td>${number(m.turnover/1e6,1)} млн USDT</td><td>${m.relative_volume==null?'—':number(m.relative_volume,2)+'×'}</td><td>${esc(reason(m))}</td></tr>`).join('');document.querySelectorAll('[data-symbol]').forEach(el=>el.onclick=()=>{chosen=el.dataset.symbol;detail()});if(!chosen||!s.markets.some(m=>m.symbol===chosen))chosen=s.markets[0]?.symbol;await detail();}catch(e){$('status').textContent='Связь с ботом временно недоступна';}}
 const realErrors={'PAUSE_AND_FLATTEN_BEFORE_SETTINGS':'Остановите новые реальные входы и дождитесь закрытия позиции перед сменой параметров','LEVERAGE_NOT_CONFIRMED':'Биржа не подтвердила выбранное плечо','EXCHANGE_NOTIONAL_LIMIT':'Выбранный объём превышает биржевой предел для этого плеча','CONNECT_KEY_FIRST':'Сначала подключите ключ','TRADING_PERMISSION_REQUIRED':'Ключ не разрешает торговлю фьючерсами','ONE_WAY_MODE_REQUIRED':'Требуется односторонний режим позиций Binance','SINGLE_ASSET_MODE_REQUIRED':'Требуется режим маржи в одном активе','OTHER_ACCOUNT_POSITIONS':'На аккаунте уже есть другая позиция','OTHER_ACCOUNT_ORDERS':'На аккаунте есть сторонние заявки','OTHER_ACCOUNT_ALGO_ORDERS':'На аккаунте есть сторонние условные заявки','RECONNECT_ORIGINAL_KEY':'Подключите исходный ключ для восстановления позиции','ORDER_RESULT_UNKNOWN':'Результат заявки неизвестен; повторный вход запрещён','UNRESOLVED_ORDER':'Сначала требуется сверка предыдущей заявки','-2015':'Binance отклонил ключ: проверьте права фьючерсов и разрешённый IP'};
@@ -340,4 +340,208 @@ $('tradeChartDialog').addEventListener('close',()=>{tradeChartState.request++;tr
 $('tradeChartInterval').onchange=()=>loadTradeChart();$('tradeChartZoom').onchange=()=>renderTradeChart();$('tradeChartRefresh').onclick=()=>loadTradeChart();
 // TRADE_CHART_END
 $('pause').onclick=async()=>{await fetch('/api/paper/'+(!enabled),{method:'POST'});update()};update();requestPaperResults();setInterval(update,5000);setInterval(()=>{if(!paperResults.loading)requestPaperResults();},10000);window.addEventListener('resize',detail);
-</script></html>
+</script>
+<!-- UI_OVERLAY_START (2026-10-15): readable layout, sorting on every table, 1000 USDT x1 vs 20 USDT x10 stats.
+     Only rearranges/hides blocks on the page and reads stats from the bot panel (127.0.0.1:8790). Trading logic untouched. -->
+<style>
+.ov-cmp{width:100%;border-collapse:collapse}.ov-cmp th,.ov-cmp td{padding:8px 10px;border-bottom:1px solid #294052;text-align:right}
+.ov-cmp th:first-child,.ov-cmp td:first-child{text-align:left;color:#9db0c6}.ov-cmp thead th{color:#e1ecf9;font-size:15px}
+.ov-pos{color:#61d2b9}.ov-neg{color:#f28b95}.ov-ctl{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:end;margin:8px 0 12px}
+.ov-ctl label{display:flex;flex-direction:column;font-size:12px;color:#9db0c6;gap:3px}
+.ov-ctl input,.ov-ctl select{padding:7px 9px;background:#0b121b;border:1px solid #37546a;border-radius:7px;color:inherit;width:110px}
+.ov-ctl select{width:auto}details.ov-more{margin:14px 0}details.ov-more>summary{cursor:pointer;color:#9db0c6;padding:10px 0;font-size:16px}
+th.ov-sort{cursor:pointer;user-select:none;white-space:nowrap}th.ov-sort:hover{color:#6ed9c7}
+</style>
+<script>
+(()=>{
+const $=id=>document.getElementById(id);
+const PANEL='http://127.0.0.1:8790/api/scanner-trades';
+const num=(v,d=2)=>v==null||!isFinite(v)?'—':Number(v).toLocaleString('ru-RU',{minimumFractionDigits:d,maximumFractionDigits:d});
+const sg=(v,d=2,u='')=>v==null?'—':`<span class="${v>0?'ov-pos':v<0?'ov-neg':''}">${v>0?'+':''}${num(v,d)}${u}</span>`;
+
+// ---- 1. Layout: important first, technical details collapsed ----
+// Real trading is shown only at /?view=real (tab «Реальная торговля» in the bot panel); hidden on this paper page.
+const REAL=new URLSearchParams(location.search).get('view')==='real';
+if(REAL){const sec=$('realSettings')?.closest('section');document.title='TradeGuard · РЕАЛЬНАЯ торговля';
+ const h=document.querySelector('header');if(h)h.innerHTML='<small>TRADEGUARD / НАСТОЯЩИЕ ДЕНЬГИ</small><h1 style="color:#f2a36b">Реальная торговля</h1><p class="muted">Всё остальное в программе — виртуальные деньги.</p>';
+ [...document.body.children].forEach(el=>{if(!['HEADER','SCRIPT','STYLE','DIALOG'].includes(el.tagName)&&el!==$('status')&&el!==sec)el.style.display='none';});
+ if(sec)buildReal(sec);
+ return;}
+function buildReal(sec){
+ document.querySelector('header')?.remove();
+ const css=document.createElement('style');css.textContent=`
+ body{max-width:1000px}.rv-card{background:#121f2c;border:1px solid #294052;border-radius:12px;padding:18px 20px;margin:14px 0}
+ .rv-card h2{font-size:17px;margin:0 0 12px}.rv-hint{color:#9db0c6;font-size:13px;margin:8px 0 0}
+ .rv-state{display:flex;flex-wrap:wrap;align-items:center;gap:14px;border-color:#bc8050}
+ .rv-state #realStatus{flex:1;font-size:16px;margin:0}#realToggle{padding:12px 20px;font-size:15px;background:#5a2a12;border-color:#bc8050}
+ #realToggle:disabled{opacity:.45;cursor:not-allowed}#realMessage{width:100%;margin:0;color:#f2a36b}#realMessage:empty{display:none}
+ .rv-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px 16px}
+ .rv-grid label{display:flex;flex-direction:column;gap:5px;font-size:13px;color:#9db0c6}
+ .rv-card input{padding:9px 11px;background:#0b121b;border:1px solid #37546a;border-radius:7px;color:#e1ecf9;font:inherit;width:100%;box-sizing:border-box}
+ #realSettingsFields{border:0!important;padding:0;margin:0;min-width:0}#realSettingsFields legend{display:none}
+ #realPreview{margin:12px 0;color:#e1ecf9}#realSettingsNote{margin:6px 0 0}
+ #realConnect p{margin:0 0 10px}#realConnect label{display:flex;flex-direction:column;gap:5px;font-size:13px;color:#9db0c6}`;
+ document.head.append(css);
+ const mk=(title,cls)=>{const c=document.createElement('section');c.className='rv-card '+(cls||'');if(title)c.innerHTML='<h2>'+title+'</h2>';return c;};
+ const top=$('status');
+ // 1. state + start/stop
+ const st=mk('','rv-state');st.append($('realStatus'),$('realToggle'),$('realMessage'));
+ const hint=document.createElement('p');hint.className='rv-hint';hint.style.width='100%';
+ hint.textContent='Настоящие деньги, биржа Binance USDT-M. Одна позиция за раз, изолированная маржа; входы берутся из новых сигналов сканера. Остановка запрещает новые входы, открытая позиция сопровождается до закрытия, стоп стоит на бирже.';
+ st.append(hint);top.after(st);
+ // 2. key
+ const key=mk('1. Ключ API Binance');key.append($('realConnect'));
+ const kh=document.createElement('p');kh.className='rv-hint';kh.textContent='Ключ не сохраняется на диск: он живёт только в памяти сканера, поэтому после каждого перезапуска сканера его нужно ввести снова. Права на вывод средств не нужны.';
+ key.append(kh);st.after(key);
+ // 3. settings: one column, description on the right. Position size = deposit x leverage (computed, not typed).
+ const set=mk('2. Параметры торговли');const form=$('realSettings');form.noValidate=true;set.append(form);key.after(set);
+ const css2=document.createElement('style');css2.textContent=`.rv-rows{display:flex;flex-direction:column;gap:0}
+ .rv-row{display:grid;grid-template-columns:minmax(220px,300px) 1fr;gap:18px;padding:14px 0;border-bottom:1px solid #22384a;align-items:start}
+ .rv-row:last-child{border:0}.rv-row label{display:flex;flex-direction:column;gap:6px;font-size:14px;color:#e1ecf9}
+ .rv-row .rv-d{color:#9db0c6;font-size:13px;line-height:1.5}.rv-row .rv-d b{color:#e1ecf9;font-weight:600}
+ .rv-auto{font-size:20px;color:#6ed9c7;padding:6px 0}.rv-check{flex-direction:row!important;align-items:center;gap:10px!important}
+ .rv-check input{width:20px!important;height:20px}.rv-seg{display:inline-flex;border:1px solid #37546a;border-radius:8px;overflow:hidden}
+ .rv-seg button{border:0;border-radius:0;background:#0b121b;padding:9px 16px}.rv-seg button.on{background:#27506a;color:#fff}
+ .rv-dlg{background:#101d2a;color:#e1ecf9;border:1px solid #bc8050;border-radius:12px;max-width:520px;padding:22px}.rv-dlg::backdrop{background:#000a}.rv-dlg h2{color:#f2a36b;margin-top:0}
+ .rv-calc{margin-top:8px;padding:10px 12px;background:#0b121b;border-radius:8px;color:#e1ecf9}.rv-calc td{padding:2px 12px 2px 0}@media(max-width:700px){.rv-row{grid-template-columns:1fr}}`;document.head.append(css2);
+ const E=n=>form.elements.namedItem(n), grid=form.querySelector('.grid');
+ const dep=E('budget_usdt'),lev=E('leverage'),risk=E('risk_percent'),mx=E('max_notional'),day=E('daily_loss_percent');
+ const rows=document.createElement('div');rows.className='rv-rows';grid.replaceWith(rows);
+ const addRow=(left,desc)=>{const r=document.createElement('div');r.className='rv-row';const d=document.createElement('div');d.className='rv-d';d.innerHTML=desc;r.append(left,d);rows.append(r);return r;};
+ const lab=(t,inp)=>{const l=document.createElement('label');l.append(t,inp);return l;};
+ dep.step='0.1';dep.min='0';lev.step='1';risk.step='0.1';risk.min='0';
+ addRow(lab('Депозит — настоящие деньги, USDT',dep),'Сколько своих денег бот может использовать на фьючерсном счёте Binance. Эта сумма целиком идёт в маржу сделки (изолированная маржа, одна позиция за раз). <b>Для теста: 20 USDT.</b>');
+ addRow(lab('Плечо, x',lev),'Объём позиции считается сам: депозит × плечо. Чем больше плечо, тем ближе ликвидация: при 10x — движение цены против позиции примерно на 9,5 %. <b>Для теста: 10x.</b>');
+ const mm=document.createElement('input');mm.type='hidden';mm.name='margin_mode';mm.value='ISOLATED';form.append(mm);
+ const seg=document.createElement('div');seg.innerHTML='<div style="font-size:14px;margin-bottom:6px">Режим маржи</div><div class="rv-seg"><button type="button" data-mm="ISOLATED">Изолированная</button><button type="button" data-mm="CROSSED">Кросс</button></div>';
+ addRow(seg,'<b>Изолированная</b> (по умолчанию): в сделке участвует только депозит, при ликвидации теряется максимум он. <b>Кросс</b>: за позицию отвечает весь баланс фьючерсного счёта. <b>Для теста: изолированная.</b><span id="rvMMNote"></span>');
+ const dlg=document.createElement('dialog');dlg.className='rv-dlg';dlg.innerHTML=`<h2>Включить кросс-маржу?</h2>
+ <p>В кросс-режиме за позицию отвечает <b>весь баланс фьючерсного счёта Binance</b>, а не только депозит бота. Ликвидация наступает позже, но если цена резко уйдёт против позиции, можно потерять гораздо больше <span id="rvDlgDep"></span> USDT депозита, вплоть до всего баланса счёта.</p>
+ <p>Изолированная маржа ограничивает убыток суммой депозита. Для бота с ИИ и коротким стопом она безопаснее.</p>
+ <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px"><button type="button" value="no">Оставить изолированную</button><button type="button" value="yes" style="background:#5a2a12;border-color:#bc8050">Да, включить кросс</button></div>`;
+ document.body.append(dlg);
+ const setMM=v=>{mm.value=v;seg.querySelectorAll('[data-mm]').forEach(b=>b.classList.toggle('on',b.dataset.mm===v));};
+ seg.addEventListener('click',e=>{const b=e.target.closest('[data-mm]');if(!b||b.disabled)return;
+  if(b.dataset.mm==='CROSSED'&&mm.value!=='CROSSED'){$('rvDlgDep').textContent=dep.value||'?';dlg.showModal();}else setMM(b.dataset.mm);});
+ dlg.addEventListener('click',e=>{const v=e.target.closest('button')?.value;if(!v)return;dlg.close();if(v==='yes')setMM('CROSSED');});
+ setMM('ISOLATED');
+ const auto=document.createElement('div');auto.innerHTML='<div style="font-size:14px">Объём позиции (считается сам)</div><div class="rv-auto" id="rvSize">—</div>';
+ addRow(auto,'= депозит × плечо. Это максимум: позиция может быть меньше, если её не позволяет ограничение убытка ниже или правила биржи.');
+ addRow(lab('Макс. убыток на стопе, % депозита',risk),'При входе бот ставит стоп на бирже на 2 ATR от цены входа — у сканера это обычно <b>1,3–3,3 % цены</b> (в среднем 2 %). Дальше ИИ ведёт сделку и может только подтягивать стоп, но не отодвигать. С плечом убыток на стопе умножается: <b>движение цены × плечо</b>. Если при полном объёме убыток вышел бы больше этого лимита, бот уменьшит позицию. <b>Для теста: 20 %.</b><div class="rv-calc" id="rvCalc"></div>');
+ const ck=document.createElement('input');ck.type='checkbox';ck.name='stop_after_loss';ck.id='rvStopAfter';ck.checked=true;
+ const cl=document.createElement('label');cl.className='rv-check';cl.append(ck,'Останавливать бота после стоп-лосса');
+ addRow(cl,'Если сделка закрылась в минус, новые входы выключаются, пока вы снова не нажмёте «Запустить». Открытых позиций это не касается. <b>По умолчанию включено.</b><span id="rvStopNote"></span>');
+ // hidden technical fields: max_notional follows deposit x leverage; the daily limit is turned off (100 % of deposit)
+ [mx,day].forEach(i=>{const l=i.closest('label');i.type='hidden';form.append(i);l?.remove();});
+ [...form.querySelectorAll('p.muted')].forEach(p=>{if(p.id!=='realSettingsNote')p.remove();});
+ let serverHasStop=false;
+ window.limitValues=function(){const d=Number(dep.value),l=Number(lev.value);const v={budget_usdt:d,max_notional:Math.round(d*l*100)/100,leverage:l,risk_percent:Number(risk.value),daily_loss_percent:100};
+  if(serverHasStop){v.stop_after_loss=ck.checked;v.margin_mode=mm.value;}return v;};
+ window.previewLimits=function(){const d=Number(dep.value),l=Number(lev.value),r=Number(risk.value);
+  $('rvSize').textContent=d>0&&l>0?(Math.round(d*l*100)/100).toLocaleString('ru-RU')+' USDT':'—';
+  const f=(v,k=2)=>v.toLocaleString('ru-RU',{maximumFractionDigits:k}),N=d*l,cost=0.0014; // fees + slippage, both legs
+  if(d>0&&l>0&&r>0){const cap=d*r/100;
+   const line=(sp,t)=>{const full=N*(sp/100+cost),pos=Math.min(N,cap/(sp/100+cost));
+    return `<tr><td>${t} — ${f(sp,1)} % цены</td><td>полная позиция потеряла бы <b>${f(full)} USDT (${f(full/d*100,0)} %)</b></td><td>${pos<N-0.01?`→ бот возьмёт позицию ${f(pos,0)} USDT, убыток ≤ ${f(cap)} USDT`:'→ позиция полная'}</td></tr>`;};
+   $('rvCalc').innerHTML=`<div style="margin-bottom:6px">Ваш лимит: <b>${f(cap)} USDT</b> (${f(r,1)} % от ${f(d)}). Позиция полная (${f(N,0)} USDT), пока стоп не дальше <b>${f(Math.max(0,(cap/N-cost)*100),2)} % цены</b>.</div><table>${line(1.3,'короткий стоп')}${line(2.05,'обычный стоп')}${line(3.3,'длинный стоп')}</table><div style="color:#9db0c6;font-size:12px;margin-top:6px">С учётом комиссий ~0,14 % за вход и выход. Резкий гэп или ликвидация могут дать убыток больше.</div>`;}
+  else $('rvCalc').textContent='';
+  $('realPreview').textContent=d>0&&l>0&&r>0?`После сохранения: маржа до ${(d).toLocaleString('ru-RU')} USDT, позиция до ${(d*l).toLocaleString('ru-RU')} USDT, убыток на первоначальном стопе не больше ${(d*r/100).toLocaleString('ru-RU',{maximumFractionDigits:2})} USDT.`:'Заполните депозит, плечо и убыток при стопе.';};
+ form.oninput=window.previewLimits; // replaces the old preview (risk/daily-limit wording)
+ // the checkbox works once the scanner runs the version that knows this switch
+ let synced=false;
+ setInterval(async()=>{try{const s=await (await fetch('/api/status')).json();const st=s.real?.settings||{};serverHasStop='stop_after_loss' in st;
+   ck.disabled=!serverHasStop||$('realSettingsFields').disabled;$('rvStopNote').textContent=serverHasStop?'':' Заработает после перезапуска сканера (вкладка «Служебное»).';
+   if(serverHasStop&&!synced){ck.checked=!!st.stop_after_loss;setMM(st.margin_mode||'ISOLATED');synced=true;}
+   seg.querySelectorAll('button').forEach(b=>b.disabled=!serverHasStop||$('realSettingsFields').disabled);$('rvMMNote').textContent=serverHasStop?'':' Переключатель заработает после перезапуска сканера.';window.previewLimits();}catch(e){}},3000);
+ window.previewLimits();
+ // 4. position + history
+ const pos=mk('3. Позиция и история');pos.append($('realPositions'));const hist=$('realTrades').closest('details');
+ if(hist){hist.querySelector('summary').textContent='История реальных сделок';pos.append(hist);}set.after(pos);
+ sec.remove();
+}
+const card=el=>el&&el.closest('section,.card');
+const stats=document.querySelector('.card.stats'), status=$('status');
+const results=card($('paperResultsTotals')), mine=card($('positions')), market=card($('markets'));
+const grid=$('chart')?.closest('.grid'), real=card($('realSettings'));
+const cmp=document.createElement('section');cmp.className='card';cmp.id='ovCompare';
+cmp.innerHTML=`<h2>Итоги сканера: как есть и на моём депозите</h2>
+<div class="ov-ctl"><label>Период<select id="ovSince"><option value="1791763200">С 12.10 (текущая модель входа)</option><option value="day">Последние 24 часа</option><option value="week">Последние 7 дней</option><option value="0">Вся история</option></select></label>
+<label>Мой депозит, USDT<input id="ovDep" type="number" min="1" step="0.1" value="20"></label>
+<label>Плечо, x<input id="ovLev" type="number" min="1" max="100" step="1" value="10"></label>
+<label style="flex-direction:row;align-items:center;gap:6px;font-size:14px;color:#e1ecf9"><input id="ovClean" type="checkbox" style="width:auto">Только сделки без разрывов котировок</label>
+<button type="button" id="ovGo">Пересчитать</button></div>
+<div id="ovTable" class="scroll"><p class="muted">Загрузка…</p></div><p id="ovNote" class="muted"></p>`;
+const anchor=stats||status;anchor.after(cmp);
+if(mine)cmp.after(mine);
+if(results&&mine)mine.after(results);
+// inside "my trades": hide model-training chatter behind one summary
+if(mine){const ids=['exitStatus','learningStatus','paperLimit','exitLearning'];const d=document.createElement('details');d.className='ov-more';
+ d.innerHTML='<summary>Состояние обучения ИИ (подробно)</summary>';const w=mine.querySelector('p.warning');if(w)d.append(w);
+ ids.forEach(i=>$(i)&&d.append($(i)));$('positions').before(d);}
+// entry-mode block inside results: collapse
+if(results){const h=[...results.querySelectorAll('h3')].find(x=>/типу входа/.test(x.textContent));
+ if(h){const d=document.createElement('details');d.className='ov-more';d.innerHTML='<summary>Результаты по типу входа</summary>';
+  const parts=[];let n=h.nextElementSibling;while(n&&n.tagName!=='H3'){parts.push(n);n=n.nextElementSibling;}h.replaceWith(d);parts.forEach(p=>d.append(p));}}
+// market details + real trading: collapsed at the bottom
+const tech=document.createElement('details');tech.className='ov-more';
+tech.innerHTML='<summary>Технические подробности: график и поток монеты</summary>';
+(market||cmp).after(tech);if(grid)tech.append(grid);if(real)real.style.display='none';
+
+document.querySelector('header p.muted')?.remove();
+
+// ---- 2. Sorting for tables that have no sort buttons (market list and others) ----
+const sortState={};try{Object.assign(sortState,JSON.parse(localStorage.getItem('ov.sort')||'{}'));}catch{}
+const keyOf=t=>t.closest('[id]')?.id||'t';
+function cellVal(td){const raw=(td?.textContent||'').trim();const s=raw.replace(/[\s  ]/g,'').replace('−','-').replace(',','.');
+ const m=s.match(/^[+-]?\d+(\.\d+)?/);return m?parseFloat(m[0]):raw.toLowerCase();}
+function applySort(table){const st=sortState[keyOf(table)];const body=table.tBodies[0];if(!st||!body)return;
+ const rows=[...body.rows];if(rows.length<2)return;
+ rows.sort((a,b)=>{const x=cellVal(a.cells[st.col]),y=cellVal(b.cells[st.col]);
+  if(typeof x==='number'&&typeof y==='number')return (x-y)*st.dir;if(typeof x==='number')return -1;if(typeof y==='number')return 1;return x.localeCompare(y,'ru',{numeric:true})*st.dir;});
+ if(rows.every((r,i)=>r===body.rows[i]))return; // already in order: no DOM change, no observer loop
+ rows.forEach(r=>body.append(r));}
+function decorate(table){if(table.dataset.ovSort||table.closest('#ovCompare'))return;const head=table.tHead?.rows[0];if(!head)return;
+ if(head.querySelector('button'))return; // table already has its own sorting
+ table.dataset.ovSort='1';[...head.cells].forEach((th,i)=>{th.classList.add('ov-sort');th.dataset.col=i;});
+ markArrows(table);applySort(table);}
+function markArrows(table){const st=sortState[keyOf(table)];[...(table.tHead?.rows[0]?.cells||[])].forEach((th,i)=>{
+ th.querySelector('.ov-arr')?.remove();const s=document.createElement('span');s.className='ov-arr';s.textContent=st&&st.col===i?(st.dir===1?' ↑':' ↓'):' ↕';s.style.opacity=st&&st.col===i?1:.4;th.append(s);});}
+document.addEventListener('click',e=>{const th=e.target.closest('th.ov-sort');if(!th)return;e.stopPropagation();const t=th.closest('table'),k=keyOf(t),c=+th.dataset.col;
+ const p=sortState[k];sortState[k]={col:c,dir:p&&p.col===c?-p.dir:(typeof cellVal(t.tBodies[0]?.rows[0]?.cells[c])==='number'?-1:1)};
+ try{localStorage.setItem('ov.sort',JSON.stringify(sortState));}catch{}markArrows(t);applySort(t);},true);
+new MutationObserver(()=>{document.querySelectorAll('table').forEach(t=>{decorate(t);if(t.dataset.ovSort)applySort(t);});})
+ .observe(document.body,{childList:true,subtree:true});
+document.querySelectorAll('table').forEach(decorate);
+
+// ---- 3. 1000 USDT x1 vs my deposit (default 20 USDT x10) ----
+try{const p=JSON.parse(localStorage.getItem('ov.cmp')||'null');if(p){for(const k of ['ovSince','ovDep','ovLev'])if(p[k]!=null)$(k).value=p[k];$('ovClean').checked=!!p.ovClean;}}catch{}
+async function loadCmp(){
+ const v=$('ovSince').value,now=Date.now()/1000,since=v==='day'?now-86400:v==='week'?now-7*86400:+v;
+ const dep=+$('ovDep').value||20,lev=+$('ovLev').value||10,clean=$('ovClean').checked?'1':'0';
+ try{localStorage.setItem('ov.cmp',JSON.stringify({ovSince:v,ovDep:dep,ovLev:lev,ovClean:clean==='1'}));}catch{}
+ const q=o=>PANEL+'?'+new URLSearchParams({since,clean,...o});
+ let a,b;try{[a,b]=await Promise.all([fetch(q({mode:'scanner'})).then(r=>r.json()),fetch(q({mode:'sim',deposit:dep,leverage:lev})).then(r=>r.json())]);}
+ catch(e){$('ovTable').innerHTML='<p class="warning">Статистика считается в пульте ботов, а он сейчас не запущен. Запустите Trading-Panel.bat (или Restart-Panel.bat) и нажмите «Пересчитать».</p>';return;}
+ if(a.error||b.error||!a.stats||!b.stats){$('ovTable').innerHTML='<p class="warning">Ошибка расчёта: '+(a.error||b.error||'пульт вернул пустой ответ, перезапустите его (Restart-Panel.bat)')+'</p>';return;}
+ const A=a.stats,B=b.stats,ret=s=>s.start?(s.end/s.start-1)*100:0;
+ const row=(k,x,y)=>`<tr><td>${k}</td><td>${x}</td><td>${y}</td></tr>`;
+ $('ovTable').innerHTML=`<table class="ov-cmp"><thead><tr><th></th><th>1000 USDT, 1x (как торгует сканер)</th><th>${num(dep,0)} USDT, x${num(lev,0)} (объём позиции ${num(dep*lev,0)} USDT)</th></tr></thead><tbody>
+ ${row('Баланс: начало → конец',`${num(A.start)} → ${num(A.end)}`,`${num(B.start)} → ${num(B.end)}`)}
+ ${row('Итог, USDT',sg(A.pnl),sg(B.pnl))}
+ ${row('Итог, % от депозита',sg(ret(A),1,' %'),sg(ret(B),1,' %'))}
+ ${row('Макс. просадка',sg(A.max_dd*100,1,' %'),sg(B.max_dd*100,1,' %'))}
+ ${row('Сделок / прибыльных',`${A.trades} / ${A.win_rate==null?'—':num(A.win_rate*100,0)+' %'}`,`${B.trades} / ${B.win_rate==null?'—':num(B.win_rate*100,0)+' %'}`)}
+ ${row('Комиссии, USDT',num(A.fees),num(B.fees))}
+ ${row('Из них сделки без разрывов котировок',sg(A.clean_pnl),sg(B.clean_pnl))}
+ ${row('Сделки с разрывами (результат не проверяем)',sg(A.gapped_pnl),sg(B.gapped_pnl))}
+ ${row('Ликвидаций','—',B.liquidations)}
+ ${row('Пропущено (не было свободной маржи)','—',B.skipped)}
+ </tbody></table>`;
+ $('ovNote').textContent=`Левая колонка — реальные виртуальные сделки сканера (риск 1 USDT на сделку, объём до 100 USDT). Правая — те же сделки, как ордер на весь депозит на Bybit: маржа = весь свободный баланс, объём = баланс × плечо, изолированная маржа, комиссия тейкера Bybit 0,055 % с каждой стороны, ликвидация при движении против позиции на ${num(b.liq_move*100,1)} %. Худшая цена внутри сделки оценена по 5-минутным свечам; funding не учтён. Карточки каждой сделки — в пульте, вкладка «Сделки сканера».`;
+}
+$('ovGo').onclick=loadCmp;['ovSince','ovClean'].forEach(i=>$(i).onchange=loadCmp);
+loadCmp();setInterval(loadCmp,60000);
+})();
+</script>
+<!-- UI_OVERLAY_END -->
+</html>

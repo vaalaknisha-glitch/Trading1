@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Пульт ботов</title>
+<title>Vivaly T-BOT</title>
 <style>
 :root{--bg:#f4f5f7;--card:#fff;--text:#1d2228;--muted:#6b7380;--line:#dde1e6;--accent:#2563eb;--ok:#15803d;--bad:#b91c1c;--warn:#b45309}
 @media (prefers-color-scheme:dark){:root{--bg:#14171c;--card:#1d2128;--text:#e6e8eb;--muted:#9aa3ae;--line:#2c323b;--accent:#60a5fa;--ok:#4ade80;--bad:#f87171;--warn:#fbbf24}}
@@ -37,28 +37,77 @@ iframe{flex:1;width:100%;border:0;background:#fff}
 .bar{display:flex;gap:8px;padding:6px 12px;background:var(--card);border-bottom:1px solid var(--line)}
 .bar button,.btn{border:1px solid var(--line);background:var(--card);color:var(--text);padding:6px 12px;border-radius:6px;font:inherit;cursor:pointer}
 .bar button.on{border-color:var(--accent);color:var(--accent)}
+.set{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:end;margin-bottom:12px}
+.set label{display:flex;flex-direction:column;font-size:12px;color:var(--muted);gap:3px}
+.set input,.set select{width:110px;padding:5px 7px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--text);font:inherit}
+.set label.ck{flex-direction:row;align-items:center;gap:6px;font-size:13px;color:var(--text)}
+.set label.ck input{width:auto}
+.stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-bottom:12px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.stat>span{display:block;color:var(--muted);font-size:12px}.stat b{font-size:16px;font-weight:600}
+.tc{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px 14px;margin-bottom:8px}
+.tc.skip{opacity:.5}
+.tc .hd{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;margin-bottom:8px}
+.tc .hd b{font-size:15px}
+.tag{font-size:12px;padding:1px 6px;border-radius:4px;background:var(--bg);color:var(--muted)}
+.tag.long{color:var(--ok)}.tag.short{color:var(--bad)}.tag.warn{color:var(--warn)}.tag.liq{background:var(--bad);color:#fff}
+.tc .tm{margin-left:auto;color:var(--muted);font-size:12px}
+.tc .gr{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:4px 12px}
+.tc .gr>div>span:first-child{display:block;color:var(--muted);font-size:12px}
+.rowh{margin:18px 0 8px;font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+.rowh:first-child{margin-top:0}
+.cards.two{grid-template-columns:repeat(auto-fit,minmax(420px,1fr))}
+.per{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:8px 0 4px}
+.per div{background:var(--bg);border-radius:6px;padding:6px 8px;text-align:center}
+.per>div>span:first-child{display:block;color:var(--muted);font-size:12px}
+.prog{height:8px;background:var(--bg);border-radius:4px;overflow:hidden;margin:4px 0 8px;position:relative}
+.prog i{position:absolute;top:0;bottom:0;left:0;background:var(--ok)}.prog i.neg{background:var(--bad)}
+.prog b{position:absolute;top:-2px;bottom:-2px;left:50%;width:2px;background:var(--muted)}
+.fn{color:var(--muted);font-size:12px;margin-top:6px}
 pre{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;font-size:12px;white-space:pre-wrap;margin:0}
 </style>
 </head>
 <body>
 <nav>
-  <b>Пульт ботов · PAPER</b>
+  <b>Vivaly T-BOT</b>
   <button data-tab="sum" class="on">Сводка</button>
   <button data-tab="scan">Сканер</button>
+  <button data-tab="trd">Сделки сканера</button>
   <button data-tab="cap">Капитуляция</button>
   <button data-tab="rot">Ротация</button>
   <button data-tab="svc">Служебное</button>
+  <button data-tab="real" style="color:#f59e0b">Реальная торговля</button>
   <span class="sub" id="upd"></span>
 </nav>
 <main>
-  <section id="sum" class="on"><div class="pad"><div class="cards" id="cards"></div>
-    <p class="note">Всё в режиме PAPER: виртуальные деньги, реальных ордеров нет. Сводка обновляется каждые 15 секунд.</p></div></section>
+  <section id="sum" class="on"><div class="pad">
+    <h3 class="rowh">Сканер рынка</h3><div class="cards two" id="row1"></div>
+    <h3 class="rowh">Капитуляция</h3><div class="cards" id="row2"></div>
+    <h3 class="rowh">Ротация</h3><div class="cards" id="row3"></div>
+    <p class="note">Все боты торгуют виртуальными деньгами (реальных ордеров нет). Сводка обновляется каждые 15 секунд, статистика сделок — раз в минуту.</p></div></section>
   <section id="scan" class="frame"><iframe data-src="http://127.0.0.1:8780/"></iframe></section>
+  <section id="trd"><div class="pad">
+    <div class="set">
+      <label>Режим<select id="t_mode" style="width:220px"><option value="sim">Мой депозит и плечо</option><option value="scanner">Как торговал сканер (1x)</option></select></label>
+      <label class="simonly">Депозит, USDT<input id="t_deposit" type="number" min="0" step="0.1" value="20"></label>
+      <label class="simonly">Плечо, x<input id="t_leverage" type="number" min="1" max="100" step="1" value="10"></label>
+      <label class="simonly" style="justify-content:end"><span id="t_size" style="color:var(--text);font-size:13px;padding-bottom:6px"></span></label>
+      <label class="simonly">Комиссия тейкер, %<input id="t_fee" type="number" min="0" max="1" step="0.005" value="0.055"></label>
+      <label>Сделки с даты<input id="t_since" type="date" value="2026-10-12"></label>
+      <label class="ck"><input id="t_clean" type="checkbox">Только с полными котировками</label>
+      <button class="btn" id="t_go">Пересчитать</button>
+    </div>
+    <div class="stats" id="t_stats"></div>
+    <p class="note" id="t_note"></p>
+    <div id="t_list"></div>
+    <button class="btn" id="t_more" style="display:none">Показать ещё</button>
+  </div></section>
   <section id="cap" class="frame"><iframe data-src="/report/capitulation"></iframe></section>
   <section id="rot" class="frame">
-    <div class="bar"><button data-rot="paper" class="on">Основной (1x)</button><button data-rot="compact">Компактный (2x, для сравнения)</button></div>
+    <div class="bar"><button data-rot="paper" class="on">Основной (1x)</button><button data-rot="compact30">30 монет (1x)</button></div>
     <iframe id="rotframe" data-src="/report/rotation/paper"></iframe>
   </section>
+  <section id="real" class="frame"><div class="bar" style="background:#7c2d12;color:#fff;border-color:#9a3412"><b>НАСТОЯЩИЕ ДЕНЬГИ.</b>&nbsp;Реальная торговля на Binance. Все остальные вкладки — виртуальные деньги.</div><iframe data-src="http://127.0.0.1:8780/?view=real"></iframe></section>
   <section id="svc"><div class="pad">
     <div class="cards">
       <div class="card"><h3>Перезапуск</h3>
@@ -91,6 +140,7 @@ function show(tab){
   $$('nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab));
   $$('main section').forEach(s=>s.classList.toggle('on',s.id===tab));
   const f=$('#'+tab+' iframe'); if(f&&!f.src) f.src=f.dataset.src;
+  if(tab==='trd'&&!tData) tLoad();
   try{localStorage.setItem('tab',tab)}catch(e){}
 }
 $$('nav button').forEach(b=>b.onclick=()=>show(b.dataset.tab));
@@ -106,28 +156,140 @@ $$('[data-restart]').forEach(b=>b.onclick=async()=>{
 async function load(){
   let d; try{d=await (await fetch('/api/summary')).json();}catch(e){$('#upd').textContent='пульт не отвечает'; return;}
   $('#upd').textContent='обновлено '+d.now;
-  const s=d.scanner, c=d.capitulation, rp=d.rotation.paper, rc=d.rotation.compact;
+  const s=d.scanner, c=d.capitulation, rp=d.rotation.paper, rc=d.rotation.compact30;
   const brain=(b,name)=>b?row(name,`${b.closed} сделок, ${sgn(b.pnl)}${b.closed?`, прибыльных ${Math.round(b.win/b.closed*100)} %`:''}${b.open?`, открыто ${b.open}`:''}`):'';
   const rot=(r,name,key)=>card(name,'rot:'+key,r.ok,[
     row('Баланс',usd(r.equity)+pct(r.equity,r.capital)),
     row('Дней в работе',r.days??'—'),
     row('Последний день',r.date||'—')],r.error);
-  $('#cards').innerHTML=[
-    card('Сканер рынка (5m)','scan',s.ok,s.equity===undefined?[]:[
-      row('Баланс',usd(s.equity)+pct(s.equity,s.capital)),
-      row('Сегодня',sgn(s.today)),
-      row('Закрыто сделок',s.closed??'—'),
-      row('Открыто позиций',s.open),
-      row('Монет на связи',`${s.live} из ${s.markets}`)],s.error),
-    card('Капитуляция','cap',c.ok,[
+  lastSum=d; renderScan();
+  $('#row2').innerHTML=card('Капитуляция','cap',c.ok,[
       brain(c.rule,'Правило (торгует)'),
       brain(c.ai,'ИИ (тень)'),
-      row('Последний цикл',ago(c.last_cycle_age))],c.ok?null:c.error),
-    rot(rp,'Ротация — основная (1x)','paper'),
-    rot(rc,'Ротация — компактная (2x)','compact'),
-  ].join('');
+      row('Последний цикл',ago(c.last_cycle_age))],c.ok?null:c.error);
+  $('#row3').innerHTML=[rot(rp,'Ротация — основная (1x)','paper'),rot(rc,'Ротация — 30 монет (1x)','compact30')].join('');
   $('#rlog').textContent=d.restart_log.length?d.restart_log.join('\n'):(d.helper?'пусто':'журнала нет: помощник перезапуска, похоже, не установлен');
 }
+
+// ---- Сделки сканера ----
+const TK=['mode','deposit','leverage','fee','since','clean'];
+let tData=null, tShown=0;
+const num=(v,d=2)=>v==null?'—':(+v).toLocaleString('ru-RU',{minimumFractionDigits:d,maximumFractionDigits:d});
+const px=v=>{const a=Math.abs(v),d=a>=100?2:a>=1?4:a>=0.01?6:8;return num(v,d)};
+const dt=t=>new Date(t*1000).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'});
+const dur=s=>{s=Math.round(s);const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return h?`${h}ч ${m}м`:`${m}м ${s%60}с`};
+const REASON={STOP:'Стоп',TARGET:'Цель',LEARNED_EXIT:'Выход модели',TIME:'По времени'};
+function tParams(){
+  const p={}; TK.forEach(k=>{const e=$('#t_'+k); p[k]=e.type==='checkbox'?(e.checked?'1':'0'):e.value;});
+  try{localStorage.setItem('trd',JSON.stringify(p))}catch(e){}
+  $$('.simonly').forEach(e=>e.style.display=p.mode==='sim'?'':'none');
+  tSize();
+  const q=new URLSearchParams({...p,since:p.since?Date.parse(p.since+'T00:00:00')/1000:0}); return q;
+}
+function tCard(t){
+  const sim=tData.mode==='sim', lev=Math.round(t.leverage);
+  const head=`<b>${esc(t.symbol)}</b><span class="tag ${t.side==='LONG'?'long':'short'}">${t.side==='LONG'?'Лонг':'Шорт'}</span>
+    <span class="tag">${lev}x</span><span class="tag">${sim?'Изолированная':'Сканер, 1x'}</span>
+    ${t.skipped?'<span class="tag warn">Пропущена: нет свободной маржи</span>':t.liquidated?'<span class="tag liq">Ликвидация</span>':`<span class="tag">Закрыто · ${REASON[t.reason]||esc(t.reason)}</span>`}
+    ${t.gapped?'<span class="tag warn" title="Во время сделки были разрывы котировок: где сработал стоп/цель, точно неизвестно">разрыв котировок</span>':''}
+    <span class="tm">${dt(t.opened)} Открыто · ${dt(t.closed)} Закрыто (Длительность ${dur(t.closed-t.opened)})</span>`;
+  const coin=t.symbol.replace(/USDT$/,'');
+  const f=(k,v)=>`<div><span>${k}</span>${v}</div>`;
+  const pnl=`<span class="${t.pnl>=0?'pos':'neg'}">${t.pnl>=0?'+':''}${num(t.pnl,2)} USDT</span>`;
+  const roi=`<span class="${t.roi>=0?'pos':'neg'}">${t.roi>=0?'+':''}${num(t.roi*100,2)} %</span>`;
+  return `<div class="tc${t.skipped?' skip':''}"><div class="hd">${head}</div><div class="gr">
+    ${f('Реализованный PnL (USDT)',pnl)}${f('ROI',roi)}
+    ${f(`Объём позиции (${esc(coin)})`,num(t.qty,t.qty>=100?1:4))}
+    ${f('Цена входа',px(t.entry))}${f('Ср. цена закрытия',px(t.exit))}
+    ${f(`Макс. открытый интерес (${esc(coin)})`,num(t.qty,t.qty>=100?1:4))}
+    ${f('Маржа / объём, USDT',`${num(t.margin,2)} / ${num(t.notional,2)}`)}
+    ${f('Комиссии, USDT',num(t.fees,3))}
+    ${f('Худшее движение против',num(t.adverse*100,2)+' %')}
+  </div></div>`;
+}
+function tRender(more){
+  const L=$('#t_list'); if(!more){L.innerHTML='';tShown=0;}
+  const part=tData.trades.slice(tShown,tShown+100); tShown+=part.length;
+  L.insertAdjacentHTML('beforeend',part.map(tCard).join('')||'<p class="note">Сделок за этот период нет.</p>');
+  $('#t_more').style.display=tShown<tData.trades.length?'':'none';
+}
+async function tLoad(){
+  $('#t_note').textContent='Считаю… (первый раз может занять до минуты: читается база сканера)';
+  let d; try{d=await (await fetch('/api/scanner-trades?'+tParams())).json();}catch(e){$('#t_note').textContent='Пульт не ответил'; return;}
+  if(d.error){$('#t_note').textContent='Ошибка: '+d.error; return;}
+  tData=d; const s=d.stats, sim=d.mode==='sim';
+  const st=(k,v)=>`<div class="stat"><span>${k}</span><b>${v}</b></div>`;
+  const ret=s.start?(s.end/s.start-1)*100:0;
+  $('#t_stats').innerHTML=[
+    st(sim?'Депозит: начало → конец':'Капитал сканера: начало → конец',`${num(s.start,2)} → <span class="${s.end>=s.start?'pos':'neg'}">${num(s.end,2)}</span>`),
+    st('Итог',`<span class="${s.pnl>=0?'pos':'neg'}">${s.pnl>=0?'+':''}${num(s.pnl,2)} USDT (${ret>=0?'+':''}${num(ret,1)} %)</span>`),
+    st('Макс. просадка',`<span class="neg">${num(s.max_dd*100,1)} %</span>`),
+    st('Сделок / прибыльных',`${s.trades} / ${s.win_rate==null?'—':num(s.win_rate*100,0)+' %'}`),
+    st('Комиссии',num(s.fees,2)+' USDT'),
+    st('Сделки без разрывов котировок',`<span class="${s.clean_pnl>=0?'pos':'neg'}">${s.clean_pnl>=0?'+':''}${num(s.clean_pnl,2)}</span>`),
+    st('Сделки с разрывами',`<span class="${s.gapped_pnl>=0?'pos':'neg'}">${s.gapped_pnl>=0?'+':''}${num(s.gapped_pnl,2)}</span>`),
+    sim?st('Ликвидаций / пропущено',`${s.liquidations} / ${s.skipped}`):'',
+  ].join('');
+  $('#t_note').textContent=sim
+    ?`Пересчёт тех же сделок сканера, как ордер на весь депозит на Bybit: маржа = весь свободный баланс, объём позиции = баланс × плечо (после прибыли объём растёт, после убытка падает), изолированная маржа, ликвидация при движении против на ${num(d.liq_move*100,1)} % (с учётом поддерживающей маржи 0,5 %). Худшая цена внутри сделки восстановлена по 5-минутным свечам — это оценка. Funding не учтён. Пропущенные сделки: на них не хватило свободной маржи, пока была открыта другая позиция.`
+    :'Как сканер торговал на самом деле: капитал 1000 USDT, риск 1 USDT на сделку, объём до 100 USDT, без плеча (ROI = PnL / объём). Сканер остановлен 14.10, новых сделок не будет.';
+  tRender(false);
+}
+try{const p=JSON.parse(localStorage.getItem('trd')||'null'); if(p) TK.forEach(k=>{const e=$('#t_'+k); if(e&&p[k]!=null){if(e.type==='checkbox')e.checked=p[k]==='1'; else e.value=p[k];}});}catch(e){}
+function tSize(){const d=+$('#t_deposit').value||0,l=+$('#t_leverage').value||1;$('#t_size').textContent=`Объём позиции: ${num(d*l,2)} USDT (маржа ${num(d,2)} × ${l}x)`;}
+['#t_deposit','#t_leverage'].forEach(s=>$(s).addEventListener('input',tSize));
+$('#t_go').onclick=tLoad; $('#t_mode').onchange=tLoad; $('#t_more').onclick=()=>tRender(true);
+
+// ---- Сводка, ряд 1: сканер как есть и мой расчёт ----
+let lastSum=null, scanStats=null, myStats=null;
+const MY={reserve:1000,margin:20,leverage:10};
+async function loadScanStats(){
+  const q=o=>fetch('/api/scanner-trades?'+new URLSearchParams({since:0,...o})).then(r=>r.json());
+  try{[scanStats,myStats]=await Promise.all([q({mode:'scanner'}),q({mode:'sim',deposit:MY.reserve,margin:MY.margin,leverage:MY.leverage})]);}catch(e){}
+  renderScan();
+}
+function periodsBlock(st){
+  if(!st||!st.periods) return '<div class="fn">Статистика сделок загружается…</div>';
+  const days=st.first_opened?Math.max(1,Math.round((Date.now()/1000-st.first_opened)/86400)):0;
+  const P=[['day','24 часа'],['month','Месяц'],['quarter','3 месяца'],['year','Год']];
+  let note=false;
+  const cells=P.map(([k,t])=>{const v=st.periods[k]; if(!v) return '';
+    if(!v.full&&k!=='day') note=true;
+    return `<div><span>${t}${!v.full&&k!=='day'?'*':''}</span>${sgn(v.pnl).replace(' USDT','')}</div>`;}).join('');
+  return `<div class="per">${cells}</div>`+(note?`<div class="fn">* истории сделок пока только ${days} дн. (с ${new Date(st.first_opened*1000).toLocaleDateString('ru-RU')}), поэтому цифра — за всё это время, а не за полный период.</div>`:'');
+}
+function renderScan(){
+  if(!lastSum) return;
+  const s=lastSum.scanner, cfg=s.settings||{}, A=scanStats&&scanStats.stats, B=myStats&&myStats.stats;
+  const cap=cfg.capital??1000, lev=1, risk=cfg.risk_usdt??1, mx=cfg.max_notional??100, mp=cfg.max_positions??8;
+  const atr=cfg.initial_atr??2, rr=cfg.reward_r??2, hold=cfg.max_hold_hours??6;
+  const wr=st=>st&&st.trades?`${st.trades} / ${Math.round(st.win_rate*100)} % в плюс`:'—';
+  const a=card('Сканер — как торгует сейчас','scan',s.ok,[
+    row('Баланс',usd(s.equity)+pct(s.equity,cap)),
+    row('Депозит / плечо',`${num(cap,0)} USDT / ${lev}x`),
+    row('Размер сделки',`до ${num(mx,0)} USDT (${num(mx/cap*100,0)} % депозита), риск ${num(risk,0)} USDT`),
+    row('Вход',s.paper_on===false?'ИИ (новые входы на паузе)':'модель ИИ'),
+    row('Стоп / тейк',`${atr} ATR / ${num(atr*rr,0)} ATR, ИИ ведёт выход, до ${hold} ч`),
+    row('Закрыто сделок',wr(A)),
+    row('Открыто позиций',`${s.open??'—'} из ${mp}`),
+    row('Монет на связи',s.markets?`${s.live} из ${s.markets}`:'—'),
+    row('Без разрывов / с разрывами',A?`${sgn(A.clean_pnl)} / ${sgn(A.gapped_pnl)}`:'—'),
+  ],s.error)+'';
+  const end=B?B.end:null, chg=B?B.end-B.start:0, w=Math.min(50,Math.abs(chg)/MY.reserve*50*5);
+  const b=card(`Мой расчёт — ${MY.margin} USDT × ${MY.leverage}`,'trd',!!B,[
+    `<div class="row"><span>Общий депозит</span><span>${usd(end)}${pct(end,MY.reserve)}</span></div>`,
+    `<div class="prog" title="Прогресс общего депозита ${MY.reserve} USDT: вправо — прибыль, влево — убыток (шкала ±20 %)"><b></b><i class="${chg<0?'neg':''}" style="left:${chg<0?50-w:50}%;width:${w}%"></i></div>`,
+    row('Сделка',`маржа ${MY.margin} USDT целиком × ${MY.leverage} = позиция ${MY.margin*MY.leverage} USDT`),
+    row('Режим',`изолированная, ликвидация при −${num((1/MY.leverage-0.005)*100,1)} %`),
+    row('Вход / стоп / тейк','те же, что у сканера'),
+    row('Закрыто сделок',wr(B)),
+    row('Открыто позиций',`${s.open??'—'} (те же, что у сканера)`),
+    row('Макс. просадка',B?`<span class="neg">${num(B.max_dd*100,1)} %</span>`:'—'),
+    row('Ликвидаций',B?B.liquidations:'—'),
+  ],myStats&&myStats.error);
+  $('#row1').innerHTML=a.replace(/<\/div>$/,periodsBlock(A)+'</div>')+b.replace(/<\/div>$/,periodsBlock(B)+'<div class="fn">Пересчёт тех же сделок сканера: комиссия 0,055 % с каждой стороны, funding не учтён. Подробно по каждой сделке — «Сделки сканера».</div></div>');
+}
+loadScanStats(); setInterval(loadScanStats,60000);
 try{const t=localStorage.getItem('tab'); if(t&&$('#'+t)) show(t);}catch(e){}
 load(); setInterval(load,15000);
 </script>

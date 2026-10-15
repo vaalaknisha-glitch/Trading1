@@ -24,6 +24,10 @@ class Store:
         CREATE TABLE IF NOT EXISTS trades(id INTEGER PRIMARY KEY AUTOINCREMENT,symbol TEXT,opened REAL,closed REAL,body TEXT);
         CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT,t REAL,kind TEXT,body TEXT);
         ''');self.db.commit()
+        # outcome is stored after the large features text: without this index every outcome
+        # filter reads the whole table and blocks the price loop for seconds (quote gaps).
+        try:self.db.execute('CREATE INDEX IF NOT EXISTS samples_outcome ON samples(outcome,symbol,t)');self.db.commit()
+        except sqlite3.OperationalError:pass  # another process holds the write lock: the next start retries
     def get(self,k,default=None):
         r=self.db.execute('SELECT v FROM kv WHERE k=?',(k,)).fetchone();return json.loads(r[0]) if r else default
     def set(self,k,v):
