@@ -6,7 +6,8 @@ class Paper:
     def __init__(self,store,config:Settings):
         self.store=store;self.config=config;self.positions=store.get('positions',{})
         self.enabled=store.get('paper_enabled',True)
-        for p in self.positions.values():p['quality']='GAPPED';p['gap_reason']='Restart: unsampled path unknown'
+        # The restart gap is replayed on exchange 1m candles at the first quote; tick() marks it GAPPED only if that fails.
+        for p in self.positions.values():p['restart_gap']=True
         self.save()
     def save(self):self.store.set('positions',self.positions)
     def pnl_today(self,now):
@@ -40,8 +41,9 @@ class Paper:
         p=self.positions.get(symbol)
         if not p or not (0<bid<=ask):return
         c=self.config;d=1 if p['side']=='LONG' else -1;price=bid if d==1 else ask
-        if now-p.get('last_quote',now)>15:p['quality']='GAPPED';p['gap_reason']='Quote gap: intragap stop/target unknown'
-        p['last_quote']=now
+        if now-p.get('last_quote',now)>15:
+            p['quality']='GAPPED';p['gap_reason']='Restart: unsampled path unknown' if p.get('restart_gap') else 'Quote gap: intragap stop/target unknown'
+        p.pop('restart_gap',None);p['last_quote']=now
         stop=d*(price-p['stop'])<=0;target=target_hit(p,price)
         if exit_decision and exit_decision['action']=='CLOSE':learned_close=True
         reason='STOP' if stop else 'TARGET' if target else 'TIME' if now-p['opened']>=c.max_hold_hours*3600 else 'LEARNED_EXIT' if learned_close and now-p['opened']>=300 else 'MODEL_REVERSAL' if opposite and now-p['opened']>=300 else None
@@ -49,11 +51,7 @@ class Paper:
             if reason=='LEARNED_EXIT' and exit_decision:
                 p['exit_decision']=exit_decision;p['exit_action']='CLOSE'
                 self.store.event('PAPER_DYNAMIC_EXIT',dict(symbol=symbol,t=now,decision=exit_decision))
-            exit_price=price*(1-d*c.slippage);fees=(p['entry']+exit_price)*p['qty']*c.fee
-            trade=dict(**p,closed=now,exit=exit_price,reason=reason,pnl=d*(exit_price-p['entry'])*p['qty']-fees,fees=fees)
-            with self.store.db:self.store.db.execute('INSERT INTO trades(symbol,opened,closed,body) VALUES (?,?,?,?)',
-                (symbol,p['opened'],now,__import__('json').dumps(trade,ensure_ascii=False)))
-            del self.positions[symbol];self.save();return trade
+            return self.close(symbol,price,reason,now)
         p['best']=max(p['best'],price) if d==1 else min(p['best'],price)
         a=atr if atr and atr>0 else p['atr']
         if exit_decision and now-p['opened']>=300:
@@ -67,6 +65,36 @@ class Paper:
             p['stop']=max(p['stop'],candidate) if d==1 else min(p['stop'],candidate)
         p['unrealized']=d*(price-p['entry'])*p['qty']-(price+p['entry'])*p['qty']*c.fee
         self.save()
+    def close(self,symbol,price,reason,now):
+        p=self.positions[symbol];c=self.config;d=1 if p['side']=='LONG' else -1;p.pop('restart_gap',None)
+        exit_price=price*(1-d*c.slippage);fees=(p['entry']+exit_price)*p['qty']*c.fee
+        trade=dict(**p,closed=now,exit=exit_price,reason=reason,pnl=d*(exit_price-p['entry'])*p['qty']-fees,fees=fees)
+        with self.store.db:self.store.db.execute('INSERT INTO trades(symbol,opened,closed,body) VALUES (?,?,?,?)',
+            (symbol,p['opened'],now,__import__('json').dumps(trade,ensure_ascii=False)))
+        del self.positions[symbol];self.save();return trade
+    def replay_gap(self,symbol,bars,now):
+        """Walk exchange 1m candles [(open_time,o,h,l,c)] through a quote gap.
+        Stop is checked before target inside a candle (conservative), a candle opening beyond
+        the stop fills at its open, and trailing uses each candle's extreme only from the next candle.
+        Returns None when the candles do not cover the gap, else the closed trade or {}."""
+        p=self.positions.get(symbol)
+        if not p:return None
+        c=self.config;d=1 if p['side']=='LONG' else -1;start=p['last_quote'];a=p['atr']
+        bars=sorted(b for b in bars if b[0]+60>start and b[0]<=now)
+        if not bars or bars[0][0]>start or now-bars[-1][0]>120 or any(y[0]-x[0]!=60 for x,y in zip(bars,bars[1:])):return None
+        for t,o,h,l,cl in bars:
+            adverse,favour=(l,h) if d==1 else (h,l);end=min(t+60,now)
+            if d*(adverse-p['stop'])<=0:
+                p['gap_fill']='KLINES_1M';return self.close(symbol,o if d*(o-p['stop'])<=0 else p['stop'],'STOP',end)
+            if p.get('target') is not None and d*(favour-p['target'])>=0:
+                p['gap_fill']='KLINES_1M';return self.close(symbol,o if d*(o-p['target'])>=0 else p['target'],'TARGET',end)
+            if end-p['opened']>=c.max_hold_hours*3600:
+                p['gap_fill']='KLINES_1M';return self.close(symbol,cl,'TIME',end)
+            trail(p,favour,a)
+            if p.get('dynamic_trail_atr') is None and d*(favour-p['entry'])>=abs(p['entry']-p['initial_stop']):
+                candidate=p['best']-d*c.trail_atr*a
+                p['stop']=max(p['stop'],candidate) if d==1 else min(p['stop'],candidate)
+        p['last_quote']=now;p.pop('restart_gap',None);p['gaps_replayed']=p.get('gaps_replayed',0)+1;self.save();return {}
     def status(self,now):
         trades=self.store.trades();total=self.store.db.execute('SELECT count(*) FROM trades').fetchone()[0]
         return dict(enabled=self.enabled,positions=list(self.positions.values()),trades=trades,closed_count=total,
