@@ -243,6 +243,7 @@ class Service:
                         s=self.markets.get(p['symbol']);q=self.feed.quotes.get(p['symbol'])
                         if s and q:await self.live.tick(s,q,self.feed.now(),self.exit_policy)
                     while not self.real_signals.empty():await self.live.enter(self.real_signals.get_nowait())
+                self.real_stop_logged=None
                 if self.live.net_failures:
                     self.live.net_failures=0
                     if self.live.armed:self.live.note='Реальная торговля включена'
@@ -253,7 +254,9 @@ class Service:
                     self.store.event('REAL_NETWORK_RETRY',dict(attempt=self.live.net_failures,detail=exc.detail))
                 else:
                     self.live.net_failures=0;self.live.error(exc)
-                    self.store.event('REAL_STOPPED',dict(reason=str(exc)))
+                    # The same failure repeats every cycle until it is resolved; log it once, not every 2 seconds.
+                    if str(exc)!=getattr(self,'real_stop_logged',None):
+                        self.real_stop_logged=str(exc);self.store.event('REAL_STOPPED',dict(reason=str(exc)))
             await asyncio.sleep(2)
     async def learning(self):
         import subprocess,sys

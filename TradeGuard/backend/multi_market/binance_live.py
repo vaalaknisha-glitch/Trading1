@@ -209,16 +209,29 @@ class Live:
         params.setdefault('positionSide','BOTH')
         self.state['intent']=dict(kind=kind,cid=cid,symbol=params['symbol'],created=time.time(),context=context);self.save()
         try:await self.client.call('POST','/fapi/v1/order',params)
-        except LiveError:
-            # Response may be lost after exchange acceptance. Resolve by the same ID.
+        except LiveError as exc:
+            if isinstance(exc.code,int) and exc.code<0 and exc.code!=-1007:
+                # Binance answered with a refusal code: the order was not accepted, so there is nothing to reconcile.
+                # Typical case: the exchange stop closed the position a moment before the bot's own market close.
+                self.state.pop('intent',None);self.save()
+                self.store.event('REAL_ORDER_REJECTED',dict(kind=kind,symbol=params['symbol'],code=exc.code))
+                if kind=='exit' and self.state.get('position'):
+                    # Reconcile at once: if the position is already flat it is booked; if not, the close is retried later.
+                    self.state['position']['exit_rejected_at']=time.time();self.save();self.last_sync=0;return
+                raise
+            # No answer (network) or -1007/HTTP 5xx: the order may have been accepted. Resolve by the same ID.
             self.armed=False;self.note='Проверяем неизвестный результат ордера; повторный вход запрещён'
         await self.resolve_intent()
     async def resolve_intent(self):
         intent=self.state.get('intent')
         if not intent:return
         try:r=await self.client.call('GET','/fapi/v1/order',dict(symbol=intent['symbol'],origClientOrderId=intent['cid']))
-        except LiveError:
-            self.armed=False;raise LiveError('ORDER_RESULT_UNKNOWN') from None
+        except LiveError as exc:
+            if exc.code==-2013 and time.time()-intent['created']>30:
+                # Binance still has no order with this ID long after it was sent: the order never reached the exchange.
+                self.store.event('REAL_ORDER_NOT_FOUND',dict(kind=intent['kind'],symbol=intent['symbol']))
+                self.state.pop('intent',None);self.save();return
+            self.armed=False;raise LiveError('ORDER_RESULT_UNKNOWN',str(exc.code)) from None
         if r['status'] not in ('FILLED','CANCELED','EXPIRED','REJECTED','EXPIRED_IN_MATCH'):
             # Cancel remaining quantity before adopting a partial fill. No duplicate entry.
             self.armed=False
@@ -348,7 +361,11 @@ class Live:
             d=1 if p['side']=='LONG' else -1;price=q['bid'] if d==1 else q['ask'];a=s.get('atr') or p['atr']
             if now-p['last_quote']>15:p['quality']='GAPPED'
             p['last_quote']=now
+            if now-p.get('exit_rejected_at',0)<15:return
             reason='STOP' if d*(price-p['stop'])<=0 else 'TARGET' if target_hit(p,price) else 'TIME' if now-p['opened']>=self.config.max_hold_hours*3600 else None
+            if reason=='STOP':
+                await self.stop_hit(p,reason,now);return
+            if p.pop('stop_seen',None) is not None:p.pop('close_reason',None)
             if reason:await self.close_position(reason);return
             if now-p['opened']>=300 and 0<=now-s.get('t',0)<=90 and s.get('t',0)>p.get('last_policy_candle',0):
                 state={**p,'d':d,'risk':abs(p['entry']-p['initial_stop']),'config':self.config.model_dump()}
@@ -363,8 +380,15 @@ class Live:
                 candidate=p['best']-d*self.config.trail_atr*a
                 p['stop']=max(p['stop'],candidate) if d==1 else min(p['stop'],candidate)
             self.save()
-            if d*(price-p['stop'])<=0:await self.close_position('TRAIL_STOP');return
+            if d*(price-p['stop'])<=0:await self.stop_hit(p,'TRAIL_STOP',now);return
             await self.protect()
+    async def stop_hit(self,p,reason,now):
+        # The exchange stop at the same level closes the position by itself. A market close sent at the same moment
+        # races it and is refused once the position is gone, so give the exchange a few seconds first.
+        if p.get('exchange_stop')==quantize(p['stop'],p['tick'],up=p['side']=='LONG'):
+            first=p.setdefault('stop_seen',now);p['close_reason']=reason;self.save();self.last_sync=0
+            if now-first<12:return
+        await self.close_position(reason)
     def error(self,exc):
         self.armed=False;self.note=str(exc) if isinstance(exc,LiveError) else 'Сбой реального режима; новые входы остановлены'
     async def shutdown(self):
