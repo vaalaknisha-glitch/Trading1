@@ -177,3 +177,14 @@ def test_default_schedule_unchanged_one_tranche_per_day():
     from backend.rotation.strategy import rebalances_today
     for d in range(20000, 20014):
         assert sum(rebalances_today(d, o, RotationConfig()) for o in range(7)) == 1
+
+
+def test_looks_tradfi_weekend_turnover():
+    from backend.rotation.data import looks_tradfi
+    days = np.arange(20500, 20620)
+    weekend = ((days + 3) % 7) >= 5
+    crypto = np.where(weekend, 80.0, 100.0)
+    stock = np.where(weekend, 10.0, 100.0)
+    assert not looks_tradfi(days, crypto, 20450)
+    assert looks_tradfi(days, stock, 20450)
+    assert not looks_tradfi(days, stock, 20000)      # listed before TradFi perpetuals existed

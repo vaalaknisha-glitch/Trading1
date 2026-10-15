@@ -50,7 +50,8 @@ def _paths(cfg: RotationConfig, name: str | None = None):
     return d / f"{name}.sqlite", d / f"{name}_report.html", d / f"{name}.lock"
 
 
-TITLES = {"paper": "Ротация — PAPER", "compact": "Компактная ротация 2x — PAPER"}
+TITLES = {"paper": "Ротация — PAPER", "compact": "Компактная ротация 2x — PAPER",
+          "compact30": "Ротация 30 монет — PAPER"}
 ABOUT = {"compact": COMPACT_ABOUT}
 
 

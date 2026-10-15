@@ -55,4 +55,8 @@ COMPACT = RotationConfig(
     name="compact", universe_size=20, universe_prefilter=60, selection="count", n_per_side=8,
     tranches=1, rebalance_days=7, gross_leverage=2.0, min_trade_usdt=5.0,
 )
-PROFILES = {"paper": RotationConfig(), "compact": COMPACT}
+# Replacement for COMPACT (FINDINGS §17): 30 coins, the same 7-tranche blend as `paper`, 25 % no-trade band.
+# On the survivorship-free sample 2021–2026: +29 %/yr, Sharpe 1.0, max DD −25 %, every year positive.
+# Fewer positions than `paper` (~30 vs ~40) — closer to Bybit's 5 USDT minimum order for a small deposit.
+COMPACT30 = RotationConfig(name="compact30", universe_size=30, universe_prefilter=70, band_frac=0.25, min_trade_usdt=5.0)
+PROFILES = {"paper": RotationConfig(), "compact": COMPACT, "compact30": COMPACT30}
