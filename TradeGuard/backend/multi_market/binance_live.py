@@ -108,6 +108,11 @@ def order_size(info,price,atr,available,cap,risk,fee,leverage=1,initial_atr=2):
     if float(qty)<float(lot['minQty']) or float(qty)*price<minimum:raise LiveError('BELOW_EXCHANGE_MINIMUM')
     return qty,f['PRICE_FILTER']['tickSize']
 
+def safe_leverage(leverage,price,atr,initial_atr=2,mmr=.005,buffer=.01):
+    # Isolated liquidation sits about 1/leverage - maintenance margin away from entry. Keep it beyond the initial stop
+    # with a buffer, otherwise Binance liquidates the position before the stop can close it (BRUSDT 16.10: stop 11.4 %, 10x).
+    return max(1,min(leverage,int(1/(initial_atr*atr/price+mmr+buffer))))
+
 class Live:
     def __init__(self,config,path=None):
         self.config=config;self.store=Store(path or HOME/'live.sqlite');self.client=None
@@ -368,14 +373,15 @@ class Live:
             bid,ask=float(quote['bidPrice']),float(quote['askPrice'])
             if not 0<bid<=ask or (ask-bid)/bid*10000>self.config.max_spread_bps:raise LiveError('SPREAD_TOO_WIDE')
             price=ask if signal['side']=='LONG' else bid
-            qty,tick=order_size(info,price,signal['atr'],min(self.available,self.limits.budget_usdt),self.max_notional,min(self.risk,self.daily_limit+self.daily),float(fees['takerCommissionRate']),self.limits.leverage,self.config.initial_atr)
+            leverage=safe_leverage(self.limits.leverage,price,signal['atr'],self.config.initial_atr)
+            qty,tick=order_size(info,price,signal['atr'],min(self.available,self.limits.budget_usdt),self.max_notional,min(self.risk,self.daily_limit+self.daily),float(fees['takerCommissionRate']),leverage,self.config.initial_atr)
             try:await self.client.call('POST','/fapi/v1/marginType',{'symbol':symbol,'marginType':self.limits.margin_mode})
             except LiveError as exc:
                 if exc.code!=-4046:raise
-            confirmed=await self.client.call('POST','/fapi/v1/leverage',{'symbol':symbol,'leverage':self.limits.leverage})
-            if confirmed.get('leverage')!=self.limits.leverage:raise LiveError('LEVERAGE_NOT_CONFIRMED')
+            confirmed=await self.client.call('POST','/fapi/v1/leverage',{'symbol':symbol,'leverage':leverage})
+            if confirmed.get('leverage')!=leverage:raise LiveError('LEVERAGE_NOT_CONFIRMED')
             if float(qty)*price>float(confirmed.get('maxNotionalValue','inf')):raise LiveError('EXCHANGE_NOTIONAL_LIMIT')
-            await self.submit_market('entry',dict(symbol=symbol,side='BUY' if signal['side']=='LONG' else 'SELL',quantity=qty,positionSide=self.position_side(signal['side'])),{**signal,'tick':tick,'limits':self.limits.model_dump()})
+            await self.submit_market('entry',dict(symbol=symbol,side='BUY' if signal['side']=='LONG' else 'SELL',quantity=qty,positionSide=self.position_side(signal['side'])),{**signal,'tick':tick,'limits':{**self.limits.model_dump(),'leverage':leverage}})
     async def tick(self,s,q,now,policy):
         async with self.lock:
             p=self.state.get('position')

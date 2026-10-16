@@ -3,7 +3,7 @@ import json
 import time
 import httpx
 import pytest
-from backend.multi_market.binance_live import Client,Live,LiveError,quantize,order_size
+from backend.multi_market.binance_live import Client,Live,LiveError,quantize,order_size,safe_leverage
 from backend.multi_market.config import Settings
 
 INFO={'symbol':'XUSDT','status':'TRADING','quoteAsset':'USDT','filters':[
@@ -245,6 +245,18 @@ def test_selected_leverage_sent_and_saved_on_entry(tmp_path):
         l.armed=True;await l.enter(s)
         assert any(path=='/fapi/v1/leverage' and p['leverage']==5 for m,path,p in e.calls)
         assert l.state['position']['limits']['leverage']==5
+        await l.shutdown()
+    asyncio.run(run())
+
+def test_wide_stop_lowers_leverage_so_liquidation_stays_beyond_stop(tmp_path):
+    assert safe_leverage(10,.41565,.02361)==7  # BRUSDT 16.10: stop 11.4 % away, 10x would liquidate at ~9.5 %
+    assert safe_leverage(10,1,.01)==10 and safe_leverage(3,1,.2)==2 and safe_leverage(3,1,.5)==1
+    async def run():
+        l,e,s=setup(tmp_path);l.armed=False
+        await l.configure(dict(budget_usdt=100,max_notional=50,leverage=10,risk_percent=5,daily_loss_percent=10))
+        l.armed=True;await l.enter({**s,'atr':.06})
+        assert [p['leverage'] for m,path,p in e.calls if path=='/fapi/v1/leverage']==[7]
+        assert l.state['position']['limits']['leverage']==7 and l.limits.leverage==10
         await l.shutdown()
     asyncio.run(run())
 
