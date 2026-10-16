@@ -412,11 +412,12 @@ function buildReal(sec){
  const E=n=>form.elements.namedItem(n), grid=form.querySelector('.grid');
  const dep=E('budget_usdt'),lev=E('leverage'),risk=E('risk_percent'),mx=E('max_notional'),day=E('daily_loss_percent');
  const rows=document.createElement('div');rows.className='rv-rows';grid.replaceWith(rows);
+ const active=document.createElement('div');active.id='rvActive';active.className='rv-calc';rows.before(active);
  const addRow=(left,desc)=>{const r=document.createElement('div');r.className='rv-row';const d=document.createElement('div');d.className='rv-d';d.innerHTML=desc;r.append(left,d);rows.append(r);return r;};
  const lab=(t,inp)=>{const l=document.createElement('label');l.append(t,inp);return l;};
  dep.step='0.1';dep.min='0';lev.step='1';risk.step='0.1';risk.min='0';
  addRow(lab('Депозит — настоящие деньги, USDT',dep),'Сколько своих денег бот может использовать на фьючерсном счёте Binance. Эта сумма целиком идёт в маржу сделки (изолированная маржа, одна позиция за раз). <b>Для теста: 20 USDT.</b>');
- addRow(lab('Плечо, x',lev),'Объём позиции считается сам: депозит × плечо. Чем больше плечо, тем ближе ликвидация: при 10x — движение цены против позиции примерно на 9,5 %. <b>Для теста: 10x.</b>');
+ addRow(lab('Плечо, x',lev),'Объём позиции считается сам: депозит × плечо. Чем больше плечо, тем ближе ликвидация: при 10x — движение цены против позиции примерно на 9,5 %. Позиция больше депозита получается только с плечом, но её размер ещё ограничивает «Макс. убыток на стопе» ниже.');
  const mm=document.createElement('input');mm.type='hidden';mm.name='margin_mode';mm.value='ISOLATED';form.append(mm);
  const seg=document.createElement('div');seg.innerHTML='<div style="font-size:14px;margin-bottom:6px">Режим маржи</div><div class="rv-seg"><button type="button" data-mm="ISOLATED">Изолированная</button><button type="button" data-mm="CROSSED">Кросс</button></div>';
  addRow(seg,'<b>Изолированная</b> (по умолчанию): в сделке участвует только депозит, при ликвидации теряется максимум он. <b>Кросс</b>: за позицию отвечает весь баланс фьючерсного счёта. <b>Для теста: изолированная.</b><span id="rvMMNote"></span>');
@@ -432,7 +433,7 @@ function buildReal(sec){
  setMM('ISOLATED');
  const auto=document.createElement('div');auto.innerHTML='<div style="font-size:14px">Объём позиции (считается сам)</div><div class="rv-auto" id="rvSize">—</div>';
  addRow(auto,'= депозит × плечо. Это максимум: позиция может быть меньше, если её не позволяет ограничение убытка ниже или правила биржи.');
- addRow(lab('Макс. убыток на стопе, % депозита',risk),'При входе бот ставит стоп на бирже на 2 ATR от цены входа — у сканера это обычно <b>1,3–3,3 % цены</b> (в среднем 2 %). Дальше ИИ ведёт сделку и может только подтягивать стоп, но не отодвигать. С плечом убыток на стопе умножается: <b>движение цены × плечо</b>. Если при полном объёме убыток вышел бы больше этого лимита, бот уменьшит позицию. <b>Для теста: 20 %.</b><div class="rv-calc" id="rvCalc"></div>');
+ addRow(lab('Макс. убыток на стопе, % депозита',risk),'При входе бот ставит стоп на бирже на 2 ATR от цены входа — у сканера это обычно <b>1,3–3,3 % цены</b> (в среднем 2 %). Дальше ИИ ведёт сделку и может только подтягивать стоп, но не отодвигать. С плечом убыток на стопе умножается: <b>движение цены × плечо</b>. Если при полном объёме убыток вышел бы больше этого лимита, бот уменьшит позицию. Пример: депозит 20, лимит 5 % = 1 USDT; стоп 2 % цены → позиция не больше ~45 USDT (1 / 2,14 %). Чтобы плечо 10x давало полную позицию 200 USDT при стопе 2 %, нужен лимит около 20 % (4 USDT).<div class="rv-calc" id="rvCalc"></div>');
  const ck=document.createElement('input');ck.type='checkbox';ck.name='stop_after_loss';ck.id='rvStopAfter';ck.checked=true;
  const cl=document.createElement('label');cl.className='rv-check';cl.append(ck,'Останавливать бота после стоп-лосса');
  addRow(cl,'Если сделка закрылась в минус, новые входы выключаются, пока вы снова не нажмёте «Запустить». Открытых позиций это не касается. <b>По умолчанию включено.</b><span id="rvStopNote"></span>');
@@ -457,6 +458,10 @@ function buildReal(sec){
  setInterval(async()=>{try{const s=await (await fetch('/api/status')).json();const st=s.real?.settings||{};window.rvDecorate&&window.rvDecorate(s);serverHasStop='stop_after_loss' in st;
    ck.disabled=!serverHasStop||$('realSettingsFields').disabled;$('rvStopNote').textContent=serverHasStop?'':' Заработает после перезапуска сканера (вкладка «Служебное»).';
    if(serverHasStop&&!synced){ck.checked=!!st.stop_after_loss;setMM(st.margin_mode||'ISOLATED');synced=true;}
+   {const a=$('rvActive');if(a&&st.budget_usdt){const f=v=>Number(v).toLocaleString('ru-RU',{maximumFractionDigits:2});
+    const changed=Number(dep.value)!==st.budget_usdt||Number(lev.value)!==st.leverage||Number(risk.value)!==st.risk_percent;
+    a.innerHTML=`Сейчас бот торгует с сохранёнными параметрами: депозит <b>${f(st.budget_usdt)} USDT</b>, плечо <b>${f(st.leverage)}x</b>, убыток на стопе <b>${f(st.risk_percent)} %</b> (${f(st.budget_usdt*st.risk_percent/100)} USDT).`+
+     (changed?`<div style="color:#f2a36b;margin-top:6px"><b>Поля ниже изменены, но не сохранены</b>, бот их не использует. ${$('realSettingsFields').disabled?'Сохранить можно, когда новые входы остановлены и реальной позиции нет: остановите торговлю, дождитесь закрытия сделки (или закройте её кнопкой) и нажмите «Сохранить параметры».':'Нажмите «Сохранить параметры».'}</div>`:'');}}
    seg.querySelectorAll('button').forEach(b=>b.disabled=!serverHasStop||$('realSettingsFields').disabled);$('rvMMNote').textContent=serverHasStop?'':' Переключатель заработает после перезапуска сканера.';window.previewLimits();}catch(e){}},3000);
  window.previewLimits();
  // 4. position + history
