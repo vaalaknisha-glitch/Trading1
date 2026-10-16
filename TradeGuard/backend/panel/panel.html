@@ -69,7 +69,6 @@ pre{background:var(--card);border:1px solid var(--line);border-radius:8px;paddin
 </head>
 <body>
 <nav>
-  <b>Vivaly T-BOT</b>
   <button data-tab="sum" class="on">Сводка</button>
   <button data-tab="scan">Сканер</button>
   <button data-tab="trd">Сделки сканера</button>
@@ -81,9 +80,9 @@ pre{background:var(--card);border:1px solid var(--line);border-radius:8px;paddin
 </nav>
 <main>
   <section id="sum" class="on"><div class="pad">
-    <h3 class="rowh">Сканер рынка</h3><div class="cards two" id="row1"></div>
-    <h3 class="rowh">Капитуляция</h3><div class="cards" id="row2"></div>
-    <h3 class="rowh">Ротация</h3><div class="cards" id="row3"></div>
+    <h3 class="rowh">Виртуальный счёт</h3><div class="cards two" id="row1"></div>
+    <h3 class="rowh">Капитуляция</h3><div class="cards two" id="row2"></div>
+    <h3 class="rowh">Ротация</h3><div class="cards two" id="row3"></div>
     <p class="note">Все боты торгуют виртуальными деньгами (реальных ордеров нет). Сводка обновляется каждые 15 секунд, статистика сделок — раз в минуту.</p></div></section>
   <section id="scan" class="frame"><iframe data-src="http://127.0.0.1:8780/"></iframe></section>
   <section id="trd"><div class="pad">
@@ -158,16 +157,17 @@ async function load(){
   let d; try{d=await (await fetch('/api/summary')).json();}catch(e){$('#upd').textContent='пульт не отвечает'; return;}
   $('#upd').textContent='обновлено '+d.now;
   const s=d.scanner, c=d.capitulation, rp=d.rotation.paper, rc=d.rotation.compact30;
-  const brain=(b,name)=>b?row(name,`${b.closed} сделок, ${sgn(b.pnl)}${b.closed?`, прибыльных ${Math.round(b.win/b.closed*100)} %`:''}${b.open?`, открыто ${b.open}`:''}`):'';
   const rot=(r,name,key)=>card(name,'rot:'+key,r.ok,[
     row('Баланс',usd(r.equity)+pct(r.equity,r.capital)),
     row('Дней в работе',r.days??'—'),
     row('Последний день',r.date||'—')],r.error);
   lastSum=d; renderScan();
-  $('#row2').innerHTML=card('Капитуляция','cap',c.ok,[
-      brain(c.rule,'Правило (торгует)'),
-      brain(c.ai,'ИИ (тень)'),
+  const capCard=(b,name)=>card(name,'cap',c.ok,[
+      row('Закрыто сделок',b?`${b.closed}${b.closed?` / ${Math.round(b.win/b.closed*100)} % в плюс`:''}`:'—'),
+      row('Результат',b?sgn(b.pnl):'—'),
+      row('Открыто позиций',b?b.open||0:'—'),
       row('Последний цикл',ago(c.last_cycle_age))],c.ok?null:c.error);
+  $('#row2').innerHTML=capCard(c.rule,'Правило (торгует)')+capCard(c.ai,'ИИ (тень, только тест)');
   $('#row3').innerHTML=[rot(rp,'Ротация — основная (1x)','paper'),rot(rc,'Ротация — 30 монет (1x)','compact30')].join('');
   $('#rlog').textContent=d.restart_log.length?d.restart_log.join('\n'):(d.helper?'пусто':'журнала нет: помощник перезапуска, похоже, не установлен');
 }
@@ -245,22 +245,23 @@ function tSize(){const d=+$('#t_deposit').value||0,mg=+$('#t_margin').value||0,l
 $('#t_go').onclick=tLoad; $('#t_mode').onchange=tLoad; $('#t_more').onclick=()=>tRender(true);
 
 // ---- Сводка, ряд 1: сканер как есть и мой расчёт ----
-let lastSum=null, scanStats=null, myStats=null;
+let lastSum=null, scanStats=null, myStats=null, scanCur=null, myCur=null;
+const CUR=1791763200; // 12.10: current entry model, exploration off
 const MY={reserve:200,margin:20,leverage:10,max:8};
 async function loadScanStats(){
   const q=o=>fetch('/api/scanner-trades?'+new URLSearchParams({since:0,...o})).then(r=>r.json());
-  try{[scanStats,myStats]=await Promise.all([q({mode:'scanner'}),q({mode:'sim',deposit:MY.reserve,margin:MY.margin,leverage:MY.leverage})]);}catch(e){}
+  const sim={mode:'sim',deposit:MY.reserve,margin:MY.margin,leverage:MY.leverage};
+  try{[scanStats,myStats,scanCur,myCur]=await Promise.all([q({mode:'scanner'}),q(sim),q({mode:'scanner',since:CUR}),q({...sim,since:CUR})]);}catch(e){}
   renderScan();
 }
 function periodsBlock(st){
   if(!st||!st.periods) return '<div class="fn">Статистика сделок загружается…</div>';
   const days=st.first_opened?Math.max(1,Math.round((Date.now()/1000-st.first_opened)/86400)):0;
   const P=[['day','24 часа'],['month','Месяц'],['quarter','3 месяца'],['year','Год']];
-  let note=false;
   const cells=P.map(([k,t])=>{const v=st.periods[k]; if(!v) return '';
-    if(!v.full&&k!=='day') note=true;
-    return `<div><span>${t}${!v.full&&k!=='day'?'*':''}</span>${sgn(v.pnl).replace(' USDT','')}</div>`;}).join('');
-  return `<div class="per">${cells}</div>`+(note?`<div class="fn">* истории сделок пока только ${days} дн. (с ${new Date(st.first_opened*1000).toLocaleDateString('ru-RU')}), поэтому цифра — за всё это время, а не за полный период.</div>`:'');
+    // no number when the history is shorter than the period
+    return `<div><span>${t}</span>${!v.full&&k!=='day'?'<span style="color:var(--muted)">—</span>':sgn(v.pnl).replace(' USDT','')}</div>`;}).join('');
+  return `<div class="per">${cells}</div>`;
 }
 function renderScan(){
   if(!lastSum) return;
@@ -268,31 +269,39 @@ function renderScan(){
   const cap=cfg.capital??1000, lev=1, risk=cfg.risk_usdt??1, mx=cfg.max_notional??100, mp=cfg.max_positions??8;
   const atr=cfg.initial_atr??2, rr=cfg.reward_r??2, hold=cfg.max_hold_hours??6;
   const wr=st=>st&&st.trades?`${st.trades} / ${Math.round(st.win_rate*100)} % в плюс`:'—';
-  const a=card('Сканер — как торгует сейчас','scan',s.ok,[
-    row('Баланс',usd(s.equity)+pct(s.equity,cap)),
-    row('Депозит / плечо',`${num(cap,0)} USDT / ${lev}x`),
-    row('Размер сделки',`до ${num(mx,0)} USDT (${num(mx/cap*100,0)} % депозита), риск ${num(risk,0)} USDT`),
-    row('Вход',s.paper_on===false?'ИИ (новые входы на паузе)':'модель ИИ'),
-    row('Стоп / тейк',`${atr} ATR / ${num(atr*rr,0)} ATR, ИИ ведёт выход, до ${hold} ч`),
+  const since=st=>st&&st.first_opened?new Date(st.first_opened*1000).toLocaleDateString('ru-RU'):'—';
+  const cur=x=>{const c=x&&x.stats;return c?`${sgn(c.pnl)}${pct(c.start+c.pnl,c.start)}, ${c.trades} сделок`:'—';};
+  const stop=`${atr} ATR / ${num(atr*rr,0)} ATR, ИИ ведёт выход, до ${hold} ч`;
+  const entry=s.paper_on===false?'модель ИИ (новые входы на паузе)':'модель ИИ';
+  const a=card('Стратегия 1х','scan',s.ok,[
+    row('Общий депозит',usd(s.equity)+pct(s.equity,cap)),
+    row('Сделка',`до ${num(mx,0)} USDT без плеча, риск ${num(risk,0)} USDT`),
+    row('Режим','1x, ликвидации нет'),
+    row('Вход',entry),
+    row('Стоп / тейк',stop),
     row('Закрыто сделок',wr(A)),
     row('Открыто позиций',`${s.open??'—'} из ${mp}`),
-    row('Монет на связи',s.markets?`${s.live} из ${s.markets}`:'—'),
+    row('Макс. просадка',A?`<span class="neg">${num(A.max_dd*100,1)} %</span>`:'—'),
+    row('Ликвидаций','0'),
     row('Без разрывов / с разрывами',A?`${sgn(A.clean_pnl)} / ${sgn(A.gapped_pnl)}`:'—'),
-  ],s.error)+'';
-  const end=B?B.end:null, chg=B?B.end-B.start:0, w=Math.min(50,Math.abs(chg)/MY.reserve*50*5);
-  const b=card(`Мой расчёт — ${MY.reserve} USDT, по ${MY.margin} × ${MY.leverage}x`,'trd',!!B,[
-    `<div class="row"><span>Общий депозит</span><span>${usd(end)}${pct(end,MY.reserve)}</span></div>`,
-    `<div class="prog" title="Прогресс общего депозита ${MY.reserve} USDT: вправо — прибыль, влево — убыток (шкала ±20 %)"><b></b><i class="${chg<0?'neg':''}" style="left:${chg<0?50-w:50}%;width:${w}%"></i></div>`,
-    row('Сделка',`маржа ${MY.margin} USDT × ${MY.leverage}x = позиция ${MY.margin*MY.leverage} USDT, до ${MY.max} сделок сразу`),
+    row('С 12.10 (текущая модель)',cur(scanCur)),
+  ],s.error);
+  const b=card('Стратегия 10х','trd',!!B,[
+    row('Общий депозит',`${usd(B?B.end:null)}${B?pct(B.end,MY.reserve):''}`),
+    row('Сделка',`маржа ${MY.margin} USDT × ${MY.leverage}x = ${MY.margin*MY.leverage} USDT`),
     row('Режим',`изолированная, ликвидация при −${num((1/MY.leverage-0.005)*100,1)} %`),
-    row('Вход / стоп / тейк','те же, что у сканера'),
+    row('Вход',entry),
+    row('Стоп / тейк',stop),
     row('Закрыто сделок',wr(B)),
-    row('Открыто позиций',`${s.open??'—'} из ${MY.max} (те же, что у сканера)`),
+    row('Открыто позиций',`${s.open??'—'} из ${MY.max}`),
     row('Макс. просадка',B?`<span class="neg">${num(B.max_dd*100,1)} %</span>`:'—'),
-    row('Ликвидаций',B?B.liquidations:'—'),
-    row('Стоп дальше ликвидации',B?`${B.stop_beyond_liq} из ${B.trades} сделок`:'—'),
+    row('Ликвидаций',B?`${B.liquidations} (стоп дальше ликвидации: ${B.stop_beyond_liq})`:'—'),
+    row('Без разрывов / с разрывами',B?`${sgn(B.clean_pnl)} / ${sgn(B.gapped_pnl)}`:'—'),
+    row('С 12.10 (текущая модель)',cur(myCur)),
   ],myStats&&myStats.error);
-  $('#row1').innerHTML=a.replace(/<\/div>$/,periodsBlock(A)+'</div>')+b.replace(/<\/div>$/,periodsBlock(B)+'<div class="fn">Пересчёт тех же сделок сканера: комиссия 0,055 % с каждой стороны, funding не учтён. Подробно по каждой сделке — «Сделки сканера».</div></div>');
+  const foot=t=>`<div class="fn">${t}</div>`;
+  $('#row1').innerHTML=a.replace(/<\/div>$/,periodsBlock(A)+foot(`Депозит 1000 USDT, сделки с ${since(A)}. Монет на связи: ${s.markets?`${s.live} из ${s.markets}`:'—'}.`)+'</div>')
+    +b.replace(/<\/div>$/,periodsBlock(B)+foot(`Те же сделки сканера на депозите ${MY.reserve} USDT с ${since(B)}, до ${MY.max} сделок сразу; комиссия 0,055 % за сторону, funding не учтён.`)+'</div>');
 }
 loadScanStats(); setInterval(loadScanStats,60000);
 try{const t=localStorage.getItem('tab'); if(t&&$('#'+t)) show(t);}catch(e){}
