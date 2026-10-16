@@ -8,6 +8,10 @@ import numpy as np
 import websockets
 from .config import HOME
 
+# A live Binance connection can keep answering pings while sending no market data. With dozens of subscribed
+# markets bookTicker/aggTrade arrive many times per second, so this much silence means a dead stream: reconnect.
+STALE_STREAM_SECONDS=30
+
 def book_metrics(data):
     bids=[(float(p),float(q)) for p,q in data['bids'] if float(q)>0]
     asks=[(float(p),float(q)) for p,q in data['asks'] if float(q)>0]
@@ -122,7 +126,11 @@ class Feeds:
     async def stream_session(self,socket,route,initial):
         pending={};changed=self.subscription_changed[route]
         async def receive():
-            async for raw in socket:
+            messages=aiter(socket)
+            while True:
+                try:raw=await asyncio.wait_for(anext(messages),STALE_STREAM_SECONDS if self.symbols else None)
+                except StopAsyncIteration:break
+                except TimeoutError:raise ConnectionError(f'No market data for {STALE_STREAM_SECONDS} s') from None
                 payload=json.loads(raw)
                 if 'code' in payload:raise ValueError('Stream subscription rejected: '+str(payload.get('msg',payload['code'])))
                 request=pending.get(payload.get('id'))
