@@ -384,3 +384,41 @@ def test_saved_key_is_restored_without_arming(monkeypatch):
     assert 'Введите ключ заново' in s.live.note
     monkeypatch.setattr(keystore,'load',lambda:None);s.live=FakeLive();asyncio.run(s.restore_key())
     assert s.live.note==''
+
+def test_close_button_closes_bot_position_at_market_and_disarms(tmp_path):
+    async def run():
+        l,e,s=setup(tmp_path);await l.enter(s);assert e.amount and e.guards
+        assert await l.close_now() is True
+        assert e.amount==0 and not l.armed
+        exit_order=[c[2] for c in e.calls if c[:2]==('POST','/fapi/v1/order')][-1]
+        assert exit_order['reduceOnly']=='true'
+        await l.reconcile()
+        assert l.state.get('position') is None and not e.guards and l.store.trades()[0]['reason']=='MANUAL_CLOSE'
+        assert await l.close_now() is False
+        await l.shutdown()
+    asyncio.run(run())
+
+def test_failure_pulls_stop_to_breakeven_only_in_profit(tmp_path):
+    async def run():
+        l,e,s=setup(tmp_path);await l.enter(s);p=l.state['position'];now=time.time();p['last_quote']=now
+        mk={'symbol':'XUSDT','t':now-600,'atr':.01,'features':{}}
+        quote=lambda price,t:{'bid':price,'ask':price,'t':t,'received':t}
+        l.error(RuntimeError('boom'));assert l.fault and 'безубыток' in l.note
+        await l.tick(mk,quote(1.001,now),now,None)
+        assert p['stop']<1  # not far enough in profit: initial stop kept
+        await l.tick(mk,quote(1.01,now+1),now+1,None)
+        assert p['stop']==pytest.approx(1.0014) and p['exchange_stop']=='1.01'
+        await l.shutdown()
+    asyncio.run(run())
+
+def test_shutdown_leaves_breakeven_stop_and_restart_picks_position_up(tmp_path):
+    async def run():
+        l,e,s=setup(tmp_path);await l.enter(s);p=l.state['position'];p['last_price']=1.02
+        await l.shutdown()
+        assert list(e.guards.values()) and p['exchange_stop']=='1.01'
+        restored=Live(Settings(),tmp_path/'live.sqlite');restored.client=e;restored.exchange={'XUSDT':INFO}
+        e.guards.clear()  # the stop was lost while the program was down
+        await restored.reconcile()
+        assert restored.state['position']['symbol']=='XUSDT' and e.guards and not restored.armed
+        await restored.shutdown()
+    asyncio.run(run())
