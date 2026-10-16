@@ -23,6 +23,7 @@ from .exit_experience import ExitExperience
 from .exit_comparison import ExitComparison
 from .paper_exit_router import PaperExitRouter
 from .binance_live import Live,LiveError
+from . import keystore
 
 class Service:
     def __init__(self):
@@ -232,6 +233,20 @@ class Service:
             started=time.monotonic();await asyncio.sleep(1);self.loop_beat=time.monotonic()
             lag=time.monotonic()-started-1
             if lag>.5:self.loop_lags.append((time.monotonic(),lag))
+    async def restore_key(self):
+        # Owner opted in to keep the key on this PC (DPAPI, current Windows user). Connect only: entries stay off.
+        try:creds=keystore.load()
+        except Exception:
+            self.live.note='Сохранённый ключ не удалось расшифровать (другой пользователь Windows?). Введите ключ заново';return
+        if not creds:return
+        for attempt in range(6):
+            try:
+                await self.live.connect(*creds);self.live.note='Подключено сохранённым ключом. Реальные входы выключены';return
+            except LiveError as exc:
+                if exc.code!='NETWORK':self.live.note=f'Сохранённый ключ не подключился ({exc}). Введите ключ заново';return
+            except Exception:pass
+            await asyncio.sleep(15)
+        self.live.note='Сохранённый ключ: нет связи с Binance. Подключите ключ вручную'
     async def real_execution(self):
         while True:
             try:
@@ -332,7 +347,7 @@ async def lifespan(app):
     try:msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
     except OSError:
         lock.close();raise RuntimeError('Multi-market service already running')
-    service=Service();tasks=[asyncio.create_task(f()) for f in (service.candles,service.context,service.execution,service.learning,service.real_execution,service.lag_monitor)]
+    service=Service();tasks=[asyncio.create_task(f()) for f in (service.candles,service.context,service.execution,service.learning,service.real_execution,service.lag_monitor,service.restore_key)]
     yield
     for task in tasks+service.feed.tasks:task.cancel()
     await asyncio.gather(*tasks,*service.feed.tasks,return_exceptions=True)
@@ -373,13 +388,22 @@ async def real_connect(request:Request):
     try:
         raw=await request.body()
         if len(raw)>4096:return JSONResponse({'error':'Слишком большой запрос'},400)
-        body=json.loads(raw);key=body.get('api_key','');secret=body.get('api_secret','')
+        body=json.loads(raw);key=body.get('api_key','');secret=body.get('api_secret','');remember=body.get('remember') is True
         if not isinstance(key,str) or not isinstance(secret,str) or not key.strip() or not secret.strip():
             return JSONResponse({'error':'Введите оба поля ключа локально'},400)
         await service.live.connect(key.strip(),secret.strip())
-        return {'connected':True,'armed':False}
+        saved=False
+        if remember:
+            try:keystore.save(key.strip(),secret.strip());saved=True
+            except Exception:return {'connected':True,'armed':False,'saved':False,'warning':'Подключено, но запомнить ключ не удалось'}
+        return {'connected':True,'armed':False,'saved':saved}
     except LiveError as exc:return JSONResponse({'error':str(exc)},400)
     except Exception:return JSONResponse({'error':'Подключение не подтверждено'},400)
+
+@app.post('/api/real/forget')
+async def real_forget():
+    # Deletes only the saved copy on disk; a connected key stays in memory until the scanner restarts.
+    keystore.forget();return {'saved':False}
 
 @app.post('/api/real/armed/{enabled}')
 async def real_arm(enabled:bool):

@@ -356,3 +356,31 @@ def test_stop_hit_waits_for_exchange_stop_before_market_close(tmp_path):
         assert [c for c in e.calls if c[:2]==('POST','/fapi/v1/order')]
         await l.shutdown()
     asyncio.run(run())
+
+def test_successful_answer_with_string_code_is_not_an_error():
+    # Binance answers an algo-order cancel with {"code": "200", "msg": "success"}; comparing that string with 0
+    # crashed the trailing-stop replacement on 16.10 (STRKUSDT) and stopped real mode.
+    def handler(request):
+        if request.method=='DELETE':return httpx.Response(200,json={'algoId':1,'clientAlgoId':'x','code':'200','msg':'success'})
+        return httpx.Response(400,json={'code':-2011,'msg':'Unknown order'})
+    c=Client('key','secret',httpx.MockTransport(handler))
+    assert asyncio.run(c.call('DELETE','/fapi/v1/algoOrder',{'clientAlgoId':'x'}))['msg']=='success'
+    with pytest.raises(LiveError) as err:asyncio.run(c.call('GET','/fapi/v1/algoOrder',{'clientAlgoId':'x'}))
+    assert err.value.code==-2011
+
+def test_saved_key_is_restored_without_arming(monkeypatch):
+    from backend.multi_market import keystore
+    from backend.multi_market.service import Service
+    connected=[]
+    class FakeLive:
+        note='';armed=False
+        async def connect(self,key,secret):connected.append((key,secret))
+    s=Service.__new__(Service);s.live=FakeLive()
+    monkeypatch.setattr(keystore,'load',lambda:('k','s'))
+    asyncio.run(s.restore_key())
+    assert connected==[('k','s')] and s.live.armed is False and 'выключены' in s.live.note
+    def broken():raise OSError('DPAPI failed')
+    monkeypatch.setattr(keystore,'load',broken);s.live=FakeLive();asyncio.run(s.restore_key())
+    assert 'Введите ключ заново' in s.live.note
+    monkeypatch.setattr(keystore,'load',lambda:None);s.live=FakeLive();asyncio.run(s.restore_key())
+    assert s.live.note==''
