@@ -412,6 +412,12 @@ async def real_arm(enabled:bool):
     except LiveError as exc:return JSONResponse({'error':str(exc)},400)
     except Exception:return JSONResponse({'error':'Запуск не подтверждён'},400)
 
+@app.post('/api/real/close')
+async def real_close():
+    try:return {'closing':await service.live.close_now(),'armed':service.live.armed}
+    except LiveError as exc:return JSONResponse({'error':str(exc)},400)
+    except Exception:return JSONResponse({'error':'Закрытие не подтверждено. Проверьте позицию на Binance'},400)
+
 @app.post('/api/real/settings')
 async def real_settings(request:Request):
     try:

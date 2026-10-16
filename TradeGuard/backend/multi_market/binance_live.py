@@ -116,6 +116,7 @@ class Live:
         self.armed=False;self.lock=asyncio.Lock();self.state=self.store.get('state',{})
         self.note='Ключ не подключён';self.available=None;self.daily=None;self.exchange={};self.hedge_mode=False
         self.limits=LiveSettings(**self.store.get('limits',{}));self.last_sync=0;self.net_failures=0;self.fees_backfilled=False
+        self.fault=False  # set when a failure stops real mode while a position is open: the stop is pulled to breakeven
         if self.state.get('position'):self.state['position']['quality']='GAPPED'
     def save(self):self.store.set('state',self.state)
     @property
@@ -165,7 +166,7 @@ class Live:
             if self.state.get('intent'):raise LiveError('UNRESOLVED_ORDER')
             if self.state.get('position') and self.state['position'].get('uncertain'):raise LiveError('POSITION_REQUIRES_REVIEW')
             await self.ensure_exclusive()
-            self.armed=True;self.note='Реальная торговля включена'
+            self.armed=True;self.fault=False;self.note='Реальная торговля включена'
     def position_side(self,side):
         return side if self.hedge_mode else 'BOTH'
     async def ensure_exclusive(self):
@@ -289,6 +290,26 @@ class Live:
         params=dict(symbol=p['symbol'],side='SELL' if p['side']=='LONG' else 'BUY',quantity=p['qty'],positionSide=p.get('position_side',self.position_side(p['side'])))
         if not self.hedge_mode:params['reduceOnly']='true'
         await self.submit_market('exit',params)
+    async def close_now(self):
+        # Owner's "close at market" button: entries stop, the bot's position is closed with a reduce-only market order.
+        # The exchange stop is cancelled by reconcile once Binance shows the position flat.
+        async with self.lock:
+            self.armed=False
+            if not self.client:raise LiveError('CONNECT_KEY_FIRST')
+            await self.resolve_intent()
+            if not self.state.get('position'):
+                self.note='Открытой позиции бота нет; новые входы остановлены';return False
+            await self.close_position('MANUAL_CLOSE');self.last_sync=0
+            self.note='Позиция закрыта по рынку вашей кнопкой; новые входы остановлены';return True
+    def breakeven(self,p):
+        # Entry price plus both legs of fees and slippage: a stop there closes at about zero after costs.
+        d=1 if p['side']=='LONG' else -1;cost=2*(self.config.fee+self.config.slippage)
+        return p['entry']*(1+d*cost)
+    def pull_to_breakeven(self,p,price,atr):
+        # Only when price is clearly past breakeven, so the new stop is not hit by the very next tick.
+        d=1 if p['side']=='LONG' else -1;level=self.breakeven(p)
+        if d*(price-level)<.5*atr or d*(p['stop']-level)>=0:return False
+        p['stop']=level;self.store.event('REAL_BREAKEVEN_ON_FAILURE',dict(symbol=p['symbol'],stop=level,price=price));return True
     async def reconcile(self):
         if not self.client:return
         await self.client.clock()
@@ -362,7 +383,8 @@ class Live:
             if s['symbol']!=p['symbol'] or now-q['received']>10 or not -2<=now-q['t']<=10:return
             d=1 if p['side']=='LONG' else -1;price=q['bid'] if d==1 else q['ask'];a=s.get('atr') or p['atr']
             if now-p['last_quote']>15:p['quality']='GAPPED'
-            p['last_quote']=now
+            p['last_quote']=now;p['last_price']=price
+            if self.fault and not self.armed:self.pull_to_breakeven(p,price,a)
             if now-p.get('exit_rejected_at',0)<15:return
             reason='STOP' if d*(price-p['stop'])<=0 else 'TARGET' if target_hit(p,price) else 'TIME' if now-p['opened']>=self.config.max_hold_hours*3600 else None
             if reason=='STOP':
@@ -393,7 +415,16 @@ class Live:
         await self.close_position(reason)
     def error(self,exc):
         self.armed=False;self.note=str(exc) if isinstance(exc,LiveError) else 'Сбой реального режима; новые входы остановлены'
+        if self.state.get('position'):
+            self.fault=True;self.note+='. Позиция под защитой: биржевой стоп стоит, в плюсе стоп переносится в безубыток'
     async def shutdown(self):
-        self.armed=False;self.save()
+        self.armed=False
+        # The program is closing and can no longer trail: if the position is in profit, leave the exchange stop at breakeven.
+        p=self.state.get('position')
+        if self.client and p and p.get('last_price') and not self.state.get('intent') and not p.get('uncertain'):
+            try:
+                if self.pull_to_breakeven(p,p['last_price'],p['atr']):await asyncio.wait_for(self.protect(),8)
+            except Exception:pass
+        self.save()
         if self.client:await self.client.close()
         self.store.db.close()
