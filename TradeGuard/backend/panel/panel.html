@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Vivaly T-BOT</title>
 <style>
-:root{--bg:#f4f5f7;--card:#fff;--text:#1d2228;--muted:#6b7380;--line:#dde1e6;--accent:#2563eb;--ok:#15803d;--bad:#b91c1c;--warn:#b45309}
-@media (prefers-color-scheme:dark){:root{--bg:#14171c;--card:#1d2128;--text:#e6e8eb;--muted:#9aa3ae;--line:#2c323b;--accent:#60a5fa;--ok:#4ade80;--bad:#f87171;--warn:#fbbf24}}
+:root{--bg:#f7f6f2;--card:#fff;--text:#1d1d1b;--muted:#6b6a65;--line:#e4e2dc;--accent:#2f5bd3;--ok:#1a7f4b;--bad:#b42318;--warn:#b45309}
+@media (prefers-color-scheme:dark){:root{--bg:#141413;--card:#1e1e1c;--text:#ecebe6;--muted:#a3a29b;--line:#33322f;--accent:#7c9cff;--ok:#4cc38a;--bad:#f07a6e;--warn:#fbbf24}}
 *{box-sizing:border-box}
-html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,"Segoe UI",sans-serif}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,"Segoe UI",sans-serif}
 body{display:flex;flex-direction:column}
 nav{display:flex;gap:4px;align-items:center;padding:8px 12px;background:var(--card);border-bottom:1px solid var(--line);flex-wrap:wrap}
 nav b{margin-right:12px}
@@ -23,7 +23,7 @@ section.frame.on{display:flex}
 iframe{flex:1;width:100%;border:0;background:#fff}
 .pad{padding:16px;max-width:1100px}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
 .card h3{margin:0 0 8px;font-size:15px;display:flex;justify-content:space-between;gap:8px}
 .card h3 a{color:var(--accent);font-weight:400;font-size:13px;cursor:pointer;text-decoration:none}
 .row{display:flex;justify-content:space-between;padding:3px 0;border-bottom:1px dashed var(--line)}
@@ -42,18 +42,20 @@ iframe{flex:1;width:100%;border:0;background:#fff}
 .set input,.set select{width:110px;padding:5px 7px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--text);font:inherit}
 .set label.ck{flex-direction:row;align-items:center;gap:6px;font-size:13px;color:var(--text)}
 .set label.ck input{width:auto}
-.stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-bottom:12px}
-.stat{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
-.stat>span{display:block;color:var(--muted);font-size:12px}.stat b{font-size:16px;font-weight:600}
-.tc{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px 14px;margin-bottom:8px}
-.tc.skip{opacity:.5}
-.tc .hd{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;margin-bottom:8px}
-.tc .hd b{font-size:15px}
-.tag{font-size:12px;padding:1px 6px;border-radius:4px;background:var(--bg);color:var(--muted)}
 .tag.long{color:var(--ok)}.tag.short{color:var(--bad)}.tag.warn{color:var(--warn)}.tag.liq{background:var(--bad);color:#fff}
-.tc .tm{margin-left:auto;color:var(--muted);font-size:12px}
-.tc .gr{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:4px 12px}
-.tc .gr>div>span:first-child{display:block;color:var(--muted);font-size:12px}
+input[type=number]{-moz-appearance:textfield;appearance:textfield}input::-webkit-outer-spin-button,input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+.pnl{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;overflow-x:auto}
+.pnl .set{margin:0}
+.brain{background:var(--card);border:1px solid var(--line);border-top:4px solid var(--accent);border-radius:10px;padding:14px;margin:12px 0}
+.kv{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px 16px}
+.kv>div>span{display:block;font-size:12px;color:var(--muted)}.kv b{font-size:18px;font-variant-numeric:tabular-nums;font-weight:600}
+h1.t{font-size:22px;margin:0 0 4px}h2.t{font-size:16px;margin:24px 0 10px}.sub{color:var(--muted);font-size:13px;margin:0 0 14px}
+table.tt{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+.tt th,.tt td{padding:5px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+.tt th:first-child,.tt td:first-child{text-align:left}.tt th:last-child{text-align:left}.kv b{white-space:nowrap}.tt th{color:var(--muted);font-weight:500}
+.tt tr.skip td{opacity:.5}.tt td.w{white-space:normal;min-width:170px;text-align:left}.tt td.w .tag{display:inline-block;margin:1px 4px 1px 0}.tt td.l{text-align:left}.tt small{display:block;color:var(--muted);font-size:11px}
+.tag{font-size:12px;padding:1px 8px;border-radius:999px;background:var(--bg);color:var(--muted);margin-left:4px}
+.tag.long{background:rgba(26,127,75,.12);color:var(--ok)}.tag.short{background:rgba(180,35,24,.12);color:var(--bad)}
 .rowh{margin:18px 0 8px;font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
 .rowh:first-child{margin-top:0}
 .cards.two{grid-template-columns:repeat(auto-fit,minmax(420px,1fr))}
@@ -85,20 +87,21 @@ pre{background:var(--card);border:1px solid var(--line);border-radius:8px;paddin
     <h3 class="rowh">Ротация</h3><div class="cards two" id="row3"></div>
     <p class="note">Все боты торгуют виртуальными деньгами (реальных ордеров нет). Сводка обновляется каждые 15 секунд, статистика сделок — раз в минуту.</p></div></section>
   <section id="scan" class="frame"><iframe data-src="http://127.0.0.1:8780/"></iframe></section>
-  <section id="trd"><div class="pad">
-    <div class="set">
+  <section id="trd"><div class="pad" style="max-width:1300px">
+    <h1 class="t">Сделки сканера</h1><p class="sub" id="t_sub">Каждая закрытая сделка сканера, пересчитанная на ваш депозит и плечо (виртуально).</p>
+    <div class="pnl"><div class="set">
       <label>Режим<select id="t_mode" style="width:220px"><option value="sim">Мой депозит и плечо</option><option value="scanner">Как торговал сканер (1x)</option></select></label>
       <label class="simonly">Депозит на сделку, USDT<input id="t_margin" type="number" min="1" step="1" value="20"></label>
       <label class="simonly">Плечо, x<input id="t_leverage" type="number" min="1" max="100" step="1" value="10"></label>
       <label class="simonly" title="Деньги стратегии на все сделки сразу: из него берётся депозит каждой новой сделки">Общий баланс, USDT<input id="t_deposit" type="number" min="1" step="1" value="200"></label>
-      <label class="simonly" style="justify-content:end"><span id="t_size" style="color:var(--text);font-size:13px;padding-bottom:6px"></span></label>
       <label class="simonly">Комиссия тейкер, %<input id="t_fee" type="number" min="0" max="1" step="0.005" value="0.055"></label>
       <label>Сделки с даты<input id="t_since" type="date" value="2026-10-12"></label>
       <button class="btn" id="t_go">Пересчитать</button>
-    </div>
-    <div class="stats" id="t_stats"></div>
+    </div><p class="fn simonly" id="t_size" style="margin:10px 0 0;color:var(--text);font-size:14px"></p></div>
+    <div class="brain"><div class="kv" id="t_stats"></div></div>
+    <h2 class="t">Закрытые сделки</h2>
+    <div class="pnl"><table class="tt"><thead><tr><th>Монета</th><th>Открыта</th><th>Держали</th><th>Вход → выход</th><th>Маржа / позиция</th><th>Плечо</th><th>Комиссии</th><th>Худшее против</th><th>Итог, USDT</th><th>ROI</th><th>Закрытие</th></tr></thead><tbody id="t_list"></tbody></table></div>
     <p class="note" id="t_note"></p>
-    <div id="t_list"></div>
     <button class="btn" id="t_more" style="display:none">Показать ещё</button>
   </div></section>
   <section id="cap" class="frame"><iframe data-src="/report/capitulation"></iframe></section>
@@ -190,29 +193,20 @@ function tParams(){
 }
 function tCard(t){
   const sim=tData.mode==='sim', lev=Math.round(t.leverage);
-  const head=`<b>${esc(t.symbol)}</b><span class="tag ${t.side==='LONG'?'long':'short'}">${t.side==='LONG'?'Лонг':'Шорт'}</span>
-    <span class="tag">${lev}x</span><span class="tag">${sim?'Изолированная':'Сканер, 1x'}</span>
-    ${t.skipped?'<span class="tag warn">Пропущена: нет свободной маржи или уже 8 сделок</span>':t.liquidated?'<span class="tag liq">Ликвидация</span>':`<span class="tag">Закрыто · ${REASON[t.reason]||esc(t.reason)}</span>`}${sim&&!t.skipped&&t.stop_beyond_liq?`<span class="tag warn" title="Стоп сканера стоял на ${num(t.stop_dist*100,1)} % от входа, а ликвидация при этом плече раньше — стоп не защищает">Стоп дальше ликвидации</span>`:''}
-    ${t.gapped?'<span class="tag warn" title="Во время сделки были разрывы котировок: где сработал стоп/цель, точно неизвестно">разрыв котировок</span>':''}
-    <span class="tm">${dt(t.opened)} Открыто · ${dt(t.closed)} Закрыто (Длительность ${dur(t.closed-t.opened)})</span>`;
-  const coin=t.symbol.replace(/USDT$/,'');
-  const f=(k,v)=>`<div><span>${k}</span>${v}</div>`;
-  const pnl=`<span class="${t.pnl>=0?'pos':'neg'}">${t.pnl>=0?'+':''}${num(t.pnl,2)} USDT</span>`;
-  const roi=`<span class="${t.roi>=0?'pos':'neg'}">${t.roi>=0?'+':''}${num(t.roi*100,2)} %</span>`;
-  return `<div class="tc${t.skipped?' skip':''}"><div class="hd">${head}</div><div class="gr">
-    ${f('Реализованный PnL (USDT)',pnl)}${f('ROI',roi)}
-    ${f(`Объём позиции (${esc(coin)})`,num(t.qty,t.qty>=100?1:4))}
-    ${f('Цена входа',px(t.entry))}${f('Ср. цена закрытия',px(t.exit))}
-    ${f(`Макс. открытый интерес (${esc(coin)})`,num(t.qty,t.qty>=100?1:4))}
-    ${f('Маржа / объём, USDT',`${num(t.margin,2)} / ${num(t.notional,2)}`)}
-    ${f('Комиссии, USDT',num(t.fees,3))}
-    ${f('Худшее движение против',num(t.adverse*100,2)+' %')}
-  </div></div>`;
+  const sg=(v,d,u)=>`<span class="${v>=0?'pos':'neg'}">${v>=0?'+':''}${num(v,d)}${u}</span>`;
+  const sd=t.side==='LONG'?'<span class="tag long">Лонг</span>':'<span class="tag short">Шорт</span>';
+  const why=t.skipped?'<span class="tag warn">Пропущена: нет маржи или уже 8 сделок</span>':t.liquidated?'<span class="tag liq">Ликвидация</span>':esc(REASON[t.reason]||t.reason);
+  const marks=(sim&&!t.skipped&&t.stop_beyond_liq?`<span class="tag warn" title="Стоп сканера стоял на ${num(t.stop_dist*100,1)} % от входа, а ликвидация при этом плече раньше: стоп не защищает">стоп дальше ликвидации</span>`:'')+
+    (t.gapped?'<span class="tag warn" title="Во время сделки были разрывы котировок: где сработал стоп/цель, точно неизвестно">разрыв котировок</span>':'');
+  const d=new Date(t.opened*1000).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+  return `<tr class="${t.skipped?'skip':''}"><td><b>${esc(t.symbol.replace(/USDT$/,''))}</b>${sd}</td><td class="l">${d}</td><td class="l">${dur(t.closed-t.opened)}</td>
+    <td>${px(t.entry)} → ${px(t.exit)}</td><td>${num(t.margin,2)} / ${num(t.notional,2)}</td><td>${sim?lev+'x':'1x'}</td><td>${num(t.fees,3)}</td>
+    <td>${num(t.adverse*100,2)} %</td><td>${sg(t.pnl,2,'')}</td><td>${sg(t.roi*100,2,' %')}</td><td class="w">${why} ${marks}</td></tr>`;
 }
 function tRender(more){
   const L=$('#t_list'); if(!more){L.innerHTML='';tShown=0;}
   const part=tData.trades.slice(tShown,tShown+100); tShown+=part.length;
-  L.insertAdjacentHTML('beforeend',part.map(tCard).join('')||'<p class="note">Сделок за этот период нет.</p>');
+  L.insertAdjacentHTML('beforeend',part.map(tCard).join('')||'<tr><td colspan="11" class="l" style="color:var(--muted)">Сделок за этот период нет.</td></tr>');
   $('#t_more').style.display=tShown<tData.trades.length?'':'none';
 }
 async function tLoad(){
@@ -220,7 +214,7 @@ async function tLoad(){
   let d; try{d=await (await fetch('/api/scanner-trades?'+tParams())).json();}catch(e){$('#t_note').textContent='Пульт не ответил'; return;}
   if(d.error){$('#t_note').textContent='Ошибка: '+d.error; return;}
   tData=d; const s=d.stats, sim=d.mode==='sim';
-  const st=(k,v)=>`<div class="stat"><span>${k}</span><b>${v}</b></div>`;
+  const st=(k,v)=>`<div><span>${k}</span><b>${v}</b></div>`;
   const ret=s.start?(s.end/s.start-1)*100:0;
   $('#t_stats').innerHTML=[
     st(sim?'Депозит: начало → конец':'Капитал сканера: начало → конец',`${num(s.start,2)} → <span class="${s.end>=s.start?'pos':'neg'}">${num(s.end,2)}</span>`),
