@@ -88,8 +88,9 @@ pre{background:var(--card);border:1px solid var(--line);border-radius:8px;paddin
   <section id="trd"><div class="pad">
     <div class="set">
       <label>Режим<select id="t_mode" style="width:220px"><option value="sim">Мой депозит и плечо</option><option value="scanner">Как торговал сканер (1x)</option></select></label>
-      <label class="simonly">Общий депозит, USDT<input id="t_deposit" type="number" min="0" step="0.1" value="200"></label>
+      <label class="simonly">Депозит на сделку, USDT<input id="t_margin" type="number" min="1" step="1" value="20"></label>
       <label class="simonly">Плечо, x<input id="t_leverage" type="number" min="1" max="100" step="1" value="10"></label>
+      <label class="simonly" title="Деньги стратегии на все сделки сразу: из него берётся депозит каждой новой сделки">Общий баланс, USDT<input id="t_deposit" type="number" min="1" step="1" value="200"></label>
       <label class="simonly" style="justify-content:end"><span id="t_size" style="color:var(--text);font-size:13px;padding-bottom:6px"></span></label>
       <label class="simonly">Комиссия тейкер, %<input id="t_fee" type="number" min="0" max="1" step="0.005" value="0.055"></label>
       <label>Сделки с даты<input id="t_since" type="date" value="2026-10-12"></label>
@@ -171,8 +172,8 @@ async function load(){
 }
 
 // ---- Сделки сканера ----
-const TK=['mode','deposit','leverage','fee','since'];
-const SLOTS=8; // the scanner holds up to 8 positions: the deposit is split into 8 isolated margins
+const TK=['mode','deposit','margin','leverage','fee','since'];
+const SLOTS=8; // the scanner holds up to 8 positions
 let tData=null, tShown=0;
 const num=(v,d=2)=>v==null?'—':(+v).toLocaleString('ru-RU',{minimumFractionDigits:d,maximumFractionDigits:d});
 const px=v=>{const a=Math.abs(v),d=a>=100?2:a>=1?4:a>=0.01?6:8;return num(v,d)};
@@ -184,7 +185,7 @@ function tParams(){
   try{localStorage.setItem('trd3',JSON.stringify(p))}catch(e){}
   $$('.simonly').forEach(e=>e.style.display=p.mode==='sim'?'':'none');
   tSize();
-  p.margin=String((+p.deposit||0)/SLOTS); p.clean='0';
+  p.clean='0';
   const q=new URLSearchParams({...p,since:p.since?Date.parse(p.since+'T00:00:00')/1000:0}); return q;
 }
 function tCard(t){
@@ -231,20 +232,20 @@ async function tLoad(){
     sim?st('Стоп дальше ликвидации',`${s.stop_beyond_liq} из ${s.trades}`):'',
   ].join('');
   $('#t_note').textContent=sim
-    ?`Пересчёт тех же сделок сканера на Bybit: депозит делится на 8 частей (сканер держит до 8 сделок сразу), каждая часть — изолированная маржа сделки, объём позиции = маржа × плечо; ликвидация при движении против на ${num(d.liq_move*100,1)} % (с учётом поддерживающей маржи 0,5 %). Ликвидация возможна, только если стоп сканера стоял дальше этой цены (метка «Стоп дальше ликвидации») или цена проскочила стоп разрывом: иначе стоп закрывает сделку раньше. Худшая цена внутри сделки восстановлена по 5-минутным свечам — это оценка. Funding не учтён. Пропущенные сделки: на них не хватило свободной маржи (минимум 5 USDT объёма), пока были открыты другие позиции.`
+    ?`Пересчёт тех же сделок сканера на Bybit: на каждую сделку берётся депозит сделки из общего баланса (изолированная маржа), позиция = депозит сделки × плечо, одновременно до 8 сделок, как у сканера, если хватает баланса; ликвидация при движении против на ${num(d.liq_move*100,1)} % (с учётом поддерживающей маржи 0,5 %). Ликвидация возможна, только если стоп сканера стоял дальше этой цены (метка «Стоп дальше ликвидации») или цена проскочила стоп разрывом: иначе стоп закрывает сделку раньше. Худшая цена внутри сделки восстановлена по 5-минутным свечам — это оценка. Funding не учтён. Пропущенные сделки: на них не хватило свободной маржи (минимум 5 USDT объёма), пока были открыты другие позиции.`
     :'Как сканер торговал на самом деле: капитал 1000 USDT, риск 1 USDT на сделку, объём до 100 USDT, без плеча (ROI = PnL / объём). Сканер остановлен 14.10, новых сделок не будет.';
   tRender(false);
 }
 try{const p=JSON.parse(localStorage.getItem('trd3')||'null'); if(p) TK.forEach(k=>{const e=$('#t_'+k); if(e&&p[k]!=null){if(e.type==='checkbox')e.checked=p[k]==='1'; else e.value=p[k];}});}catch(e){}
-function tSize(){const d=+$('#t_deposit').value||0,l=+$('#t_leverage').value||1,m=d/SLOTS;
-  $('#t_size').textContent=`На сделку: ${num(d,0)} ÷ ${SLOTS} = ${num(m,2)} USDT маржи × ${l}x = ${num(m*l,0)} USDT позиция`;}
-['#t_deposit','#t_leverage'].forEach(s=>$(s).addEventListener('input',tSize));
+function tSize(){const d=+$('#t_deposit').value||0,m=+$('#t_margin').value||0,l=+$('#t_leverage').value||1,n=m>0?Math.min(SLOTS,Math.floor(d/m)):0;
+  $('#t_size').textContent=`Сделка: ${num(m,0)} × ${l}x = ${num(m*l,0)} USDT позиция; баланса хватает на ${n} сразу (сканер держит до ${SLOTS})`;}
+['#t_deposit','#t_margin','#t_leverage'].forEach(s=>$(s).addEventListener('input',tSize));
 $('#t_go').onclick=tLoad; $('#t_mode').onchange=tLoad; $('#t_more').onclick=()=>tRender(true);
 
 // ---- Сводка, ряд 1: сканер как есть и мой расчёт ----
 let lastSum=null, scanStats=null, myStats=null, scanCur=null, myCur=null;
 const CUR=1791763200; // 12.10: current entry model, exploration off
-const MY={reserve:200,leverage:10,max:8};MY.margin=MY.reserve/MY.max; // same model as the scanner tab: deposit / 8 x leverage
+const MY={reserve:200,margin:20,leverage:10,max:8}; // same model as the scanner tab: deposit per trade x leverage from one strategy balance
 async function loadScanStats(){
   const q=o=>fetch('/api/scanner-trades?'+new URLSearchParams({since:0,...o})).then(r=>r.json());
   const sim={mode:'sim',deposit:MY.reserve,margin:MY.margin,leverage:MY.leverage};
@@ -271,7 +272,7 @@ function renderScan(){
   const stop=`${atr} ATR / ${num(atr*rr,0)} ATR, ИИ ведёт выход, до ${hold} ч`;
   const entry=s.paper_on===false?'модель ИИ (новые входы на паузе)':'модель ИИ';
   const a=card('Стратегия 1х','scan',s.ok,[
-    row('Общий депозит',usd(s.equity)+pct(s.equity,cap)),
+    row('Общий баланс',usd(s.equity)+pct(s.equity,cap)),
     row('Сделка',`до ${num(mx,0)} USDT без плеча, риск ${num(risk,0)} USDT`),
     row('Режим','1x, ликвидации нет'),
     row('Вход',entry),
@@ -283,8 +284,8 @@ function renderScan(){
     row('С 12.10 (текущая модель)',cur(scanCur)),
   ],s.error);
   const b=card('Стратегия 10х','trd',!!B,[
-    row('Общий депозит',`${usd(B?B.end:null)}${B?pct(B.end,MY.reserve):''}`),
-    row('Сделка',`${MY.reserve} ÷ ${MY.max} = ${num(MY.margin,0)} USDT маржи × ${MY.leverage}x = ${num(MY.margin*MY.leverage,0)} USDT`),
+    row('Общий баланс',`${usd(B?B.end:null)}${B?pct(B.end,MY.reserve):''}`),
+    row('Сделка',`депозит ${MY.margin} USDT × ${MY.leverage}x = ${MY.margin*MY.leverage} USDT`),
     row('Режим',`изолированная, ликвидация при −${num((1/MY.leverage-0.005)*100,1)} %`),
     row('Вход',entry),
     row('Стоп / тейк',stop),
@@ -296,7 +297,7 @@ function renderScan(){
   ],myStats&&myStats.error);
   const foot=t=>`<div class="fn">${t}</div>`;
   $('#row1').innerHTML=a.replace(/<\/div>$/,periodsBlock(A)+foot(`Депозит 1000 USDT, сделки с ${since(A)}. Монет на связи: ${s.markets?`${s.live} из ${s.markets}`:'—'}.`)+'</div>')
-    +b.replace(/<\/div>$/,periodsBlock(B)+foot(`Те же сделки сканера на депозите ${MY.reserve} USDT с ${since(B)}, до ${MY.max} сделок сразу; комиссия 0,055 % за сторону, funding не учтён.`)+'</div>');
+    +b.replace(/<\/div>$/,periodsBlock(B)+foot(`Те же сделки сканера: общий баланс ${MY.reserve} USDT, сделка ${MY.margin} × ${MY.leverage}x с ${since(B)}, до ${MY.max} сделок сразу; комиссия 0,055 % за сторону, funding не учтён.`)+'</div>');
 }
 loadScanStats(); setInterval(loadScanStats,60000);
 try{const t=localStorage.getItem('tab'); if(t&&$('#'+t)) show(t);}catch(e){}
