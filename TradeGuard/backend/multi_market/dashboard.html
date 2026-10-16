@@ -485,9 +485,8 @@ header h1{margin:4px 0 0}.ov-sub{font-size:15px;color:#9db0c6;font-weight:400}
 .ov-list{margin:12px 0 0;padding-left:18px;color:#9db0c6;font-size:13px;line-height:1.55}.ov-list li{margin:3px 0}.ov-list b{color:#e1ecf9;font-weight:600}
 .ov-cmp{max-width:820px}.ov-cmp thead th{vertical-align:bottom}.ov-cmp thead small{display:block;font-weight:400;color:#9db0c6;font-size:12px;margin-top:2px}
 .ov-cmp tr.ov-g td{color:#e1ecf9;font-size:12px;text-transform:uppercase;letter-spacing:.05em;padding-top:16px;border-bottom:1px solid #37546a;text-align:left}
-.ov-cmp td{font-variant-numeric:tabular-nums}.ov-coins{font-variant-numeric:tabular-nums}.ov-coins td,.ov-coins th{padding:7px 9px}
-.ov-coins td:nth-child(n+2),.ov-coins th:nth-child(n+2){text-align:right}.ov-coins tr[data-coin]{cursor:pointer}.ov-coins tr[data-coin]:hover{background:#193446}
-.ov-coins svg{display:block;margin-left:auto}.ov-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.ov-head h2{flex:1;margin:0}
+.ov-cmp td{font-variant-numeric:tabular-nums}
+.ov-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.ov-head h2{flex:1;margin:0}
 .ov-sec h3{font-size:15px;margin:18px 0 6px}`;document.head.append(css);
 
 // header: one title; the long description and the "Бот работает · Обновлено" line are gone (state is a dot in the strip)
@@ -518,8 +517,9 @@ function renderStrip(){const s=lastStatus;if(!s)return;const p=s.paper||{},al=s.
 const cmp=document.createElement('section');cmp.className='card';cmp.id='ovCompare';
 cmp.innerHTML=`<h2>Сканер стратегий</h2>
 <div class="ov-ctl"><label>Период<select id="ovSince"><option value="day">День</option><option value="week">Неделя</option><option value="month">Месяц</option><option value="${CUR}">С 12.10 (текущая модель)</option><option value="0">Вся история</option></select></label>
-<label>Мой депозит, USDT<input id="ovDep" type="number" min="1" step="1" value="200"></label>
+<label>Депозит на сделку, USDT<input id="ovDep" type="number" min="1" step="1" value="20"></label>
 <label>Плечо, x<input id="ovLev" type="number" min="1" max="100" step="1" value="10"></label>
+<label title="Деньги стратегии на все сделки сразу: из него берётся депозит каждой новой сделки">Общий баланс, USDT<input id="ovBal" type="number" min="1" step="1" value="200"></label>
 <div class="ov-calc" id="ovCalc"></div></div>
 <div id="ovTable" class="scroll"><p class="muted">Загрузка…</p></div><ul id="ovNote" class="ov-list"></ul>`;
 strip.after(cmp);
@@ -538,10 +538,6 @@ if(mine){const h=mine.querySelector('h2'),head=document.createElement('div');hea
  const rules=$('rules').closest('details');rules.querySelector('summary').textContent='Как бот ведёт позиции';rules.after(d);
  cmp.after(mine);}
 // ---- results by coin (own card, follows the period above) + entry types ----
-const coins=document.createElement('section');coins.className='card ov-sec';coins.id='ovCoins';
-coins.innerHTML='<h2>Результаты по монетам <span class="ov-sub" id="ovCoinsRange"></span></h2><div id="ovCoinTable" class="scroll"><p class="muted">Загрузка…</p></div>'+
- '<ul class="ov-list"><li>Период — как выбран в «Сканер стратегий». Сделки сканера как есть (1x), результат после комиссий.</li><li>График — накопленный итог монеты по сделкам за период.</li><li>Нажмите на монету: ниже откроется её история сделок, у каждой сделки <b>+</b> — график входа и выхода.</li></ul>';
-(mine||cmp).after(coins);
 if(results){results.style.display='none';
  const h=[...results.querySelectorAll('h3')].find(x=>/типу входа/.test(x.textContent));
  if(h){const d=document.createElement('details');d.className='ov-more';d.innerHTML='<summary>Результаты по типу входа: исследовательские и по модели</summary>'+
@@ -550,13 +546,40 @@ if(results){results.style.display='none';
   '<li><b>По модели входа</b> — входы, которые выбрала модель: она оценивает лонг и шорт по каждой монете и входит, только если ожидает плюс после комиссий. С 12.10 все входы такие.</li>'+
   '<li><b>Тип не сохранён</b> — у самых старых сделок тип не записан.</li></ul>';
   let n=h.nextElementSibling;const parts=[];while(n&&n.tagName!=='H3'){parts.push(n);n=n.nextElementSibling;}h.remove();
-  parts.forEach(x=>{if(x.matches('p.muted:not([id])'))x.remove();else d.append(x);});coins.append(d);}}
+  parts.forEach(x=>{if(x.matches('p.muted:not([id])'))x.remove();else d.append(x);});(mine||cmp).append(d);}}
 for(const k of ['observed_trades','observed_net_pnl','gapped_trades','unknown_quality_trades']){const i=paperEntryModeColumns.findIndex(c=>c[0]===k);if(i>=0)paperEntryModeColumns.splice(i,1);} // quote gaps fixed 15-16.10
 entryModeLabels.EXPLORATION='Исследовательские (выкл. с 12.10)';entryModeLabels.LEARNED_ENTRY='По модели входа';
+// ---- my virtual trades: cleaner open-positions and history tables (the + chart button stays) ----
+const ovCss2=document.createElement('style');ovCss2.textContent=`.ov-side{display:inline-block;padding:1px 7px;border-radius:5px;font-size:12px;margin-left:6px;vertical-align:1px}
+.ov-side.l{background:#123b2f;color:#61d2b9}.ov-side.s{background:#3d1d22;color:#f28b95}.ov-tt td small{display:block;color:#9db0c6;font-size:12px;margin-top:2px}
+.ov-tt td{vertical-align:top;font-variant-numeric:tabular-nums}.ov-tt td.r,.ov-tt th.r{text-align:right}.ov-tt .trade-chart-open{font-size:15px;padding:1px 7px}`;document.head.append(ovCss2);
+const tShort=t=>t?new Date(t*1000).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'—';
+const tDur=s=>{s=Math.max(0,Math.round(s));const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return h?`${h} ч ${m} мин`:`${m} мин`;};
+const sideTag=p=>`<span class="ov-side ${p.side==='LONG'?'l':'s'}">${p.side==='LONG'?'Лонг':p.side==='SHORT'?'Шорт':'—'}</span>`;
+const gapTag=p=>p.quality==='GAPPED'?'<small class="warning">был перерыв данных</small>':'';
+const move=(p,price)=>p.entry>0&&price>0?(p.side==='SHORT'?-1:1)*(price/p.entry-1)*100:null;
+const sortTh=(id,key,title,cls='')=>{const st=tradeSort[id],on=st?.key===key;return `<th class="${cls}"><button type="button" class="trade-sort" data-trade-table="${id}" data-trade-sort="${key}">${title}<span aria-hidden="true">${on?(st.direction===1?' ↑':' ↓'):''}</span></button></th>`;};
+const baseTradeTable=window.tradeTable;
+window.tradeTable=function(rows,closed,id){
+ if(id!=='positions')return baseTradeTable(rows,closed,id); // real-trading tables keep their own layout
+ if(!rows.length)return '<p class="muted">Открытых позиций сейчас нет.</p>';
+ return '<div class="scroll"><table class="ov-tt"><thead><tr>'+sortTh(id,'symbol','Монета')+sortTh(id,'entry','Вход','r')+sortTh(id,'stop','Стоп','r')+sortTh(id,'target','Цель','r')+sortTh(id,'decision','Решение ИИ')+sortTh(id,'result','Сейчас, USDT','r')+'</tr></thead><tbody>'+
+  sortedTrades(rows,false,id).map(p=>{const sd=move(p,p.stop);return `<tr><td>${tradeChartButton(p,id)}<b>${esc(String(p.symbol).replace(/USDT$/,''))}</b>${sideTag(p)}<small>открыта ${tShort(p.opened)}, ${tDur(Date.now()/1000-p.opened)}</small>${gapTag(p)}</td>`+
+   `<td class="r">${number(p.entry,6)}</td><td class="r">${number(p.stop,6)}<small>${sd==null?'':(sd>=0?'+':'')+num(sd,2)+' % от входа'}</small></td><td class="r">${p.target==null?'<small>без тейка, стоп подтягивается</small>':number(p.target,6)}</td>`+
+   `<td>${esc(tradeDecision(p,false))}</td><td class="r">${sg(p.unrealized)}</td></tr>`;}).join('')+'</tbody></table></div>';};
+const baseHistory=window.renderPaperHistory;
+window.renderPaperHistory=function(history){baseHistory(history);const rows=sortedTrades(history.trades||[],true,'trades');if(!rows.length)return;const id='trades';
+ $('trades').innerHTML='<div class="scroll"><table class="ov-tt"><thead><tr>'+sortTh(id,'symbol','Монета')+sortTh(id,'opened','Открыта')+sortTh(id,'entry','Вход → выход','r')+sortTh(id,'result','Итог, USDT','r')+sortTh(id,'fees','Комиссии','r')+sortTh(id,'decision','Причина закрытия')+'</tr></thead><tbody>'+
+  rows.map(p=>{const m=move(p,p.exit);return `<tr><td>${tradeChartButton(p,id)}<b>${esc(String(p.symbol).replace(/USDT$/,''))}</b>${sideTag(p)}${gapTag(p)}</td>`+
+   `<td>${tShort(p.opened)}<small>${p.closed?'держали '+tDur(p.closed-p.opened):''}</small></td><td class="r">${number(p.entry,6)} → ${number(p.exit,6)}<small>${m==null?'':'цена '+num(Math.abs(m),2)+(m>=0?' % в нашу сторону':' % против нас')}</small></td>`+
+   `<td class="r">${sg(p.pnl)}</td><td class="r">${num(p.fees)}</td><td>${esc(labels[p.reason]||p.reason||'—')}</td></tr>`;}).join('')+'</tbody></table></div>';};
+if(paperResults.history)window.renderPaperHistory(paperResults.history);
+{const h=$('ovHistory');if(h)h.open=true;}
+
 // market details + real trading: collapsed at the bottom
 const tech=document.createElement('details');tech.className='ov-more';
 tech.innerHTML='<summary>Технические подробности: график и поток монеты</summary>';
-(market||coins).after(tech);if(grid)tech.append(grid);if(real)real.style.display='none';
+(market||cmp).after(tech);if(grid)tech.append(grid);if(real)real.style.display='none';
 
 document.querySelector('header p.muted')?.remove();
 
@@ -584,30 +607,15 @@ new MutationObserver(()=>{document.querySelectorAll('table').forEach(t=>{decorat
  .observe(document.body,{childList:true,subtree:true});
 document.querySelectorAll('table').forEach(decorate);
 
-// ---- 3. "Сканер стратегий": 1000 USDT x1 vs my deposit (deposit split into 8 isolated margins x leverage) ----
-try{const p=JSON.parse(localStorage.getItem('ov.cmp3')||'null');if(p){for(const k of ['ovSince','ovDep','ovLev'])if(p[k]!=null)$(k).value=p[k];}else $('ovSince').value=String(CUR);}catch{$('ovSince').value=String(CUR);}
+// ---- 3. "Сканер стратегий": 1000 USDT x1 vs my deposit per trade x leverage, paid from one strategy balance ----
+try{const p=JSON.parse(localStorage.getItem('ov.cmp4')||'null');if(p){for(const k of ['ovSince','ovDep','ovLev','ovBal'])if(p[k]!=null)$(k).value=p[k];}else $('ovSince').value=String(CUR);}catch{$('ovSince').value=String(CUR);}
 const PERIOD={day:['День',86400],week:['Неделя',7*86400],month:['Месяц',30*86400]};
-function calcLine(){const dep=+$('ovDep').value||0,lev=+$('ovLev').value||1,m=dep/SLOTS;
- $('ovCalc').innerHTML=`На сделку: ${num(dep,0)} ÷ ${SLOTS} = <b>${num(m,2)} USDT</b> маржи × ${num(lev,0)}x = <b>${num(m*lev,0)} USDT</b> позиция`;}
-function spark(vals){if(vals.length<2)return '';const w=110,h=26,mn=Math.min(0,...vals),mx=Math.max(0,...vals),k=(mx-mn)||1;
- const pt=(v,i)=>`${(i/(vals.length-1)*w).toFixed(1)},${(h-2-(v-mn)/k*(h-4)).toFixed(1)}`,z=(h-2-(0-mn)/k*(h-4)).toFixed(1);
- return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true"><path d="M0 ${z}H${w}" stroke="#37546a" stroke-dasharray="2 3"/><polyline fill="none" stroke-width="1.6" stroke="${vals[vals.length-1]>=0?'#61d2b9':'#f28b95'}" points="${vals.map(pt).join(' ')}"/></svg>`;}
-function renderCoins(trades,label){
- const by=new Map();for(const t of [...trades].reverse()){let c=by.get(t.symbol);if(!c)by.set(t.symbol,c={sym:t.symbol,n:0,w:0,pnl:0,fees:0,first:t.closed,last:t.closed,cum:[]});
-  c.n++;c.w+=t.pnl>0;c.pnl+=t.pnl;c.fees+=t.fees||0;c.first=Math.min(c.first,t.closed);c.last=Math.max(c.last,t.closed);c.cum.push(c.pnl);}
- const rows=[...by.values()].sort((a,b)=>b.pnl-a.pnl),all=trades.length;
- const first=Math.min(...trades.map(t=>t.closed)),last=Math.max(...trades.map(t=>t.closed));
- $('ovCoinsRange').textContent=all?`· ${label}, ${dd(first)} — ${dd(last)} · ${rows.length} монет, ${all} сделок`:`· ${label}`;
- if(!all){$('ovCoinTable').innerHTML='<p class="muted">За этот период закрытых сделок нет.</p>';return;}
- $('ovCoinTable').innerHTML='<table class="ov-coins"><thead><tr><th>Монета</th><th>Сделок</th><th>В плюс</th><th>Итог, USDT</th><th>Комиссии, USDT</th><th>Даты сделок</th><th>График</th></tr></thead><tbody>'+
-  rows.map(c=>`<tr data-coin="${esc(c.sym)}" title="Показать сделки ${esc(c.sym)}"><td>${esc(c.sym.replace(/USDT$/,''))}</td><td>${c.n}</td><td>${num(c.w/c.n*100,0)} %</td><td>${sg(c.pnl)}</td><td>${num(c.fees)}</td><td>${dd(c.first)}${c.last-c.first>43200?' — '+dd(c.last):''}</td><td>${spark(c.cum)}</td></tr>`).join('')+'</tbody></table>';}
-$('ovCoinTable').addEventListener('click',e=>{const tr=e.target.closest('tr[data-coin]');if(!tr)return;const sym=tr.dataset.coin,sel=$('paperHistorySymbol');
- if(![...sel.options].some(o=>o.value===sym))sel.add(new Option(sym,sym));sel.value=sym;sel.dispatchEvent(new Event('change'));
- const h=$('ovHistory');if(h){h.open=true;h.scrollIntoView({behavior:'smooth',block:'start'});}});
+function calcLine(){const dep=+$('ovDep').value||0,lev=+$('ovLev').value||1,bal=+$('ovBal').value||0,n=dep>0?Math.min(SLOTS,Math.floor(bal/dep)):0;
+ $('ovCalc').innerHTML=`Сделка: ${num(dep,0)} × ${num(lev,0)}x = <b>${num(dep*lev,0)} USDT</b> позиция. Баланса хватает на <b>${n}</b> ${n===1?'сделку':n>1&&n<5?'сделки':'сделок'} сразу (сканер держит до ${SLOTS}).`;}
 async function loadCmp(){
  const v=$('ovSince').value,now=Date.now()/1000,since=PERIOD[v]?now-PERIOD[v][1]:+v,label=PERIOD[v]?.[0]||(+v?'с 12.10':'вся история');
- const dep=+$('ovDep').value||200,lev=+$('ovLev').value||10,mg=dep/SLOTS;calcLine();
- try{localStorage.setItem('ov.cmp3',JSON.stringify({ovSince:v,ovDep:dep,ovLev:lev}));}catch{}
+ const mg=+$('ovDep').value||20,lev=+$('ovLev').value||10,dep=Math.max(+$('ovBal').value||200,mg);calcLine();
+ try{localStorage.setItem('ov.cmp4',JSON.stringify({ovSince:v,ovDep:mg,ovLev:lev,ovBal:dep}));}catch{}
  const q=o=>PANEL+'?'+new URLSearchParams({since,clean:'0',...o});
  let a,b,d;try{[a,b,d]=await Promise.all([fetch(q({mode:'scanner'})).then(r=>r.json()),fetch(q({mode:'sim',deposit:dep,leverage:lev,margin:mg})).then(r=>r.json()),
   fetch(PANEL+'?'+new URLSearchParams({mode:'scanner',since:now-86400})).then(r=>r.json())]);}
@@ -617,7 +625,7 @@ async function loadCmp(){
  if(D)$('ovDay').innerHTML=`${sg(D.pnl)}<small>${D.trades} сделок</small>`;
  const row=(k,x,y)=>`<tr><td>${k}</td><td>${x}</td><td>${y}</td></tr>`,grp=t=>`<tr class="ov-g"><td colspan="3">${t}</td></tr>`;
  const wr=s=>s.win_rate==null?'—':num(s.win_rate*100,0)+' %';
- $('ovTable').innerHTML=`<table class="ov-cmp"><thead><tr><th></th><th>Стратегия 1х<small>1000 USDT, как торгует сканер</small></th><th>Стратегия ${num(lev,0)}х<small>${num(dep,0)} USDT, по ${num(mg,2)} × ${num(lev,0)}x</small></th></tr></thead><tbody>
+ $('ovTable').innerHTML=`<table class="ov-cmp"><thead><tr><th></th><th>Стратегия 1х<small>1000 USDT, как торгует сканер</small></th><th>Стратегия ${num(lev,0)}х<small>баланс ${num(dep,0)} USDT, сделка ${num(mg,0)} × ${num(lev,0)}x</small></th></tr></thead><tbody>
  ${grp('Результат')}
  ${row('Баланс: начало → конец',`${num(A.start)} → ${num(A.end)}`,`${num(B.start)} → ${num(B.end)}`)}
  ${row('Итог, USDT',sg(A.pnl),sg(B.pnl))}
@@ -636,12 +644,11 @@ async function loadCmp(){
  $('ovNote').innerHTML=[
   `Период: <b>${label}</b>${f?`, сделки с ${dd(f)} по ${dd(l)}`:''}.`,
   '<b>Стратегия 1х</b> — виртуальные сделки сканера как есть: 1000 USDT, риск около 1 USDT на сделку, позиция до 100 USDT, без плеча.',
-  `<b>Стратегия ${num(lev,0)}х</b> — те же сделки на вашем депозите. Депозит делится на ${SLOTS} частей, потому что сканер держит до ${SLOTS} сделок сразу. Каждая часть — изолированная маржа сделки, позиция = маржа × плечо.`,
+  `<b>Стратегия ${num(lev,0)}х</b> — те же сделки с вашими настройками: на каждую сделку берётся депозит ${num(mg,0)} USDT (изолированная маржа), позиция = депозит × плечо = ${num(mg*lev,0)} USDT. Депозит сделки берётся из общего баланса ${num(dep,0)} USDT; сделок сразу — до ${SLOTS}, как у сканера, если на них хватает баланса. Прибыль и убыток возвращаются в общий баланс.`,
   `Ликвидация — при движении против позиции на ${num(b.liq_move*100,1)} %. Она случается, только если стоп сканера стоял дальше этой цены или цена проскочила стоп.`,
   'Комиссия Bybit 0,055 % за вход и за выход уже вычтена. Funding не учтён: сделки держатся до 6 часов.'].map(x=>`<li>${x}</li>`).join('');
- renderCoins(tr,label);
 }
-['ovSince','ovDep','ovLev'].forEach(i=>$(i).onchange=loadCmp);['ovDep','ovLev'].forEach(i=>$(i).oninput=calcLine);
+['ovSince','ovDep','ovLev','ovBal'].forEach(i=>$(i).onchange=loadCmp);['ovDep','ovLev','ovBal'].forEach(i=>$(i).oninput=calcLine);
 loadCmp();setInterval(loadCmp,60000);
 })();
 </script>
