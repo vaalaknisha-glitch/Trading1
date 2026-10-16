@@ -194,3 +194,13 @@ async def test_reconnect_subscribes_full_current_universe(running_feed):
     assert feed.continuity['market']['reconnects']==1
     assert feed.flow['BTCUSDT']['last_gap']>gap
     assert feed.flow['BTCUSDT']['quality']=='GAPPED'
+
+
+@pytest.mark.asyncio
+async def test_silent_stream_is_reconnected(running_feed,monkeypatch):
+    # 16.10: the quote stream stayed "LIVE" (pings answered) but sent nothing for 15 minutes.
+    monkeypatch.setattr(feeds,'STALE_STREAM_SECONDS',.05)
+    feed,connections=running_feed
+    await start(feed,['BTCUSDT'])
+    await eventually(lambda:'No market data' in (feed.continuity['public']['last_error'] or ''))
+    assert feed.ws['public'].startswith('RECONNECTING')
