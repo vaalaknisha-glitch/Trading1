@@ -18,6 +18,7 @@ from pydantic import BaseModel,Field,ConfigDict
 from .config import HOME
 from .store import Store
 from .dynamic_exit import apply_action,trail,target_hit
+from . import keystore
 
 class LiveError(Exception):
     def __init__(self,code='NETWORK',detail=''):
@@ -59,7 +60,8 @@ class Client:
                 if signed:
                     params.pop('signature',None);params.update(timestamp=int(time.time()*1000+self.offset))
                     q=urlencode(params);params['signature']=hmac.new(self.secret.encode(),q.encode(),hashlib.sha256).hexdigest()
-        if r.status_code>=400 or isinstance(body,dict) and body.get('code',0)<0:
+        # Error codes are negative ints; some successful answers carry a string code (algo cancel: "code": "200").
+        if r.status_code>=400 or isinstance(body,dict) and isinstance(body.get('code'),int) and body['code']<0:
             code=body.get('code',r.status_code) if isinstance(body,dict) else r.status_code
             # -1021: timestamp outside recvWindow (PC clock drift or a delayed send). Binance rejects such a
             # request before acting on it, so one retry with a fresh clock offset is safe for orders too.
@@ -134,7 +136,7 @@ class Live:
             available_usdt=self.available,account_daily_net_usdt=self.daily,
             max_notional=self.max_notional,risk=self.risk,daily_limit=self.daily_limit,
             leverage=self.limits.leverage,settings=self.limits.model_dump(),max_positions=1,last_sync=self.last_sync,
-            trades=self.store.trades(),mode='REAL',position_mode='HEDGE' if self.hedge_mode else 'ONE_WAY',automatic_exit_retraining=True,
+            trades=self.store.trades(),mode='REAL',key_saved=keystore.saved(),position_mode='HEDGE' if self.hedge_mode else 'ONE_WAY',automatic_exit_retraining=True,
             exit_training_labels='Observed quote counterfactuals; modeled costs, not actual execution PnL')
     async def connect(self,key,secret):
         async with self.lock:
