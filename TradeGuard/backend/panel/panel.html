@@ -217,7 +217,7 @@ function tParams(){
   $$('.simonly').forEach(e=>e.style.display=p.mode==='sim'?'':'none');
   tSize();
   p.clean='0';
-  const q=new URLSearchParams({...p,since:p.since?Date.parse(p.since+'T00:00:00')/1000:0}); return q;
+  const q=new URLSearchParams({...p,since:p.since?Date.parse(p.since+'T00:00:00Z')/1000:0}); return q;
 }
 function tCard(t){
   const sim=tData.mode==='sim', lev=Math.round(t.leverage);
