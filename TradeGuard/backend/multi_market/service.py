@@ -190,8 +190,8 @@ class Service:
                 stop_pct=self.settings.initial_atr*s['atr']/s['price']
                 if stop_pct>self.settings.max_stop_pct:
                     s['reason']=f'Стоп слишком далеко: {stop_pct:.1%} > {self.settings.max_stop_pct:.0%}';continue
-                if self.paper.entries_since(symbol,now-86400)>=self.settings.max_entries_per_symbol_day:
-                    s['reason']=f'Лимит входов по монете: {self.settings.max_entries_per_symbol_day} за 24 ч';continue
+                if self.paper.losing_stops_since(symbol,now-86400)>=self.settings.max_stops_per_symbol_day:
+                    s['reason']=f'Пауза по монете: {self.settings.max_stops_per_symbol_day} убыточных стопов за 24 ч';continue
                 opened=self.paper.open(symbol,side,q['bid'],q['ask'],s['atr'],now,decision)
                 if opened and hasattr(self,'paper_exit_policy') and self.paper_exit_policy.pin(self.paper.positions[symbol]):self.paper.save()
                 if opened and hasattr(self,'live') and self.live.armed and not self.real_signals.full():

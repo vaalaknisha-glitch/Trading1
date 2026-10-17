@@ -24,8 +24,8 @@ class Paper:
         return self.cached(('today',start),compute)
     def realized_pnl(self):
         return self.cached('realized',lambda:self.store.db.execute("SELECT COALESCE(SUM(json_extract(body,'$.pnl')),0) FROM trades").fetchone()[0])
-    def entries_since(self,symbol,since):
-        return self.store.db.execute('SELECT count(*) FROM trades WHERE symbol=? AND opened>=?',(symbol,since)).fetchone()[0]+(symbol in self.positions)
+    def losing_stops_since(self,symbol,since):
+        return self.store.db.execute("SELECT count(*) FROM trades WHERE symbol=? AND opened>=? AND json_extract(body,'$.reason')='STOP' AND json_extract(body,'$.pnl')<0",(symbol,since)).fetchone()[0]
     def open(self,symbol,side,bid,ask,atr,now,decision):
         c=self.config
         if not self.enabled or symbol in self.positions or len(self.positions)>=c.max_positions:return False
