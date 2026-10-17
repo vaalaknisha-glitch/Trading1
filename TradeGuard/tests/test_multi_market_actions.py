@@ -111,16 +111,17 @@ def test_execution_uses_lower_threshold_or_learned_action(store,monkeypatch,thre
     assert (service.paper.positions.get('X') or {}).get('side')==expected
     assert service.experience.status()['total']==2 # skipped decisions also have counterfactuals
 
-@pytest.mark.parametrize('atr,earlier,expected',[(1,0,'LONG'),(5,0,None),(1,4,None),(1,3,'LONG')])
-def test_execution_skips_wide_stop_and_busy_coin(store,monkeypatch,atr,earlier,expected):
+@pytest.mark.parametrize('atr,earlier,reason,pnl,expected',[(1,0,'STOP',-1,'LONG'),(5,0,'STOP',-1,None),(1,5,'STOP',-1,None),
+    (1,4,'STOP',-1,'LONG'),(1,6,'STOP',.5,'LONG'),(1,6,'TARGET',2,'LONG')])
+def test_execution_skips_wide_stop_and_coin_after_losing_stops(store,monkeypatch,atr,earlier,reason,pnl,expected):
     import asyncio,json
     from types import SimpleNamespace
     from backend.multi_market.service import Service
     class StopLoop(Exception):pass
     async def end_loop(*args):raise StopLoop()
     monkeypatch.setattr(asyncio,'sleep',end_loop)
-    for i in range(earlier):  # trades opened on this coin within the last 24 h
-        with store.db:store.db.execute('INSERT INTO trades(symbol,opened,closed,body) VALUES (?,?,?,?)',('X',90000-i*3600,90001-i*3600,json.dumps(dict(pnl=0))))
+    for i in range(earlier):  # trades on this coin within the last 24 h
+        with store.db:store.db.execute('INSERT INTO trades(symbol,opened,closed,body) VALUES (?,?,?,?)',('X',90000-i*3600,90001-i*3600,json.dumps(dict(pnl=pnl,reason=reason))))
     service=Service.__new__(Service);service.store=store
     service.settings=Settings(entry_probability=.45,exploration_fraction=0)  # 2 ATR stop: 2 % or 10 % of price
     service.paper=Paper(store,service.settings);service.experience=None
