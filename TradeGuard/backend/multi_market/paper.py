@@ -65,10 +65,10 @@ class Paper:
         p['best']=max(p['best'],price) if d==1 else min(p['best'],price)
         a=atr if atr and atr>0 else p['atr']
         if exit_decision and now-p['opened']>=300:
-            before=dict(stop=p['stop'],target=p.get('target'))
+            prior=dict(stop=p['stop'],target=p.get('target'))
             apply_action(p,exit_decision['action'],price,a)
             p['exit_decision']=exit_decision
-            self.store.event('PAPER_DYNAMIC_EXIT',dict(symbol=symbol,t=now,before=before,stop=p['stop'],target=p.get('target'),decision=exit_decision))
+            self.store.event('PAPER_DYNAMIC_EXIT',dict(symbol=symbol,t=now,before=prior,stop=p['stop'],target=p.get('target'),decision=exit_decision))
         trail(p,price,a)
         if p.get('dynamic_trail_atr') is None and d*(price-p['entry'])>=abs(p['entry']-p['initial_stop']):
             candidate=p['best']-d*c.trail_atr*a

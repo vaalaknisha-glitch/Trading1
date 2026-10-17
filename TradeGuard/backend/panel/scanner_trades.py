@@ -89,8 +89,9 @@ def _load() -> list[dict]:
 def _stats(rows: list[dict], start: float) -> dict:
     taken = [r for r in rows if not r.get("skipped")]
     eq = peak = start
+    # Results are realised at close, so the equity curve (and drawdown) follows the close order.
     dd = 0.0
-    for r in taken:
+    for r in sorted(taken, key=lambda r: r["closed"]):
         eq += r["pnl"]
         peak = max(peak, eq)
         dd = min(dd, eq / peak - 1 if peak > 0 else 0)
@@ -136,7 +137,9 @@ def report(mode: str = "sim", deposit: float = 20, margin: float | None = None, 
             liquidated = t["adverse"] >= liq or t["ret"] <= -liq
             beyond = bool(t.get("stop_dist") and t["stop_dist"] >= liq)
             exit_r = maker_r if t.get("reason") == "TARGET" and not liquidated else fee_r
-            fees = n * fee_r + n * exit_r * (1 - liq if liquidated else 1 + t["ret"])
+            # exit notional / entry notional: long 1+ret, short 1-ret (ret is the signed result of the trade)
+            d = 1 if t["side"] == "LONG" else -1
+            fees = n * fee_r + n * exit_r * (1 - d * liq if liquidated else 1 + d * t["ret"])
             pnl = -m if liquidated else max(n * t["ret"] - fees, -m)  # isolated: never lose more than the margin
             rows[i] = dict(t, skipped=False, leverage=leverage, margin=m, notional=n, qty=n / t["entry"], pnl=pnl,
                            fees=fees, roi=pnl / m, liquidated=liquidated, stop_beyond_liq=beyond,

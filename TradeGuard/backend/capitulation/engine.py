@@ -24,6 +24,9 @@ class Bot:
             raise ValueError("model feature list differs from features.FEATURES")
         self.bars: dict[str, np.ndarray] = {}
         self.last_cand: dict[str, int] = ledger.meta("last_candidate_bar", {}) or {}
+        # The rule has its own cooldown counted from real dumps (as in the research), so a -3% candidate an
+        # hour before does not hide the -5% bar that follows minutes later.
+        self.last_dump: dict[str, int] = ledger.meta("last_dump_bar", {}) or {}
 
     # ------------------------------------------------------------------ data
     def warmup(self, now_ms: int) -> None:
@@ -159,14 +162,17 @@ class Bot:
         expected = (now_ms // BAR_MS - 1) * BAR_MS          # open time of the last CLOSED bar
         self.refresh(now_ms)
         closed = self.close_due(now_ms)
-        cands = []
+        cands, gates = [], {}
         for s, a in self.bars.items():
             if len(a) == 0 or int(a[-1, 0]) != expected:
                 continue
             r1h, vr = quick_trigger(a[:, 4], a[:, 6])
             hit = (np.isfinite(r1h) and abs(r1h) >= self.cfg.cand_move) or (np.isfinite(vr) and vr >= self.cfg.cand_vol_ratio)
-            if hit and expected - self.last_cand.get(s, -10**15) >= self.cfg.cooldown_bars * BAR_MS:
-                cands.append(s)
+            ai_ok = hit and expected - self.last_cand.get(s, -10**15) >= self.cfg.cooldown_bars * BAR_MS
+            rule_ok = (np.isfinite(r1h) and r1h <= self.cfg.dump_threshold
+                       and expected - self.last_dump.get(s, -10**15) >= self.cfg.cooldown_bars * BAR_MS)
+            if ai_ok or rule_ok:
+                cands.append(s); gates[s] = (ai_ok, rule_ok)
         ok = sum(1 for a in self.bars.values() if len(a) and int(a[-1, 0]) == expected)
         results = []
         for s in cands:
@@ -174,9 +180,11 @@ class Bot:
                 ev = self.evaluate(s, now_ms)
             except Exception as e:
                 log.warning("evaluate %s: %s", s, e); continue
-            self.last_cand[s] = expected
-            rule_action = self._try_open(RULE, ev, 1, now_ms, None) if ev["rule"] else "NO_SIGNAL"
-            ai_action = self._try_open(AI, ev, ev["side"], now_ms, None) if ev["side"] else "NO_SIGNAL"
+            ai_ok, rule_ok = gates[s]
+            if ai_ok: self.last_cand[s] = expected
+            if rule_ok: self.last_dump[s] = expected
+            rule_action = (self._try_open(RULE, ev, 1, now_ms, None) if ev["rule"] else "NO_SIGNAL") if rule_ok else "SKIP_COOLDOWN"
+            ai_action = (self._try_open(AI, ev, ev["side"], now_ms, None) if ev["side"] else "NO_SIGNAL") if ai_ok else "SKIP_COOLDOWN"
             sid = self.ledger.add_signal(ev["bar_ms"], s, dict(ev["f"], _diag=ev["diag"]), ev["rule"], ev["pred"], ev["side"], rule_action, ai_action)
             if sid:   # link the trades just opened to their signal
                 with self.ledger.db:
@@ -186,6 +194,7 @@ class Bot:
             log.info("%s r1h=%.3f thin=%.4f rule=%s pred=%.4f -> RULE %s, AI %s", s, ev["f"]["r1h"],
                      ev["f"]["book_thin_1"], ev["rule"], ev["pred"], rule_action, ai_action)
         self.ledger.set_meta("last_candidate_bar", self.last_cand)
+        self.ledger.set_meta("last_dump_bar", self.last_dump)
         secs = time.time() - t0
         self.ledger.log_cycle(now_ms, expected, ok, len(cands), secs)
         return dict(bar=expected, symbols_ok=ok, candidates=cands, results=results, closed=closed, seconds=secs)

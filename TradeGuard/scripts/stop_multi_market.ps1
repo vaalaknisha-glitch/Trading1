@@ -21,6 +21,8 @@ try {
         throw 'Port 8780 belongs to an unrecognized process. Nothing stopped.'
     }
     $status = Invoke-RestMethod "$url/api/status" -TimeoutSec 10
+    # Unknown live state = do not stop (same rule as restart_multi_market.ps1).
+    if ($null -eq $status.real -or $null -eq $status.paper) { throw 'Unexpected service on port 8780. Nothing stopped.' }
     if ($status.real.armed -or $status.real.position -or $status.real.pending) {
         throw 'Real trading is active, a real position is open, or an order is pending. Nothing stopped.'
     }

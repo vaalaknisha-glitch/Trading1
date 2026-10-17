@@ -151,3 +151,21 @@ def test_history_loads_more_than_one_page():
     now = 2_000_000 * BAR_MS + 1000          # last returned bar is still forming
     a = c.history("X", 2400, now)
     assert len(a) == 2400 and c.calls >= 2 and np.all(np.diff(a[:, 0]) == BAR_MS)
+
+
+def test_rule_checks_dump_bar_even_after_earlier_weaker_candidate():
+    # Bar n-8 is about -4 % (candidate, no dump); bar n-5 crosses -5 %: the rule must still be checked there.
+    d = {"BTCUSDT": bars(seed=1), "DUMPUSDT": bars(seed=2, dump_at_end=-0.07)}
+    cfg = BotConfig(symbols=("BTCUSDT", "DUMPUSDT"), data_dir=Path(tempfile.mkdtemp()))
+    led = Ledger(cfg.data_dir / "t.sqlite")
+    now = int(d["BTCUSDT"][-1, 0]) + BAR_MS + 8000
+    bot = Bot(cfg, Fake(d, True), led, None)
+    bot.warmup(now - 7 * BAR_MS)
+    first = bot.cycle(now - 7 * BAR_MS)
+    assert "DUMPUSDT" in first["candidates"] and led.open_trades("RULE") == []
+    assert bot.cycle(now - 6 * BAR_MS)["candidates"] == []
+    assert bot.cycle(now - 5 * BAR_MS)["candidates"] == []
+    second = bot.cycle(now - 4 * BAR_MS)
+    assert "DUMPUSDT" in second["candidates"] and len(led.open_trades("RULE")) == 1
+    s = led.db.execute("SELECT ai_action FROM signals ORDER BY id DESC").fetchone()
+    assert s["ai_action"] == "SKIP_COOLDOWN"

@@ -82,7 +82,8 @@ def build(ledger: Ledger, cfg: BotConfig, out: Path) -> Path:
         f"<th>Итог</th><th>USDT</th><th>Закрыта</th></tr>{rows}</table>" if tr else "<p class='note'>Пока нет закрытых сделок. По истории правило срабатывает примерно раз в 2–5 дней, чаще в дни обвалов.</p>") + "</div>")
     sg = db.execute("SELECT * FROM signals ORDER BY id DESC LIMIT 40").fetchall()
     names = {"NO_SIGNAL": "—", "OPEN_LONG": "лонг", "OPEN_SHORT": "шорт", "SKIP_MAX_OPEN": "пропуск: лимит позиций",
-             "SKIP_ALREADY_OPEN": "уже в позиции", "SKIP_NO_PRICE": "нет цены"}
+             "SKIP_ALREADY_OPEN": "уже в позиции", "SKIP_NO_PRICE": "нет цены",
+             "SKIP_COOLDOWN": "пауза: монета уже проверялась в этот час"}
     rows = "".join(f"<tr><td class='l'>{_t(s['bar_ms']+300000)}</td><td class='l'>{s['symbol']}</td><td>{_p((s['r1h'] or float('nan'))*100,1)} %</td>"
                    f"<td>{_p(s['vol_ratio'],1,False)}×</td><td>{_p(s['book_thin'],4,False)}</td><td>{'да' if s['rule'] else 'нет'}</td>"
                    f"<td>{_p((s['ai_pred'] if s['ai_pred'] is not None else float('nan'))*100,2)} %</td>"
