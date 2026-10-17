@@ -10,7 +10,7 @@ import joblib
 from fastapi import FastAPI,Request,HTTPException,Query
 from fastapi.responses import HTMLResponse,JSONResponse
 from .config import HOME,PORT,Settings
-from .store import Store,clean,dump
+from .store import Store,SlowCount,clean,dump
 from .paper import Paper
 from .feeds import Feeds,book_metrics
 from .analytics import analyze
@@ -187,6 +187,11 @@ class Service:
                 if not exploratory and values[side]<=0:s['reason']='Модель входа: ожидаемый результат после затрат ≤0R';continue
                 if s['atr']/s['price']<2*(self.settings.fee+self.settings.slippage):
                     s['reason']='ATR меньше моделируемых издержек';continue
+                stop_pct=self.settings.initial_atr*s['atr']/s['price']
+                if stop_pct>self.settings.max_stop_pct:
+                    s['reason']=f'Стоп слишком далеко: {stop_pct:.1%} > {self.settings.max_stop_pct:.0%}';continue
+                if self.paper.entries_since(symbol,now-86400)>=self.settings.max_entries_per_symbol_day:
+                    s['reason']=f'Лимит входов по монете: {self.settings.max_entries_per_symbol_day} за 24 ч';continue
                 opened=self.paper.open(symbol,side,q['bid'],q['ask'],s['atr'],now,decision)
                 if opened and hasattr(self,'paper_exit_policy') and self.paper_exit_policy.pin(self.paper.positions[symbol]):self.paper.save()
                 if opened and hasattr(self,'live') and self.live.armed and not self.real_signals.full():
@@ -308,6 +313,8 @@ class Service:
                 except Exception as exc:self.paper_exit_policy.error='Sequential training: '+type(exc).__name__+': '+str(exc)
             await asyncio.sleep(300)
     def status(self):
+        # Counting the 9 GB samples table on every page poll blocked the price loop; recount in the background.
+        if not hasattr(self,'sample_counts'):self.sample_counts=SlowCount(self.store,'SELECT count(*),sum(outcome IS NOT NULL) FROM samples')
         now=self.feed.now();rows=[]
         for symbol,s in self.markets.items():
             ticker=next((r for r in self.ranking if r['symbol']==symbol),{})
@@ -328,9 +335,9 @@ class Service:
                 'paper_policy':self.paper_exit_policy.status(),
                 'automatic_retraining':True,'observations':self.exit_experience.status(),
                 'retraining':json.loads((HOME/'dynamic_exit/retraining.json').read_text(encoding='utf8')) if (HOME/'dynamic_exit/retraining.json').exists() else {'state':'COLLECTING'}},exit_comparison=self.exit_comparison.status(now),experience=self.experience.status() if self.experience else None,
-            samples=self.store.db.execute('SELECT count(*) FROM samples').fetchone()[0],
+            samples=self.sample_counts.get()[0],
             retraining=json.loads((HOME/'retraining.json').read_text(encoding='utf8')) if (HOME/'retraining.json').exists() else None,
-            resolved=self.store.db.execute('SELECT count(*) FROM samples WHERE outcome IS NOT NULL').fetchone()[0],news=self.news,
+            resolved=self.sample_counts.get()[1] or 0,news=self.news,
             coverage=dict(model='243 candle/indicator/confirmed-structure features, 5m/15m/1h; initially ADA + HBAR',
                 collected='1m/5m/15m/1h/4h indicators; patterns; OI; funding; account ratio; trades; book snapshots; BTC/ETH; headlines',
                 not_learned='OI, current trade stream/CVD, book, liquidations, headlines, BTC/ETH: recorded context, not trained predictors',

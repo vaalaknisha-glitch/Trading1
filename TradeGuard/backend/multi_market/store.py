@@ -34,7 +34,9 @@ class Store:
         ''');self.db.commit()
         # outcome is stored after the large features text: without this index every outcome
         # filter reads the whole table and blocks the price loop for seconds (quote gaps).
-        try:self.db.execute('CREATE INDEX IF NOT EXISTS samples_outcome ON samples(outcome,symbol,t)');self.db.commit()
+        try:
+            self.db.execute('CREATE INDEX IF NOT EXISTS samples_outcome ON samples(outcome,symbol,t)')
+            self.db.execute('CREATE INDEX IF NOT EXISTS trades_symbol_opened ON trades(symbol,opened)');self.db.commit()
         except sqlite3.OperationalError:pass  # another process holds the write lock: the next start retries
     def checkpoints(self):
         db=sqlite3.connect(self.path,check_same_thread=False)

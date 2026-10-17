@@ -80,7 +80,7 @@ class Experience:
             elif s.get('t',0)>p['last_state_candle'] and 0<=now-s['t']<=90:
                 p['last_state_candle']=s['t'];v=vector(s['features'],self.names,p,price,now,atr)
                 with self.store.db:self.store.db.execute('INSERT OR IGNORE INTO policy_states VALUES (?,?,?,?,NULL)',(id,now,dump(v),close_r(p,price)))
-        if now-self.last_save>=15:self.checkpoint();self.last_save=now
+        if now-self.last_save>=60:self.checkpoint();self.last_save=now
     def checkpoint(self):
         with self.store.db:
             for id,p in self.pending.items():self.store.db.execute('UPDATE policy_episodes SET body=?,quality=? WHERE id=?',(dump(p),p['quality'],id))
