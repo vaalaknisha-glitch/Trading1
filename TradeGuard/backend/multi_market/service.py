@@ -261,7 +261,11 @@ class Service:
                     p=self.live.state.get('position')
                     if p:
                         s=self.markets.get(p['symbol']);q=self.feed.quotes.get(p['symbol'])
-                        if s and q:await self.live.tick(s,q,self.feed.now(),self.exit_policy)
+                        if s and q:
+                            # Real exits follow the same pinned exit model as the virtual trades (owner's choice 17.10),
+                            # not the legacy model that failed its audit; without the sequential router this falls back as before.
+                            if self.paper_exit_policy.pin(p):self.live.save()
+                            await self.live.tick(s,q,self.feed.now(),self.paper_exit_policy)
                     while not self.real_signals.empty():await self.live.enter(self.real_signals.get_nowait())
                 self.real_stop_logged=None
                 if self.live.net_failures:
