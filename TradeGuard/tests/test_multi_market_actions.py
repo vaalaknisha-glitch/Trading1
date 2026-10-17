@@ -138,3 +138,29 @@ def test_paper_saves_price_only_ticks_at_most_every_10s(store,monkeypatch):
     p.tick('X',100.1,100.1,18001);assert saved==[]
     p.saved_at-=11;p.tick('X',100.2,100.2,18002);assert saved==['positions']
     assert p.tick('X',97,97,18003)['reason']=='STOP' and saved[-1]=='positions'
+
+def test_real_exit_uses_same_pinned_model_as_paper(store,monkeypatch,tmp_path):
+    import asyncio,json,time
+    from types import SimpleNamespace
+    from backend.multi_market.service import Service
+    from backend.multi_market.paper_exit_router import PaperExitRouter
+    class StopLoop(Exception):pass
+    async def end_loop(*args):raise StopLoop()
+    monkeypatch.setattr(asyncio,'sleep',end_loop)
+    root=tmp_path/'paper_exit';root.mkdir()
+    (root/'control.json').write_text(json.dumps(dict(enabled=True)),encoding='utf8')
+    (root/'activation.json').write_text(json.dumps(dict(version='a'*64)),encoding='utf8')
+    router=PaperExitRouter(SimpleNamespace(bundle=None),Settings(),root)
+    seen=[];saved=[]
+    async def tick(s,q,now,policy):seen.append(policy)
+    class Lock:
+        async def __aenter__(self):pass
+        async def __aexit__(self,*a):pass
+    position=dict(symbol='X')
+    service=Service.__new__(Service);service.store=store;service.paper_exit_policy=router;service.exit_policy='LEGACY_FAILED_AUDIT'
+    service.live=SimpleNamespace(client=object(),last_sync=time.time(),lock=Lock(),state=dict(position=position),tick=tick,
+        save=lambda:saved.append(1),real_signals=None,net_failures=0,armed=False)
+    service.real_signals=asyncio.Queue();service.markets={'X':{}};service.feed=SimpleNamespace(quotes={'X':dict(bid=1)},now=lambda:1)
+    service.markets['X']={'t':0}
+    with pytest.raises(StopLoop):asyncio.run(service.real_execution())
+    assert seen==[router] and position['exit_policy_version']=='a'*64 and position['exit_policy_mode']=='SEQUENTIAL_PAPER' and saved

@@ -181,7 +181,7 @@ class PaperExitRouter:
         return dict(enabled=self.enabled,state='ERROR' if self.error else 'SEQUENTIAL_PAPER' if self.activation and self.enabled else 'WAITING' if self.enabled else 'LEGACY',
                     error=self.error,activation=self.activation,progress=progress,automatic_retraining=self.enabled,
                     next_training=next_training,
-                    note='Experimental PAPER; immutable version per position; REAL unchanged')
+                    note='Experimental PAPER; immutable version per position; REAL exits use the same pinned version')
 
 
 if __name__=='__main__':
