@@ -8,7 +8,8 @@ Replay rules ("my deposit" mode):
   (capped by the free balance), or the whole free balance when no margin is given (position size = margin x leverage);
   at most max_positions are open at once (the scanner's own limit is 8);
   if the position would be under the Bybit minimum order (5 USDT notional) the trade is skipped;
-- entry/exit prices are the scanner's (already include its slippage); fees = taker fee on both legs of the notional;
+- entry/exit prices are the scanner's (already include its slippage); fees = taker fee on the entry and on market exits
+  (stop, model exit, time), maker fee on a target exit (a resting limit take-profit);
 - liquidation (isolated): adverse move >= 1/leverage - maintenance margin rate. The worst price inside a trade is
   rebuilt from the scanner's 5m candles closed after the entry (close + ATR + wick shares), so it is an estimate,
   capped at the initial stop: the stop is on the exchange, so the price cannot go past it without closing the trade,
@@ -110,7 +111,7 @@ def _stats(rows: list[dict], start: float) -> dict:
 
 
 def report(mode: str = "sim", deposit: float = 20, margin: float | None = None, leverage: float = 10, fee: float = 0.055,
-           mmr: float = 0.5, since: float = 0, clean_only: bool = False, max_positions: int = 8) -> dict:
+           fee_maker: float | None = None, mmr: float = 0.5, since: float = 0, clean_only: bool = False, max_positions: int = 8) -> dict:
     trades = [t for t in _load() if t["closed"] >= since and not (clean_only and t["gapped"])]
     if mode == "scanner":  # as the scanner actually traded: 1x, risk 1 USDT per trade, notional <= 100
         rows = [dict(t, leverage=1, margin=t["entry"] * t["qty"], notional=t["entry"] * t["qty"],
@@ -118,6 +119,7 @@ def report(mode: str = "sim", deposit: float = 20, margin: float | None = None, 
         return {"mode": mode, "stats": _stats(rows, 1000.0), "trades": rows[::-1]}
 
     fee_r, liq = fee / 100, 1 / leverage - mmr / 100
+    maker_r = fee_r if fee_maker is None else fee_maker / 100
     events = sorted([(t["opened"], 1, i) for i, t in enumerate(trades)] + [(t["closed"], 0, i) for i, t in enumerate(trades)])
     balance, used, rows = deposit, {}, [None] * len(trades)
     for _, is_open, i in events:  # closes before opens at the same timestamp
@@ -133,7 +135,8 @@ def report(mode: str = "sim", deposit: float = 20, margin: float | None = None, 
             n = m * leverage
             liquidated = t["adverse"] >= liq or t["ret"] <= -liq
             beyond = bool(t.get("stop_dist") and t["stop_dist"] >= liq)
-            fees = n * fee_r * (1 + (1 - liq if liquidated else 1 + t["ret"]))
+            exit_r = maker_r if t.get("reason") == "TARGET" and not liquidated else fee_r
+            fees = n * fee_r + n * exit_r * (1 - liq if liquidated else 1 + t["ret"])
             pnl = -m if liquidated else max(n * t["ret"] - fees, -m)  # isolated: never lose more than the margin
             rows[i] = dict(t, skipped=False, leverage=leverage, margin=m, notional=n, qty=n / t["entry"], pnl=pnl,
                            fees=fees, roi=pnl / m, liquidated=liquidated, stop_beyond_liq=beyond,
@@ -142,4 +145,5 @@ def report(mode: str = "sim", deposit: float = 20, margin: float | None = None, 
         elif i in used:
             balance += rows[i]["pnl"]
             used.pop(i)
-    return {"mode": mode, "stats": _stats(rows, deposit), "liq_move": liq, "trades": rows[::-1]}
+    return {"mode": mode, "stats": _stats(rows, deposit), "liq_move": liq, "fee": fee, "fee_maker": fee_maker,
+            "trades": rows[::-1]}

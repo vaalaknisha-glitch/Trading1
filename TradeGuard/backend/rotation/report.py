@@ -13,12 +13,12 @@ CSS = """
 @media (prefers-color-scheme:dark){:root{--bg:#141413;--card:#1e1e1c;--ink:#ecebe6;--mute:#a3a29b;--line:#33322f;--pos:#4cc38a;--neg:#f07a6e;--acc:#7c9cff;--btc:#e3a34a}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
 main{max-width:1100px;margin:0 auto;padding:24px 16px 48px}h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:32px 0 10px}
-.sub{color:var(--mute);font-size:13px}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:18px}
+.sub{color:var(--mute);font-size:13px}.cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:18px}@media (max-width:700px){.cards{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}.card .k{color:var(--mute);font-size:12px}
 .card .v{font-size:20px;font-weight:600;font-variant-numeric:tabular-nums}.pos{color:var(--pos)}.neg{color:var(--neg)}
 .panel{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;overflow-x:auto}
 table{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
-th:first-child,td:first-child{text-align:left}th{color:var(--mute);font-weight:500}.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+th:first-child,td:first-child,th.l,td.l{text-align:left}details summary{cursor:pointer;color:var(--acc);font-size:13px;margin:10px 0 0}th{color:var(--mute);font-weight:500}.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 @media (max-width:760px){.two{grid-template-columns:1fr}}.legend{font-size:12px;color:var(--mute);margin-top:6px}.sw{display:inline-block;width:10px;height:3px;vertical-align:middle;margin:0 4px 0 12px}
 .note{font-size:13px;color:var(--mute)}.note li{margin:3px 0}
 """
@@ -27,7 +27,22 @@ th:first-child,td:first-child{text-align:left}th{color:var(--mute);font-weight:5
 def _fmt(x: float, d: int = 2, sign: bool = False) -> str:
     if x is None or (isinstance(x, float) and not math.isfinite(x)):
         return "—"
-    return f"{x:+,.{d}f}".replace(",", " ") if sign else f"{x:,.{d}f}".replace(",", " ")
+    out = f"{x:+,.{d}f}" if sign else f"{x:,.{d}f}"
+    return out.replace(",", " ").replace(".", ",").replace("-", "−")
+
+
+def _d(iso: str) -> str:
+    """2026-10-16 -> 16.10.2026"""
+    y, m, d = str(iso)[:10].split("-")
+    return f"{d}.{m}.{y}"
+
+
+def _px(x: float) -> str:
+    """Price with as many decimals as it needs (BTC 82 190.10, PEPE 0.004537)."""
+    if not x:
+        return "—"
+    a = abs(x)
+    return _fmt(x, 2 if a >= 100 else 4 if a >= 1 else 6 if a >= 0.01 else 8)
 
 
 def _cls(x: float) -> str:
@@ -52,7 +67,7 @@ def _chart(dates: list[str], eq: list[float], btc: list[float]) -> str:
         v = lo + (hi - lo) * k / 4
         _, y = xy(0, v)
         grid += f'<line x1="{P}" x2="{W-P}" y1="{y:.1f}" y2="{y:.1f}" stroke="var(--line)"/><text x="{P-6}" y="{y+4:.1f}" font-size="11" fill="var(--mute)" text-anchor="end">{v:.0f}</text>'
-    labels = "".join(f'<text x="{xy(i,lo)[0]:.1f}" y="{H-12}" font-size="11" fill="var(--mute)" text-anchor="middle">{dates[i][2:]}</text>'
+    labels = "".join(f'<text x="{xy(i,lo)[0]:.1f}" y="{H-12}" font-size="11" fill="var(--mute)" text-anchor="middle">{_d(dates[i])[:5]}</text>'
                      for i in sorted({0, n // 2, n - 1}))
     out = f'<svg viewBox="0 0 {W} {H}" width="100%" role="img" aria-label="Капитал">{grid}{labels}'
     if len(series) > 1:
@@ -75,7 +90,7 @@ COMPACT_ABOUT = """<h2>Что это</h2><ul class='note'>
 def build_report(ledger: Ledger, out: Path, title: str = "Ротация — PAPER", about: str | None = None) -> Path:
     days = ledger.days()
     cap0 = float(ledger.meta("initial_capital", "1000"))
-    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    now = datetime.now().strftime("%d.%m.%Y %H:%M") + " (время компьютера)"
     body = [f"<h1>{html.escape(title)}</h1><div class='sub'>Виртуальный портфель. Реальных ордеров нет. Обновлено {now}.</div>"]
     if not days:
         body.append("<p>Пока нет обработанных дней.</p>")
@@ -110,21 +125,23 @@ def build_report(ledger: Ledger, out: Path, title: str = "Ротация — PAP
                 t += f"<tr><td>{r['symbol']}</td><td>{_fmt(abs(n))}</td><td>{_fmt(abs(n) / last['equity'] * 100, 1)} %</td></tr>"
             return t + f"<tr><th>Итого</th><th>{_fmt(tot)}</th><th>{_fmt(tot / last['equity'] * 100, 1)} %</th></tr></table>"
         longs = [r for r in pos if r["qty"] > 0]; shorts = [r for r in pos if r["qty"] < 0]
-        body.append(f"<h2>Позиции на закрытие {last['date']}</h2><div class='two'><div class='panel'>{ptable(longs, 'ЛОНГ')}</div>"
+        body.append(f"<h2>Позиции на закрытие {_d(last['date'])}</h2><div class='two'><div class='panel'>{ptable(longs, 'ЛОНГ')}</div>"
                     f"<div class='panel'>{ptable(shorts, 'ШОРТ')}</div></div>")
         tr = ledger.trades(60)
         names = {"OPEN": "открытие", "CLOSE": "закрытие", "RESIZE": "изменение", "FLIP": "разворот", "NO_PRICE_CLOSE": "закрыта без цены"}
-        t = "<table><tr><th>Дата</th><th>Монета</th><th>Действие</th><th>Сторона</th><th>Объём, USDT</th><th>Цена</th><th>Комиссия</th><th>Цена в момент запуска</th></tr>"
+        head = "<table><tr><th>Дата</th><th class='l'>Монета</th><th class='l'>Действие</th><th class='l'>Сторона</th><th>Объём, USDT</th><th>Цена</th><th>Комиссия</th><th>Цена в момент запуска</th></tr>"
+        rows = []
         for r in tr:
             side = "покупка" if r["qty"] > 0 else "продажа"
-            obs = _fmt(r["observed_price"], 6) if r["observed_price"] else "—"
-            t += (f"<tr><td>{day_date(r['day'])}</td><td>{r['symbol']}</td><td>{names.get(r['reason'], r['reason'])}</td><td>{side}</td>"
-                  f"<td>{_fmt(abs(r['notional']))}</td><td>{_fmt(r['price'], 6)}</td><td>{_fmt(r['cost'], 3)}</td><td>{obs}</td></tr>")
-        body.append(f"<h2>Последние сделки</h2><div class='panel'>{t}</table></div>")
+            obs = _px(r["observed_price"]) if r["observed_price"] else "—"
+            rows.append(f"<tr><td>{_d(day_date(r['day']))}</td><td class='l'>{r['symbol']}</td><td class='l'>{names.get(r['reason'], r['reason'])}</td><td class='l'>{side}</td>"
+                        f"<td>{_fmt(abs(r['notional']))}</td><td>{_px(r['price'])}</td><td>{_fmt(r['cost'], 3)}</td><td>{obs}</td></tr>")
+        more = (f"<details><summary>Показать ещё {len(rows) - 15}</summary>{head}{''.join(rows[15:])}</table></details>" if len(rows) > 15 else "")
+        body.append(f"<h2>Последние сделки</h2><div class='panel'>{head}{''.join(rows[:15])}</table>{more}</div>")
         t = "<table><tr><th>Дата</th><th>Капитал</th><th>Цена позиций</th><th>Funding</th><th>Комиссии</th><th>Итог дня</th><th>Брутто-экспозиция</th><th>Нетто</th><th>Режим</th></tr>"
         for d in reversed(days[-60:]):
             dd = d["equity"] - d["equity_before"]
-            t += (f"<tr><td>{d['date']}</td><td>{_fmt(d['equity'])}</td><td class='{_cls(d['price_pnl'])}'>{_fmt(d['price_pnl'], 2, True)}</td>"
+            t += (f"<tr><td>{_d(d['date'])}</td><td>{_fmt(d['equity'])}</td><td class='{_cls(d['price_pnl'])}'>{_fmt(d['price_pnl'], 2, True)}</td>"
                   f"<td class='{_cls(d['funding_pnl'])}'>{_fmt(d['funding_pnl'], 2, True)}</td><td>{_fmt(-d['costs'], 2)}</td>"
                   f"<td class='{_cls(dd)}'>{_fmt(dd, 2, True)}</td><td>{_fmt(d['gross'] * 100, 0)} %</td><td>{_fmt(d['net'] * 100, 0)} %</td>"
                   f"<td>{'вовремя' if d['mode'] == 'LIVE' else 'догоняющий'}</td></tr>")

@@ -115,7 +115,7 @@ def rotation(name: str) -> dict:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
 
-def restart_log(lines: int = 30) -> list[str]:
+def restart_log(lines: int = 200) -> list[str]:
     p = CTRL / "restart.log"
     if not p.exists():
         return []
@@ -163,7 +163,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(scanner_trades.report(
                     mode="scanner" if q.get("mode") == "scanner" else "sim",
                     deposit=num("deposit", 20, 1, 1e6), margin=num("margin", 20, 0.1, 1e6) if q.get("margin") else None,
-                    leverage=num("leverage", 10, 1, 100), fee=num("fee", 0.055, 0, 1), mmr=num("mmr", 0.5, 0, 5),
+                    leverage=num("leverage", 10, 1, 100), fee=num("fee", 0.055, 0, 1),
+                    fee_maker=num("fee_maker", 0.02, 0, 1) if q.get("fee_maker") else None, mmr=num("mmr", 0.5, 0, 5),
                     since=num("since", 0, 0, 1e10), clean_only=q.get("clean") == "1"))
             except Exception as e:
                 return self._json({"error": f"{type(e).__name__}: {e}"}, 500)
