@@ -17,6 +17,9 @@ class Settings(BaseModel):
     slippage:float=Field(.0002,ge=0,le=.01)
     max_spread_bps:float=Field(12,gt=0)
     initial_atr:float=Field(2,ge=.5)
+    # 17.10: AGTUSDT doubled in a day, its 2-ATR stop was 11-24 % away and 10x isolated got liquidated before the stop.
+    max_stop_pct:float=Field(.08,gt=0,le=1)
+    max_entries_per_symbol_day:int=Field(4,ge=1,le=1000)
     trail_atr:float=Field(2,ge=.5)
     reward_r:float=Field(2,ge=1)
     max_hold_hours:float=Field(6,gt=0,le=24)

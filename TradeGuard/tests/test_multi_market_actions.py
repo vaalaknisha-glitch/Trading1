@@ -110,3 +110,31 @@ def test_execution_uses_lower_threshold_or_learned_action(store,monkeypatch,thre
     with pytest.raises(StopLoop):asyncio.run(service.execution())
     assert (service.paper.positions.get('X') or {}).get('side')==expected
     assert service.experience.status()['total']==2 # skipped decisions also have counterfactuals
+
+@pytest.mark.parametrize('atr,earlier,expected',[(1,0,'LONG'),(5,0,None),(1,4,None),(1,3,'LONG')])
+def test_execution_skips_wide_stop_and_busy_coin(store,monkeypatch,atr,earlier,expected):
+    import asyncio,json
+    from types import SimpleNamespace
+    from backend.multi_market.service import Service
+    class StopLoop(Exception):pass
+    async def end_loop(*args):raise StopLoop()
+    monkeypatch.setattr(asyncio,'sleep',end_loop)
+    for i in range(earlier):  # trades opened on this coin within the last 24 h
+        with store.db:store.db.execute('INSERT INTO trades(symbol,opened,closed,body) VALUES (?,?,?,?)',('X',90000-i*3600,90001-i*3600,json.dumps(dict(pnl=0))))
+    service=Service.__new__(Service);service.store=store
+    service.settings=Settings(entry_probability=.45,exploration_fraction=0)  # 2 ATR stop: 2 % or 10 % of price
+    service.paper=Paper(store,service.settings);service.experience=None
+    service.policy=SimpleNamespace(bundle=None,predict=lambda *args:None)
+    service.feed=SimpleNamespace(now=lambda:100001,quotes={'X':dict(bid=100,ask=100,t=100001,received=100001)})
+    service.markets={'X':dict(symbol='X',t=100000,price=100,atr=atr,features={'f_x':1},feature_missing=0,entry_pending=True,
+        prediction=dict(long=.46,short=.44,neutral=.1))}
+    with pytest.raises(StopLoop):asyncio.run(service.execution())
+    assert (service.paper.positions.get('X') or {}).get('side')==expected
+
+def test_paper_saves_price_only_ticks_at_most_every_10s(store,monkeypatch):
+    import time
+    p=Paper(store,Settings());p.open('X','LONG',100,100,1,18000,{})
+    saved=[];monkeypatch.setattr(store,'set',lambda k,v:saved.append(k))
+    p.tick('X',100.1,100.1,18001);assert saved==[]
+    p.saved_at-=11;p.tick('X',100.2,100.2,18002);assert saved==['positions']
+    assert p.tick('X',97,97,18003)['reason']=='STOP' and saved[-1]=='positions'

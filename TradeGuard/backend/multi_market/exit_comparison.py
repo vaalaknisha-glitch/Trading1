@@ -15,6 +15,7 @@ class ExitComparison:
         self.config=config
         self.baseline=Paper(Store(folder/'baseline.sqlite'),config)
         self.dynamic=Paper(Store(folder/'experimental.sqlite'),config)
+        self.closed=[{},{}];self.last_id=[0,0]
 
     def observe_entry(self,position):
         key=f"{position['symbol']}:{position['opened']:.6f}"
@@ -41,9 +42,11 @@ class ExitComparison:
                 paper.tick(key,bid,ask,now,s.get('atr'),exit_decision=decision)
 
     def status(self,now):
-        completed=[];maps=[]
-        for paper in (self.baseline,self.dynamic):
-            maps.append({p['pair_id']:p for (body,) in paper.store.db.execute('SELECT body FROM trades') if (p:=json.loads(body)).get('pair_id')})
+        completed=[];maps=self.closed
+        for i,paper in enumerate((self.baseline,self.dynamic)):  # read only trades closed since the last poll
+            for id,body in paper.store.db.execute('SELECT id,body FROM trades WHERE id>? ORDER BY id',(self.last_id[i],)):
+                if (p:=json.loads(body)).get('pair_id'):maps[i][p['pair_id']]=p
+                self.last_id[i]=id
         for key in sorted(maps[0].keys()&maps[1].keys()):
             a,b=maps[0][key],maps[1][key]
             completed.append(dict(pair_id=key,symbol=a['symbol'],baseline_pnl=a['pnl'],dynamic_pnl=b['pnl'],
