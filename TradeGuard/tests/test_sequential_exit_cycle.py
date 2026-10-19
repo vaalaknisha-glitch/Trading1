@@ -39,3 +39,18 @@ def test_fresh_period_required_before_automatic_retraining(tmp_path,monkeypatch)
     np.save(folder/'A.npy',np.array([[100000.,1,1,1,1]]))
     assert m.prepare_next(router) is None
     assert router.control['pending_root']==str(old)
+
+
+def test_rejected_successor_waits_a_day_of_new_data(tmp_path,monkeypatch):
+    monkeypatch.setattr(m,'HOME',tmp_path)
+    old=tmp_path/'old';write_json(old/'manifest.json',dict(sources=[dict(end=100000.)]))
+    root=tmp_path/'paper_exit';(root/'versions').mkdir(parents=True);(root/'versions'/('a'*64+'.joblib')).write_bytes(b'm')
+    router=SimpleNamespace(enabled=True,error=None,settings=Settings(),root=root,
+        activation=dict(experiment=str(old),version='a'*64),
+        control=dict(pending_root=str(old),last_rejected=dict(data_end=400000.)),
+        policy=lambda v:SimpleNamespace(bundle=dict(meta=dict(observed_until=100.))))
+    folder=tmp_path/'candles';folder.mkdir()
+    for name in ('A','B'):np.save(folder/(name+'.npy'),np.array([[400000.+3600,1,1,1,1]]))
+    assert m.prepare_next(router) is None
+    for name in ('A','B'):np.save(folder/(name+'.npy'),np.array([[400000.+86400,1,1,1,1]]))
+    assert m.prepare_next(router) is not None

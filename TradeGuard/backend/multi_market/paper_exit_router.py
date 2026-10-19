@@ -124,6 +124,18 @@ class PaperExitRouter:
         report = json.loads(summary.read_text(encoding='utf8'))
         if report.get('state') != 'EVALUATED_NOT_DEPLOYED' or report.get('audit',{}).get('pairs',0) <= 0:
             raise ValueError('Sequential candidate has no completed audit')
+        diff = report['audit'].get('difference_r')
+        if self.activation and diff is not None and not diff > 0:
+            # REAL exits follow this model too: a successor replaces the active model only if it did better
+            # on the same audit entries. Otherwise the active model stays and the next cycle waits for new data.
+            try:data_end = float(root.name.split('_')[0])
+            except ValueError:data_end = time.time()
+            rejected = dict(root=str(root), data_end=data_end, rejected_at=time.time(), audit=report['audit'],
+                            reason='NOT_BETTER_THAN_ACTIVE')
+            write_json(root/'rejected.json', rejected)
+            self.control = {**self.control, 'pending_root': self.activation['experiment'], 'last_rejected': rejected}
+            write_json(self.root/'control.json', self.control)
+            return
         manifest = json.loads((root/'manifest.json').read_text(encoding='utf8'))
         info = json.loads((root/'candidate.json').read_text(encoding='utf8'))
         path = root/'candidate.joblib'
@@ -180,7 +192,7 @@ class PaperExitRouter:
         next_training=json.loads(path.read_text(encoding='utf8')) if path.exists() else None
         return dict(enabled=self.enabled,state='ERROR' if self.error else 'SEQUENTIAL_PAPER' if self.activation and self.enabled else 'WAITING' if self.enabled else 'LEGACY',
                     error=self.error,activation=self.activation,progress=progress,automatic_retraining=self.enabled,
-                    next_training=next_training,
+                    next_training=next_training,last_rejected=self.control.get('last_rejected'),
                     note='Experimental PAPER; immutable version per position; REAL exits use the same pinned version')
 
 

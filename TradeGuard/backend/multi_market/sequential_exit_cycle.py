@@ -29,6 +29,10 @@ def prepare_next(router):
     previous_end=max(s['end'] for s in old['sources'])
     audit_start=max(previous_end,cutoff+3*86400)
     required_end=audit_start+86400+router.settings.max_hold_hours*3600
+    rejected=router.control.get('last_rejected')
+    if rejected and rejected.get('data_end'):
+        # The last candidate was not better than the active model: retrain only after a further day of data.
+        required_end=max(required_end,float(rejected['data_end'])+86400)
     files=sorted((HOME/'candles').glob('*.npy'))
     if not files:
         return None
