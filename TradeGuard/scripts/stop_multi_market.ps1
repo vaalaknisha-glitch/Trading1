@@ -26,11 +26,11 @@ try {
     if ($status.real.armed -or $status.real.position -or $status.real.pending) {
         throw 'Real trading is active, a real position is open, or an order is pending. Nothing stopped.'
     }
+    Set-OffMarker  # before stopping: the watchdog must not start it again while the port closes
     Stop-Process -Id $target.ProcessId
     $deadline = [DateTime]::UtcNow.AddSeconds(15)
     while (@(Get-Owners).Count -gt 0 -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 300 }
     if (@(Get-Owners).Count -gt 0) { throw 'Port did not close.' }
-    Set-OffMarker
     Write-Host 'Scanner stopped. Its database and models are kept. Start again: Start-Multi-Market.bat'
     exit 0
 } catch {

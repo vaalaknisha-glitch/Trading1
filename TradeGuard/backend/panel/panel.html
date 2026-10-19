@@ -284,7 +284,7 @@ const CUR=1791763200; // 12.10: current entry model, exploration off
 const MY={reserve:200,margin:20,leverage:10,max:8}; // same model as the scanner tab: deposit per trade x leverage from one strategy balance
 async function loadScanStats(){
   const q=o=>fetch('/api/scanner-trades?'+new URLSearchParams({since:0,...o})).then(r=>r.json());
-  const sim={mode:'sim',deposit:MY.reserve,margin:MY.margin,leverage:MY.leverage};
+  const sim={mode:'sim',deposit:MY.reserve,margin:MY.margin,leverage:MY.leverage,fee:'0.055',fee_maker:'0.02'}; // as the «Сделки сканера» tab
   try{[scanStats,myStats,scanCur,myCur]=await Promise.all([q({mode:'scanner'}),q(sim),q({mode:'scanner',since:CUR}),q({...sim,since:CUR})]);}catch(e){}
   renderScan();
 }
@@ -333,7 +333,7 @@ function renderScan(){
   ],myStats&&myStats.error);
   const foot=t=>`<div class="fn">${t}</div>`;
   $('#row1').innerHTML=a.replace(/<\/div>$/,periodsBlock(A)+foot(`Депозит 1000 USDT, сделки с ${since(A)}. Монет на связи: ${s.markets?`${s.live} из ${s.markets}`:'—'}.`)+'</div>')
-    +b.replace(/<\/div>$/,periodsBlock(B)+foot(`Те же сделки сканера: общий баланс ${MY.reserve} USDT, сделка ${MY.margin} × ${MY.leverage}x с ${since(B)}, до ${MY.max} сделок сразу; комиссия 0,055 % за сторону, funding не учтён.`)+'</div>');
+    +b.replace(/<\/div>$/,periodsBlock(B)+foot(`Те же сделки сканера: общий баланс ${MY.reserve} USDT, сделка ${MY.margin} × ${MY.leverage}x с ${since(B)}, до ${MY.max} сделок сразу; комиссия 0,055 % за сторону (тейкер), выход по цели — 0,02 % (мейкер, лимитный ордер), funding не учтён.`)+'</div>');
 }
 loadScanStats(); setInterval(loadScanStats,60000);
 try{const t=localStorage.getItem('tab'); if(t&&$('#'+t)) show(t);}catch(e){}

@@ -677,7 +677,7 @@ async function loadCmp(){
  const mg=+$('ovDep').value||20,lev=+$('ovLev').value||10,dep=Math.max(+$('ovBal').value||200,mg);calcLine();
  try{localStorage.setItem('ov.cmp4',JSON.stringify({ovSince:v,ovDep:mg,ovLev:lev,ovBal:dep}));}catch{}
  const q=o=>PANEL+'?'+new URLSearchParams({since,clean:'0',...o});
- let a,b,d;try{[a,b,d]=await Promise.all([fetch(q({mode:'scanner'})).then(r=>r.json()),fetch(q({mode:'sim',deposit:dep,leverage:lev,margin:mg})).then(r=>r.json()),
+ let a,b,d;try{[a,b,d]=await Promise.all([fetch(q({mode:'scanner'})).then(r=>r.json()),fetch(q({mode:'sim',deposit:dep,leverage:lev,margin:mg,fee:'0.055',fee_maker:'0.02'})).then(r=>r.json()),
   fetch(PANEL+'?'+new URLSearchParams({mode:'scanner',since:now-86400})).then(r=>r.json())]);}
  catch(e){$('ovTable').innerHTML='<p class="warning">Статистика считается в пульте ботов, а он сейчас не запущен. Запустите Trading-Panel.bat (или Restart-Panel.bat).</p>';return;}
  if(a.error||b.error||!a.stats||!b.stats){$('ovTable').innerHTML='<p class="warning">Ошибка расчёта: '+(a.error||b.error||'пульт вернул пустой ответ, перезапустите его (Restart-Panel.bat)')+'</p>';return;}
@@ -706,7 +706,7 @@ async function loadCmp(){
   '<b>Стратегия 1х</b> — виртуальные сделки сканера как есть: 1000 USDT, риск около 1 USDT на сделку, позиция до 100 USDT, без плеча.',
   `<b>Стратегия ${num(lev,0)}х</b> — те же сделки с вашими настройками: на каждую сделку берётся депозит ${num(mg,0)} USDT (изолированная маржа), позиция = депозит × плечо = ${num(mg*lev,0)} USDT. Депозит сделки берётся из общего баланса ${num(dep,0)} USDT; сделок сразу — до ${SLOTS}, как у сканера, если на них хватает баланса. Прибыль и убыток возвращаются в общий баланс.`,
   `Ликвидация — при движении против позиции на ${num(b.liq_move*100,1)} %. Она случается, только если стоп сканера стоял дальше этой цены или цена проскочила стоп.`,
-  'Комиссия Bybit 0,055 % за вход и за выход уже вычтена. Funding не учтён: сделки держатся до 6 часов.'].map(x=>`<li>${x}</li>`).join('');
+  `Комиссия Bybit уже вычтена: 0,055 % (тейкер) за вход и за выход; в стратегии ${num(lev,0)}х выход по цели — лимитный ордер, 0,02 % (мейкер). Funding не учтён: сделки держатся до 6 часов.`].map(x=>`<li>${x}</li>`).join('');
 }
 ['ovSince','ovDep','ovLev','ovBal'].forEach(i=>$(i).onchange=loadCmp);['ovDep','ovLev','ovBal'].forEach(i=>$(i).oninput=calcLine);
 loadCmp();setInterval(loadCmp,60000);

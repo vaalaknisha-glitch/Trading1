@@ -1,7 +1,7 @@
 """Проверка здоровья ботов: только смотрит и пишет, ничего не запускает и не останавливает.
 
 Запуск: Health-Check.bat (или python scripts\\health_check.py).
-Пишет data\\control\\health.json и печатает короткий отчёт:
+Пишет data\\control\\health_check.json (health.json — файл сторожа, его не трогаем) и печатает короткий отчёт:
   - сканер (порт 8780 и ответ /api/status), пульт (порт 8790);
   - бот «Капитуляция» и запись потока: держат ли они свой файл блокировки (значит, процесс жив);
   - свежесть данных: отчёт капитуляции, запись потока, пересчёт ротации;
@@ -98,13 +98,14 @@ def check() -> dict:
 def main() -> int:
     h = check()
     CTRL.mkdir(parents=True, exist_ok=True)
-    tmp = CTRL / "health.tmp"
+    tmp = CTRL / "health_check.tmp"
     tmp.write_text(json.dumps(h, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, CTRL / "health.json")
+    os.replace(tmp, CTRL / "health_check.json")
     for k, v in h.items():
         if k != "problems":
             print(f"{k}: {v}")
     print("ПРОБЛЕМЫ: " + ("; ".join(h["problems"]) if h["problems"] else "нет"))
+    print(r"Сохранено в data\control\health_check.json")
     return 1 if h["problems"] else 0
 
 

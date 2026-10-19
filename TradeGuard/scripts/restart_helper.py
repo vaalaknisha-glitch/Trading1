@@ -7,20 +7,21 @@ Runs hidden (pythonw) at Windows logon. Every 15 s it looks into data/control/:
   multi_market.start    -> starts the scanner unless port 8780 is already taken
   capitulation.restart  -> stops the capitulation bot process and starts it again
   rotation.update       -> Rotation-Update.cmd (the same daily PAPER recalculation as the 03:20 task)
-The flag is deleted before acting; the outcome is appended to data/control/restart.log.
+The flag is deleted before acting; the outcome is appended to data/control/restart.log (over 5 MB -> restart.log.1).
 Nothing else can be triggered: unknown files are ignored.
 
 Watchdog (owner's decision 15.10.2026), every 2 minutes; writes data/control/health.json, logs only changes:
   - scanner (port 8780) down on two checks in a row -> started, unless data/control/scanner.disabled exists
     (written when the scanner is stopped on purpose: Stop-Scanner.bat or multi_market.stop).
-    A started scanner never trades for real: the API key lives only in memory, so real trading stays
-    off until the owner enters the key again. A running scanner is never stopped or restarted here.
+    A started scanner reconnects with the saved API key, but new real entries stay off until the owner
+    presses «Запустить». A running scanner is never stopped or restarted here.
   - panel server (port 8790) down -> started (read-only viewer).
   - capitulation bot / flow recorder: their lock file is free (process gone) -> started via their
     Windows task (direct start as a fallback).
   - at most 3 automatic starts per service per hour.
   - free disk space < 30 GB -> log line.
   - once a day after 04:00 -> scripts/backup_project.py (zip without large databases, last 5 kept).
+Bots are started with CREATE_BREAKAWAY_FROM_JOB when Windows allows it: stopping the helper's task does not kill them.
 """
 import datetime as dt
 import json
@@ -37,6 +38,9 @@ CTRL = ROOT / "data" / "control"
 LOG = CTRL / "restart.log"
 NOWIN = 0x08000000  # CREATE_NO_WINDOW
 DETACHED = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+BREAKAWAY = 0x01000000  # CREATE_BREAKAWAY_FROM_JOB: leave the scheduled task's job
+LOG_MAX = 5 * 1024 * 1024
+BACKUPS = ROOT.parent / "_backups"  # same folder as scripts/backup_project.py
 PS = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass"]
 PYW = str(ROOT / ".venv" / "Scripts" / "pythonw.exe")
 PY = str(ROOT / ".venv" / "Scripts" / "python.exe")
@@ -57,11 +61,19 @@ def port_open(port: int) -> bool:
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 
+def spawn(args: list[str]) -> subprocess.Popen:
+    """Starts a bot detached and, if the job allows it, outside the helper's job (else access denied -> plain start)."""
+    try:
+        return subprocess.Popen(args, cwd=ROOT, creationflags=DETACHED | NOWIN | BREAKAWAY, close_fds=True)
+    except OSError:
+        return subprocess.Popen(args, cwd=ROOT, creationflags=DETACHED | NOWIN, close_fds=True)
+
+
 def start_scanner() -> str:
     SCANNER_OFF.unlink(missing_ok=True)
     if port_open(8780):
         return "already running (port 8780 busy), nothing started"
-    p = subprocess.Popen([PYW, "-m", "backend.multi_market"], cwd=ROOT, creationflags=DETACHED | NOWIN, close_fds=True)
+    p = spawn([PYW, "-m", "backend.multi_market"])
     return f"started pid {p.pid}"
 
 
@@ -75,6 +87,11 @@ JOBS = {
 
 
 def log(msg: str) -> None:
+    try:
+        if LOG.stat().st_size > LOG_MAX:
+            os.replace(LOG, LOG.with_name("restart.log.1"))
+    except OSError:
+        pass
     with LOG.open("a", encoding="utf-8") as f:
         f.write(f"{dt.datetime.now():%Y-%m-%d %H:%M:%S} {msg}\n")
 
@@ -84,7 +101,9 @@ def run(name: str) -> None:
     if callable(cmd):
         log(f"{name}: {cmd()}")
         return
-    r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=timeout, creationflags=NOWIN)
+    # PowerShell writes in the OEM code page (cp866); never fail on an odd byte
+    r = subprocess.run(cmd, cwd=ROOT, capture_output=True, encoding="cp866", errors="replace", timeout=timeout,
+                       creationflags=NOWIN)
     out = " ".join((r.stdout + " " + r.stderr).split())[:400]
     log(f"{name}: exit {r.returncode} {out}")
     if name == "multi_market.restart" and r.returncode == 0:
@@ -130,6 +149,9 @@ class Watchdog:
             self.last_backup = json.loads(HEALTH.read_text(encoding="utf-8")).get("last_backup_date")
         except Exception:
             self.last_backup = None
+        # health.json lost or old: the newest Trading_backup_YYYY-MM-DD_HHMM.zip tells the date
+        zips = sorted(BACKUPS.glob("Trading_backup_????-??-??_*.zip"))
+        self.last_backup = max(filter(None, [self.last_backup, zips[-1].name[15:25] if zips else None]), default=None)
 
     def note(self, key: str, value: str) -> None:
         if self.state.get(key) != value:
@@ -160,7 +182,7 @@ class Watchdog:
             return
         if self.may_start("scanner"):
             self.down = 0
-            log(f"watchdog: scanner was down, {start_scanner()}; real trading stays off until the key is entered")
+            log(f"watchdog: scanner was down, {start_scanner()}; new real entries stay off until «Запустить» is pressed")
             self.state["scanner"] = "started by watchdog"
 
     def panel(self) -> None:
@@ -168,7 +190,7 @@ class Watchdog:
             self.note("panel", "ok")
             return
         if self.may_start("panel"):
-            p = subprocess.Popen([PYW, "-m", "backend.panel", "serve"], cwd=ROOT, creationflags=DETACHED | NOWIN, close_fds=True)
+            p = spawn([PYW, "-m", "backend.panel", "serve"])
             log(f"watchdog: panel server was down, started pid {p.pid}")
             self.state["panel"] = "started by watchdog"
 
@@ -179,11 +201,12 @@ class Watchdog:
             return
         if not self.may_start(name):
             return
-        r = subprocess.run(["schtasks", "/Run", "/TN", task], capture_output=True, text=True, timeout=30, creationflags=NOWIN)
+        r = subprocess.run(["schtasks", "/Run", "/TN", task], capture_output=True, encoding="cp866", errors="replace",
+                           timeout=30, creationflags=NOWIN)
         if r.returncode == 0:
             how = f"task '{task}' started"
         else:
-            p = subprocess.Popen([PYW, "-m", module, "run"], cwd=ROOT, creationflags=DETACHED | NOWIN, close_fds=True)
+            p = spawn([PYW, "-m", module, "run"])
             how = f"started pid {p.pid}"
         log(f"watchdog: {name} was not running, {how}")
         self.state[name] = "started by watchdog"
@@ -200,7 +223,8 @@ class Watchdog:
         if self.last_backup == today or dt.datetime.now().hour < BACKUP_AFTER_HOUR:
             return
         self.last_backup = today
-        r = subprocess.run([PY, str(ROOT / "scripts" / "backup_project.py")], cwd=ROOT, capture_output=True, text=True,
+        r = subprocess.run([PY, str(ROOT / "scripts" / "backup_project.py")], cwd=ROOT, capture_output=True,
+                           encoding="utf-8", errors="replace", env={**os.environ, "PYTHONIOENCODING": "utf-8"},
                            timeout=1800, creationflags=NOWIN)
         out = " ".join((r.stdout + " " + r.stderr).split())[:300]
         log(f"watchdog: daily backup exit {r.returncode} {out}")
