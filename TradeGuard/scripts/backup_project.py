@@ -6,8 +6,9 @@
 записи потока data\\flow, старые эксперименты (ada_bot, shadow_*, strategy_lab,
 opportunity_miner, market\\evidence, папки исследований сканера), .venv,
 node_modules, данные _research, ключи .secrets и любые файлы больше 25 МБ.
+Базы *.sqlite копируются через sqlite3 backup (целый снимок, даже пока бот пишет), -wal/-shm не нужны.
 """
-import os, sys, time, zipfile
+import os, sqlite3, sys, tempfile, time, zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -39,7 +40,7 @@ def files():
         dn[:] = [d for d in dn if d not in SKIP_NAMES and (rel + '/' + d).lstrip('/') not in SKIP_DIRS]
         for f in fn:
             r = (rel + '/' + f).lstrip('/')
-            if r in SKIP_FILES:
+            if r in SKIP_FILES or f.endswith(('.sqlite-wal', '.sqlite-shm')):
                 continue
             p = Path(dp)/f
             try:
@@ -50,25 +51,54 @@ def files():
             yield p, r
 
 
+def add(z, p, r, tmp):
+    """Кладёт файл в архив; базу SQLite — согласованной копией через backup API, при ошибке — как есть."""
+    if p.suffix == '.sqlite':
+        copy = Path(tmp)/'copy.sqlite'
+        try:
+            src = sqlite3.connect(p.resolve().as_uri() + '?mode=ro', uri=True, timeout=30)
+            try:
+                dst = sqlite3.connect(copy)
+                try:
+                    src.backup(dst)
+                finally:
+                    dst.close()
+            finally:
+                src.close()
+            z.write(copy, r)
+            return
+        except sqlite3.Error:
+            pass
+        finally:
+            copy.unlink(missing_ok=True)
+    z.write(p, r)
+
+
 def main():
     OUT.mkdir(exist_ok=True)
+    for old in OUT.glob('Trading_backup_*.tmp'):  # остаток прерванного бекапа
+        old.unlink(missing_ok=True)
     name = OUT/time.strftime('Trading_backup_%Y-%m-%d_%H%M.zip')
     temp = name.with_suffix('.tmp')
     n = size = 0
     skipped = []
-    with zipfile.ZipFile(temp, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as z:
-        for p, r in files():
-            try:
-                z.write(p, r)
-                n += 1; size += p.stat().st_size
-            except OSError as exc:  # файл занят другим процессом
-                skipped.append(f'{r}: {exc}')
-        note = (f'Бекап {time.strftime("%Y-%m-%d %H:%M")}\nФайлов: {n}, исходный объём {size/1e6:.1f} МБ\n'
-                'Не включены: state.sqlite сканера, data\\flow, старые эксперименты, .venv, .secrets, файлы >25 МБ.\n')
-        if skipped:
-            note += 'Не прочитались:\n' + '\n'.join(skipped) + '\n'
-        z.writestr('BACKUP_README.txt', note)
-    temp.replace(name)
+    try:
+        with zipfile.ZipFile(temp, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as z, tempfile.TemporaryDirectory() as tmp:
+            for p, r in files():
+                try:
+                    add(z, p, r, tmp)
+                    n += 1; size += p.stat().st_size
+                except OSError as exc:  # файл занят другим процессом
+                    skipped.append(f'{r}: {exc}')
+            note = (f'Бекап {time.strftime("%Y-%m-%d %H:%M")}\nФайлов: {n}, исходный объём {size/1e6:.1f} МБ\n'
+                    'Не включены: state.sqlite сканера, data\\flow, старые эксперименты, .venv, .secrets, файлы >25 МБ.\n')
+            if skipped:
+                note += 'Не прочитались:\n' + '\n'.join(skipped) + '\n'
+            z.writestr('BACKUP_README.txt', note)
+        temp.replace(name)
+    except BaseException:
+        temp.unlink(missing_ok=True)
+        raise
     for old in sorted(OUT.glob('Trading_backup_*.zip'))[:-KEEP]:
         old.unlink()
     print(f'{name} — {n} файлов, {size/1e6:.1f} МБ исходных, архив {name.stat().st_size/1e6:.1f} МБ')

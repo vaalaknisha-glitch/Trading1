@@ -35,7 +35,7 @@ try {
         $status = Read-Status
         Assert-RestartSafe $status
         if ($CheckOnly) { Write-Host 'CHECK OK: recognized server; no active real position/order. No processes changed.'; return }
-        Write-Host 'Restart disconnects the API key. Enter it again afterwards.'
+        Write-Host 'After restart the scanner reconnects with the saved API key; new real entries stay off until Start is pressed.'
         Write-Host 'Saved history/models remain. Open virtual observations will be marked as interrupted.'
         if (-not $Yes -and (Read-Host 'Type RESTART to continue') -cne 'RESTART') { Write-Host 'Cancelled.'; return }
         # Recheck immediately before stopping; do not stop unrelated Python workers.
@@ -48,11 +48,12 @@ try {
         if (@(Get-Owners).Count -gt 0) { throw 'Port did not close; no second server started.' }
     } elseif ($CheckOnly) { Write-Host 'CHECK OK: server is not running. No processes changed.'; return }
     Start-Process -FilePath $python -ArgumentList '-m','backend.multi_market' -WorkingDirectory $taskRoot -WindowStyle Hidden
+    Remove-Item -LiteralPath (Join-Path $taskRoot 'data\control\scanner.disabled') -ErrorAction SilentlyContinue
     $deadline = [DateTime]::UtcNow.AddSeconds(60)
     do {
         Start-Sleep -Milliseconds 500
         try { $ready = Read-Status } catch { $ready = $null }
-        if ($ready) { Remove-Item -LiteralPath (Join-Path $taskRoot 'data\control\scanner.disabled') -ErrorAction SilentlyContinue; Write-Host "TradeGuard restarted: $url"; exit 0 }
+        if ($ready) { Write-Host "TradeGuard restarted: $url"; exit 0 }
     } while ([DateTime]::UtcNow -lt $deadline)
     throw 'Startup not confirmed. See data\multi_market\server.err. Do not start duplicate processes.'
 } catch {

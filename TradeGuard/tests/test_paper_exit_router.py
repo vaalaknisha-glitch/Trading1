@@ -57,6 +57,18 @@ def test_disabled_and_waiting_do_not_change_legacy_or_pinned_positions(tmp_path)
     assert r.decide({'f_5m_atr_fraction':.01},p,100,300,1)['action']=='KEEP'
 
 
+def test_real_positions_never_use_unaudited_legacy_fallback(tmp_path):
+    root,experiment,legacy=setup(tmp_path);f={'f_5m_atr_fraction':.01}
+    disabled=PaperExitRouter(legacy,Settings(),tmp_path/'disabled');p=position()
+    assert disabled.decide(f,p,100,300,1)['action']=='KEEP'  # PAPER unchanged
+    assert disabled.decide(f,p,100,300,1,research=False) is None  # REAL: legacy failed its audit -> rule-based exit
+    r=PaperExitRouter(legacy,Settings(),root);r.load({});p=position();r.pin(p)  # no activation yet: legacy pin
+    assert p['exit_policy_mode']=='LEGACY'
+    assert r.decide(f,p,100,300,1)['action']=='KEEP' and r.decide(f,p,100,300,1,research=False) is None
+    candidate(experiment);r.load({});p=position();r.pin(p)  # an activated sequential version is used as pinned
+    assert p['exit_policy_mode']=='SEQUENTIAL_PAPER' and r.decide(f,p,100,300,1,research=False)['action']=='PROTECT'
+
+
 def test_activate_only_new_positions_and_restore_immutable_old_versions(tmp_path):
     root,experiment,legacy=setup(tmp_path);candidate(experiment)
     old=position();r=PaperExitRouter(legacy,Settings(),root)

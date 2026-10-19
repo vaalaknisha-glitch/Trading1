@@ -25,8 +25,16 @@ def test_successor_uses_activated_teacher_and_ignores_stale_unused_caches(tmp_pa
     inv=json.loads((out/'source_inventory.json').read_text())
     assert inv['files']==['A.npy','B.npy'] and inv['previous_experiment_end']==100000.
     assert m.prepare_next(router)==out  # Interrupted successor resumes its own directory.
-    write_json(out/'progress.json',dict(state='ERROR'))
+    write_json(out/'progress.json',dict(state='ERROR',error='MemoryError: boom'))
     assert m.prepare_next(router) is None
+    # A failed cycle no longer blocks retraining: it is recorded as rejected and the active model stays the teacher.
+    rejected=json.loads((out/'rejected.json').read_text())
+    assert rejected['reason']=='TRAINING_ERROR' and rejected['error']=='MemoryError: boom' and rejected['data_end']==400000.
+    assert router.control['pending_root']==str(old) and router.control['last_rejected']==rejected
+    assert json.loads((root/'control.json').read_text())['pending_root']==str(old)
+    for name in ('A','B'):np.save(folder/(name+'.npy'),np.array([[400000.+86400,1,1,1,1]]))
+    again=m.prepare_next(router)
+    assert again is not None and again!=out and router.control['pending_root']==str(again)
 
 
 def test_fresh_period_required_before_automatic_retraining(tmp_path,monkeypatch):

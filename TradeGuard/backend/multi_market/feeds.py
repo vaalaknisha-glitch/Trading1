@@ -68,7 +68,7 @@ class Feeds:
         while cursor<end:
             rows=await self.get('/fapi/v1/klines',symbol=symbol,interval='1m',startTime=cursor*1000,endTime=end*1000-1,limit=1500)
             if not rows:break
-            arr=np.array([[r[0]/1000,*map(float,r[1:6]),float(r[8]),float(r[9])] for r in rows if r[0]/1000+60<=end])
+            arr=self.closed_klines(rows,end)
             if not len(arr):break
             chunks.append(arr);new=int(arr[-1,0]+60)
             if new<=cursor:raise ValueError('History did not advance')
@@ -77,9 +77,24 @@ class Feeds:
         if not len(data):raise ValueError('No closed candle history')
         # Never carry indicators across a missing interval. Keep last contiguous suffix.
         gaps=np.flatnonzero(np.diff(data[:,0])!=60)
-        if len(gaps):data=data[gaps[-1]+1:]
+        if len(gaps):
+            # One missing minute used to cut history to the last contiguous run: INITIALIZING for 24 h.
+            # Ask Binance once for each of the latest few holes; cut only where a hole is still there.
+            for g in gaps[-3:]:
+                a,b=int(data[g,0]+60),int(data[g+1,0])
+                try:rows=await self.get('/fapi/v1/klines',symbol=symbol,interval='1m',startTime=a*1000,endTime=b*1000-1,limit=1500)
+                except Exception:continue
+                arr=self.closed_klines(rows or [],end)
+                if len(arr):chunks.append(arr[(arr[:,0]>=a)&(arr[:,0]<b)])
+            data=np.concatenate(chunks);data=data[np.unique(data[:,0],return_index=True)[1]]
+            gaps=np.flatnonzero(np.diff(data[:,0])!=60)
+            if len(gaps):data=data[gaps[-1]+1:]
         with path.with_suffix('.tmp').open('wb') as f:np.save(f,data)
         path.with_suffix('.tmp').replace(path);return data
+    def closed_klines(self,rows,end):
+        # A minute still forming at the server (close time r[6] not yet 2 s in the past) must not be cached for good.
+        limit=(self.now()-2)*1000
+        return np.array([[r[0]/1000,*map(float,r[1:6]),float(r[8]),float(r[9])] for r in rows if r[0]/1000+60<=end and r[6]<limit]).reshape(-1,8)
     async def derivatives(self,symbol):
         result={'observed_at':self.now()}
         for key,path,params in [
@@ -106,6 +121,8 @@ class Feeds:
             o=d['o'];s=o['s'];state=self.liquidations.setdefault(s,dict(events=deque(),started=now))
             # SELL forced order closes liquidated LONG, unlike public aggressor side.
             state['events'].append(dict(t=o['T']/1000,liquidated_side='LONG' if o['S']=='SELL' else 'SHORT',notional=float(o['ap'])*float(o['z'])))
+            # Pruned here too (same 1 h window): liquidation_status() runs only when a market page is opened.
+            while state['events'] and state['events'][0]['t']<now-3600:state['events'].popleft()
     async def subscribe(self,symbols):
         symbols=list(dict.fromkeys(symbols));old=set(self.symbols);desired=set(symbols)
         if desired==old and self.tasks:return

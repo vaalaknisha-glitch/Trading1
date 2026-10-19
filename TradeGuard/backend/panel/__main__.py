@@ -115,17 +115,30 @@ def rotation(name: str) -> dict:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
 
-def restart_log(lines: int = 200) -> list[str]:
+def restart_log(lines: int = 200, tail: int = 64 * 1024) -> list[str]:
+    """Newest lines first; reads only the last `tail` bytes (the log only grows)."""
     p = CTRL / "restart.log"
-    if not p.exists():
+    try:
+        with p.open("rb") as f:
+            f.seek(0, os.SEEK_END)
+            start = max(0, f.tell() - tail)
+            f.seek(start)
+            data = f.read()
+    except OSError:
         return []
-    return p.read_text(encoding="utf-8", errors="replace").splitlines()[-lines:][::-1]
+    if start:
+        data = data.partition(b"\n")[2]  # drop the cut first line
+    return data.decode("utf-8", errors="replace").splitlines()[-lines:][::-1]
 
 
 def summary() -> dict:
     return {"now": datetime.now().strftime("%d.%m %H:%M:%S"), "scanner": scanner(), "capitulation": capitulation(),
             "rotation": {n: rotation(n) for n in ("paper", "compact30")},
             "restart_log": restart_log(), "helper": (CTRL / "restart.log").exists()}
+
+
+class Server(ThreadingHTTPServer):
+    allow_reuse_address = False  # on Windows SO_REUSEADDR would let a second panel bind the same port
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -220,7 +233,7 @@ def main() -> None:
     ap.add_argument("cmd", choices=["open", "serve"], nargs="?", default="open")
     a = ap.parse_args()
     if a.cmd == "serve":
-        ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+        Server(("127.0.0.1", PORT), Handler).serve_forever()
     else:
         open_window()
 

@@ -25,7 +25,10 @@ class Paper:
     def realized_pnl(self):
         return self.cached('realized',lambda:self.store.db.execute("SELECT COALESCE(SUM(json_extract(body,'$.pnl')),0) FROM trades").fetchone()[0])
     def losing_stops_since(self,symbol,since):
-        return self.store.db.execute("SELECT count(*) FROM trades WHERE symbol=? AND opened>=? AND json_extract(body,'$.reason')='STOP' AND json_extract(body,'$.pnl')<0",(symbol,since)).fetchone()[0]
+        # Owner's rule: only real losing stops pause a coin. A stop moved to breakeven or trailed also ends slightly
+        # negative after fees; it no longer counts. Counted: STOP exits whose stop still equals the initial stop.
+        return self.store.db.execute("SELECT count(*) FROM trades WHERE symbol=? AND opened>=? AND json_extract(body,'$.reason')='STOP' AND json_extract(body,'$.pnl')<0"
+            " AND abs(json_extract(body,'$.stop')-json_extract(body,'$.initial_stop'))<=abs(json_extract(body,'$.initial_stop'))*1e-6",(symbol,since)).fetchone()[0]
     def open(self,symbol,side,bid,ask,atr,now,decision):
         c=self.config
         if not self.enabled or symbol in self.positions or len(self.positions)>=c.max_positions:return False
@@ -95,6 +98,9 @@ class Paper:
         bars=sorted(b for b in bars if b[0]+60>start and b[0]<=now)
         if not bars or bars[0][0]>start or now-bars[-1][0]>120 or any(y[0]-x[0]!=60 for x,y in zip(bars,bars[1:])):return None
         for t,o,h,l,cl in bars:
+            # The minute holding the last quote also spans the time before it (and before the stop was last raised):
+            # its open/high/low are not gap prices and caused false stop/target fills. The live quotes covered that part.
+            if t<start:continue
             adverse,favour=(l,h) if d==1 else (h,l);end=min(t+60,now)
             if d*(adverse-p['stop'])<=0:
                 p['gap_fill']='KLINES_1M';return self.close(symbol,o if d*(o-p['stop'])<=0 else p['stop'],'STOP',end)

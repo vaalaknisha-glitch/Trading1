@@ -48,11 +48,16 @@ def test_connect_uses_account_config_not_v3_balance_response(monkeypatch,tmp_pat
 class Exchange:
     def __init__(self):
         self.calls=[];self.orders={};self.guards={};self.amount=0.;self.lost=False;self.reject_stop=False;self.foreign=False
+        self.symbols=[INFO];self.brackets=[{'bracket':1,'initialLeverage':50,'notionalCap':50000,'notionalFloor':0,'maintMarginRatio':.005,'cum':0}]
     async def clock(self):pass
     async def close(self):pass
     async def call(self,method,path,params=None,signed=True):
         p=params or {};self.calls.append((method,path,p.copy()))
         if path=='/fapi/v3/account':return {'availableBalance':'20','canTrade':True}
+        if path=='/fapi/v1/exchangeInfo':return {'symbols':self.symbols}
+        if path=='/fapi/v1/leverageBracket':
+            if self.brackets is None:raise LiveError(-1001,status=503)
+            return [{'symbol':p['symbol'],'brackets':self.brackets}]
         if path=='/fapi/v1/income':return []
         if path=='/fapi/v1/commissionRate':return {'takerCommissionRate':'.0005'}
         if path=='/fapi/v1/ticker/bookTicker':return {'bidPrice':'1','askPrice':'1'}
@@ -164,7 +169,7 @@ def test_live_dynamic_close_and_real_fill_ledger(tmp_path):
         l,e,s=setup(tmp_path);await l.enter(s);p=l.state['position'];now=time.time();p['opened']=now-310;p['last_quote']=now
         class Policy:
             def decide(self,*args,**kw):
-                assert kw['research'] is True
+                assert kw['research'] is False  # real exits never run the legacy model in research mode
                 return {'action':'CLOSE','values_r':{}}
         await l.tick({'symbol':'XUSDT','t':now,'atr':.01,'features':{}},{'bid':1,'ask':1,'t':now,'received':now},now,Policy())
         assert e.amount==0
@@ -264,8 +269,8 @@ def test_selected_leverage_sent_and_saved_on_entry(tmp_path):
     asyncio.run(run())
 
 def test_wide_stop_lowers_leverage_so_liquidation_stays_beyond_stop(tmp_path):
-    assert safe_leverage(10,.41565,.02361)==7  # BRUSDT 16.10: stop 11.4 % away, 10x would liquidate at ~9.5 %
-    assert safe_leverage(10,1,.01)==10 and safe_leverage(3,1,.2)==2 and safe_leverage(3,1,.5)==1
+    assert safe_leverage(10,.41565,.02361,mmr=.005)==7  # BRUSDT 16.10: stop 11.4 % away, 10x would liquidate at ~9.5 %
+    assert safe_leverage(10,1,.01,mmr=.005)==10 and safe_leverage(3,1,.2,mmr=.005)==2 and safe_leverage(3,1,.5,mmr=.005)==1
     async def run():
         l,e,s=setup(tmp_path);l.armed=False
         await l.configure(dict(budget_usdt=100,max_notional=50,leverage=10,risk_percent=5,daily_loss_percent=10))
@@ -478,3 +483,213 @@ def test_closing_fill_missing_after_two_minutes_still_stops(tmp_path,monkeypatch
         assert err.value.code=='FILLS_INCOMPLETE' and l.state['position']
         await l.shutdown()
     asyncio.run(run())
+
+def test_server_error_status_is_unknown_not_a_rejection():
+    def handler(request):
+        if request.url.path=='/fapi/v1/order':return httpx.Response(503,json={'code':-1001,'msg':'Internal error; unable to process your request'})
+        return httpx.Response(400,json={'code':-2019,'msg':'Margin is insufficient'})
+    c=Client('key','secret',httpx.MockTransport(handler))
+    with pytest.raises(LiveError) as err:asyncio.run(c.call('POST','/fapi/v1/order',{'symbol':'XUSDT'}))
+    assert err.value.code==-1001 and err.value.unknown
+    with pytest.raises(LiveError) as err:asyncio.run(c.call('POST','/fapi/v1/marginType',{'symbol':'XUSDT'}))
+    assert err.value.code==-2019 and not err.value.unknown
+    assert all(LiveError(code).unknown for code in (-1000,-1001,-1006,-1007,'NETWORK')) and LiveError(-2010,status=502).unknown
+
+def test_entry_filled_behind_503_is_tracked_and_protected(tmp_path):
+    async def run():
+        l,e,s=setup(tmp_path);original=e.call
+        async def busy(method,path,params=None,signed=True):
+            r=await original(method,path,params,signed)
+            if path=='/fapi/v1/order' and method=='POST':raise LiveError(-1001,status=503)  # filled, but the answer is 503
+            return r
+        e.call=busy;await l.enter(s)
+        assert l.state['position']['qty']==e.orders[list(e.orders)[0]]['executedQty'] and e.amount>0
+        assert e.guards and l.state['position']['exchange_stop'] and l.state.get('intent') is None and not l.armed
+        assert len([c for c in e.calls if c[:2]==('POST','/fapi/v1/order')])==1
+        await l.shutdown()
+    asyncio.run(run())
+
+def test_zero_fill_close_keeps_managing_and_time_exit_still_acts(tmp_path):
+    async def run():
+        l,e,s=setup(tmp_path);await l.enter(s);original=e.call;expire=[True]
+        async def expired(method,path,params=None,signed=True):
+            if path=='/fapi/v1/order' and method=='POST' and params.get('reduceOnly')=='true' and expire[0]:
+                e.calls.append((method,path,params))
+                r={'orderId':99,'status':'EXPIRED','executedQty':'0','avgPrice':'0','updateTime':int(time.time()*1000)}
+                e.orders[params['newClientOrderId']]=r;return r
+            return await original(method,path,params,signed)
+        e.call=expired;p=l.state['position']
+        await l.close_position('TIME')
+        assert not p.get('awaiting_flat') and p['exit_rejected_at'] and l.state.get('intent') is None and e.amount>0
+        assert l.store.db.execute("SELECT count(*) FROM events WHERE kind='REAL_ORDER_REJECTED' AND body LIKE '%EXPIRED%'").fetchone()[0]==1
+        await l.shutdown()
+        restored=Live(Settings(),tmp_path/'live.sqlite');restored.client=e;restored.exchange={'XUSDT':INFO}
+        p=restored.state['position'];assert not p.get('awaiting_flat')
+        expire[0]=False;later=time.time()+20;p['opened']=later-7*3600;p['last_quote']=later
+        await restored.tick({'symbol':'XUSDT','t':later-600,'atr':.01,'features':{}},{'bid':1,'ask':1,'t':later,'received':later},later,None)
+        assert e.amount==0 and p['close_reason']=='TIME' and p['awaiting_flat']
+        await restored.shutdown()
+    asyncio.run(run())
+
+@pytest.mark.parametrize('mmr',[.02,.025])
+def test_liquidation_stays_beyond_stop_with_real_maintenance_rate(mmr):
+    assert safe_leverage(10,1,.04,mmr=mmr)==8 and safe_leverage(20,1,.01,mmr=mmr,max_leverage=5)==5
+    for wanted in (3,5,10,20,50,125):
+        for stop in (.01,.03,.06,.1,.2):
+            lev=safe_leverage(wanted,1,stop/2,mmr=mmr)
+            assert 1<=lev<=wanted
+            if lev>1:  # isolated liquidation distance of a long and of a short (the closer one)
+                assert (1/lev-mmr)/(1+mmr)>=stop+.01-1e-12 and (1/lev-mmr)/(1-mmr)>=stop+.01-1e-12
+
+def test_entry_uses_symbol_bracket_and_falls_back_to_conservative_rate(tmp_path):
+    async def run(name,brackets,atr):
+        folder=tmp_path/name;folder.mkdir()
+        l,e,s=setup(folder);l.armed=False;e.brackets=brackets
+        await l.configure(dict(budget_usdt=100,max_notional=50,leverage=10,risk_percent=5,daily_loss_percent=10))
+        l.armed=True;await l.enter({**s,'atr':atr})
+        used=[p['leverage'] for m,path,p in e.calls if path=='/fapi/v1/leverage']
+        fallback=l.store.db.execute("SELECT count(*) FROM events WHERE kind='REAL_BRACKET_UNAVAILABLE'").fetchone()[0]
+        await l.shutdown();return used,fallback
+    tier=lambda mmr,lev:[{'bracket':1,'initialLeverage':lev,'notionalCap':5000,'notionalFloor':0,'maintMarginRatio':mmr,'cum':0}]
+    assert asyncio.run(run('cap',tier(.02,5),.01))==([5],0)  # capped at the symbol's maximum leverage
+    assert asyncio.run(run('mmr',tier(.02,50),.06))==([6],0)  # 13 % stop, 2 % maintenance: 6x
+    assert asyncio.run(run('none',None,.06))==([6],1)  # bracket unreadable: 2.5 %, never the old 0.5 % guess (7x)
+
+def test_pre_entry_checks_skip_signal_and_keep_real_mode_on(tmp_path):
+    async def run():
+        l,e,s=setup(tmp_path);original=e.call
+        async def wide(method,path,params=None,signed=True):
+            if path=='/fapi/v1/ticker/bookTicker':return {'bidPrice':'1','askPrice':'1.01'}
+            return await original(method,path,params,signed)
+        e.call=wide;await l.enter(s)
+        assert l.armed and not l.state.get('position') and not [c for c in e.calls if c[0]=='POST']
+        assert 'пропущен' in l.note and 'спред' in l.note
+        assert 'SPREAD_TOO_WIDE' in l.store.db.execute("SELECT body FROM events WHERE kind='REAL_SIGNAL_SKIPPED'").fetchone()[0]
+        e.call=original;l.available=1;l.reconcile_orig=l.reconcile
+        async def poor():
+            await l.reconcile_orig();l.available=1  # 1 USDT free: below Binance's 5 USDT minimum order
+        l.reconcile=poor;await l.enter({**s,'created':time.time()})
+        assert l.armed and 'минимума' in l.note and not [c for c in e.calls if c[1]=='/fapi/v1/order']
+        l.reconcile=l.reconcile_orig
+        async def refused(method,path,params=None,signed=True):
+            if path=='/fapi/v1/leverage':raise LiveError(-4028)
+            return await original(method,path,params,signed)
+        e.call=refused;await l.enter({**s,'created':time.time()});assert l.armed and 'плечо' in l.note
+        async def margin(method,path,params=None,signed=True):
+            if path=='/fapi/v1/order' and method=='POST':raise LiveError(-2019)
+            return await original(method,path,params,signed)
+        e.call=margin  # a genuine order refusal is not a skip: it reaches the service, which stops real mode
+        with pytest.raises(LiveError,match='-2019'):await l.enter({**s,'created':time.time()})
+        await l.shutdown()
+    asyncio.run(run())
+
+def test_unknown_symbol_refreshes_exchange_info(tmp_path):
+    async def run(folder):
+        folder.mkdir();l,e,s=setup(folder);return l,e,s
+    async def unknown():
+        l,e,s=await run(tmp_path/'a');l.exchange={};l.exchange_time=time.time()-120;e.symbols=[]
+        await l.enter(s);assert l.armed and 'не торгуется' in l.note
+        await l.enter({**s,'created':time.time()})  # refreshed a moment ago: not asked again
+        assert len([c for c in e.calls if c[1]=='/fapi/v1/exchangeInfo'])==1
+        e.symbols=[INFO];l.exchange_time-=120;await l.enter({**s,'created':time.time()})  # listed since then
+        assert l.state['position']['symbol']=='XUSDT'
+        await l.shutdown()
+    async def periodic():
+        l,e,s=await run(tmp_path/'b');l.exchange_time=time.time()-7*3600
+        await l.enter(s);assert [c for c in e.calls if c[1]=='/fapi/v1/exchangeInfo'] and l.state['position']
+        await l.shutdown()
+    asyncio.run(unknown());asyncio.run(periodic())
+
+def test_new_key_allowed_after_trades_but_not_with_open_position(monkeypatch,tmp_path):
+    import backend.multi_market.binance_live as module
+    class Connection:
+        async def clock(self):pass
+        async def close(self):pass
+        async def call(self,method,path,**kwargs):
+            return {'/fapi/v3/account':{'availableBalance':'20'},'/fapi/v1/accountConfig':{'canTrade':True},
+                '/fapi/v1/positionSide/dual':{'dualSidePosition':False},'/fapi/v1/multiAssetsMargin':{'multiAssetsMargin':False},
+                '/fapi/v1/exchangeInfo':{'symbols':[INFO]}}[path]
+    async def run(state):
+        live=Live(Settings(),tmp_path/'key.sqlite');live.state=state;live.store.set('key_identity','old key')
+        monkeypatch.setattr(module,'Client',lambda key,secret:Connection())
+        async def reconcile():pass
+        monkeypatch.setattr(live,'reconcile',reconcile)
+        try:await live.connect('NEW_KEY','NEW_SECRET');return live.client is not None
+        finally:
+            live.state={};await live.shutdown()
+    assert asyncio.run(run({'guards':[]}))  # state after a finished trade
+    for state in ({'guards':[],'position':{'symbol':'XUSDT'}},{'guards':[],'intent':{'cid':'x'}}):
+        with pytest.raises(LiveError,match='RECONNECT_ORIGINAL_KEY'):asyncio.run(run(state))
+
+def test_stop_that_would_trigger_keeps_old_stop_or_closes_unprotected_position(tmp_path):
+    async def run():
+        l,e,s=setup(tmp_path);await l.enter(s);p=l.state['position'];old=dict(e.guards);before=p['exchange_stop']
+        e.reject_stop=True;p['stop']=.995
+        await l.protect();await l.protect()  # replacement refused (-2021): the confirmed stop stays
+        assert e.guards==old and p['exchange_stop']==before and l.state['guards']==list(old) and e.amount>0
+        assert l.store.db.execute("SELECT count(*) FROM events WHERE kind='REAL_STOP_WOULD_TRIGGER'").fetchone()[0]==1
+        e.guards.clear()  # no stop on the exchange any more and a new one is refused: close at market
+        await l.reconcile()
+        assert e.amount==0 and p['close_reason']=='STOP'
+        await l.reconcile();assert l.state.get('position') is None and l.store.trades()[0]['reason']=='STOP'
+        await l.shutdown()
+    asyncio.run(run())
+
+def test_flat_reading_keeps_stop_until_closing_fills_confirm(tmp_path):
+    async def run():
+        l,e,s=setup(tmp_path);await l.enter(s);original=e.call;qty=e.amount
+        async def late(method,path,params=None,signed=True):
+            r=await original(method,path,params,signed)
+            return r[:1] if path=='/fapi/v1/userTrades' else r
+        e.call=late;e.amount=0.
+        await l.reconcile()
+        assert l.state['position']['flat_seen'] and e.guards and l.state['guards']
+        assert not [c for c in e.calls if c[:2]==('DELETE','/fapi/v1/algoOrder')]
+        e.amount=qty;await l.reconcile()  # the flat reading did not last: position open again
+        assert 'flat_seen' not in l.state['position'] and e.guards
+        e.call=original;e.amount=0.;await l.reconcile()
+        assert l.state.get('position') is None and not e.guards
+        await l.shutdown()
+    asyncio.run(run())
+
+def test_close_button_reports_refused_close(tmp_path):
+    async def run():
+        l,e,s=setup(tmp_path);await l.enter(s);original=e.call;flatten=[False]
+        async def refused(method,path,params=None,signed=True):
+            if path=='/fapi/v1/order' and method=='POST':
+                if flatten[0]:e.amount=0.
+                raise LiveError(-2022)
+            if path=='/fapi/v1/order' and method=='GET' and params['origClientOrderId'] not in e.orders:raise LiveError(-2013)
+            return await original(method,path,params,signed)
+        e.call=refused
+        with pytest.raises(LiveError,match='CLOSE_REJECTED'):await l.close_now()
+        assert l.state['position'] and e.amount>0 and e.guards and not l.armed and 'не принял' in l.note
+        flatten[0]=True;l.state['position']['exit_rejected_at']=0  # the exchange stop closed it a moment earlier
+        assert await l.close_now() is True and l.state.get('position') is None
+        await l.shutdown()
+    asyncio.run(run())
+
+def test_position_management_runs_when_reconcile_keeps_failing(monkeypatch):
+    import backend.multi_market.service as module
+    from types import SimpleNamespace
+    ticks=[];entered=[];events=[]
+    class Stop(Exception):pass
+    class FakeLive:
+        client=object();last_sync=0;net_failures=0;armed=True;note=''
+        def __init__(self):self.lock=asyncio.Lock();self.state={'position':{'symbol':'XUSDT'}}
+        async def reconcile(self):raise LiveError(-1003)
+        async def tick(self,*args):ticks.append(args)
+        async def enter(self,signal):entered.append(signal)
+        def save(self):pass
+        def error(self,exc):self.armed=False;self.note=str(exc)
+    async def stop(seconds):raise Stop
+    async def run():
+        s=module.Service.__new__(module.Service);s.live=FakeLive();s.markets={'XUSDT':{'symbol':'XUSDT'}}
+        s.feed=SimpleNamespace(quotes={'XUSDT':{'bid':1}},now=lambda:1.);s.paper_exit_policy=SimpleNamespace(pin=lambda p:False)
+        s.store=SimpleNamespace(event=lambda kind,body:events.append(kind));s.real_signals=asyncio.Queue();s.real_signals.put_nowait({'symbol':'XUSDT'})
+        monkeypatch.setattr(module.asyncio,'sleep',stop)
+        try:await s.real_execution()
+        except Stop:pass
+        return s
+    s=asyncio.run(run())
+    assert len(ticks)==1 and not entered and not s.live.armed and events==['REAL_STOPPED']

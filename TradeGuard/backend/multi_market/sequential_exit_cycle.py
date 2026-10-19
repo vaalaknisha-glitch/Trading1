@@ -22,7 +22,17 @@ def prepare_next(router):
             path=pending/'progress.json'
             progress=json.loads(path.read_text(encoding='utf8')) if path.exists() else {}
             if progress.get('state')!='ERROR':return pending
-        return None
+            # A failed cycle used to block every later retrain. Record it like a rejected candidate, return to the
+            # active model and let a new cycle start once a further day of data exists (same rule as a rejection).
+            try:data_end=float(pending.name.split('_')[0])
+            except ValueError:data_end=time.time()
+            rejected=dict(root=str(pending),data_end=data_end,rejected_at=time.time(),audit=progress.get('audit'),
+                          reason='TRAINING_ERROR',error=progress.get('error'))
+            write_json(pending/'rejected.json',rejected)
+            router.control={**router.control,'pending_root':active['experiment'],'last_rejected':rejected}
+            write_json(router.root/'control.json',router.control)
+        else:
+            return None
     old=json.loads((Path(active['experiment'])/'manifest.json').read_text(encoding='utf8'))
     bundle=router.policy(active['version']).bundle
     cutoff=float(bundle['meta']['observed_until'])
