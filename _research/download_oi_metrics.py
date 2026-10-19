@@ -2,6 +2,7 @@
 
 Для проверки идеи «добавить в модель входа данные, которых нет в свечах» (19.10.2026).
 Запуск: python download_oi_metrics.py --symbols a.txt --out oi_data [--start 2023-01-01 --end 2026-09-30]
+   или: python download_oi_metrics.py --universe universe.csv --out oi_data  (только месяцы в составе + месяц до них)
 Сохраняет <out>/<SYM>.csv.gz: 5m свеча + metrics на конец свечи. Докачивает недостающее.
 Только стандартная библиотека Python.
 """
@@ -56,15 +57,16 @@ def ts(s: str) -> int:
     return int(dt.datetime.strptime(s, "%Y-%m-%d %H:%M:%S").replace(tzinfo=dt.timezone.utc).timestamp() * 1000)
 
 
-def job(sym: str, out: Path, start: dt.date, end: dt.date, pool: ThreadPoolExecutor) -> str:
+def month_days(m: dt.date) -> list[dt.date]:
+    nxt = (m.replace(day=28) + dt.timedelta(days=4)).replace(day=1)
+    return [m + dt.timedelta(n) for n in range((nxt - m).days)]
+
+
+def job(sym: str, out: Path, months: list[dt.date], pool: ThreadPoolExecutor) -> str:
     path = out / f"{sym}.csv.gz"
     if path.exists():
         return f"{sym}: уже есть"
-    months, d = [], start.replace(day=1)
-    while d <= end:
-        months.append(d)
-        d = (d.replace(day=28) + dt.timedelta(days=4)).replace(day=1)
-    days = [start + dt.timedelta(n) for n in range((end - start).days + 1)]
+    days = [x for m in months for x in month_days(m)]
     kl = pool.map(lambda m: rows(get(f"{BUCKET}/data/futures/um/monthly/klines/{sym}/5m/{sym}-5m-{m:%Y-%m}.zip")), months)
     me = pool.map(lambda x: rows(get(f"{BUCKET}/data/futures/um/daily/metrics/{sym}/{sym}-metrics-{x:%Y-%m-%d}.zip")), days)
     candles = {}
@@ -90,7 +92,8 @@ def job(sym: str, out: Path, start: dt.date, end: dt.date, pool: ThreadPoolExecu
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--symbols", required=True)
+    ap.add_argument("--symbols")
+    ap.add_argument("--universe")
     ap.add_argument("--out", default="oi_data")
     ap.add_argument("--start", default="2023-01-01")
     ap.add_argument("--end", default="2026-09-30")
@@ -98,11 +101,23 @@ def main() -> None:
     a = ap.parse_args()
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    start, end = dt.date.fromisoformat(a.start), dt.date.fromisoformat(a.end)
-    syms = [s.strip() for s in Path(a.symbols).read_text().split() if s.strip()]
+    plan: dict[str, set[dt.date]] = {}
+    if a.universe:
+        for line in Path(a.universe).read_text().split()[1:]:
+            m, sym = line.split(",")
+            m = dt.date.fromisoformat(m + "-01")
+            prev = (m - dt.timedelta(days=1)).replace(day=1)
+            plan.setdefault(sym, set()).update({prev, m})
+    else:
+        start, end = dt.date.fromisoformat(a.start), dt.date.fromisoformat(a.end)
+        ms, d = set(), start.replace(day=1)
+        while d <= end:
+            ms.add(d)
+            d = (d.replace(day=28) + dt.timedelta(days=4)).replace(day=1)
+        plan = {s.strip(): ms for s in Path(a.symbols).read_text().split() if s.strip()}
     with ThreadPoolExecutor(a.workers) as pool:
-        for s in syms:
-            print(job(s, out, start, end, pool), flush=True)
+        for s, ms in plan.items():
+            print(job(s, out, sorted(ms), pool), flush=True)
 
 
 if __name__ == "__main__":
