@@ -98,3 +98,21 @@ def test_missing_pinned_policy_does_not_silently_switch_model(tmp_path):
     p=position();p['exit_policy_version']='0'*64
     assert r.decide({},p,100,300,1) is None
     assert r.error
+
+
+@pytest.mark.parametrize('difference,activates',[(-.01,False),(0.,False),(.02,True)])
+def test_successor_replaces_active_model_only_if_better(tmp_path,difference,activates):
+    root,experiment,legacy=setup(tmp_path);candidate(experiment)
+    r=PaperExitRouter(legacy,Settings(),root);r.load({})
+    first=r.activation['version']
+    successor=tmp_path/'cycles'/'5000_abc';successor.mkdir(parents=True)
+    candidate(successor,bundle('RIDE'))
+    path=successor/'summary.json';value=json.loads(path.read_text());value['audit']['difference_r']=difference;write_json(path,value)
+    write_json(root/'control.json',dict(enabled=True,pending_root=str(successor)))
+    r.load({});p=position();r.pin(p)
+    assert (r.activation['version']!=first)==activates and r.error is None
+    assert r.decide({},p,100,300,1)['action']==('RIDE' if activates else 'PROTECT')
+    if not activates:
+        control=json.loads((root/'control.json').read_text())
+        assert control['pending_root']==str(experiment) and control['last_rejected']['data_end']==5000.
+        assert r.status()['last_rejected']['reason']=='NOT_BETTER_THAN_ACTIVE'
