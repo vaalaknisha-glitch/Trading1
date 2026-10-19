@@ -58,6 +58,8 @@ def summary(tr: pd.DataFrame) -> dict:
                 mean_r_without_top3_coins=round(float(tr[~tr.sym.isin(by_sym.index[:3])].net.mean()), 4),
                 share_from_top3_coins=round(float(by_sym.iloc[:3].sum() / tr.net.sum()), 2) if tr.net.sum() > 0 else None,
                 by_year={k: dict(trades=int(v.trades), mean_r=round(v.mean_r, 4), pct=round(v.pct, 4)) for k, v in year.iterrows()},
+                pct_median=round(float(tr.pct.median()), 4),
+                pct_without_top10_trades=round(float(tr.pct.sort_values().iloc[:-10].mean()), 4) if len(tr) > 20 else None,
                 months_positive=f"{int((tr.groupby('month').net.sum() > 0).sum())}/{tr.month.nunique()}")
 
 
@@ -101,6 +103,12 @@ def main() -> None:
         for part in pool.imap(run_block, blocks):
             for k, v in part.items():
                 trades[k].append(v)
+    allt = []
+    for (s_, th), parts in trades.items():
+        x = pd.concat(parts)
+        x["set"], x["porog"] = s_, th
+        allt.append(x)
+    pd.concat(allt).to_csv(out.with_suffix(".trades.csv.gz"), index=False, float_format="%.6g")
     res["results"] = {f"{s}_porog_{th}": summary(pd.concat(trades[(s, th)])) for s, th in trades}
     out.write_text(json.dumps(res, ensure_ascii=False, indent=1))
     print(json.dumps(res["results"], ensure_ascii=False, indent=1))
