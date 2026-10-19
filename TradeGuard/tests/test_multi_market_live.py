@@ -174,6 +174,21 @@ def test_live_dynamic_close_and_real_fill_ledger(tmp_path):
         await l.shutdown()
     asyncio.run(run())
 
+def test_ai_exit_still_decides_after_quote_gap(tmp_path):
+    async def run():
+        l,e,s=setup(tmp_path);await l.enter(s);p=l.state['position'];now=time.time();p['opened']=now-310;p['last_quote']=now-60
+        seen=[]
+        class Policy:
+            def decide(self,features,state,*args,**kw):
+                seen.append(state['quality'])
+                return {'action':'CLOSE','values_r':{}}
+        await l.tick({'symbol':'XUSDT','t':now,'atr':.01,'features':{}},{'bid':1,'ask':1,'t':now,'received':now},now,Policy())
+        assert seen==['OBSERVED_QUOTES'] and e.amount==0
+        await l.reconcile();trade=l.store.trades()[0]
+        assert trade['reason']=='LEARNED_EXIT' and trade['quality']=='GAPPED'
+        await l.shutdown()
+    asyncio.run(run())
+
 def test_signed_error_never_exposes_secret_or_signed_url():
     async def run():
         def handler(request):
