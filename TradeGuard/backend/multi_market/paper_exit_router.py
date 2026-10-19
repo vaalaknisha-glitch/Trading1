@@ -175,8 +175,11 @@ class PaperExitRouter:
         if not version:
             self.error = 'Position has no pinned exit version'
             return None
+        # A sequential version is always used as pinned. A legacy pin (no activation yet) keeps the caller's research flag:
+        # PAPER passes True, REAL passes False so the legacy model that failed its audit does not drive real exits.
+        legacy = p.get('exit_policy_mode') == 'LEGACY' or version == self.legacy_version
         try:
-            result = self.policy(version).decide(features,p,price,now,atr,research=True)
+            result = self.policy(version).decide(features,p,price,now,atr,research=research if legacy else True)
             return {**result,'policy_version':version} if result else None
         except Exception as exc:
             self.error = type(exc).__name__+': '+str(exc)

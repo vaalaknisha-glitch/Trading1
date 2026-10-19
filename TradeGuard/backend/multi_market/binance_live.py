@@ -20,11 +20,23 @@ from .store import Store
 from .dynamic_exit import apply_action,trail,target_hit
 from . import keystore
 
+# Binance: HTTP 5xx and these codes mean the request may still have been executed ("execution status unknown").
+UNKNOWN_CODES=(-1000,-1001,-1006,-1007)
+FALLBACK_MMR=.025  # maintenance margin rate used when the symbol's leverage bracket cannot be read
+
 class LiveError(Exception):
-    def __init__(self,code='NETWORK',detail=''):
+    def __init__(self,code='NETWORK',detail='',status=None):
         self.code=code;self.detail=detail
+        self.unknown=code=='NETWORK' or code in UNKNOWN_CODES or (status or 0)>=500
         # Never include signed URL, query, request or raw exchange message: detail is only error type + method + path.
         super().__init__(f'Binance: {code}'+(f' ({detail})' if detail else ''))
+
+class SkipSignal(LiveError):
+    """A pre-entry check failed before any order was sent: this signal is skipped, real mode stays on."""
+
+SKIP_TEXT={'SYMBOL_UNAVAILABLE':'монета не торгуется на Binance Futures к USDT','SPREAD_TOO_WIDE':'слишком широкий спред',
+    'BELOW_EXCHANGE_MINIMUM':'объём меньше биржевого минимума','LEVERAGE_NOT_CONFIRMED':'биржа не подтвердила плечо',
+    'LEVERAGE_ABOVE_SYMBOL_MAX':'плечо выше допустимого для монеты','EXCHANGE_NOTIONAL_LIMIT':'объём выше биржевого предела для этого плеча'}
 
 class Client:
     def __init__(self,key,secret,transport=None):
@@ -67,7 +79,7 @@ class Client:
             # request before acting on it, so one retry with a fresh clock offset is safe for orders too.
             if code==-1021 and signed and not retried:
                 await self.clock();params.pop('signature',None);return await self.call(method,path,params,signed,retried=True)
-            raise LiveError(code)
+            raise LiveError(code,status=r.status_code)
         return body
     async def clock(self):
         # Keep the offset from the fastest of up to three round trips: a slow one skews the midpoint.
@@ -105,13 +117,15 @@ def order_size(info,price,atr,available,cap,risk,fee,leverage=1,initial_atr=2):
     if Decimal(step)<=0:lot=f['LOT_SIZE'];step=lot['stepSize']
     qty=quantize(min(cap/price,available*.95/(price/leverage+price*(fee+.0002)),risk/(initial_atr*atr+price*2*(fee+.0002)),float(lot['maxQty'])),step)
     minimum=float(f.get('MIN_NOTIONAL',{}).get('notional',f.get('NOTIONAL',{}).get('minNotional',0)))
-    if float(qty)<float(lot['minQty']) or float(qty)*price<minimum:raise LiveError('BELOW_EXCHANGE_MINIMUM')
+    if float(qty)<float(lot['minQty']) or float(qty)*price<minimum:raise SkipSignal('BELOW_EXCHANGE_MINIMUM')
     return qty,f['PRICE_FILTER']['tickSize']
 
-def safe_leverage(leverage,price,atr,initial_atr=2,mmr=.005,buffer=.01):
-    # Isolated liquidation sits about 1/leverage - maintenance margin away from entry. Keep it beyond the initial stop
-    # with a buffer, otherwise Binance liquidates the position before the stop can close it (BRUSDT 16.10: stop 11.4 %, 10x).
-    return max(1,min(leverage,int(1/(initial_atr*atr/price+mmr+buffer))))
+def safe_leverage(leverage,price,atr,initial_atr=2,mmr=FALLBACK_MMR,buffer=.01,max_leverage=125):
+    # Isolated liquidation sits (1/leverage - mmr)/(1 -/+ mmr) away from entry (long/short; the short side is closer).
+    # Keep it beyond the initial stop with a buffer, otherwise Binance liquidates the position before the stop can close it
+    # (BRUSDT 16.10: stop 11.4 %, 10x). mmr is the symbol's real maintenance rate (leverageBracket), not a guess.
+    gap=initial_atr*atr/price+buffer
+    return max(1,min(leverage,max_leverage,int(1/(mmr+gap*(1+mmr)))))
 
 class Live:
     def __init__(self,config,path=None):
@@ -119,7 +133,7 @@ class Live:
         self.store.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS live_fill_once ON trades(symbol,json_extract(body,'$.entry_order_id'))")
         self.store.db.commit()
         self.armed=False;self.lock=asyncio.Lock();self.state=self.store.get('state',{})
-        self.note='Ключ не подключён';self.available=None;self.daily=None;self.exchange={};self.hedge_mode=False
+        self.note='Ключ не подключён';self.available=None;self.daily=None;self.exchange={};self.exchange_time=0;self.brackets={};self.hedge_mode=False
         self.limits=LiveSettings(**self.store.get('limits',{}));self.last_sync=0;self.net_failures=0;self.fees_backfilled=False
         self.fault=False  # set when a failure stops real mode while a position is open: the stop is pulled to breakeven
         if self.state.get('position'):self.state['position']['quality']='GAPPED'
@@ -157,8 +171,10 @@ class Live:
                 self.hedge_mode=bool(mode.get('dualSidePosition'))
                 if multi.get('multiAssetsMargin') is True:raise LiveError('SINGLE_ASSET_MODE_REQUIRED')
                 identity=hashlib.sha256(key.encode()).hexdigest()
-                if self.state and self.store.get('key_identity')!=identity:raise LiveError('RECONNECT_ORIGINAL_KEY')
-                self.exchange={r['symbol']:r for r in (await c.call('GET','/fapi/v1/exchangeInfo',signed=False))['symbols']}
+                # Only an open position or an unresolved order binds the bot to the key it was made with
+                # (state also keeps an empty guard list after every trade, which must not lock the key forever).
+                if (self.state.get('position') or self.state.get('intent')) and self.store.get('key_identity')!=identity:raise LiveError('RECONNECT_ORIGINAL_KEY')
+                self.exchange={r['symbol']:r for r in (await c.call('GET','/fapi/v1/exchangeInfo',signed=False))['symbols']};self.exchange_time=time.time()
                 self.store.set('key_identity',identity);self.client=c
                 await self.reconcile();self.note='Подключено. Реальные входы выключены'
             except Exception:
@@ -189,7 +205,7 @@ class Live:
             except LiveError as exc:
                 if exc.code not in (-2011,-2013):raise
             self.state['guards'].remove(cid);self.save()
-    async def protect(self):
+    async def protect(self,fallback=True):
         p=self.state['position'];desired=quantize(p['stop'],p['tick'],up=p['side']=='LONG')
         # Never cancel the previous confirmed stop before the replacement is confirmed.
         if desired==p.get('exchange_stop') and self.state.get('guards'):return
@@ -199,7 +215,20 @@ class Live:
             algoType='CONDITIONAL',type='STOP_MARKET',positionSide=p.get('position_side',self.position_side(p['side'])),quantity=p['qty'],
             triggerPrice=desired,workingType='CONTRACT_PRICE',clientAlgoId=cid)
         if not self.hedge_mode:params['reduceOnly']='true'
-        created=await self.client.call('POST','/fapi/v1/algoOrder',params)
+        try:created=await self.client.call('POST','/fapi/v1/algoOrder',params)
+        except LiveError as exc:
+            # -2021: the tick-rounded stop would trigger at once. Repeating it every cycle used to stop real mode.
+            # A confirmed older stop stays in place; with no stop on the exchange the position is closed at market.
+            # The entry path (fallback=False) keeps its own two tries and the safety close.
+            if exc.code!=-2021 or not fallback:raise
+            self.state['guards'].remove(cid);self.save()
+            active=bool(p.get('exchange_stop') and self.state.get('guards'))
+            if p.get('stop_rejected')!=desired:
+                p['stop_rejected']=desired;self.save()
+                self.store.event('REAL_STOP_WOULD_TRIGGER',dict(symbol=p['symbol'],stop=desired,kept=p.get('exchange_stop') if active else None))
+            if not active:await self.close_position('STOP')
+            return
+        p.pop('stop_rejected',None)
         status=created.get('algoStatus') if isinstance(created,dict) else None
         # The create response already carries the status. Binance's algo service can answer "not found" to a query
         # sent milliseconds after creation, so a query is only a fallback and is retried briefly.
@@ -218,7 +247,7 @@ class Live:
         self.state['intent']=dict(kind=kind,cid=cid,symbol=params['symbol'],created=time.time(),context=context);self.save()
         try:await self.client.call('POST','/fapi/v1/order',params)
         except LiveError as exc:
-            if isinstance(exc.code,int) and exc.code<0 and exc.code!=-1007:
+            if isinstance(exc.code,int) and exc.code<0 and not exc.unknown:
                 # Binance answered with a refusal code: the order was not accepted, so there is nothing to reconcile.
                 # Typical case: the exchange stop closed the position a moment before the bot's own market close.
                 self.state.pop('intent',None);self.save()
@@ -227,7 +256,7 @@ class Live:
                     # Reconcile at once: if the position is already flat it is booked; if not, the close is retried later.
                     self.state['position']['exit_rejected_at']=time.time();self.save();self.last_sync=0;return
                 raise
-            # No answer (network) or -1007/HTTP 5xx: the order may have been accepted. Resolve by the same ID.
+            # No answer (network), HTTP 5xx or -1000/-1001/-1006/-1007: the order may have been accepted. Resolve by the same ID.
             self.armed=False;self.note='Проверяем неизвестный результат ордера; повторный вход запрещён'
         await self.resolve_intent()
     async def resolve_intent(self):
@@ -260,10 +289,16 @@ class Live:
             self.state['position']=p;self.store.event('REAL_ENTRY',p)
         self.state.pop('intent',None);self.save()
         if intent['kind']=='exit' and self.state.get('position'):
-            self.state['position']['awaiting_flat']=True;self.save()
+            if quantity>0:self.state['position']['awaiting_flat']=True
+            else:
+                # EXPIRED/CANCELED/REJECTED with nothing filled: the position is still open. Waiting for "flat" here froze
+                # its management for good; treat it like a refused close instead, so exits are retried.
+                self.state['position']['exit_rejected_at']=time.time();self.last_sync=0
+                self.store.event('REAL_ORDER_REJECTED',dict(kind='exit',symbol=intent['symbol'],status=r['status']))
+            self.save()
         if intent['kind']=='entry' and quantity>0:
             for attempt in (1,2):
-                try:await self.protect();break
+                try:await self.protect(fallback=False);break
                 except LiveError as exc:
                     self.store.event('REAL_PROTECTION_FAILURE',dict(attempt=attempt,symbol=intent['symbol'],error=str(exc)))
                     if attempt==2:
@@ -304,7 +339,17 @@ class Live:
             await self.resolve_intent()
             if not self.state.get('position'):
                 self.note='Открытой позиции бота нет; новые входы остановлены';return False
-            await self.close_position('MANUAL_CLOSE');self.last_sync=0
+            started=time.time();await self.close_position('MANUAL_CLOSE');self.last_sync=0
+            p=self.state.get('position')
+            if p and p.get('exit_rejected_at',0)>=started:
+                # submit_market books a refusal (or a close that filled nothing) without raising; the button must not report success.
+                # A refusal because the exchange stop closed the position a moment earlier is a success: check Binance first.
+                try:await self.reconcile()
+                except LiveError:pass
+                p=self.state.get('position')
+            if p and p.get('exit_rejected_at',0)>=started and not p.get('flat_seen'):
+                self.note='Binance не принял закрытие: позиция ещё открыта, биржевой стоп стоит. Новые входы остановлены'
+                raise LiveError('CLOSE_REJECTED')
             self.note='Позиция закрыта по рынку вашей кнопкой; новые входы остановлены';return True
     def breakeven(self,p):
         # Entry price plus both legs of fees and slippage: a stop there closes at about zero after costs.
@@ -329,8 +374,8 @@ class Live:
             expected_side=p.get('position_side',self.position_side(p['side']))
             current=next((r for r in rows if r.get('positionSide','BOTH')==expected_side),{})
             amount=float(current.get('positionAmt',0));expected=float(p['qty'])*(1 if p['side']=='LONG' else -1)
+            if amount!=0 and p.pop('flat_seen',None) is not None:self.save()  # a flat reading that did not last
             if amount==0:
-                await self.cancel_guards()
                 fills=await self.client.call('GET','/fapi/v1/userTrades',dict(symbol=p['symbol'],startTime=int(p.get('submitted',p['opened'])*1000)-1000,limit=1000))
                 # Dedicated-symbol ownership is required. Preserve fills and their currencies explicitly.
                 if len(fills)>=1000:raise LiveError('FILL_PAGINATION_REQUIRED')
@@ -344,6 +389,8 @@ class Live:
                     if now-first<120:
                         self.note='Позиция закрыта на бирже, ждём сделку в истории Binance';self.last_sync=now;return
                     raise LiveError(missing)
+                # The stop is cancelled only once the closing fills confirm the position is really flat.
+                await self.cancel_guards()
                 fees=sum(float(r['commission']) for r in owned if r.get('commissionAsset')=='USDT')
                 pnl=sum(float(r['realizedPnl']) for r in owned)-fees
                 foreign_fees=any(r.get('commissionAsset')!='USDT' and float(r['commission'])!=0 for r in owned)
@@ -374,22 +421,56 @@ class Live:
             if time.time()-signal['created']>15:return
             await self.reconcile();await self.ensure_exclusive()
             if not self.armed:return
-            symbol=signal['symbol'];info=self.exchange.get(symbol,{})
-            if info.get('status')!='TRADING' or info.get('quoteAsset')!='USDT':raise LiveError('SYMBOL_UNAVAILABLE')
-            fees=await self.client.call('GET','/fapi/v1/commissionRate',{'symbol':symbol})
-            quote=await self.client.call('GET','/fapi/v1/ticker/bookTicker',{'symbol':symbol},signed=False)
-            bid,ask=float(quote['bidPrice']),float(quote['askPrice'])
-            if not 0<bid<=ask or (ask-bid)/bid*10000>self.config.max_spread_bps:raise LiveError('SPREAD_TOO_WIDE')
-            price=ask if signal['side']=='LONG' else bid
-            leverage=safe_leverage(self.limits.leverage,price,signal['atr'],self.config.initial_atr)
-            qty,tick=order_size(info,price,signal['atr'],min(self.available,self.limits.budget_usdt),self.max_notional,min(self.risk,self.daily_limit+self.daily),float(fees['takerCommissionRate']),leverage,self.config.initial_atr)
-            try:await self.client.call('POST','/fapi/v1/marginType',{'symbol':symbol,'marginType':self.limits.margin_mode})
-            except LiveError as exc:
-                if exc.code!=-4046:raise
-            confirmed=await self.client.call('POST','/fapi/v1/leverage',{'symbol':symbol,'leverage':leverage})
-            if confirmed.get('leverage')!=leverage:raise LiveError('LEVERAGE_NOT_CONFIRMED')
-            if float(qty)*price>float(confirmed.get('maxNotionalValue','inf')):raise LiveError('EXCHANGE_NOTIONAL_LIMIT')
-            await self.submit_market('entry',dict(symbol=symbol,side='BUY' if signal['side']=='LONG' else 'SELL',quantity=qty,positionSide=self.position_side(signal['side'])),{**signal,'tick':tick,'limits':{**self.limits.model_dump(),'leverage':leverage}})
+            try:await self.open_position(signal)
+            except SkipSignal as exc:
+                # Checks before any order: this signal is skipped, real mode stays on (until 19.10 each of these stopped it).
+                self.store.event('REAL_SIGNAL_SKIPPED',dict(symbol=signal['symbol'],side=signal['side'],reason=exc.code,detail=exc.detail))
+                self.note=f'Реальная торговля включена. Сигнал {signal["symbol"]} пропущен: {SKIP_TEXT.get(exc.code,exc.code)}'
+    async def refresh_exchange(self,symbol):
+        # Symbol list is refreshed every 6 h and once when a signal names an unknown symbol (new listings after a
+        # saved key reconnects). A failed refresh keeps the list already loaded.
+        now=time.time()
+        if now-self.exchange_time<6*3600 and (symbol in self.exchange or now-self.exchange_time<60):return
+        try:rows=(await self.client.call('GET','/fapi/v1/exchangeInfo',signed=False))['symbols']
+        except (LiveError,KeyError,TypeError):return
+        self.exchange={r['symbol']:r for r in rows};self.exchange_time=now
+    async def bracket(self,symbol,notional):
+        # Real maintenance margin rate and leverage cap of the tier covering the planned notional (signed leverageBracket,
+        # cached 6 h). Unreadable: an older cached copy, else a conservative 2.5 % rate.
+        cached=self.brackets.get(symbol)
+        if not cached or time.time()-cached[0]>6*3600:
+            try:
+                r=await self.client.call('GET','/fapi/v1/leverageBracket',{'symbol':symbol})
+                row=next(x for x in (r if isinstance(r,list) else [r]) if x.get('symbol')==symbol)
+                tiers=sorted((float(b['notionalCap']),float(b['maintMarginRatio']),int(b['initialLeverage'])) for b in row['brackets'])
+                if not tiers or any(not 0<m<1 or lev<1 for cap,m,lev in tiers):raise ValueError('bracket')
+                cached=self.brackets[symbol]=(time.time(),tiers)
+            except (LiveError,StopIteration,KeyError,ValueError,TypeError,AttributeError):
+                if not cached:
+                    self.store.event('REAL_BRACKET_UNAVAILABLE',dict(symbol=symbol,mmr=FALLBACK_MMR));return FALLBACK_MMR,125
+        cap,mmr,lev=next((t for t in cached[1] if t[0]>=notional),cached[1][-1])
+        return mmr,lev
+    async def open_position(self,signal):
+        symbol=signal['symbol'];await self.refresh_exchange(symbol);info=self.exchange.get(symbol,{})
+        if info.get('status')!='TRADING' or info.get('quoteAsset')!='USDT':raise SkipSignal('SYMBOL_UNAVAILABLE')
+        fees=await self.client.call('GET','/fapi/v1/commissionRate',{'symbol':symbol})
+        quote=await self.client.call('GET','/fapi/v1/ticker/bookTicker',{'symbol':symbol},signed=False)
+        bid,ask=float(quote['bidPrice']),float(quote['askPrice'])
+        if not 0<bid<=ask or (ask-bid)/bid*10000>self.config.max_spread_bps:raise SkipSignal('SPREAD_TOO_WIDE')
+        price=ask if signal['side']=='LONG' else bid
+        mmr,max_leverage=await self.bracket(symbol,self.max_notional)
+        leverage=safe_leverage(self.limits.leverage,price,signal['atr'],self.config.initial_atr,mmr=mmr,max_leverage=max_leverage)
+        qty,tick=order_size(info,price,signal['atr'],min(self.available,self.limits.budget_usdt),self.max_notional,min(self.risk,self.daily_limit+self.daily),float(fees['takerCommissionRate']),leverage,self.config.initial_atr)
+        try:await self.client.call('POST','/fapi/v1/marginType',{'symbol':symbol,'marginType':self.limits.margin_mode})
+        except LiveError as exc:
+            if exc.code!=-4046:raise
+        try:confirmed=await self.client.call('POST','/fapi/v1/leverage',{'symbol':symbol,'leverage':leverage})
+        except LiveError as exc:
+            if exc.code==-4028:raise SkipSignal('LEVERAGE_ABOVE_SYMBOL_MAX',f'{leverage}x') from None
+            raise
+        if confirmed.get('leverage')!=leverage:raise SkipSignal('LEVERAGE_NOT_CONFIRMED')
+        if float(qty)*price>float(confirmed.get('maxNotionalValue','inf')):raise SkipSignal('EXCHANGE_NOTIONAL_LIMIT')
+        await self.submit_market('entry',dict(symbol=symbol,side='BUY' if signal['side']=='LONG' else 'SELL',quantity=qty,positionSide=self.position_side(signal['side'])),{**signal,'tick':tick,'limits':{**self.limits.model_dump(),'leverage':leverage}})
     async def tick(self,s,q,now,policy):
         async with self.lock:
             p=self.state.get('position')
@@ -409,7 +490,9 @@ class Live:
                 # GAPPED marks the trade record only. The quote checked above is fresh, so the exit model decides on the
                 # present state; until 19.10 one gap >15 s switched AI exits off for the rest of the trade (BNBUSDT 18.10).
                 state={**p,'quality':'OBSERVED_QUOTES','d':d,'risk':abs(p['entry']-p['initial_stop']),'config':self.config.model_dump()}
-                choice=policy.decide(s['features'],state,price,now,a,research=True)
+                # research=False: when the router falls back to the legacy model (no activated sequential model), a model that
+                # failed its audit must not drive real exits; the rule-based exit applies. Pinned sequential versions are unchanged.
+                choice=policy.decide(s['features'],state,price,now,a,research=False)
                 p['last_policy_candle']=s['t']
                 if choice:
                     p['exit_decision']=choice;self.store.event('REAL_AI_EXIT_DECISION',dict(symbol=p['symbol'],t=now,decision=choice))

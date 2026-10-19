@@ -312,10 +312,14 @@ class Service:
         self.live.note='Сохранённый ключ: нет связи с Binance. Подключите ключ вручную'
     async def real_execution(self):
         while True:
-            try:
-                if self.live.client:
+            errors=[]
+            if self.live.client:
+                try:
                     if time.time()-self.live.last_sync>=10:
                         async with self.live.lock:await self.live.reconcile()
+                except Exception as exc:errors.append(exc)
+                # Own try: a reconcile that keeps failing must not stop position management (TIME exit, AI exits, breakeven on failure).
+                try:
                     p=self.live.state.get('position')
                     if p:
                         s=self.markets.get(p['symbol']);q=self.feed.quotes.get(p['symbol'])
@@ -324,12 +328,17 @@ class Service:
                             # not the legacy model that failed its audit; without the sequential router this falls back as before.
                             if self.paper_exit_policy.pin(p):self.live.save()
                             await self.live.tick(s,q,self.feed.now(),self.paper_exit_policy)
-                    while not self.real_signals.empty():await self.live.enter(self.real_signals.get_nowait())
+                    # New entries only after a successful reconcile in this cycle.
+                    while not errors and not self.real_signals.empty():await self.live.enter(self.real_signals.get_nowait())
+                except Exception as exc:errors.append(exc)
+            if not errors:
                 self.real_stop_logged=None
                 if self.live.net_failures:
                     self.live.net_failures=0
                     if self.live.armed:self.live.note='Реальная торговля включена'
-            except Exception as exc:
+            else:
+                # A real failure outweighs a network one when both happen in the same cycle.
+                exc=next((e for e in errors if getattr(e,'code',None)!='NETWORK'),errors[0])
                 # Up to two failed cycles in a row with no answer from Binance keep live mode on (entries wait); the third stops it.
                 if getattr(exc,'code',None)=='NETWORK' and self.live.armed and self.live.net_failures<2:
                     self.live.net_failures+=1;self.live.note=f'Нет связи с Binance, пробуем снова ({self.live.net_failures}/3): {exc.detail}'
