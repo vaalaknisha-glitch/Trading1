@@ -121,7 +121,7 @@ def test_execution_skips_wide_stop_and_coin_after_losing_stops(store,monkeypatch
     async def end_loop(*args):raise StopLoop()
     monkeypatch.setattr(asyncio,'sleep',end_loop)
     for i in range(earlier):  # trades on this coin within the last 24 h
-        with store.db:store.db.execute('INSERT INTO trades(symbol,opened,closed,body) VALUES (?,?,?,?)',('X',90000-i*3600,90001-i*3600,json.dumps(dict(pnl=pnl,reason=reason))))
+        with store.db:store.db.execute('INSERT INTO trades(symbol,opened,closed,body) VALUES (?,?,?,?)',('X',90000-i*3600,90001-i*3600,json.dumps(dict(pnl=pnl,reason=reason,stop=98,initial_stop=98))))
     service=Service.__new__(Service);service.store=store
     service.settings=Settings(entry_probability=.45,exploration_fraction=0)  # 2 ATR stop: 2 % or 10 % of price
     service.paper=Paper(store,service.settings);service.experience=None

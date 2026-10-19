@@ -2,7 +2,7 @@
 
 Запуск: Health-Check.bat (или python scripts\\health_check.py).
 Пишет data\\control\\health_check.json (health.json — файл сторожа, его не трогаем) и печатает короткий отчёт:
-  - сканер (порт 8780 и ответ /api/status), пульт (порт 8790);
+  - сканер (порт 8780, ответ /api/status, жив ли цикл сделок), пульт (порт 8790);
   - бот «Капитуляция» и запись потока: держат ли они свой файл блокировки (значит, процесс жив);
   - свежесть данных: отчёт капитуляции, запись потока, пересчёт ротации;
   - свободное место на диске и размер базы сканера;
@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
 CTRL = DATA / "control"
 DISK_MIN_GB = 30
+EXECUTION_STALE_S = 60
 
 
 def port_open(port: int) -> bool:
@@ -69,6 +70,16 @@ def check() -> dict:
         real = st.get("real") or {}
         h["real_trading"] = "ВКЛЮЧЕНА" if real.get("armed") else ("ключ подключён, входы выключены" if real.get("connected") else "выключена (ключ не введён)")
         h["real_position"] = bool(real.get("position"))
+        # Процесс отвечает, но цикл сделок мог упасть или зависнуть: тогда стопы и цели не сопровождаются.
+        tick = st.get("last_execution_tick")
+        lag = round(st["now"] - tick) if tick and st.get("now") else None
+        h["scanner_execution_lag_s"] = lag
+        if st.get("state") == "DEGRADED":
+            h["scanner"] = "сбой цикла: " + str(st.get("error") or "")[:200]
+            h["problems"].append("сканер: " + h["scanner"])
+        elif lag is not None and lag > EXECUTION_STALE_S:
+            h["scanner"] = f"цикл сделок не обновлялся {lag} с"
+            h["problems"].append("сканер: " + h["scanner"])
     else:
         h["problems"].append("сканер: " + h["scanner"])
     h["panel"] = "ok" if port_open(8790) else "не запущен"

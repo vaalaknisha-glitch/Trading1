@@ -3,6 +3,7 @@ import asyncio
 import json
 import time
 from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from contextlib import asynccontextmanager
 from pathlib import Path
 import httpx
@@ -25,12 +26,26 @@ from .paper_exit_router import PaperExitRouter
 from .binance_live import Live,LiveError
 from . import keystore
 
+def background_count(store,sql):
+    # SlowCount counted the GB-scale samples table once on the event loop at the first status poll. store.py is
+    # fingerprinted by the frozen exit-training protocol, so it stays as is: the first count runs in a thread too.
+    import sqlite3,threading
+    counter=SlowCount(store,sql);counter.rows=(None,None)
+    def run():
+        db=sqlite3.connect(store.path,check_same_thread=False)
+        try:counter.rows=db.execute(sql).fetchone()
+        except sqlite3.Error:pass
+        finally:db.close()
+        counter.refresh()
+    threading.Thread(target=run,daemon=True,name='slow-count').start()
+    return counter
+
 class Service:
     def __init__(self):
         self.store=Store();self.settings=Settings(**self.store.get('settings',{}));self.paper=Paper(self.store,self.settings)
         self.feed=Feeds(self.store);self.markets={};self.ranking=[];self.state='STARTING';self.error=None
         self.model=None;self.model_stamp=0.;self.started=time.time();self.news=dict(quality='INITIALIZING',items=[])
-        self.last_news=0;self.next_scan=0;self.training_process=None
+        self.last_news=0;self.next_scan=0;self.training_process=None;self.loops={};self.last_execution_tick=None
         self.pool=ProcessPoolExecutor(max_workers=ANALYSIS_WORKERS,initializer=initialize_worker)
         self.compute_limit=asyncio.Semaphore(ANALYSIS_WORKERS)
         self.analysis_seconds={}
@@ -88,8 +103,12 @@ class Service:
             if old.get('t',0)>=int(now//300)*300:return
             old['state']='UPDATING'
             try:
-                minutes=await self.feed.history(symbol);started=time.perf_counter()
-                snapshot=await asyncio.get_running_loop().run_in_executor(self.pool,analyze,symbol,minutes)
+                minutes=await self.feed.history(symbol);started=time.perf_counter();pool=self.pool
+                try:snapshot=await asyncio.get_running_loop().run_in_executor(pool,analyze,symbol,minutes)
+                except BrokenProcessPool as exc:
+                    self.rebuild_pool(pool,exc)
+                    if self.pool is pool:raise
+                    snapshot=await asyncio.get_running_loop().run_in_executor(self.pool,analyze,symbol,minutes)
                 self.analysis_seconds[symbol]=round(time.perf_counter()-started,3)
                 snapshot.update({k:old[k] for k in ('book','derivatives') if k in old})
                 snapshot['state']='LIVE' if self.feed.now()-snapshot['t']<600 else 'STALE'
@@ -116,91 +135,130 @@ class Service:
             s['entry_pending']=True
     async def context(self):
         while True:
-            for symbol in list(self.markets):
-                try:
-                    book=book_metrics(await self.feed.get('/fapi/v1/depth',symbol=symbol,limit=1000));book['observed_at']=self.feed.now()
-                    if symbol in self.markets:self.markets[symbol]['book']=book
-                    old=self.markets.get(symbol,{}).get('derivatives',{})
-                    if self.feed.now()-old.get('observed_at',0)>300:
-                        value=await self.feed.derivatives(symbol)
-                        if symbol in self.markets:self.markets[symbol]['derivatives']=value
-                except Exception as exc:
-                    if symbol in self.markets:self.markets[symbol]['book']=dict(quality='UNAVAILABLE',error=type(exc).__name__)
-            # News fetching is disabled: not part of the user-facing trading workspace.
-            # Persist aggregate continuity checkpoint; restart explicitly marks the gap.
-            self.store.set('flow', {s:{k:v for k,v in f.items() if k!='trades'} for s,f in self.feed.flow.items()})
+            try:
+                await self.context_round();self.loop_ok('context')
+            except Exception as exc:self.loop_failed('context',exc)
             # Depth(limit=1000) costs 20 weight: keep the order-book refresh near <=1200 weight/min
             # whatever the number of watched markets (Binance IP limit is 2400/min, shared with other bots).
             await asyncio.sleep(max(15,len(self.markets)*0.7))
+    async def context_round(self):
+        for symbol in list(self.markets):
+            try:
+                book=book_metrics(await self.feed.get('/fapi/v1/depth',symbol=symbol,limit=1000));book['observed_at']=self.feed.now()
+                if symbol in self.markets:self.markets[symbol]['book']=book
+                old=self.markets.get(symbol,{}).get('derivatives',{})
+                if self.feed.now()-old.get('observed_at',0)>300:
+                    value=await self.feed.derivatives(symbol)
+                    if symbol in self.markets:self.markets[symbol]['derivatives']=value
+            except Exception as exc:
+                if symbol in self.markets:self.markets[symbol]['book']=dict(quality='UNAVAILABLE',error=type(exc).__name__)
+        # News fetching is disabled: not part of the user-facing trading workspace.
+        # Persist aggregate continuity checkpoint; restart explicitly marks the gap.
+        self.store.set('flow', {s:{k:v for k,v in f.items() if k!='trades'} for s,f in self.feed.flow.items()})
     async def execution(self):
         while True:
-            now=self.feed.now();loop_started=time.perf_counter()
+            # One market's exception used to end this task for good while /api/status still said RUNNING:
+            # no stops, targets or time exits were managed. Now it is logged, shown as DEGRADED and the loop goes on.
+            now=self.feed.now();loop_started=time.perf_counter();failed=False
             for symbol,s in list(self.markets.items()):
-                q=self.feed.quotes.get(symbol);p=s.get('prediction')
-                if not q or now-q['received']>10 or not -2<=now-q['t']<=10:continue
-                gapped=self.paper.positions.get(symbol)
-                if gapped and now-gapped.get('last_quote',now)>15:
-                    await self.replay_quote_gap(symbol,gapped);now=self.feed.now();q=self.feed.quotes.get(symbol)
-                    if not q or now-q['received']>10:continue
-                if hasattr(self,'exit_experience'):
-                    self.exit_experience.tick(s,q['bid'],q['ask'],now)
-                    if self.exit_policy.bundle:
-                        candidates=[('PAPER',self.paper.positions.get(symbol)),('REAL',self.live.state.get('position'))]
-                        for origin,position in candidates:
-                            if position and position['symbol']==symbol and not (origin=='PAPER' and self.paper_exit_policy.enabled):
-                                self.exit_experience.observe(s,position,q['bid'],q['ask'],now,self.exit_policy.bundle['names'],self.settings,origin)
-                if self.experience:self.experience.tick(s,q['bid'],q['ask'],now)
-                if hasattr(self,'exit_comparison'):self.exit_comparison.tick(s,q['bid'],q['ask'],now,self.exit_policy)
-                learned_close=False;exit_decision=None
-                position=self.paper.positions.get(symbol)
-                if position and s.get('t',0)>position.get('last_policy_candle',0) and 0<=now-s.get('t',0)<=90:
-                    d=1 if position['side']=='LONG' else -1;price=q['bid'] if d==1 else q['ask']
-                    state={**position,'d':d,'risk':abs(position['entry']-position['initial_stop']),'config':self.settings.model_dump()}
-                    if now-position['last_quote']>15:state['quality']='GAPPED'
-                    sequential=position.get('exit_policy_mode')=='SEQUENTIAL_PAPER'
-                    advantage=None if sequential else self.policy.predict('hold',s['features'],state,price,now,s['atr'])
-                    if hasattr(self,'exit_policy') and now-position['opened']>=300:
-                        exit_decision=self.paper_exit_policy.decide(s['features'],state,price,now,s['atr'],research=True)
-                    position['last_policy_candle']=s['t'];position['hold_advantage_r']=advantage
-                    learned_close=advantage is not None and advantage < -self.settings.exit_advantage_margin_r
-                    if exit_decision:learned_close=exit_decision['action']=='CLOSE'
-                    self.store.event('PAPER_HOLD_DECISION',dict(symbol=symbol,t=now,advantage_r=advantage,
-                        action='CLOSE' if learned_close else 'HOLD',model_created=self.policy.bundle['meta']['created'] if self.policy.bundle else None))
-                self.paper.tick(symbol,q['bid'],q['ask'],now,s.get('atr'),learned_close=learned_close,exit_decision=exit_decision)
-                if not s.get('entry_pending'):continue
-                s['entry_pending']=False
-                if not p or now-s['t']>90 or s['feature_missing']>20:
-                    s['reason']='Нет свежего полного расчёта';continue
-                if self.experience:self.experience.observe(s,q['bid'],q['ask'],now)
-                side='LONG' if p['long']>=p['short'] else 'SHORT';values={}
-                for direction in ('LONG','SHORT'):
-                    episode=new_episode(symbol,direction,q['bid'],q['ask'],s['atr'],now,self.settings,s['features'])
-                    values[direction]=self.policy.predict('entry',s['features'],episode,q['bid'] if direction=='LONG' else q['ask'],now,s['atr'])
-                exploratory=values['LONG'] is None or explore(symbol,s['t'],self.settings.exploration_fraction)
-                mode='EXPLORATION' if exploratory else 'LEARNED_ENTRY'
-                if not exploratory:side=max(values,key=values.get)
-                decision=dict(**p,mode=mode,entry_values_r=values,model_created_action=self.policy.bundle['meta']['created'] if self.policy.bundle else None)
-                s['action_values']=values;s['entry_mode']=mode
-                self.store.event('PAPER_ENTRY_DECISION',dict(symbol=symbol,t=now,side=side,decision=decision))
-                if exploratory and p[side.lower()]<self.settings.entry_probability:
-                    s['reason']=f'Исследование: оценка ниже {self.settings.entry_probability:.0%}';continue
-                if not exploratory and values[side]<=0:s['reason']='Модель входа: ожидаемый результат после затрат ≤0R';continue
-                if s['atr']/s['price']<2*(self.settings.fee+self.settings.slippage):
-                    s['reason']='ATR меньше моделируемых издержек';continue
-                stop_pct=self.settings.initial_atr*s['atr']/s['price']
-                if stop_pct>self.settings.max_stop_pct:
-                    s['reason']=f'Стоп слишком далеко: {stop_pct:.1%} > {self.settings.max_stop_pct:.0%}';continue
-                if self.paper.losing_stops_since(symbol,now-86400)>=self.settings.max_stops_per_symbol_day:
-                    s['reason']=f'Пауза по монете: {self.settings.max_stops_per_symbol_day} убыточных стопов за 24 ч';continue
-                opened=self.paper.open(symbol,side,q['bid'],q['ask'],s['atr'],now,decision)
-                if opened and hasattr(self,'paper_exit_policy') and self.paper_exit_policy.pin(self.paper.positions[symbol]):self.paper.save()
-                if opened and hasattr(self,'live') and self.live.armed and not self.real_signals.full():
-                    self.real_signals.put_nowait(dict(symbol=symbol,side=side,atr=s['atr'],created=time.time(),signal_id=f'{symbol}:{s["t"]}',decision=decision))
-                if opened and hasattr(self,'exit_comparison'):self.exit_comparison.observe_entry(self.paper.positions[symbol])
-                if opened and self.experience:self.experience.observe(s,q['bid'],q['ask'],now,force=True)
-                s['reason']='Виртуальный вход '+side if opened else 'Лимит позиций, риска, спреда или пауза'
-            self.loop_seconds=round(time.perf_counter()-loop_started,2)
+                try:
+                    q=self.feed.quotes.get(symbol);p=s.get('prediction')
+                    if not q or now-q['received']>10 or not -2<=now-q['t']<=10:continue
+                    gapped=self.paper.positions.get(symbol)
+                    if gapped and now-gapped.get('last_quote',now)>15:
+                        await self.replay_quote_gap(symbol,gapped);now=self.feed.now();q=self.feed.quotes.get(symbol)
+                        if not q or now-q['received']>10:continue
+                    if hasattr(self,'exit_experience'):
+                        self.exit_experience.tick(s,q['bid'],q['ask'],now)
+                        if self.exit_policy.bundle:
+                            candidates=[('PAPER',self.paper.positions.get(symbol)),('REAL',self.live.state.get('position'))]
+                            for origin,position in candidates:
+                                if position and position['symbol']==symbol and not (origin=='PAPER' and self.paper_exit_policy.enabled):
+                                    self.exit_experience.observe(s,position,q['bid'],q['ask'],now,self.exit_policy.bundle['names'],self.settings,origin)
+                    if self.experience:self.experience.tick(s,q['bid'],q['ask'],now)
+                    if hasattr(self,'exit_comparison'):self.exit_comparison.tick(s,q['bid'],q['ask'],now,self.exit_policy)
+                    learned_close=False;exit_decision=None
+                    position=self.paper.positions.get(symbol)
+                    if position and s.get('t',0)>position.get('last_policy_candle',0) and 0<=now-s.get('t',0)<=90:
+                        d=1 if position['side']=='LONG' else -1;price=q['bid'] if d==1 else q['ask']
+                        # GAPPED marks the trade record only (as for real trades since 19.10): the quote checked above is fresh,
+                        # so the exit model decides on the present state. One gap used to switch AI exits off for the rest of the trade.
+                        state={**position,'quality':'OBSERVED_QUOTES','d':d,'risk':abs(position['entry']-position['initial_stop']),'config':self.settings.model_dump()}
+                        sequential=position.get('exit_policy_mode')=='SEQUENTIAL_PAPER'
+                        advantage=None if sequential else self.policy.predict('hold',s['features'],state,price,now,s['atr'])
+                        if hasattr(self,'exit_policy') and now-position['opened']>=300:
+                            exit_decision=self.paper_exit_decide(symbol,s,state,price,now)
+                        position['last_policy_candle']=s['t'];position['hold_advantage_r']=advantage
+                        learned_close=advantage is not None and advantage < -self.settings.exit_advantage_margin_r
+                        if exit_decision:learned_close=exit_decision['action']=='CLOSE'
+                        self.store.event('PAPER_HOLD_DECISION',dict(symbol=symbol,t=now,advantage_r=advantage,
+                            action='CLOSE' if learned_close else 'HOLD',model_created=self.policy.bundle['meta']['created'] if self.policy.bundle else None))
+                    self.paper.tick(symbol,q['bid'],q['ask'],now,s.get('atr'),learned_close=learned_close,exit_decision=exit_decision)
+                    if not s.get('entry_pending'):continue
+                    s['entry_pending']=False
+                    if not p or now-s['t']>90 or s['feature_missing']>20:
+                        s['reason']='Нет свежего полного расчёта';continue
+                    if self.experience:self.experience.observe(s,q['bid'],q['ask'],now)
+                    side='LONG' if p['long']>=p['short'] else 'SHORT';values={}
+                    for direction in ('LONG','SHORT'):
+                        episode=new_episode(symbol,direction,q['bid'],q['ask'],s['atr'],now,self.settings,s['features'])
+                        values[direction]=self.policy.predict('entry',s['features'],episode,q['bid'] if direction=='LONG' else q['ask'],now,s['atr'])
+                    exploratory=values['LONG'] is None or explore(symbol,s['t'],self.settings.exploration_fraction)
+                    mode='EXPLORATION' if exploratory else 'LEARNED_ENTRY'
+                    if not exploratory:side=max(values,key=values.get)
+                    decision=dict(**p,mode=mode,entry_values_r=values,model_created_action=self.policy.bundle['meta']['created'] if self.policy.bundle else None)
+                    s['action_values']=values;s['entry_mode']=mode
+                    self.store.event('PAPER_ENTRY_DECISION',dict(symbol=symbol,t=now,side=side,decision=decision))
+                    if exploratory and p[side.lower()]<self.settings.entry_probability:
+                        s['reason']=f'Исследование: оценка ниже {self.settings.entry_probability:.0%}';continue
+                    if not exploratory and values[side]<=0:s['reason']='Модель входа: ожидаемый результат после затрат ≤0R';continue
+                    if s['atr']/s['price']<2*(self.settings.fee+self.settings.slippage):
+                        s['reason']='ATR меньше моделируемых издержек';continue
+                    stop_pct=self.settings.initial_atr*s['atr']/s['price']
+                    if stop_pct>self.settings.max_stop_pct:
+                        s['reason']=f'Стоп слишком далеко: {stop_pct:.1%} > {self.settings.max_stop_pct:.0%}';continue
+                    if self.paper.losing_stops_since(symbol,now-86400)>=self.settings.max_stops_per_symbol_day:
+                        s['reason']=f'Пауза по монете: {self.settings.max_stops_per_symbol_day} стопов по исходному стопу за 24 ч';continue
+                    opened=self.paper.open(symbol,side,q['bid'],q['ask'],s['atr'],now,decision)
+                    if opened and hasattr(self,'paper_exit_policy') and self.paper_exit_policy.pin(self.paper.positions[symbol]):self.paper.save()
+                    if opened and hasattr(self,'live') and self.live.armed and not self.real_signals.full():
+                        self.real_signals.put_nowait(dict(symbol=symbol,side=side,atr=s['atr'],created=time.time(),signal_id=f'{symbol}:{s["t"]}',decision=decision))
+                    if opened and hasattr(self,'exit_comparison'):self.exit_comparison.observe_entry(self.paper.positions[symbol])
+                    if opened and self.experience:self.experience.observe(s,q['bid'],q['ask'],now,force=True)
+                    s['reason']='Виртуальный вход '+side if opened else 'Лимит позиций, риска, спреда или пауза'
+                except Exception as exc:failed=True;self.loop_failed('execution',exc,symbol)
+            self.loop_seconds=round(time.perf_counter()-loop_started,2);self.last_execution_tick=self.feed.now()
+            if not failed:self.loop_ok('execution')
             await asyncio.sleep(2)
+    def loop_failed(self,name,exc,symbol=None):
+        info=self.__dict__.setdefault('loops',{}).setdefault(name,dict(state='RUNNING',errors=0))
+        text=(symbol+': ' if symbol else '')+type(exc).__name__+': '+str(exc)[:200]
+        if text!=info.get('last_error'):  # the same failure repeats every cycle: one event per new error, not every 2 s
+            import traceback
+            try:self.store.event('LOOP_ERROR',dict(loop=name,error=text,trace=''.join(traceback.format_exception(exc)[-6:])[-2000:]))
+            except Exception:pass
+        info.update(state='DEGRADED',last_error=text,last_error_at=time.time(),errors=info['errors']+1)
+    def loop_ok(self,name):
+        info=self.__dict__.setdefault('loops',{}).setdefault(name,dict(state='RUNNING',errors=0))
+        info['state']='RUNNING';info['last_ok']=time.time()  # the last error text stays visible for diagnosis
+    def paper_exit_decide(self,symbol,s,state,price,now):
+        # The router keeps only its latest error and clears it on the next model reload (every 15 s), so failed
+        # exit decisions of virtual trades were invisible. Count them here; the router's own error is left as it was.
+        router=self.paper_exit_policy;before=router.error;router.error=None;error=None;choice=None
+        try:choice=router.decide(s['features'],state,price,now,s['atr'],research=True)
+        except Exception as exc:error=type(exc).__name__+': '+str(exc)[:200]
+        error=error or router.error;router.error=router.error or before
+        if error:
+            info=self.__dict__.setdefault('exit_decide_errors',dict(count=0))
+            info.update(count=info['count']+1,last_error=error,last_symbol=symbol,last_at=time.time())
+        return choice
+    def rebuild_pool(self,broken,exc):
+        # A dead analysis worker breaks the whole process pool for good: every market stayed ERROR until a restart.
+        if self.pool is not broken or time.time()-getattr(self,'pool_rebuilt_at',0)<60:return
+        broken.shutdown(wait=False,cancel_futures=True)
+        self.pool=ProcessPoolExecutor(max_workers=ANALYSIS_WORKERS,initializer=initialize_worker)
+        self.pool_rebuilds=getattr(self,'pool_rebuilds',0)+1;self.pool_rebuilt_at=time.time()
+        self.store.event('ANALYSIS_POOL_REBUILT',dict(error=type(exc).__name__+': '+str(exc)[:200],rebuilds=self.pool_rebuilds))
     async def replay_quote_gap(self,symbol,position):
         start=position['last_quote'];now=self.feed.now()
         info=dict(symbol=symbol,t=now,seconds=round(now-start,1),restart=bool(position.get('restart_gap')),
@@ -285,41 +343,50 @@ class Service:
     async def learning(self):
         import subprocess,sys
         while True:
-            # Action learning bootstraps on cached history immediately, then adds observed virtual episodes.
-            action_count=self.experience.status()['usable'] if self.experience else 0
-            if self.paper_exit_policy.enabled or not ACTION_MODEL.exists() or (action_count>=400 and action_count-self.store.get('action_last_attempt_rows',0)>=100):
-                if time.time()-self.last_action_attempt>900 and (self.action_process is None or self.action_process.poll() is not None):
-                    with (HOME/'action_train.log').open('a') as out,(HOME/'action_train.err').open('a') as err:
-                        self.action_process=subprocess.Popen([sys.executable,'-m','backend.multi_market.action_learning'],stdout=out,stderr=err,
+            try:
+                # Action learning bootstraps on cached history immediately, then adds observed virtual episodes.
+                action_count=self.experience.status()['usable'] if self.experience else 0
+                if self.paper_exit_policy.enabled or not ACTION_MODEL.exists() or (action_count>=400 and action_count-self.store.get('action_last_attempt_rows',0)>=100):
+                    if time.time()-self.last_action_attempt>900 and (self.action_process is None or self.action_process.poll() is not None):
+                        with (HOME/'action_train.log').open('a') as out,(HOME/'action_train.err').open('a') as err:
+                            self.action_process=subprocess.Popen([sys.executable,'-m','backend.multi_market.action_learning'],stdout=out,stderr=err,
+                                creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+                        self.last_action_attempt=time.time()
+                count=self.store.db.execute('SELECT count(*) FROM samples WHERE outcome IN (0,1,2)').fetchone()[0]
+                # The informational retrain reloads the whole samples table; when it crashed, last_training_rows was never written
+                # and it was relaunched every 300 s. The attempt is recorded before the launch, and relaunches are at most every 6 h.
+                attempt=self.store.get('last_training_attempt',{})
+                if MODEL.exists() and count-max(self.store.get('last_training_rows',0),attempt.get('rows',0))>=1000 and time.time()-attempt.get('t',0)>=6*3600:
+                    if self.training_process is None or self.training_process.poll() is not None:
+                        self.store.set('last_training_attempt',dict(rows=count,t=time.time()))
+                        with (HOME/'retrain.log').open('a') as out,(HOME/'retrain.err').open('a') as err:
+                            self.training_process=subprocess.Popen([sys.executable,'-m','backend.multi_market.learning','--update'],
+                                stdout=out,stderr=err,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+                exit_count=self.exit_experience.status()['usable']
+                busy=any(p is not None and p.poll() is None for p in (self.action_process,self.training_process,self.exit_process))
+                if not self.paper_exit_policy.enabled and exit_count>=400 and exit_count-self.store.get('exit_last_scheduled_count',0)>=100 and not busy and time.time()-self.last_exit_attempt>=900:
+                    with (HOME/'exit_train.log').open('a') as out,(HOME/'exit_train.err').open('a') as err:
+                        self.exit_process=subprocess.Popen([sys.executable,'-m','backend.multi_market.exit_learning','--update'],stdout=out,stderr=err,
                             creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
-                    self.last_action_attempt=time.time()
-            count=self.store.db.execute('SELECT count(*) FROM samples WHERE outcome IN (0,1,2)').fetchone()[0]
-            if MODEL.exists() and count-self.store.get('last_training_rows',0)>=1000:
-                if self.training_process is None or self.training_process.poll() is not None:
-                    with (HOME/'retrain.log').open('a') as out,(HOME/'retrain.err').open('a') as err:
-                        self.training_process=subprocess.Popen([sys.executable,'-m','backend.multi_market.learning','--update'],
-                            stdout=out,stderr=err,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
-            exit_count=self.exit_experience.status()['usable']
-            busy=any(p is not None and p.poll() is None for p in (self.action_process,self.training_process,self.exit_process))
-            if not self.paper_exit_policy.enabled and exit_count>=400 and exit_count-self.store.get('exit_last_scheduled_count',0)>=100 and not busy and time.time()-self.last_exit_attempt>=900:
-                with (HOME/'exit_train.log').open('a') as out,(HOME/'exit_train.err').open('a') as err:
-                    self.exit_process=subprocess.Popen([sys.executable,'-m','backend.multi_market.exit_learning','--update'],stdout=out,stderr=err,
-                        creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
-                self.last_exit_attempt=time.time();self.store.set('exit_last_scheduled_count',exit_count)
-            if self.paper_exit_policy.enabled and not busy:
-                from .sequential_exit_cycle import prepare_next
-                try:
-                    root=prepare_next(self.paper_exit_policy)
-                    if root:
-                        with (root/'worker.log').open('a') as out,(root/'worker.err').open('a') as err:
-                            self.exit_process=subprocess.Popen([sys.executable,'-m','backend.multi_market.sequential_exit_cycle',str(root)],
-                                stdout=out,stderr=err,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)|getattr(subprocess,'BELOW_NORMAL_PRIORITY_CLASS',0))
-                except Exception as exc:self.paper_exit_policy.error='Sequential training: '+type(exc).__name__+': '+str(exc)
+                    self.last_exit_attempt=time.time();self.store.set('exit_last_scheduled_count',exit_count)
+                if self.paper_exit_policy.enabled and not busy:
+                    from .sequential_exit_cycle import prepare_next
+                    try:
+                        root=prepare_next(self.paper_exit_policy)
+                        if root:
+                            with (root/'worker.log').open('a') as out,(root/'worker.err').open('a') as err:
+                                self.exit_process=subprocess.Popen([sys.executable,'-m','backend.multi_market.sequential_exit_cycle',str(root)],
+                                    stdout=out,stderr=err,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)|getattr(subprocess,'BELOW_NORMAL_PRIORITY_CLASS',0))
+                    except Exception as exc:self.paper_exit_policy.error='Sequential training: '+type(exc).__name__+': '+str(exc)
+                self.loop_ok('learning')
+            except Exception as exc:self.loop_failed('learning',exc)
             await asyncio.sleep(300)
     def status(self):
         # Counting the 9 GB samples table on every page poll blocked the price loop; recount in the background.
-        if not hasattr(self,'sample_counts'):self.sample_counts=SlowCount(self.store,'SELECT count(*),sum(outcome IS NOT NULL) FROM samples')
-        now=self.feed.now();rows=[]
+        if not hasattr(self,'sample_counts'):self.sample_counts=background_count(self.store,'SELECT count(*),sum(outcome IS NOT NULL) FROM samples')
+        now=self.feed.now();rows=[];loops=getattr(self,'loops',{})
+        degraded=[f'{name}: {info.get("last_error")}' for name,info in loops.items() if info['state']=='DEGRADED']
+        state,error=('DEGRADED','; '.join(degraded)[:400]) if degraded and self.state=='RUNNING' else (self.state,self.error)
         for symbol,s in self.markets.items():
             ticker=next((r for r in self.ranking if r['symbol']==symbol),{})
             q=self.feed.quotes.get(symbol)
@@ -330,10 +397,13 @@ class Service:
             rows[-1]['relative_volume']=s.get('features',{}).get('f_5m_rvol_12')
             rows[-1]['action_values']=s.get('action_values');rows[-1]['entry_mode']=s.get('entry_mode')
         training=json.loads((HOME/'training.json').read_text(encoding='utf8')) if (HOME/'training.json').exists() else {'state':'NOT_STARTED'}
-        return clean(dict(state=self.state,error=self.error,now=now,started=self.started,rest=self.feed.rest,ws=self.feed.ws,
-            stream_continuity=self.feed.continuity,
-            loop_health=dict(lag_peak_5m=self.loop_lag_peak(),execution_loop_seconds=self.loop_seconds,recent_quote_gaps=list(self.gap_log)),
-            compute=dict(training_threads=TRAIN_THREADS,analysis_workers=ANALYSIS_WORKERS,threads_per_worker=WORKER_THREADS,last_analysis_seconds=self.analysis_seconds),
+        return clean(dict(state=state,error=error,now=now,started=self.started,rest=self.feed.rest,ws=self.feed.ws,
+            stream_continuity=self.feed.continuity,last_execution_tick=getattr(self,'last_execution_tick',None),
+            loop_health=dict(lag_peak_5m=self.loop_lag_peak(),execution_loop_seconds=self.loop_seconds,recent_quote_gaps=list(self.gap_log),
+                loops=loops,last_execution_tick=getattr(self,'last_execution_tick',None),
+                paper_exit_decide_errors=getattr(self,'exit_decide_errors',dict(count=0))),
+            compute=dict(training_threads=TRAIN_THREADS,analysis_workers=ANALYSIS_WORKERS,threads_per_worker=WORKER_THREADS,last_analysis_seconds=self.analysis_seconds,
+                pool_rebuilds=getattr(self,'pool_rebuilds',0),pool_rebuilt_at=getattr(self,'pool_rebuilt_at',None)),
             markets=rows,universe=len(self.ranking),paper=self.paper.status(now),real=self.live.status(),settings=self.settings.model_dump(),training=training,
             action_learning=self.policy.status(),dynamic_exit={**self.exit_policy.status(),'paper_research_enabled':True,
                 'paper_policy':self.paper_exit_policy.status(),
