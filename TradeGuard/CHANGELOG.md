@@ -4,6 +4,15 @@
 Подробные выводы по стратегиям и решения лежат в `../PROJECT_CONTEXT.md`.
 
 
+
+## 2026-10-19 (5) — порядок в папках проекта
+
+- Старый код Codex-периода, который работающие боты не используют (проверено по импортам и по запускам `-m`), перенесён в `archive/old_code/`: `api`, `bybit_private`, `journal`, `news`, `position`, `risk`, `scoring`, `shadow`, неиспользуемые части `ada_bot` и `strategy_lab`, 7 старых скриптов, `config/`, `frontend/`, `run_tradeguard.py`, копия страницы сканера до 15.10.
+- 45 тестов к этому коду — в `archive/old_code/tests/`. Оставшиеся тесты: 383 проходят, 2 не запускаются вне Windows (раньше было 7 падений и 19 ошибок загрузки).
+- Старые README/ARCHITECTURE/ROADMAP/инструкции Codex — в `archive/old_docs/`; 51 описаний старых этапов и файлы проверок — в `docs/archive/`. Две ненужные кнопки (`Download-Capit-Coins.bat`, `Fetch-Bybit-Funding.bat`) — в `archive/old-launchers/`.
+- Новый `README.md`: карта папок и всех кнопок запуска.
+- Рабочие модули, кнопки запуска, задачи Windows и данные не перемещались, перезапуск ботов не нужен.
+
 ## 2026-10-19 (4) — удалены старые файлы реальной торговли
 
 - Удалены `backend/multi_market/binance_live2.py` и `binance_live3.py` (черновики Codex от 4.10). Их никто не импортирует, работает только `binance_live.py`. Решение Ивана 19.10.
