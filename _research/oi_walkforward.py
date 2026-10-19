@@ -33,7 +33,7 @@ def load(feat: Path, uni: pd.DataFrame) -> pd.DataFrame:
         d = pd.read_csv(p)
         d["month"] = pd.to_datetime(d.t, unit="ms", utc=True).dt.strftime("%Y-%m")
         parts.append(d[d.month.isin(months)])
-    d = pd.concat(parts, ignore_index=True)
+    d = pd.concat(parts, ignore_index=True).replace([np.inf, -np.inf], np.nan)
     d = d.dropna(subset=["r_long", "r_short", "cost_r_side"])
     d["net_long"] = d.r_long - 2 * d.cost_r_side
     d["net_short"] = d.r_short - 2 * d.cost_r_side
