@@ -99,7 +99,7 @@ def build_report(ledger: Ledger, out: Path, title: str = "Ротация — PAP
         dates = [d["date"] for d in days]
         btc_raw = [d["btc_close"] for d in days]
         btc = [cap0 * b / btc_raw[0] for b in btc_raw] if btc_raw[0] else []
-        peak, mdd = -1e18, 0.0
+        peak, mdd = cap0, 0.0
         for v in eq:
             peak = max(peak, v); mdd = min(mdd, v / peak - 1)
         ret = eq[-1] / cap0 - 1

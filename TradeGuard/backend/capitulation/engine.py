@@ -106,12 +106,13 @@ class Bot:
             n += 1
         return n
 
-    def evaluate(self, symbol: str, now_ms: int) -> dict | None:
-        """Full feature vector + verdicts for one candidate (network: depth, metrics, funding)."""
+    def evaluate(self, symbol: str, now_ms: int, book=None) -> dict | None:
+        """Full feature vector + verdicts for one candidate (network: depth, metrics, funding).
+        `book` = (bids, asks) fetched beforehand; None -> fetch now."""
         a = self.bars[symbol]
         ts = a[:, 0]
         k = dict(close=a[:, 4], qvol=a[:, 6], trades=a[:, 7], taker_buy_q=a[:, 8])
-        bids, asks = self.client.depth(symbol)
+        bids, asks = book if book is not None else self.client.depth(symbol)
         bm1, bp1 = book_depth(bids, asks, 0.01)
         bm5, bp5 = book_depth(bids, asks, 0.05)
         metrics = self.client.metrics(symbol)
@@ -171,20 +172,29 @@ class Bot:
             ai_ok = hit and expected - self.last_cand.get(s, -10**15) >= self.cfg.cooldown_bars * BAR_MS
             rule_ok = (np.isfinite(r1h) and r1h <= self.cfg.dump_threshold
                        and expected - self.last_dump.get(s, -10**15) >= self.cfg.cooldown_bars * BAR_MS)
+            dump = np.isfinite(r1h) and r1h <= self.cfg.dump_threshold
             if ai_ok or rule_ok:
-                cands.append(s); gates[s] = (ai_ok, rule_ok)
+                cands.append(s); gates[s] = (ai_ok, rule_ok, hit, dump)
+        # The rule needs entry in the first minutes: rule candidates go first, their books fetched in parallel.
+        cands.sort(key=lambda s: not gates[s][1])
+        def book(s):
+            try:
+                return s, self.client.depth(s)
+            except Exception as e:
+                log.warning("depth %s: %s", s, e); return s, None
+        books = dict(self.client.map(book, [s for s in cands if gates[s][1]]))
         ok = sum(1 for a in self.bars.values() if len(a) and int(a[-1, 0]) == expected)
         results = []
         for s in cands:
             try:
-                ev = self.evaluate(s, now_ms)
+                ev = self.evaluate(s, now_ms, books.get(s))
             except Exception as e:
                 log.warning("evaluate %s: %s", s, e); continue
-            ai_ok, rule_ok = gates[s]
+            ai_ok, rule_ok, hit, dump = gates[s]
             if ai_ok: self.last_cand[s] = expected
             if rule_ok: self.last_dump[s] = expected
-            rule_action = (self._try_open(RULE, ev, 1, now_ms, None) if ev["rule"] else "NO_SIGNAL") if rule_ok else "SKIP_COOLDOWN"
-            ai_action = (self._try_open(AI, ev, ev["side"], now_ms, None) if ev["side"] else "NO_SIGNAL") if ai_ok else "SKIP_COOLDOWN"
+            rule_action = (self._try_open(RULE, ev, 1, now_ms, None) if ev["rule"] else "NO_SIGNAL") if rule_ok else ("SKIP_COOLDOWN" if dump else "NO_SIGNAL")
+            ai_action = (self._try_open(AI, ev, ev["side"], now_ms, None) if ev["side"] else "NO_SIGNAL") if ai_ok else ("SKIP_COOLDOWN" if hit else "NO_SIGNAL")
             sid = self.ledger.add_signal(ev["bar_ms"], s, dict(ev["f"], _diag=ev["diag"]), ev["rule"], ev["pred"], ev["side"], rule_action, ai_action)
             if sid:   # link the trades just opened to their signal
                 with self.ledger.db:

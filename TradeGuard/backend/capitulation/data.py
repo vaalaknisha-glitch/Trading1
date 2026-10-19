@@ -35,8 +35,14 @@ class BinanceClient:
                 if w:
                     with self._lock:
                         self.weight_used = int(w)
-                if r.status_code in (418, 429):            # rate limited -> back off hard
-                    time.sleep(min(60, 5 * 2 ** k)); err = RuntimeError(f"rate limited {r.status_code}"); continue
+                if r.status_code == 418:                   # IP ban (shared with the scanner) -> no retry, next cycle tries again
+                    raise RuntimeError(f"Binance {path} {params}: IP banned 418, Retry-After {r.headers.get('Retry-After')}")
+                if r.status_code == 429:                   # rate limited -> wait at least Retry-After (max 120 s)
+                    try:
+                        ra = float(r.headers.get("Retry-After") or 0)
+                    except ValueError:
+                        ra = 0.0
+                    time.sleep(min(120, max(ra, 5 * 2 ** k))); err = RuntimeError("rate limited 429"); continue
                 r.raise_for_status()
                 return r.json()
             except (httpx.HTTPError, ValueError) as e:

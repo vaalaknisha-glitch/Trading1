@@ -34,8 +34,8 @@ def setup_logging(d: Path) -> None:
 class Lock:
     """Exclusive lock held for the whole process lifetime (msvcrt on Windows, fcntl elsewhere).
     A crashed process releases it automatically."""
-    def __init__(self, p: Path):
-        self.p = p
+    def __init__(self, p: Path, busy: str = "Бот уже запущен."):
+        self.p, self.busy = p, busy
 
     def __enter__(self):
         self.f = open(self.p, "a+")
@@ -47,7 +47,7 @@ class Lock:
                 import fcntl
                 fcntl.flock(self.f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
-            sys.exit("Бот уже запущен.")
+            sys.exit(self.busy)
         return self
 
     def __exit__(self, *a):
@@ -80,14 +80,15 @@ def main() -> None:
         c = ledger.db.execute("SELECT * FROM cycles ORDER BY ms DESC LIMIT 1").fetchone()
         print("последний цикл:", time.strftime("%d.%m %H:%M:%S", time.localtime(c["ms"] / 1000)) if c else "нет")
     elif a.cmd == "once":
-        bot = make_bot(cfg, ledger)
-        now = int(time.time() * 1000); bot.warmup(now)
-        r = bot.cycle(int(time.time() * 1000))
-        print(f"Монет с актуальными данными: {r['symbols_ok']}/{len(cfg.symbols)}; кандидатов: {len(r['candidates'])}; "
-              f"цикл {r['seconds']:.1f} с; использовано веса Binance {bot.client.weight_used}/2400 в минуту")
-        for s, ra, aa in r["results"]:
-            print(f"  {s}: правило {ra}, ИИ {aa}")
-        build(ledger, cfg, rep); print("Отчёт:", rep.resolve())
+        with Lock(d / "bot.lock", "Бот уже работает (run) — разовый цикл не нужен, ничего не сделано."):
+            bot = make_bot(cfg, ledger)
+            now = int(time.time() * 1000); bot.warmup(now)
+            r = bot.cycle(int(time.time() * 1000))
+            print(f"Монет с актуальными данными: {r['symbols_ok']}/{len(cfg.symbols)}; кандидатов: {len(r['candidates'])}; "
+                  f"цикл {r['seconds']:.1f} с; использовано веса Binance {bot.client.weight_used}/2400 в минуту")
+            for s, ra, aa in r["results"]:
+                print(f"  {s}: правило {ra}, ИИ {aa}")
+            build(ledger, cfg, rep); print("Отчёт:", rep.resolve())
         if a.open:
             webbrowser.open(rep.resolve().as_uri())
     else:

@@ -132,6 +132,19 @@ def test_ledger_roundtrip(tmp_path):
     assert build_report(led, tmp_path / "r.html").read_text(encoding="utf-8").startswith("<!doctype html>")
 
 
+def test_report_drawdown_counts_from_initial_capital(tmp_path):
+    import dataclasses
+    from backend.rotation.report import build_report
+    md = market()
+    led = Ledger(tmp_path / "p.sqlite")
+    st = PaperState(equity=1000.0, last_day=int(md.day_numbers[40]) - 1)
+    led.init_state(st, int(md.day_numbers[40]))
+    r = process_day(md, int(md.day_numbers[40]), st, CFG)
+    st.equity = 900.0
+    led.record(dataclasses.replace(r, equity=900.0), st, mode="LIVE", btc_close=1.0, observed={})
+    assert "−10,00 %" in build_report(led, tmp_path / "r.html").read_text(encoding="utf-8")
+
+
 class FakeClient:
     """Mimics Bybit v5 public responses (newest kline first, unfinished day included)."""
     def __init__(self, today):

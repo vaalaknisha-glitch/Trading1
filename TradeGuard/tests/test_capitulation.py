@@ -169,3 +169,45 @@ def test_rule_checks_dump_bar_even_after_earlier_weaker_candidate():
     assert "DUMPUSDT" in second["candidates"] and len(led.open_trades("RULE")) == 1
     s = led.db.execute("SELECT ai_action FROM signals ORDER BY id DESC").fetchone()
     assert s["ai_action"] == "SKIP_COOLDOWN"
+
+
+def test_rule_candidates_evaluated_first_with_prefetched_book():
+    # AAAUSDT jumps +7 % (AI candidate only) and comes first in the config; the dump coin must still go first.
+    d = {"AAAUSDT": bars(seed=3, dump_at_end=0.07), "BTCUSDT": bars(seed=1), "DUMPUSDT": bars(seed=2, dump_at_end=-0.07)}
+    cfg = BotConfig(symbols=("AAAUSDT", "BTCUSDT", "DUMPUSDT"), data_dir=Path(tempfile.mkdtemp()))
+    led = Ledger(cfg.data_dir / "t.sqlite")
+    now = int(d["BTCUSDT"][-1, 0]) + BAR_MS + 8000
+    calls = []
+
+    class F(Fake):
+        def depth(self, s):
+            calls.append(s); return super().depth(s)
+    bot = Bot(cfg, F(d, True), led, None)
+    bot.warmup(now)
+    r = bot.cycle(now)
+    assert r["candidates"] == ["DUMPUSDT", "AAAUSDT"] and calls == ["DUMPUSDT", "AAAUSDT"]
+    assert len(led.open_trades("RULE")) == 1
+    s = led.db.execute("SELECT rule_action FROM signals WHERE symbol='AAAUSDT'").fetchone()
+    assert s["rule_action"] == "NO_SIGNAL"          # no dump -> no signal, not "cooldown"
+
+
+def test_rate_limit_honors_retry_after_and_418_does_not_retry(monkeypatch):
+    import httpx
+    import backend.capitulation.data as D
+    seq = []
+
+    def handler(req):
+        st, h = seq.pop(0)
+        return httpx.Response(st, headers=h, json={"ok": 1})
+    c = D.BinanceClient(transport=httpx.MockTransport(handler))
+    slept = []
+    monkeypatch.setattr(D.time, "sleep", slept.append)
+    seq[:] = [(429, {"Retry-After": "30"}), (200, {})]
+    assert c.get("/x") == {"ok": 1} and slept == [30.0]
+    seq[:] = [(429, {"Retry-After": "999"}), (200, {})]; slept.clear()
+    c.get("/x"); assert slept == [120]
+    seq[:] = [(418, {"Retry-After": "600"}), (200, {})]; slept.clear()
+    with pytest.raises(RuntimeError, match="418"):
+        c.get("/x")
+    assert slept == [] and len(seq) == 1
+    c.close()
