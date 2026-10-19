@@ -2,13 +2,14 @@
 
 Вход: <feat_dir> от oi_features.py и universe.csv (month,sym: топ-40 по обороту прошлых 30 дней, без TradFi/стейблов).
 Модели как у сканера (HistGradientBoostingRegressor) на чистый R лонга и шорта. Сделка, если прогноз лучшей стороны > порога.
-Набор A: только свечи. Набор B: свечи + metrics. Обучение на всех прошлых месяцах (с отступом 6 ч до теста).
+Набор A: только свечи. Набор B: свечи + metrics. Переобучение раз в квартал на всех прошлых данных (отступ 6 ч), кварталы считаются параллельно.
 Запуск: python oi_walkforward.py <feat_dir> <universe.csv> <out.json>
 """
 from __future__ import annotations
 
 import json
 import sys
+from multiprocessing import Pool
 from pathlib import Path
 
 import numpy as np
@@ -60,31 +61,46 @@ def summary(tr: pd.DataFrame) -> dict:
                 months_positive=f"{int((tr.groupby('month').net.sum() > 0).sum())}/{tr.month.nunique()}")
 
 
+D = None
+
+
+def run_block(first: str) -> dict:
+    """Квартал с месяца first: обучение на всём до него (отступ 6 ч), прогноз на 3 месяца вне выборки."""
+    d = D
+    y, mo = int(first[:4]), int(first[5:])
+    test = d[d.month.isin([f"{y}-{mo + i:02d}" for i in range(3)])]
+    train = d[d.t < test.t.min() - 6 * 3_600_000]
+    out = {}
+    for name, cols in SETS.items():
+        pl = model().fit(train[cols], train.net_long).predict(test[cols])
+        ps = model().fit(train[cols], train.net_short).predict(test[cols])
+        best = np.maximum(pl, ps)
+        net = np.where(pl >= ps, test.net_long, test.net_short)
+        for th in THRESHOLDS:
+            k = best > th
+            tr = test.loc[k, ["t", "sym", "month", "risk_frac"]].copy()
+            tr["net"] = net[k]
+            tr["side"] = np.where(pl >= ps, "long", "short")[k]
+            tr["pct"] = tr.net * tr.risk_frac * 100
+            out[(name, th)] = tr
+    print(first, len(train), len(test), flush=True)
+    return out
+
+
 def main() -> None:
+    global D
     feat, uni_path, out = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
-    d = load(feat, pd.read_csv(uni_path))
+    d = D = load(feat, pd.read_csv(uni_path))
     months = sorted(d.month.unique())
     test_months = [m for m in months if m >= "2024-01"]
     res = dict(rows=int(len(d)), coins=int(d.sym.nunique()), months=f"{months[0]}..{months[-1]}",
                base_mean_net_long=round(float(d.net_long.mean()), 4), base_mean_net_short=round(float(d.net_short.mean()), 4))
+    blocks = sorted({f"{m[:4]}-{(int(m[5:]) - 1) // 3 * 3 + 1:02d}" for m in test_months})
     trades = {(s, th): [] for s in SETS for th in THRESHOLDS}
-    for m in test_months:
-        test = d[d.month == m]
-        start = test.t.min()
-        train = d[d.t < start - 6 * 3_600_000]
-        for name, cols in SETS.items():
-            pl = model().fit(train[cols], train.net_long).predict(test[cols])
-            ps = model().fit(train[cols], train.net_short).predict(test[cols])
-            best = np.maximum(pl, ps)
-            net = np.where(pl >= ps, test.net_long, test.net_short)
-            for th in THRESHOLDS:
-                k = best > th
-                tr = test.loc[k, ["t", "sym", "month", "risk_frac"]].copy()
-                tr["net"] = net[k]
-                tr["side"] = np.where(pl >= ps, "long", "short")[k]
-                tr["pct"] = tr.net * tr.risk_frac * 100
-                trades[(name, th)].append(tr)
-        print(m, len(test), flush=True)
+    with Pool(4) as pool:  # fork: процессы видят D без копирования
+        for part in pool.imap(run_block, blocks):
+            for k, v in part.items():
+                trades[k].append(v)
     res["results"] = {f"{s}_porog_{th}": summary(pd.concat(trades[(s, th)])) for s, th in trades}
     out.write_text(json.dumps(res, ensure_ascii=False, indent=1))
     print(json.dumps(res["results"], ensure_ascii=False, indent=1))
