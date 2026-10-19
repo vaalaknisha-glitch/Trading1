@@ -434,3 +434,32 @@ def test_shutdown_leaves_breakeven_stop_and_restart_picks_position_up(tmp_path):
         assert restored.state['position']['symbol']=='XUSDT' and e.guards and not restored.armed
         await restored.shutdown()
     asyncio.run(run())
+
+def test_closing_fill_late_in_history_waits_instead_of_stopping(tmp_path,monkeypatch):
+    async def run():
+        l,e,s=setup(tmp_path);await l.enter(s);l.armed=True;original=e.call;lag=[True]
+        async def late(method,path,params=None,signed=True):
+            r=await original(method,path,params,signed)
+            if path=='/fapi/v1/userTrades' and lag[0]:return r[:1]  # exchange stop filled, closing fill not listed yet
+            return r
+        e.call=late;e.amount=0.
+        await l.reconcile()
+        assert l.state['position'] and l.armed and 'ждём' in l.note and not l.store.trades()
+        lag[0]=False;await l.reconcile()
+        assert l.state.get('position') is None and l.store.trades() and l.armed and 'ждём' not in l.note
+        await l.shutdown()
+    asyncio.run(run())
+
+def test_closing_fill_missing_after_two_minutes_still_stops(tmp_path,monkeypatch):
+    async def run():
+        l,e,s=setup(tmp_path);await l.enter(s);original=e.call
+        async def late(method,path,params=None,signed=True):
+            r=await original(method,path,params,signed)
+            return r[:1] if path=='/fapi/v1/userTrades' else r
+        e.call=late;e.amount=0.
+        await l.reconcile();assert l.state['position']['flat_seen']
+        l.state['position']['flat_seen']-=121
+        with pytest.raises(LiveError) as err:await l.reconcile()
+        assert err.value.code=='FILLS_INCOMPLETE' and l.state['position']
+        await l.shutdown()
+    asyncio.run(run())

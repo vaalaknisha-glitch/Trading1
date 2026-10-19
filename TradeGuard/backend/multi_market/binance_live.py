@@ -335,8 +335,15 @@ class Live:
                 # Dedicated-symbol ownership is required. Preserve fills and their currencies explicitly.
                 if len(fills)>=1000:raise LiveError('FILL_PAGINATION_REQUIRED')
                 owned=[r for r in fills if r.get('positionSide','BOTH')==p.get('position_side',self.position_side(p['side']))]
-                if not owned or not any(r['orderId']==p['entry_order_id'] for r in owned):raise LiveError('FILLS_NOT_READY')
-                if abs(sum(float(r['qty'])*(1 if r['side']=='BUY' else -1) for r in owned))>1e-8:raise LiveError('FILLS_INCOMPLETE')
+                missing='FILLS_NOT_READY' if not owned or not any(r['orderId']==p['entry_order_id'] for r in owned) else \
+                    'FILLS_INCOMPLETE' if abs(sum(float(r['qty'])*(1 if r['side']=='BUY' else -1) for r in owned))>1e-8 else None
+                if missing:
+                    # Owner's choice 19.10: Binance shows the position flat a few seconds before the closing fill appears
+                    # in the trade history. Wait up to 2 minutes (the position stays booked, so no new entry), then stop as before.
+                    first=p.setdefault('flat_seen',now);self.save()
+                    if now-first<120:
+                        self.note='Позиция закрыта на бирже, ждём сделку в истории Binance';self.last_sync=now;return
+                    raise LiveError(missing)
                 fees=sum(float(r['commission']) for r in owned if r.get('commissionAsset')=='USDT')
                 pnl=sum(float(r['realizedPnl']) for r in owned)-fees
                 foreign_fees=any(r.get('commissionAsset')!='USDT' and float(r['commission'])!=0 for r in owned)
@@ -346,6 +353,7 @@ class Live:
                 with self.store.db:self.store.db.execute('INSERT OR IGNORE INTO trades(symbol,opened,closed,body) VALUES (?,?,?,?)',
                     (p['symbol'],p['opened'],now,__import__('json').dumps(trade)))
                 self.state.pop('position');self.save()
+                if p.get('flat_seen'):self.note='Реальная торговля включена' if self.armed else 'Сделка записана'
                 if self.limits.stop_after_loss and (trade['pnl'] is None or trade['pnl']<0):
                     self.armed=False;self.note='Сделка закрыта в минус: новые входы остановлены (включена остановка после стоп-лосса)'
             elif abs(amount-expected)>max(1e-9,abs(expected)*1e-8):
