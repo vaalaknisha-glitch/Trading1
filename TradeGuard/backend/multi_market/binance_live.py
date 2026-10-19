@@ -406,7 +406,9 @@ class Live:
             if p.pop('stop_seen',None) is not None:p.pop('close_reason',None)
             if reason:await self.close_position(reason);return
             if now-p['opened']>=300 and 0<=now-s.get('t',0)<=90 and s.get('t',0)>p.get('last_policy_candle',0):
-                state={**p,'d':d,'risk':abs(p['entry']-p['initial_stop']),'config':self.config.model_dump()}
+                # GAPPED marks the trade record only. The quote checked above is fresh, so the exit model decides on the
+                # present state; until 19.10 one gap >15 s switched AI exits off for the rest of the trade (BNBUSDT 18.10).
+                state={**p,'quality':'OBSERVED_QUOTES','d':d,'risk':abs(p['entry']-p['initial_stop']),'config':self.config.model_dump()}
                 choice=policy.decide(s['features'],state,price,now,a,research=True)
                 p['last_policy_candle']=s['t']
                 if choice:
