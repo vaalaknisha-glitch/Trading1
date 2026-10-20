@@ -30,6 +30,8 @@ def main() -> None:
         if sym in STABLE:
             continue
         d = pd.read_csv(p, usecols=["open_time", "quote_volume"])
+        if d.empty:
+            continue
         turn[sym] = d.set_index(d.open_time // 86_400_000).quote_volume
     rows = []
     for m in pd.period_range(a.start, a.end, freq="M"):
