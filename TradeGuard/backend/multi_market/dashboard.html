@@ -501,31 +501,85 @@ function buildReal(sec){
    $('realMessage').textContent='';realConfigReady=false;await update();
   }catch(e){sm.className='bad';sm.textContent='Не удалось проверить сохранение: нет ответа от бота. Обновите страницу.';}
   finally{saveBtn.disabled=false;}};
- // tables for the real position and trades
+ // tables for the real position and trades: PNL % (from margin, like ROE on Binance), sortable headers, + chart, "only %" mode
  const baseTT=window.tradeTable,tm=t=>t?new Date(t*1000).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}):'—';
  const dur=x=>{x=Math.max(0,Math.round(x));const h=Math.floor(x/3600),m=Math.floor(x%3600/60);return h?h+'ч '+m+'м':m+'м';};
  const sgn=v=>v==null?'—':`<span class="${v>0?'rv-pos':v<0?'rv-neg':''}">${v>0?'+':''}${fx(v)}</span>`;
+ const pct=v=>v==null||!isFinite(v)?'—':`<span class="${v>0?'rv-pos':v<0?'rv-neg':''}">${v>0?'+':''}${Number(v).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2})} %</span>`;
  const side=p=>p.side==='LONG'?'<span class="rv-tag l">Лонг</span>':'<span class="rv-tag s">Шорт</span>';
- const exitPx=p=>{const f=(p.fills||[]).filter(f=>f.orderId!==p.entry_order_id);const q=f.reduce((a,x)=>a+Number(x.qty),0);return q?f.reduce((a,x)=>a+Number(x.price)*Number(x.qty),0)/q:null;};
+ const exitPx=p=>{if(p.exit!=null)return Number(p.exit);const f=(p.fills||[]).filter(f=>f.orderId!==p.entry_order_id);const q=f.reduce((a,x)=>a+Number(x.qty),0);return q?f.reduce((a,x)=>a+Number(x.price)*Number(x.qty),0)/q:null;};
+ const notional=p=>Number(p.qty)*Number(p.entry);
+ // margin of the trade = position / leverage the bot really used (Binance initial margin)
+ const marginOf=p=>{const l=Number(p.limits?.leverage),n=notional(p);return l>0&&n>0?n/l:null;};
+ const roe=(p,v)=>{const m=marginOf(p);return m&&v!=null&&isFinite(v)?v/m*100:null;};
  const RS={STOP:'Стоп',TRAIL_STOP:'Подтянутый стоп',TARGET:'Цель',LEARNED_EXIT:'Выход ИИ',TIME:'По времени',EXCHANGE_EXIT:'Стоп на бирже',MANUAL_CLOSE:'Закрыта кнопкой',PROTECTION_FAILURE:'Стоп не подтверждён'};
+ const tms=t=>t?new Date(t*1000).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'—';
+ const sym=p=>esc(String(p.symbol).replace(/USDT$/,''));
+ let pctOnly=false;try{pctOnly=localStorage.getItem('rv.pctOnly')==='1';}catch{}
+ let rvSort={key:'closed',dir:-1};try{const v=JSON.parse(localStorage.getItem('rv.sort')||'null');if(v&&typeof v.key==='string'&&[1,-1].includes(v.dir))rvSort=v;}catch{}
+ // full history comes from the bot panel (8790, reads live.sqlite read-only); the scanner status carries only the last 100
+ const PANEL_REAL='http://127.0.0.1:8790/api/real-trades';let allTrades=null,lastS=null;
+ const loadAll=async()=>{try{const r=await fetch(PANEL_REAL,{cache:'no-store'});const j=await r.json();if(Array.isArray(j.trades)){allTrades=j.trades;refresh();}}catch(e){}};
+ const tradesOf=rows=>{if(!allTrades)return rows;const k=t=>t.symbol+'|'+t.opened,m=new Map(allTrades.map(t=>[k(t),t]));rows.forEach(t=>m.set(k(t),t));return [...m.values()];};
+ // view switch: USDT + % or only % (for videos)
+ const view=document.createElement('div');view.className='rv-view';
+ view.innerHTML='<span>Показывать:</span><div class="rv-seg"><button type="button" data-pct="0">USDT и %</button><button type="button" data-pct="1">Только %</button></div><small>% — PNL от маржи сделки (как ROE на Binance): итог сделки ÷ (объём ÷ плечо) × 100.</small>';
+ sum.before(view);
+ const hidden=document.createElement('p');hidden.className='rv-hint rv-pctnote';hidden.textContent='Режим «Только %»: суммы в USDT, параметры и ключ скрыты. Вернуть — «USDT и %» вверху.';pos.after(hidden);
+ set.id='rvSet';key.id='rvKey';
+ const css3=document.createElement('style');css3.textContent=`.rv-view{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:14px 0 -4px;font-size:13px;color:var(--mute)}
+ .rv-view small{font-size:12px}.rv-pct .rv-usd,.rv-pct #rvSet,.rv-pct #rvKey{display:none!important}.rv-pctnote{display:none}.rv-pctlev{display:none}.rv-pct .rv-pctlev{display:table-cell}.rv-pct .rv-pctnote{display:block}
+ .rv-pct .rv-sum{grid-template-columns:repeat(4,minmax(0,1fr))}.rv-pct .rv-sum>div:nth-child(3){border-left:0}
+ .rv-tt th[data-rv-sort]{cursor:pointer;user-select:none}.rv-tt th[data-rv-sort]:hover{color:var(--ink)}.rv-tt th i{font-style:normal;color:var(--pos)}
+ .rv-tt td.l{white-space:normal;min-width:80px}.rv-tt th,.rv-tt td{padding:6px 6px}
+ .rv-tt td small{display:block;color:var(--mute);font-size:11px}.rv-tt .trade-chart-open{font-size:15px;padding:1px 7px}`;document.head.append(css3);
+ const setView=v=>{pctOnly=v;try{localStorage.setItem('rv.pctOnly',v?'1':'0');}catch{}document.body.classList.toggle('rv-pct',v);
+  view.querySelectorAll('[data-pct]').forEach(b=>b.classList.toggle('on',(b.dataset.pct==='1')===v));refresh();};
+ view.addEventListener('click',e=>{const b=e.target.closest('[data-pct]');if(b)setView(b.dataset.pct==='1');});
+ const refresh=()=>{const v=tradeViews.realTrades;if(v)renderTrades('realTrades',v.rows,true);const p=tradeViews.realPositions;if(p)renderTrades('realPositions',p.rows,false);if(lastS)window.rvSummary(lastS);};
+ const COLS=[['symbol','Монета'],['opened','Открыта'],['held','Держали'],['margin','Маржа / объём','rv-usd'],
+  ['move','Вход → выход'],['fees','Комиссии','rv-usd'],['pnl','Итог, USDT','rv-usd'],['roe','PNL %'],['reason','Закрытие','l'],['lev','Плечо','rv-pctlev']];
+ const val=(p,k)=>{const x=exitPx(p);switch(k){case 'symbol':return String(p.symbol);case 'held':return (p.closed||0)-p.opened;case 'margin':return marginOf(p);
+  case 'notional':return notional(p);case 'lev':return Number(p.limits?.leverage)||null;case 'move':return x&&p.entry?(p.side==='SHORT'?-1:1)*(x/p.entry-1)*100:null;
+  case 'fees':return p.fees_usdt;case 'roe':return roe(p,p.pnl);case 'reason':return RS[p.reason]||p.reason||'';default:return p[k];}};
+ const sortRows=rows=>rows.map((p,i)=>[p,i]).sort(([a,i],[b,j])=>{const x=val(a,rvSort.key),y=val(b,rvSort.key);
+  if(x==null||y==null||x===''||y==='')return (x==null||x==='')?((y==null||y==='')?i-j:1):-1;
+  const c=typeof x==='string'?x.localeCompare(y,'ru',{numeric:true}):x-y;return c*rvSort.dir||i-j;}).map(([p])=>p);
+ document.addEventListener('click',e=>{const th=e.target.closest('th[data-rv-sort]');if(!th)return;const k=th.dataset.rvSort;
+  rvSort=rvSort.key===k?{key:k,dir:-rvSort.dir}:{key:k,dir:k==='symbol'||k==='reason'?1:-1};try{localStorage.setItem('rv.sort',JSON.stringify(rvSort));}catch{}refresh();});
  window.tradeTable=function(rows,closed,id){if(id!=='realTrades'&&id!=='realPositions')return baseTT(rows,closed,id);
-  if(!rows.length)return `<p class="muted" style="margin:0">${closed?'Сделок пока нет.':'Позиции нет.'}</p>`;
-  if(!closed)return '<div class="scroll"><table class="rv-tt"><thead><tr><th>Монета</th><th>Открыта</th><th>Объём, USDT</th><th>Плечо</th><th>Вход</th><th>Стоп</th><th>Сейчас, USDT</th></tr></thead><tbody>'+
-   rows.map(p=>{const n=Number(p.qty)*p.entry;return `<tr><td><b>${esc(String(p.symbol).replace(/USDT$/,''))}</b>${side(p)}</td><td>${tm(p.opened)}</td><td>${fx(n)}</td><td>${p.limits?.leverage??'—'}x</td><td>${number(p.entry,6)}</td><td>${number(p.stop,6)}</td><td>${sgn(p.unrealized)}</td></tr>`;}).join('')+'</tbody></table></div>';
-  const list=[...rows].sort((a,b)=>(b.closed||0)-(a.closed||0));
-  return '<div class="scroll"><table class="rv-tt"><thead><tr><th>Монета</th><th>Открыта</th><th>Держали</th><th>Объём, USDT</th><th>Плечо</th><th>Вход → выход</th><th>Комиссии</th><th>Итог, USDT</th><th class="l">Закрытие</th></tr></thead><tbody>'+
-   list.map(p=>{const n=Number(p.qty)*p.entry,x=exitPx(p);return `<tr><td><b>${esc(String(p.symbol).replace(/USDT$/,''))}</b>${side(p)}</td><td>${tm(p.opened)}</td><td>${dur((p.closed||0)-p.opened)}</td><td>${fx(n)}</td><td>${p.limits?.leverage??'—'}x</td><td>${number(p.entry,6)} → ${x?number(x,6):'—'}</td><td>${p.fees_usdt==null?'—':fx(p.fees_usdt)}</td><td>${sgn(p.pnl)}</td><td class="l">${esc(RS[p.reason]||p.reason||'—')}</td></tr>`;}).join('')+'</tbody></table></div>';};
- // results strip at the top (real trades of this bot only)
- window.rvSummary=s=>{const r=s.real||{},tr=(r.trades||[]).filter(t=>t.pnl!=null),pos=r.position;
-  const tot=tr.reduce((a,t)=>a+t.pnl,0),w=tr.filter(t=>t.pnl>0).length,day=Date.now()/1000-86400,d=tr.filter(t=>t.closed>=day);
+  if(!closed){if(!rows.length)return '<p class="muted" style="margin:0">Позиции нет.</p>';
+   return '<div class="scroll"><table class="rv-tt"><thead><tr><th>Монета</th><th>Открыта</th><th class="rv-usd">Маржа, USDT</th><th class="rv-usd">Объём, USDT</th><th>Плечо</th><th>Вход</th><th>Стоп</th><th class="rv-usd">Сейчас, USDT</th><th>PNL %</th></tr></thead><tbody>'+
+   rows.map(p=>`<tr><td>${tradeChartButton(p,id)}<b>${sym(p)}</b>${side(p)}</td><td>${tm(p.opened)}</td><td class="rv-usd">${marginOf(p)==null?'—':fx(marginOf(p))}</td><td class="rv-usd">${fx(notional(p))}</td><td>${p.limits?.leverage??'—'}x</td><td>${number(p.entry,6)}</td><td>${number(p.stop,6)}</td><td class="rv-usd">${sgn(p.unrealized)}</td><td>${pct(roe(p,p.unrealized))}</td></tr>`).join('')+'</tbody></table></div>';}
+  const list=sortRows(tradesOf(rows));if(!list.length)return '<p class="muted" style="margin:0">Сделок пока нет.</p>';
+  const head=COLS.map(([k,t,c])=>`<th data-rv-sort="${k}" class="${c||''}" title="Сортировать, повторный клик меняет направление">${t}<i>${rvSort.key===k?(rvSort.dir>0?' ↑':' ↓'):''}</i></th>`).join('');
+  const note=!allTrades&&rows.length>=100?'<p class="rv-hint">Показаны последние 100 сделок. Вся история появится после перезапуска пульта (Restart-Panel.bat).</p>':'';
+  return note+'<div class="scroll"><table class="rv-tt"><thead><tr>'+head+'</tr></thead><tbody>'+
+   list.map(p=>{const x=exitPx(p),mv=val(p,'move');return `<tr><td>${tradeChartButton({...p,exit:x},id)}<b>${sym(p)}</b>${side(p)}</td><td>${tms(p.opened)}</td><td>${dur((p.closed||0)-p.opened)}</td><td class="rv-usd">${marginOf(p)==null?'—':fx(marginOf(p))} / ${fx(notional(p))}<small>плечо ${p.limits?.leverage??'—'}x</small></td>`+
+    `<td>${number(p.entry,6)} → ${x?number(x,6):'—'}${mv==null?'':`<small>цена ${mv>=0?'+':''}${fx(mv)} %</small>`}</td><td class="rv-usd">${p.fees_usdt==null?'—':fx(p.fees_usdt)}</td><td class="rv-usd">${sgn(p.pnl)}</td><td>${pct(roe(p,p.pnl))}</td><td class="l">${esc(RS[p.reason]||p.reason||'—')}</td><td class="rv-pctlev">${p.limits?.leverage??'—'}x</td></tr>`;}).join('')+'</tbody></table></div>';};
+ // chart dialog of a real trade: PNL % first, USDT only when shown
+ const baseFacts=window.renderTradeChartFacts;
+ window.renderTradeChartFacts=function(p){baseFacts(p);if(p.tradeKind!=='Реальная')return;const closed=p.closed!=null,v=closed?p.pnl:p.unrealized,m=marginOf(p);
+  const r=roe(p,v),rows=[['Вход',number(p.entry,8)+' · '+fmt(p.opened)],['Выход',closed?(p.exit?number(p.exit,8)+' · ':'')+fmt(p.closed):'Позиция ещё открыта'],
+   ['PNL %',r==null?'—':(r>0?'+':'')+fx(r)+' % от маржи'+(closed?'':' · сейчас')]];
+  if(!pctOnly)rows.push(['Итог, USDT',(v==null?'—':(v>0?'+':'')+fx(v))+(closed?' после комиссий':' · текущая оценка')],['Маржа / объём',(m==null?'—':fx(m))+' / '+fx(notional(p))+' USDT']);
+  rows.push(['Плечо',(p.limits?.leverage??'—')+'x'],['Закрытие',closed?(RS[p.reason]||p.reason||'—'):'—']);
+  $('tradeChartFacts').innerHTML=rows.map(([k,v])=>'<p><small>'+esc(k)+'</small><strong>'+esc(v)+'</strong></p>').join('');};
+ // results strip at the top (real trades of this bot only); % = sum of results / sum of margins (= average PNL % weighted by margin)
+ window.rvSummary=s=>{lastS=s;const r=s.real||{},tr=tradesOf(r.trades||[]).filter(t=>t.pnl!=null),pos=r.position;
+  const agg=a=>{const p=a.reduce((x,t)=>x+t.pnl,0),m=a.reduce((x,t)=>x+(marginOf(t)||0),0);return {p,r:m>0?p/m*100:null};};
+  const all=agg(tr),w=tr.filter(t=>t.pnl>0).length,day=Date.now()/1000-86400,d=tr.filter(t=>t.closed>=day),dd=agg(d);
   const last=[...tr].sort((a,b)=>b.closed-a.closed)[0];
-  const tile=(k,v,sm)=>`<div><span>${k}</span><b>${v}</b>${sm?`<small>${sm}</small>`:''}</div>`;
-  sum.innerHTML=tile('На счёте, USDT',r.available_usdt==null?'—':fx(r.available_usdt))+
-   tile('Сегодня, USDT',sgn(r.account_daily_net_usdt),'весь счёт, с funding')+
-   tile('Итог бота, USDT',sgn(tot),tr.length?`${tr.length} сделок`:'')+
+  const tile=(k,v,sm,cls)=>`<div class="${cls||''}"><span>${k}</span><b>${v}</b>${sm?`<small>${sm}</small>`:''}</div>`;
+  const both=(x,n)=>pctOnly?[pct(x.r),'в среднем на сделку · '+n]:[sgn(x.p)+' USDT',`${x.r==null?'':pct(x.r)+' в среднем на сделку · '}${n}`];
+  const one=t=>{const v=t===pos?t.unrealized:t.pnl;return pctOnly?pct(roe(t,v)):`${sgn(v)} <small style="display:inline">${pct(roe(t,v))}</small>`;};
+  sum.innerHTML=tile('На счёте, USDT',r.available_usdt==null?'—':fx(r.available_usdt),'','rv-usd')+
+   tile('Сегодня, USDT',sgn(r.account_daily_net_usdt),'весь счёт, с funding','rv-usd')+
+   tile('Итог бота',...both(all,tr.length?`${tr.length} сделок`:''))+
    tile('Прибыльных',tr.length?Math.round(w/tr.length*100)+' %':'—',tr.length?`${w} из ${tr.length}`:'')+
-   tile('За 24 ч, USDT',sgn(d.reduce((a,t)=>a+t.pnl,0)),`${d.length} сделок`)+
-   tile(pos?'Открыта сейчас':'Последняя сделка',pos?`${esc(String(pos.symbol).replace(/USDT$/,''))} ${sgn(pos.unrealized)}`:last?`${esc(String(last.symbol).replace(/USDT$/,''))} ${sgn(last.pnl)}`:'—',pos?(pos.side==='LONG'?'лонг':'шорт'):last?tm(last.closed):'');};
+   tile('За 24 ч',...both(dd,`${d.length} сделок`))+
+   tile(pos?'Открыта сейчас':'Последняя сделка',pos?`${sym(pos)} ${one(pos)}`:last?`${sym(last)} ${one(last)}`:'—',pos?(pos.side==='LONG'?'лонг':'шорт'):last?tm(last.closed):'');};
+ setView(pctOnly);loadAll();setInterval(loadAll,30000);
 }
 const card=el=>el&&el.closest('section,.card');
 const stats=document.querySelector('.card.stats'), status=$('status');

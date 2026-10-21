@@ -75,6 +75,8 @@ table.lg td{vertical-align:top}table.lg td:nth-child(1){color:var(--muted);white
 .prog i{position:absolute;top:0;bottom:0;left:0;background:var(--ok)}.prog i.neg{background:var(--bad)}
 .prog b{position:absolute;top:-2px;bottom:-2px;left:50%;width:2px;background:var(--muted)}
 .fn{color:var(--muted);font-size:12px;margin-top:6px}
+.tplus{border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:6px;padding:0 7px;margin-right:6px;font:600 14px/20px system-ui;cursor:pointer}.tplus:hover{border-color:var(--accent);color:var(--accent)}
+.tt tr.tx td{white-space:normal;text-align:left;background:var(--bg)}.tx svg{display:block;width:100%;height:auto;max-height:260px}.tx .cap{font-size:12px;color:var(--muted);margin:4px 0 0}
 pre{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;font-size:12px;white-space:pre-wrap;margin:0}
 </style>
 </head>
@@ -227,7 +229,7 @@ function tCard(t){
   const marks=(sim&&!t.skipped&&t.stop_beyond_liq?`<span class="tag warn" title="Стоп сканера стоял на ${num(t.stop_dist*100,1)} % от входа, а ликвидация при этом плече раньше: стоп не защищает">⚠ стоп за ликв.</span>`:'')+
     (t.gapped?'<span class="tag warn" title="Во время сделки были разрывы котировок: где сработал стоп/цель, точно неизвестно">⚠ разрыв</span>':'');
   const d=dt(t.opened);
-  return `<tr class="${t.skipped?'skip':''}"><td><b>${esc(t.symbol.replace(/USDT$/,''))}</b>${sd}</td><td class="l">${d}</td><td class="l">${dur(t.closed-t.opened)}</td>
+  return `<tr class="${t.skipped?'skip':''}"><td><button class="tplus" data-ti="${t._i}" title="Мини-график сделки: вход и выход">+</button><b>${esc(t.symbol.replace(/USDT$/,''))}</b>${sd}</td><td class="l">${d}</td><td class="l">${dur(t.closed-t.opened)}</td>
     <td>${px(t.entry)} → ${px(t.exit)}</td><td>${num(t.margin,2)} / ${num(t.notional,2)}</td><td>${sim?lev+'x':'1x'}</td><td>${num(t.fees,3)}</td>
     <td>${num(t.adverse*100,2)} %</td><td>${sg(t.pnl,2,'')}</td><td>${sg(t.roi*100,2,' %')}</td><td class="w">${why}${marks}</td></tr>`;
 }
@@ -249,7 +251,7 @@ async function tLoad(){
   $('#t_note').textContent='Считаю… (первый раз может занять до минуты: читается база сканера)';
   let d; try{d=await (await fetch('/api/scanner-trades?'+tParams())).json();}catch(e){$('#t_note').textContent='Пульт не ответил'; return;}
   if(d.error){$('#t_note').textContent='Ошибка: '+d.error; return;}
-  tData=d; const s=d.stats, sim=d.mode==='sim';
+  tData=d; d.trades.forEach((t,i)=>t._i=i); const s=d.stats, sim=d.mode==='sim';
   const st=(k,v)=>`<div><span>${k}</span><b>${v}</b></div>`;
   const ret=s.start?(s.end/s.start-1)*100:0;
   $('#t_stats').innerHTML=[
@@ -268,7 +270,7 @@ async function tLoad(){
     `<b>Ликвидация</b> — при движении против позиции на ${num(d.liq_move*100,1)} % (с поддерживающей маржой 0,5 %). Бывает, только если стоп сканера стоял дальше (метка «⚠ стоп за ликв.») или цена проскочила стоп разрывом.`,
     `<b>Худшее против</b> — самая плохая цена внутри сделки, восстановлена по 5-минутным свечам (оценка). Funding не учтён: сделки держатся до 6 часов.`,
     `<b>Пропущенные сделки</b> — на них не хватило свободной маржи (минимум 5 USDT объёма) или уже было ${SLOTS} открытых.`,
-    `Заголовки таблицы кликабельны: сортировка по столбцу, повторный клик меняет направление.`])
+    `Заголовки таблицы кликабельны: сортировка по столбцу, повторный клик меняет направление. <b>+</b> у монеты — мини-график сделки (свечи Binance).`])
     :li(['<b>Как сканер торговал на самом деле:</b> капитал 1000 USDT, риск около 1 USDT на сделку, объём до 100 USDT, без плеча (ROI = итог / объём).','Заголовки таблицы кликабельны: сортировка по столбцу.']);
   tRender(false);
 }
@@ -276,6 +278,31 @@ try{const p=JSON.parse(localStorage.getItem('trd3')||'null'); if(p) TK.forEach(k
 function tSize(){const d=+$('#t_deposit').value||0,m=+$('#t_margin').value||0,l=+$('#t_leverage').value||1,n=m>0?Math.min(SLOTS,Math.floor(d/m)):0;
   $('#t_size').textContent=`Сделка: ${num(m,0)} × ${l}x = ${num(m*l,0)} USDT позиция; баланса хватает на ${n} сразу (сканер держит до ${SLOTS})`;}
 ['#t_deposit','#t_margin','#t_leverage'].forEach(s=>$(s).addEventListener('input',tSize));
+// + : mini chart of one trade under its row (Binance USDT-M candles, loaded by this window; nothing is sent anywhere else)
+document.addEventListener('click',e=>{const b=e.target.closest('button.tplus[data-ti]');if(!b||!tData)return;const tr=b.closest('tr'),nx=tr.nextElementSibling;
+  if(nx&&nx.classList.contains('tx')){nx.remove();b.textContent='+';return;}
+  b.textContent='−';const t=tData.trades[+b.dataset.ti],row=document.createElement('tr');row.className='tx';
+  row.innerHTML=`<td colspan="${TCOLS.length}"><div class="mini">Загружаю свечи Binance…</div></td>`;tr.after(row);miniChart(t,row.querySelector('.mini'));});
+async function miniChart(t,box){
+  const span=Math.max(60,t.closed-t.opened),iv=[[60,'1m'],[300,'5m'],[900,'15m'],[3600,'1h']].find(([s])=>(span+7200)/s<=400)||[3600,'1h'];
+  const step=iv[0],start=Math.floor((t.opened-Math.max(1800,span*.5))/step)*step,end=Math.min(Date.now()/1000,t.closed+Math.max(1800,span*.5));
+  let raw;try{const q=new URLSearchParams({symbol:t.symbol,interval:iv[1],startTime:String(start*1000),endTime:String(Math.floor(end*1000)),limit:'1000'});
+    const r=await fetch('https://fapi.binance.com/fapi/v1/klines?'+q,{credentials:'omit'});if(!r.ok)throw Error('код '+r.status);raw=await r.json();}
+  catch(e){box.textContent='Свечи Binance недоступны ('+(e.message||'нет связи')+'). Попробуйте позже.';return;}
+  const c=(Array.isArray(raw)?raw:[]).map(k=>({t:k[0]/1000,o:+k[1],h:+k[2],l:+k[3],c:+k[4]})).filter(k=>k.h>0&&k.l>0);
+  if(!c.length){box.textContent='Свечей за это время нет (монета могла быть снята с торгов).';return;}
+  const W=900,H=230,L=8,R=82,T=12,B=26,lo=Math.min(...c.map(k=>k.l),t.entry,t.exit),hi=Math.max(...c.map(k=>k.h),t.entry,t.exit),pad=(hi-lo||hi*.001)*.08;
+  const y=v=>T+(hi+pad-v)/(hi-lo+2*pad)*(H-T-B),t0=c[0].t,t1=c[c.length-1].t+step,x=v=>L+(v-t0)/(t1-t0)*(W-L-R),w=Math.max(1,(W-L-R)/c.length*.65);
+  const cv=n=>getComputedStyle(document.documentElement).getPropertyValue('--'+n).trim(),OK=cv('ok'),BAD=cv('bad'),ACC=cv('accent'),MUT=cv('muted'),CARD=cv('card');
+  const win=t.side==='LONG'?t.exit>=t.entry:t.exit<=t.entry,zone=win?OK:BAD;
+  const out=[`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="График ${esc(t.symbol)}">`,
+    `<rect x="${x(t.opened)}" y="${T}" width="${Math.max(1,x(t.closed)-x(t.opened))}" height="${H-T-B}" fill="${zone}" opacity=".08"/>`];
+  for(const k of c){const cx=x(k.t+step/2),col=k.c>=k.o?OK:BAD;
+    out.push(`<path d="M${cx} ${y(k.h)}V${y(k.l)}" stroke="${col}"/><rect x="${cx-w/2}" y="${Math.min(y(k.o),y(k.c))}" width="${w}" height="${Math.max(1,Math.abs(y(k.o)-y(k.c)))}" fill="${col}"/>`);}
+  const mark=(tm,v,lab,col)=>`<path d="M${L} ${y(v)}H${W-R}" stroke="${col}" stroke-dasharray="4 4" opacity=".55"/><circle cx="${x(tm)}" cy="${y(v)}" r="5" fill="${col}" stroke="${CARD}" stroke-width="2"/><text x="${W-R+4}" y="${y(v)+4}" font-size="11" fill="${col}">${lab} ${px(v)}</text>`;
+  out.push(mark(t.opened,t.entry,'Вход',ACC),mark(t.closed,t.exit,'Выход',zone));
+  [t0,(t0+t1)/2,t1].forEach((v,i)=>out.push(`<text x="${x(v)}" y="${H-8}" font-size="11" fill="${MUT}" text-anchor="${['start','middle','end'][i]}">${dt(v)}</text>`));
+  box.innerHTML=out.join('')+'</svg>'+`<p class="cap">${esc(t.symbol)} · ${iv[1]} свечи · вход ${dt(t.opened)} → выход ${dt(t.closed)} (держали ${dur(t.closed-t.opened)}) · ${t.side==='LONG'?'лонг':'шорт'}, ${REASON[t.reason]||t.reason||''}. Зелёная/красная зона — время в сделке.</p>`;}
 $('#t_go').onclick=tLoad; $('#t_mode').onchange=tLoad; $('#t_more2').onclick=()=>tRender(true);
 
 // ---- Сводка, ряд 1: сканер как есть и мой расчёт ----

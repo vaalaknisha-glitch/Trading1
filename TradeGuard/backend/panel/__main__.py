@@ -40,6 +40,8 @@ REPORTS = {  # whitelist: url -> file
     "/report/rotation/paper": DATA / "rotation" / "paper_report.html",
     "/report/rotation/compact30": DATA / "rotation" / "compact30_report.html",
 }
+REPORT_SORT = Path(__file__).with_name("report_sort.js")
+LIVE_DB = DATA / "multi_market" / "live.sqlite"
 RESTART = {"capitulation": "capitulation.restart", "scanner": "multi_market.restart"}
 
 
@@ -115,6 +117,27 @@ def rotation(name: str) -> dict:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
 
+def real_trades() -> dict:
+    """All closed real trades of the bot (live.sqlite, read-only), newest first; fills folded into the exit price."""
+    db = _ro(LIVE_DB)
+    if db is None:
+        return {"trades": []}
+    out = []
+    try:
+        for row in db.execute("SELECT body FROM trades ORDER BY id DESC"):
+            t = json.loads(row[0])
+            fills = t.pop("fills", None) or []
+            ex = [f for f in fills if f.get("orderId") != t.get("entry_order_id")]
+            qty = sum(float(f["qty"]) for f in ex)
+            t["exit"] = sum(float(f["price"]) * float(f["qty"]) for f in ex) / qty if qty else None
+            for k in ("decision", "exit_decision"):
+                t.pop(k, None)
+            out.append(t)
+    finally:
+        db.close()
+    return {"trades": out}
+
+
 def restart_log(lines: int = 200, tail: int = 64 * 1024) -> list[str]:
     """Newest lines first; reads only the last `tail` bytes (the log only grows)."""
     p = CTRL / "restart.log"
@@ -149,7 +172,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Cache-Control", "no-store")
-        if self.headers.get("Origin") in SCANNER_ORIGINS and self.path.startswith("/api/scanner-trades"):
+        if self.headers.get("Origin") in SCANNER_ORIGINS and self.path.startswith(("/api/scanner-trades", "/api/real-trades")):
             self.send_header("Access-Control-Allow-Origin", self.headers["Origin"])  # scanner page reads its stats
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -169,6 +192,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, (Path(__file__).with_name("panel.html")).read_bytes(), "text/html; charset=utf-8")
         if path == "/api/summary":
             return self._json(summary())
+        if path == "/api/real-trades":
+            try:
+                return self._json(real_trades())
+            except Exception as e:
+                return self._json({"error": f"{type(e).__name__}: {e}"}, 500)
         if path == "/api/scanner-trades":
             q = dict(urllib.parse.parse_qsl(self.path.partition("?")[2]))
             try:
@@ -183,8 +211,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": f"{type(e).__name__}: {e}"}, 500)
         if path in REPORTS:
             f = REPORTS[path]
-            if f.exists():
-                return self._send(200, f.read_bytes(), "text/html; charset=utf-8")
+            if f.exists():  # + click-to-sort on every table of the report (display only)
+                body, js = f.read_bytes(), b"<script>" + REPORT_SORT.read_bytes() + b"</script>"
+                body = body.replace(b"</body>", js + b"</body>", 1) if b"</body>" in body else body + js
+                return self._send(200, body, "text/html; charset=utf-8")
             return self._send(200, "<p style='font:16px sans-serif;padding:24px'>Отчёт ещё не создан.</p>".encode(),
                               "text/html; charset=utf-8")
         self._json({"error": "not found"}, 404)
