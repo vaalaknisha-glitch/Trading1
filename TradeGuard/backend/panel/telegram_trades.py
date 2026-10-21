@@ -361,6 +361,93 @@ def send_test() -> str:
     return f"Отправлена последняя сделка ({t.get('symbol')}) с пометкой «Тест»"
 
 
+# ---------- look of the bot and the group (button «Оформить бота и группу») ----------
+
+BOT_NAME = "Vivaly T-BOT"
+BOT_SHORT = "Реальные сделки торгового бота Vivaly T-BOT: график, PNL %, причина закрытия."
+BOT_ABOUT = ("Vivaly T-BOT — торговый бот на фьючерсах Binance USDT-M.\n\n"
+             "Сюда приходит каждая закрытая реальная сделка: график с точками входа и выхода, PNL % от маржи, "
+             "плечо, время в сделке и причина закрытия.\n\n"
+             "Это дневник бота, а не торговые сигналы и не финансовый совет.")
+GROUP_ABOUT = ("Дневник реальной торговли бота Vivaly T-BOT (Binance USDT-M). Каждая закрытая сделка: график, "
+               "PNL % от маржи, плечо, причина закрытия. Не сигналы и не финансовый совет.")
+WELCOME = ("<b>📈 Vivaly T-BOT · дневник сделок</b>\n\n"
+           "Здесь бот сам публикует каждую закрытую <b>реальную</b> сделку:\n"
+           "• график свечей 1 мин с точками входа 🟢 и выхода 🟠\n"
+           "• PNL % от маржи (как ROE на Binance) и плечо\n"
+           "• сколько держали и почему закрыл: стоп, цель, выход ИИ или вручную\n\n"
+           "🟢 — сделка в плюс, 🔴 — в минус. Поиск по монете: #BTC, #ETH и т. д.\n\n"
+           "<i>Это дневник бота, а не сигналы и не финансовый совет.</i>")
+
+
+def avatar() -> bytes:
+    """640×640 picture for the bot and the group: three candles going up on the panel's dark background."""
+    import matplotlib
+    matplotlib.use("Agg")
+    from matplotlib.figure import Figure
+    from matplotlib.patches import Circle, FancyBboxPatch
+
+    fig = Figure(figsize=(6.4, 6.4), dpi=100, facecolor="#1e1f22")
+    ax = fig.add_axes((0, 0, 1, 1))
+    ax.set_xlim(0, 100)
+    ax.set_ylim(0, 100)
+    ax.axis("off")
+    ax.add_patch(Circle((50, 50), 47, color="#262a30"))  # Telegram shows it as a circle
+    for x, lo, b0, b1, hi, col in ((31, 30, 36, 50, 56, "#61d2b9"), (50, 40, 58, 47, 63, "#f28b95"),
+                                   (69, 46, 52, 74, 80, "#61d2b9")):
+        ax.plot([x, x], [lo, hi], color=col, linewidth=5, solid_capstyle="round")
+        ax.add_patch(FancyBboxPatch((x - 6, min(b0, b1)), 12, abs(b1 - b0), boxstyle="round,pad=0,rounding_size=1.5",
+                                    color=col))
+    ax.text(50, 17, "T-BOT", color="#f2f3f5", fontsize=40, fontweight="bold", ha="center", va="center")
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", facecolor="#1e1f22")
+    return buf.getvalue()
+
+
+def decorate() -> list[str]:
+    """Name/description of the bot, description + photo of the group, pinned welcome post. Each step on its own:
+    a step the bot has no right for (not an admin) is reported and the rest still runs."""
+    s = _read("settings.json")
+    token = _token()
+    if not (token and s.get("chat_id")):
+        raise ValueError("Сначала сохраните токен бота и выберите группу")
+    chat = s["chat_id"]
+    out = []
+
+    def step(title, fn):
+        try:
+            fn()
+            out.append(f"✓ {title}")
+        except Exception as e:
+            out.append(f"✗ {title}: {e}")
+        log(f"decorate: {out[-1]}")
+
+    step("имя бота", lambda: call(token, "setMyName", {"name": BOT_NAME}))
+    step("описание бота", lambda: (call(token, "setMyShortDescription", {"short_description": BOT_SHORT}),
+                                   call(token, "setMyDescription", {"description": BOT_ABOUT})))
+    step("описание группы", lambda: call(token, "setChatDescription", {"chat_id": chat, "description": GROUP_ABOUT}))
+    step("фото группы", lambda: call(token, "setChatPhoto", {"chat_id": chat}, photo=avatar(), timeout=60))
+
+    def welcome():
+        st = _read("state.json")
+        if st.get("welcome_chat") == chat and st.get("welcome_id"):
+            try:  # already posted: just refresh the text
+                call(token, "editMessageText", {"chat_id": chat, "message_id": st["welcome_id"], "text": WELCOME,
+                                                "parse_mode": "HTML"})
+                return
+            except OSError as e:
+                if "not modified" in str(e):
+                    return
+        m = call(token, "sendMessage", {"chat_id": chat, "text": WELCOME, "parse_mode": "HTML"})
+        st = _read("state.json")
+        st.update(welcome_chat=chat, welcome_id=m["message_id"])
+        _write("state.json", st)
+        call(token, "pinChatMessage", {"chat_id": chat, "message_id": m["message_id"], "disable_notification": "true"})
+
+    step("закреплённое приветствие", welcome)
+    return out
+
+
 # ---------- background sender ----------
 
 def tick() -> None:

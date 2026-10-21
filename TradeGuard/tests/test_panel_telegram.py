@@ -100,3 +100,26 @@ def test_window_picks_interval():
     assert tg.window(0, 600)[0] == "1m"
     assert tg.window(0, 6 * 3600)[0] == "1m"
     assert tg.window(0, 24 * 3600)[0] == "5m"
+
+
+def test_decorate_keeps_going_and_pins_welcome_once(env, monkeypatch):
+    tg.save("123:abc", "-1001", "My group", False, False)
+    sent = []
+
+    def call(token, method, fields=None, photo=None, timeout=30):
+        sent.append(method)
+        if method == "setChatPhoto":
+            raise OSError("Telegram: not enough rights to change chat photo")
+        return {"message_id": 77} if method == "sendMessage" else True
+
+    monkeypatch.setattr(tg, "call", call)
+    steps = tg.decorate()
+    assert any(x.startswith("✗ фото группы") for x in steps) and steps[-1] == "✓ закреплённое приветствие"
+    assert sent.count("sendMessage") == 1 and "pinChatMessage" in sent
+    sent.clear()
+    tg.decorate()
+    assert "sendMessage" not in sent and "editMessageText" in sent  # second press edits, no duplicate post
+
+
+def test_avatar_is_png():
+    assert tg.avatar()[:4] == b"\x89PNG"
