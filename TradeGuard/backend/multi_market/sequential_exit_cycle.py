@@ -10,6 +10,9 @@ import numpy as np
 from .config import HOME
 from .paper_exit_router import write_json
 
+# The audit must cover several days: on one day (13 entry times) differences of +-0.03 R were noise.
+AUDIT_DAYS=3
+
 
 def prepare_next(router):
     """Called by service only when no competing training process is running."""
@@ -34,11 +37,13 @@ def prepare_next(router):
         else:
             return None
     old=json.loads((Path(active['experiment'])/'manifest.json').read_text(encoding='utf8'))
-    bundle=router.policy(active['version']).bundle
+    # With the rule exit active the last AI model stays the training teacher.
+    teacher=active.get('teacher_version',active['version'])
+    bundle=router.policy(teacher).bundle
     cutoff=float(bundle['meta']['observed_until'])
     previous_end=max(s['end'] for s in old['sources'])
     audit_start=max(previous_end,cutoff+3*86400)
-    required_end=audit_start+86400+router.settings.max_hold_hours*3600
+    required_end=audit_start+AUDIT_DAYS*86400+router.settings.max_hold_hours*3600
     rejected=router.control.get('last_rejected')
     if rejected and rejected.get('data_end'):
         # The last candidate was not better than the active model: retrain only after a further day of data.
@@ -52,17 +57,17 @@ def prepare_next(router):
     except (OSError,ValueError):
         return None
     write_json(router.root/'next_training.json',dict(state='COLLECTING',latest_candle_end=latest,
-               required_candle_end=required_end,teacher_version=active['version']))
+               required_candle_end=required_end,teacher_version=teacher,exit_mode=active.get('mode')))
     files=[p for p in files if ends[p]>=required_end]
     if len(files)<2:
         return None
     latest=min(ends[p] for p in files)
-    root=HOME/'sequential_exit_cycles'/f'{int(latest)}_{active["version"][:12]}'
+    root=HOME/'sequential_exit_cycles'/f'{int(latest)}_{teacher[:12]}'
     root.mkdir(parents=True,exist_ok=True)
     target=root/'teacher.joblib'
     if not target.exists():
         tmp=target.with_suffix('.tmp')
-        tmp.write_bytes((router.root/'versions'/(active['version']+'.joblib')).read_bytes())
+        tmp.write_bytes((router.root/'versions'/(teacher+'.joblib')).read_bytes())
         tmp.replace(target)
     inventory=root/'source_inventory.json'
     if not inventory.exists():

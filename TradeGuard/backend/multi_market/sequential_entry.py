@@ -195,6 +195,13 @@ def publication_allowed(home, settings, meta, model_path, incumbent_sha):
 
 def run(store, settings, started, learning):
     home=learning.DIRECTORY.parent
+    activation=home/'paper_exit/activation.json'
+    if activation.exists() and read(activation).get('mode')=='RULE':
+        # Exits follow the rule without AI: there is no exit model to align entry labels with. The current entry model stays.
+        old=joblib.load(learning.MODEL) if learning.MODEL.exists() else {}
+        learning.write_report({**old.get('meta',{}),'state':'PAUSED_RULE_EXIT','updated':time.time(),
+                               'note':'Entry retraining waits while exits use the rule without AI'})
+        return
     meta,teacher=active(home,settings)
     deps=implementation()
     identity=hashlib.sha256(dump(dict(meta=meta,implementation=deps,rules=entry_gate.RULES,target=TARGET)).encode()).hexdigest()
