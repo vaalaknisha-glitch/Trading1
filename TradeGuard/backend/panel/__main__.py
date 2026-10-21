@@ -1,8 +1,10 @@
 """python -m backend.panel {open|serve}
 
 One local page for all PAPER bots: summary, scanner, capitulation, rotation, service.
+Also posts closed real trades to the owner's Telegram group when that is switched on (telegram_trades.py).
 It only READS the bots' reports and databases (SQLite in read-only mode) and the scanner API.
-The only thing it can change: drop a restart flag for scripts/restart_helper.py (button + confirmation).
+The only things it can change: drop a restart flag for scripts/restart_helper.py (button + confirmation)
+and its own Telegram settings.
 
 open  — start the panel in the background if it is not running and open it as a separate window (Edge app mode).
 serve — run the panel server in the foreground on http://127.0.0.1:8790.
@@ -26,7 +28,7 @@ import urllib.request
 import webbrowser
 
 from backend.capitulation.config import BotConfig
-from backend.panel import scanner_trades
+from backend.panel import scanner_trades, telegram_trades
 
 PORT = 8790
 URL = f"http://127.0.0.1:{PORT}/"
@@ -192,6 +194,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, (Path(__file__).with_name("panel.html")).read_bytes(), "text/html; charset=utf-8")
         if path == "/api/summary":
             return self._json(summary())
+        if path == "/api/telegram":
+            return self._json(telegram_trades.status())
         if path == "/api/real-trades":
             try:
                 return self._json(real_trades())
@@ -222,12 +226,33 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self._local() or self.headers.get("Origin") not in (URL.rstrip("/"), f"http://localhost:{PORT}"):
             return self._json({"error": "same origin required"}, 403)
+        if self.path.startswith("/api/telegram/"):
+            return self._telegram(self.path.removeprefix("/api/telegram/"))
         name = self.path.removeprefix("/api/restart/")
         if name not in RESTART:
             return self._json({"error": "unknown"}, 404)
         CTRL.mkdir(parents=True, exist_ok=True)
         (CTRL / RESTART[name]).write_text(datetime.now().isoformat(), encoding="utf-8")
         self._json({"ok": True, "message": "Запрос отправлен, перезапуск в течение ~15–30 секунд."})
+
+    def _telegram(self, action: str) -> None:
+        """Telegram settings from the Служебное tab. Errors go back as a message; nothing here touches trading."""
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            body = json.loads(self.rfile.read(n) or b"{}") if 0 < n < 10000 else {}
+            if action == "save":
+                return self._json(telegram_trades.save(body.get("token"), body.get("chat_id"), body.get("chat_title"),
+                                                      bool(body.get("enabled")), bool(body.get("pct_only"))))
+            if action == "chats":
+                return self._json({"chats": telegram_trades.find_chats(body.get("token"))})
+            if action == "test":
+                return self._json({"message": telegram_trades.send_test()})
+            if action == "forget":
+                return self._json(telegram_trades.forget())
+            return self._json({"error": "unknown"}, 404)
+        except Exception as e:
+            telegram_trades.log(f"panel {action}: {type(e).__name__}: {e}")
+            return self._json({"error": str(e) or type(e).__name__}, 400)
 
 
 def running() -> bool:
@@ -263,7 +288,9 @@ def main() -> None:
     ap.add_argument("cmd", choices=["open", "serve"], nargs="?", default="open")
     a = ap.parse_args()
     if a.cmd == "serve":
-        Server(("127.0.0.1", PORT), Handler).serve_forever()
+        server = Server(("127.0.0.1", PORT), Handler)  # binds first: a second panel fails here, before the sender starts
+        telegram_trades.start()
+        server.serve_forever()
     else:
         open_window()
 

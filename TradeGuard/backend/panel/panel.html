@@ -133,6 +133,22 @@ pre{background:var(--card);border:1px solid var(--line);border-radius:8px;paddin
         <div class="lnk"><code>Trading-Panel.bat</code><span>открыть этот пульт</span><code>Restart-Panel.bat</code><span>перезапустить пульт</span><code>Start-Multi-Market.bat</code><span>запустить сканер</span>
         <code>Capitulation-Bot.bat</code><span>запустить «Капитуляцию»</span><code>Rotation-Update.cmd</code><span>обновить ротацию вручную</span><code>Install-Restart-Helper.bat</code><span>установить помощник</span></div></div>
     </div>
+    <div class="card" id="tg" style="margin-top:12px"><h3><span><span class="dot" id="tgDot"></span>Реальные сделки в Telegram</span></h3>
+      <div class="fn" style="margin:0 0 10px;font-size:13px">Когда реальная сделка закрывается, пульт отправляет в вашу группу картинку с графиком (свечи 1 мин, вход и выход) и текст: PNL %, итог, маржа, плечо, причина закрытия. Торговлю это не затрагивает: если Telegram не ответит, сделка просто запишется в журнал ниже и отправится позже. Работает, пока открыт пульт (сторож его поднимает сам).</div>
+      <div class="set">
+        <label>Токен бота от @BotFather<input id="tgToken" type="password" autocomplete="off" style="width:300px" placeholder="123456:ABC…"></label>
+        <button class="btn" id="tgFind">Найти группу</button>
+        <label>Группа<select id="tgChat" style="width:240px"><option value="">— сначала «Найти группу» —</option></select></label>
+        <label title="Если группа не находится: id группы, обычно начинается с -100">или id группы<input id="tgChatId" style="width:150px" placeholder="-100…"></label>
+      </div>
+      <div class="set">
+        <label class="ck"><input type="checkbox" id="tgOn"> Отправлять закрытые реальные сделки</label>
+        <label class="ck" title="Для видео: без сумм в USDT, маржи и объёма — только PNL % и плечо"><input type="checkbox" id="tgPct"> Только % (без сумм USDT)</label>
+      </div>
+      <div class="btns" style="margin-top:0"><button class="btn" id="tgSave">Сохранить</button><button class="btn" id="tgTest">Отправить тест</button><button class="btn" id="tgForget">Забыть токен</button></div>
+      <div id="tgMsg" class="fn" style="font-size:13px"></div>
+      <div id="tgState" class="fn"></div>
+    </div>
     <div class="logbar"><h2>Журнал (новые сверху)</h2><label><input type="checkbox" id="lgAll"> показывать «всё в норме»</label><button class="btn" id="lgCopy">Копировать журнал</button></div>
     <div class="pnl"><table class="tt lg"><thead><tr><th>Время</th><th>Событие</th><th>Подробности</th></tr></thead><tbody id="rlog"></tbody></table></div>
   </div></section>
@@ -203,6 +219,36 @@ function logRender(helper){const all=$('#lgAll').checked,rows=logLines.map(logPa
 $('#lgAll').onchange=()=>logRender();
 $('#lgCopy').onclick=async()=>{const txt=logLines.join('\r\n');try{await navigator.clipboard.writeText(txt);}catch(e){const a=document.createElement('textarea');a.value=txt;document.body.append(a);a.select();document.execCommand('copy');a.remove();}
   $('#lgCopy').textContent='Скопировано ✓';setTimeout(()=>$('#lgCopy').textContent='Копировать журнал',2000);};
+
+// ---- Служебное: Telegram ----
+const tgMsg=(t,bad)=>{$('#tgMsg').textContent=t;$('#tgMsg').style.color=bad?'var(--bad)':'var(--text)';};
+async function tgPost(action,body){const r=await fetch('/api/telegram/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});
+  const j=await r.json();if(!r.ok||j.error)throw new Error(j.error||('HTTP '+r.status));return j;}
+function tgShow(s,full=true){if(!s)return;
+  if(full){$('#tgOn').checked=s.enabled;$('#tgPct').checked=s.pct_only;
+  $('#tgToken').placeholder=s.token_saved?'сохранён (введите новый, чтобы заменить)':'123456:ABC…';
+  if(s.chat_id&&![...$('#tgChat').options].some(o=>o.value===s.chat_id))$('#tgChat').append(new Option(s.chat_title||s.chat_id,s.chat_id));
+  if(s.chat_id){$('#tgChat').value=s.chat_id;$('#tgChatId').value='';}}
+  $('#tgDot').className='dot '+(s.enabled?(s.last_error?'bad':'ok'):'');
+  $('#tgState').innerHTML=(s.enabled?'Включено':'Выключено')+(s.chat_id?` · группа: ${esc(s.chat_title||s.chat_id)}`:'')+` · отправлено сделок: ${s.sent||0}`
+    +(s.last_sent_at?` · последняя: ${new Date(s.last_sent_at*1000).toLocaleString('ru-RU')}`:'')
+    +(s.last_error?`<div class="err">Последняя ошибка: ${esc(s.last_error)}</div>`:'');}
+async function tgLoad(full=true){try{const r=await fetch('/api/telegram',{cache:'no-store'});tgShow(await r.json(),full);}catch(e){}}
+$('#tgFind').onclick=async()=>{tgMsg('Ищем группы, которые видел бот…');
+  try{const j=await tgPost('chats',{token:$('#tgToken').value});const sel=$('#tgChat'),cur=sel.value;
+    j.chats.forEach(c=>{if(![...sel.options].some(o=>o.value===c.id))sel.append(new Option(c.title,c.id));});
+    if(j.chats.length){sel.value=j.chats.length===1?j.chats[0].id:(cur||j.chats[0].id);tgMsg('Найдено групп: '+j.chats.length+'. Выберите свою и нажмите «Сохранить».');}
+    else tgMsg('Бот пока не видит ни одной группы. Добавьте бота в группу, напишите там любое сообщение (например /start) и нажмите ещё раз.',true);}
+  catch(e){tgMsg('Не получилось: '+e.message,true);}};
+$('#tgSave').onclick=async()=>{const id=$('#tgChatId').value.trim()||$('#tgChat').value,o=$('#tgChat').selectedOptions[0];
+  tgMsg('Сохраняем…');
+  try{tgShow(await tgPost('save',{token:$('#tgToken').value,chat_id:id,chat_title:$('#tgChatId').value.trim()?null:(o&&o.value?o.text:null),enabled:$('#tgOn').checked,pct_only:$('#tgPct').checked}));
+    $('#tgToken').value='';tgMsg('Сохранено.'+($('#tgOn').checked?' Новые закрытые сделки будут уходить в группу.':''));}
+  catch(e){tgMsg('Не сохранено: '+e.message,true);}};
+$('#tgTest').onclick=async()=>{tgMsg('Отправляем…');try{tgMsg((await tgPost('test')).message+'. Проверьте группу.');tgLoad(false);}catch(e){tgMsg('Не отправлено: '+e.message,true);}};
+$('#tgForget').onclick=async()=>{if(!confirm('Удалить токен бота с этого компьютера? Отправка в Telegram выключится.'))return;
+  try{tgShow(await tgPost('forget'));tgMsg('Токен удалён, отправка выключена.');}catch(e){tgMsg('Ошибка: '+e.message,true);}};
+tgLoad();setInterval(()=>{if($('#svc').classList.contains('on'))tgLoad(false);},30000); // status only: do not undo unsaved ticks
 
 // ---- Сделки сканера ----
 const TK=['mode','deposit','margin','leverage','fee','fee_maker','since'];
