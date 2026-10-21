@@ -1,0 +1,102 @@
+import json
+import math
+import sqlite3
+
+import pytest
+
+from backend.panel import telegram_trades as tg
+
+
+def _trade(i, pnl=1.07, closed=1000.0):
+    return {"symbol": "ALTUSDT", "side": "LONG", "qty": "7118", "entry": 0.013104, "opened": closed - 327, "closed": closed,
+            "entry_order_id": 1, "reason": "LEARNED_EXIT", "pnl": pnl, "limits": {"leverage": 5},
+            "fills": [{"orderId": 1, "price": "0.013104", "qty": "7118"}, {"orderId": 2, "price": "0.01326688", "qty": "7118"}]}
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    monkeypatch.setattr(tg, "DIR", tmp_path / "telegram")
+    monkeypatch.setattr(tg, "TOKEN_FILE", tmp_path / ".secrets" / "telegram_token.dpapi")
+    monkeypatch.setattr(tg, "LIVE_DB", tmp_path / "live.sqlite")
+    monkeypatch.setattr(tg, "_protect", lambda b: b[::-1])
+    monkeypatch.setattr(tg, "_unprotect", lambda b: b[::-1])
+    sent, calls = [], []
+
+    def call(token, method, fields=None, photo=None, timeout=30):
+        calls.append((token, method, fields))
+        if method == "getMe":
+            return {"username": "test_bot"}
+        sent.append((method, fields))
+        return {}
+
+    monkeypatch.setattr(tg, "call", call)
+    monkeypatch.setattr(tg, "candles", lambda *a: [(600.0 + 60 * k, 1.0, 1.1, 0.9, 1.05) for k in range(5)])
+    db = sqlite3.connect(tmp_path / "live.sqlite")
+    db.execute("CREATE TABLE trades(id INTEGER PRIMARY KEY AUTOINCREMENT,symbol TEXT,opened REAL,closed REAL,body TEXT)")
+    db.commit()
+
+    def add(t):
+        db.execute("INSERT INTO trades(symbol,opened,closed,body) VALUES (?,?,?,?)", (t["symbol"], t["opened"], t["closed"], json.dumps(t)))
+        db.commit()
+
+    return {"sent": sent, "calls": calls, "add": add}
+
+
+def test_caption_roe_and_pct_only():
+    t = _trade(1)
+    f = tg.facts(t)
+    margin = 7118 * 0.013104 / 5
+    assert math.isclose(f["roe"], 1.07 / margin * 100) and math.isclose(f["exit"], 0.01326688)
+    full, pct = tg.caption(t, False), tg.caption(t, True)
+    assert "USDT" in full and "Маржа" in full and "Выход ИИ" in full and "5x" in full
+    assert "USDT" not in pct and "Маржа" not in pct and "+5,74 %" in pct  # 1.07 / 18.65
+
+
+def test_enable_starts_from_now_and_sends_only_new_trades(env):
+    env["add"](_trade(1))
+    tg.save("123:abc", "-1001", "My group", True, False)
+    assert tg.status()["token_saved"] and "123:abc" not in json.dumps(tg.status())
+    tg.tick()
+    assert env["sent"] == []  # old trade is not posted
+    env["add"](_trade(2))
+    tg.tick()
+    assert [m for m, _ in env["sent"]] == ["sendPhoto"] and env["sent"][0][1]["chat_id"] == "-1001"
+    tg.tick()
+    assert len(env["sent"]) == 1 and tg.status()["sent"] == 1
+
+
+def test_waits_for_final_pnl_then_retries_with_backoff(env, monkeypatch):
+    tg.save("123:abc", "-1001", None, True, True)
+    now = 10_000.0
+    monkeypatch.setattr(tg.time, "time", lambda: now)
+    env["add"](_trade(1, pnl=None, closed=now - 10))
+    tg.tick()
+    assert env["sent"] == []  # fees still being filled in
+    now += tg.WAIT_PNL_S
+    monkeypatch.setattr(tg, "send_trade", lambda *a, **k: (_ for _ in ()).throw(OSError("down")))
+    tg.tick()
+    st = tg._read("state.json")
+    assert st["attempts"] == {"1": 1} and "down" in tg.status()["last_error"]
+    tg.tick()
+    assert tg._read("state.json")["attempts"] == {"1": 1}  # waiting before the retry
+
+
+def test_disabled_or_unconfigured_does_nothing(env):
+    env["add"](_trade(1))
+    with pytest.raises(ValueError):
+        tg.save(None, None, None, True, False)
+    tg.tick()
+    assert env["sent"] == []
+
+
+def test_picture_renders_png():
+    t = _trade(1)
+    rows = [(600.0 + 60 * k, 0.0131, 0.0133, 0.0130, 0.0132) for k in range(10)]
+    png = tg.picture(t, rows, 60, True)
+    assert png[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_window_picks_interval():
+    assert tg.window(0, 600)[0] == "1m"
+    assert tg.window(0, 6 * 3600)[0] == "1m"
+    assert tg.window(0, 24 * 3600)[0] == "5m"
