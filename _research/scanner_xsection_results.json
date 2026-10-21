@@ -1,0 +1,8586 @@
+{
+ "rows": 1148720,
+ "coins": 222,
+ "test_months": "2025-04..2026-09",
+ "note": "капитал 1: лонг 0.5 + шорт 0.5 (плечо 1x по сумме позиций)",
+ "ic_oos": {
+  "ML_y1h": {
+   "1h": {
+    "mean": 0.0328,
+    "t_daily": 20.25
+   },
+   "4h": {
+    "mean": 0.0431,
+    "t_daily": 16.26
+   },
+   "24h": {
+    "mean": 0.0666,
+    "t_daily": 14.31
+   }
+  },
+  "ML_y4h": {
+   "1h": {
+    "mean": 0.0328,
+    "t_daily": 19.55
+   },
+   "4h": {
+    "mean": 0.0511,
+    "t_daily": 16.59
+   },
+   "24h": {
+    "mean": 0.0828,
+    "t_daily": 13.67
+   }
+  },
+  "ML_y24h": {
+   "1h": {
+    "mean": 0.0336,
+    "t_daily": 19.34
+   },
+   "4h": {
+    "mean": 0.0542,
+    "t_daily": 16.01
+   },
+   "24h": {
+    "mean": 0.0978,
+    "t_daily": 14.59
+   }
+  },
+  "ML_yG0": {
+   "1h": {
+    "mean": 0.0168,
+    "t_daily": 11.01
+   },
+   "4h": {
+    "mean": 0.0218,
+    "t_daily": 8.45
+   },
+   "24h": {
+    "mean": 0.0289,
+    "t_daily": 6.66
+   }
+  },
+  "mom_r1h": {
+   "1h": {
+    "mean": -0.0302,
+    "t_daily": -17.24
+   },
+   "4h": {
+    "mean": -0.0219,
+    "t_daily": -11.4
+   },
+   "24h": {
+    "mean": -0.0086,
+    "t_daily": -4.31
+   }
+  },
+  "rev_r1h": {
+   "1h": {
+    "mean": 0.0302,
+    "t_daily": 17.24
+   },
+   "4h": {
+    "mean": 0.0219,
+    "t_daily": 11.4
+   },
+   "24h": {
+    "mean": 0.0086,
+    "t_daily": 4.31
+   }
+  },
+  "mom_r4h": {
+   "1h": {
+    "mean": -0.0243,
+    "t_daily": -12.79
+   },
+   "4h": {
+    "mean": -0.0263,
+    "t_daily": -8.39
+   },
+   "24h": {
+    "mean": -0.0152,
+    "t_daily": -3.98
+   }
+  },
+  "rev_r4h": {
+   "1h": {
+    "mean": 0.0243,
+    "t_daily": 12.79
+   },
+   "4h": {
+    "mean": 0.0263,
+    "t_daily": 8.39
+   },
+   "24h": {
+    "mean": 0.0152,
+    "t_daily": 3.98
+   }
+  },
+  "mom_r24h": {
+   "1h": {
+    "mean": -0.0151,
+    "t_daily": -7.35
+   },
+   "4h": {
+    "mean": -0.0222,
+    "t_daily": -5.81
+   },
+   "24h": {
+    "mean": -0.0245,
+    "t_daily": -3.69
+   }
+  },
+  "rev_r24h": {
+   "1h": {
+    "mean": 0.0151,
+    "t_daily": 7.35
+   },
+   "4h": {
+    "mean": 0.0222,
+    "t_daily": 5.81
+   },
+   "24h": {
+    "mean": 0.0245,
+    "t_daily": 3.69
+   }
+  },
+  "mom_r7d": {
+   "1h": {
+    "mean": 0.0025,
+    "t_daily": 1.28
+   },
+   "4h": {
+    "mean": 0.0045,
+    "t_daily": 1.21
+   },
+   "24h": {
+    "mean": 0.0115,
+    "t_daily": 1.55
+   }
+  },
+  "rev_r7d": {
+   "1h": {
+    "mean": -0.0025,
+    "t_daily": -1.28
+   },
+   "4h": {
+    "mean": -0.0045,
+    "t_daily": -1.21
+   },
+   "24h": {
+    "mean": -0.0115,
+    "t_daily": -1.55
+   }
+  }
+ },
+ "baskets": {
+  "ML_y1h|H1|k3|eq": {
+   "days": 548,
+   "pct_day": -2.9324,
+   "pct_year": -1070.3,
+   "sharpe": -12.33,
+   "t": -15.1,
+   "max_dd_pct": -1600.8,
+   "by_year_pct": {
+    "2025": -1184.9,
+    "2026": -954.9
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -1120.4,
+   "top3_coins": [
+    "LABUSDT",
+    "MYXUSDT",
+    "SIRENUSDT"
+   ],
+   "pct_year_wo_top3_coins": -1105.8,
+   "turnover_per_day": 30.11
+  },
+  "ML_y1h|H1|k3|invvol": {
+   "days": 548,
+   "pct_day": -3.5488,
+   "pct_year": -1295.3,
+   "sharpe": -20.47,
+   "t": -25.08,
+   "max_dd_pct": -1938.3,
+   "by_year_pct": {
+    "2025": -1348.5,
+    "2026": -1241.8
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -1315.0,
+   "top3_coins": [
+    "PLAYUSDT",
+    "TLMUSDT",
+    "FOLKSUSDT"
+   ],
+   "pct_year_wo_top3_coins": -1306.6,
+   "turnover_per_day": 33.6
+  },
+  "ML_y1h|H1|k5|eq": {
+   "days": 548,
+   "pct_day": -2.8327,
+   "pct_year": -1033.9,
+   "sharpe": -17.78,
+   "t": -21.78,
+   "max_dd_pct": -1548.4,
+   "by_year_pct": {
+    "2025": -1109.7,
+    "2026": -957.6
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -1058.7,
+   "top3_coins": [
+    "LABUSDT",
+    "MYXUSDT",
+    "PLAYUSDT"
+   ],
+   "pct_year_wo_top3_coins": -1050.2,
+   "turnover_per_day": 27.76
+  },
+  "ML_y1h|H1|k5|invvol": {
+   "days": 548,
+   "pct_day": -3.3734,
+   "pct_year": -1231.3,
+   "sharpe": -31.29,
+   "t": -38.35,
+   "max_dd_pct": -1844.3,
+   "by_year_pct": {
+    "2025": -1240.2,
+    "2026": -1222.3
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -1236.2,
+   "top3_coins": [
+    "BASUSDT",
+    "SYNUSDT",
+    "TLMUSDT"
+   ],
+   "pct_year_wo_top3_coins": -1235.9,
+   "turnover_per_day": 31.02
+  },
+  "ML_y1h|H1|k8|eq": {
+   "days": 548,
+   "pct_day": -2.5633,
+   "pct_year": -935.6,
+   "sharpe": -23.52,
+   "t": -28.82,
+   "max_dd_pct": -1402.1,
+   "by_year_pct": {
+    "2025": -990.5,
+    "2026": -880.3
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -950.4,
+   "top3_coins": [
+    "LABUSDT",
+    "PLAYUSDT",
+    "BASUSDT"
+   ],
+   "pct_year_wo_top3_coins": -948.4,
+   "turnover_per_day": 24.73
+  },
+  "ML_y1h|H1|k8|invvol": {
+   "days": 548,
+   "pct_day": -2.9592,
+   "pct_year": -1080.1,
+   "sharpe": -41.28,
+   "t": -50.58,
+   "max_dd_pct": -1618.1,
+   "by_year_pct": {
+    "2025": -1084.6,
+    "2026": -1075.6
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -1081.9,
+   "top3_coins": [
+    "FOLKSUSDT",
+    "BASUSDT",
+    "SYNUSDT"
+   ],
+   "pct_year_wo_top3_coins": -1082.9,
+   "turnover_per_day": 27.44
+  },
+  "ML_y1h|H4|k3|eq": {
+   "days": 548,
+   "pct_day": -0.7274,
+   "pct_year": -265.5,
+   "sharpe": -4.07,
+   "t": -4.98,
+   "max_dd_pct": -397.8,
+   "by_year_pct": {
+    "2025": -312.6,
+    "2026": -218.0
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -311.3,
+   "top3_coins": [
+    "VELVETUSDT",
+    "HUSDT",
+    "HEMIUSDT"
+   ],
+   "pct_year_wo_top3_coins": -284.9,
+   "turnover_per_day": 8.49
+  },
+  "ML_y1h|H4|k3|invvol": {
+   "days": 548,
+   "pct_day": -0.9531,
+   "pct_year": -347.9,
+   "sharpe": -7.27,
+   "t": -8.9,
+   "max_dd_pct": -520.8,
+   "by_year_pct": {
+    "2025": -367.9,
+    "2026": -327.8
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -371.6,
+   "top3_coins": [
+    "KAITOUSDT",
+    "HEMIUSDT",
+    "LIGHTUSDT"
+   ],
+   "pct_year_wo_top3_coins": -361.2,
+   "turnover_per_day": 9.28
+  },
+  "ML_y1h|H4|k5|eq": {
+   "days": 548,
+   "pct_day": -0.7473,
+   "pct_year": -272.8,
+   "sharpe": -6.25,
+   "t": -7.66,
+   "max_dd_pct": -409.2,
+   "by_year_pct": {
+    "2025": -296.4,
+    "2026": -249.0
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -298.0,
+   "top3_coins": [
+    "HUSDT",
+    "LABUSDT",
+    "VELVETUSDT"
+   ],
+   "pct_year_wo_top3_coins": -284.0,
+   "turnover_per_day": 7.83
+  },
+  "ML_y1h|H4|k5|invvol": {
+   "days": 548,
+   "pct_day": -0.9518,
+   "pct_year": -347.4,
+   "sharpe": -10.8,
+   "t": -13.23,
+   "max_dd_pct": -520.5,
+   "by_year_pct": {
+    "2025": -340.8,
+    "2026": -354.0
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -358.4,
+   "top3_coins": [
+    "KAITOUSDT",
+    "LIGHTUSDT",
+    "XPLUSDT"
+   ],
+   "pct_year_wo_top3_coins": -355.5,
+   "turnover_per_day": 8.6
+  },
+  "ML_y1h|H4|k8|eq": {
+   "days": 548,
+   "pct_day": -0.694,
+   "pct_year": -253.3,
+   "sharpe": -8.3,
+   "t": -10.16,
+   "max_dd_pct": -380.2,
+   "by_year_pct": {
+    "2025": -262.2,
+    "2026": -244.4
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -268.3,
+   "top3_coins": [
+    "HUSDT",
+    "HEMIUSDT",
+    "LABUSDT"
+   ],
+   "pct_year_wo_top3_coins": -261.3,
+   "turnover_per_day": 6.96
+  },
+  "ML_y1h|H4|k8|invvol": {
+   "days": 548,
+   "pct_day": -0.8408,
+   "pct_year": -306.9,
+   "sharpe": -13.68,
+   "t": -16.76,
+   "max_dd_pct": -460.0,
+   "by_year_pct": {
+    "2025": -289.5,
+    "2026": -324.4
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -314.3,
+   "top3_coins": [
+    "KAITOUSDT",
+    "HEMIUSDT",
+    "API3USDT"
+   ],
+   "pct_year_wo_top3_coins": -312.1,
+   "turnover_per_day": 7.63
+  },
+  "ML_y1h|H24|k3|eq": {
+   "days": 548,
+   "pct_day": -0.0232,
+   "pct_year": -8.5,
+   "sharpe": -0.18,
+   "t": -0.22,
+   "max_dd_pct": -68.6,
+   "by_year_pct": {
+    "2025": -46.7,
+    "2026": 30.0
+   },
+   "months_pos": "8/18",
+   "pct_year_wo_best5days": -42.6,
+   "top3_coins": [
+    "LABUSDT",
+    "MYXUSDT",
+    "BEATUSDT"
+   ],
+   "pct_year_wo_top3_coins": -41.0,
+   "turnover_per_day": 1.57
+  },
+  "ML_y1h|H24|k3|invvol": {
+   "days": 548,
+   "pct_day": -0.0762,
+   "pct_year": -27.8,
+   "sharpe": -0.75,
+   "t": -0.92,
+   "max_dd_pct": -82.1,
+   "by_year_pct": {
+    "2025": -63.1,
+    "2026": 7.7
+   },
+   "months_pos": "6/18",
+   "pct_year_wo_best5days": -48.7,
+   "top3_coins": [
+    "BEATUSDT",
+    "POWERUSDT",
+    "LABUSDT"
+   ],
+   "pct_year_wo_top3_coins": -46.7,
+   "turnover_per_day": 1.68
+  },
+  "ML_y1h|H24|k5|eq": {
+   "days": 548,
+   "pct_day": -0.0656,
+   "pct_year": -23.9,
+   "sharpe": -0.67,
+   "t": -0.82,
+   "max_dd_pct": -65.9,
+   "by_year_pct": {
+    "2025": -49.7,
+    "2026": 2.0
+   },
+   "months_pos": "5/18",
+   "pct_year_wo_best5days": -46.7,
+   "top3_coins": [
+    "LABUSDT",
+    "BEATUSDT",
+    "MYXUSDT"
+   ],
+   "pct_year_wo_top3_coins": -46.2,
+   "turnover_per_day": 1.45
+  },
+  "ML_y1h|H24|k5|invvol": {
+   "days": 548,
+   "pct_day": -0.1279,
+   "pct_year": -46.7,
+   "sharpe": -1.68,
+   "t": -2.06,
+   "max_dd_pct": -77.6,
+   "by_year_pct": {
+    "2025": -57.9,
+    "2026": -35.3
+   },
+   "months_pos": "6/18",
+   "pct_year_wo_best5days": -58.9,
+   "top3_coins": [
+    "BEATUSDT",
+    "XPLUSDT",
+    "KAITOUSDT"
+   ],
+   "pct_year_wo_top3_coins": -57.8,
+   "turnover_per_day": 1.58
+  },
+  "ML_y1h|H24|k8|eq": {
+   "days": 548,
+   "pct_day": -0.0874,
+   "pct_year": -31.9,
+   "sharpe": -1.23,
+   "t": -1.5,
+   "max_dd_pct": -58.3,
+   "by_year_pct": {
+    "2025": -43.0,
+    "2026": -20.7
+   },
+   "months_pos": "4/18",
+   "pct_year_wo_best5days": -47.2,
+   "top3_coins": [
+    "LABUSDT",
+    "BEATUSDT",
+    "MYXUSDT"
+   ],
+   "pct_year_wo_top3_coins": -45.8,
+   "turnover_per_day": 1.31
+  },
+  "ML_y1h|H24|k8|invvol": {
+   "days": 548,
+   "pct_day": -0.1312,
+   "pct_year": -47.9,
+   "sharpe": -2.45,
+   "t": -3.0,
+   "max_dd_pct": -71.9,
+   "by_year_pct": {
+    "2025": -43.7,
+    "2026": -52.1
+   },
+   "months_pos": "3/18",
+   "pct_year_wo_best5days": -56.0,
+   "top3_coins": [
+    "KAITOUSDT",
+    "XPLUSDT",
+    "BEATUSDT"
+   ],
+   "pct_year_wo_top3_coins": -54.4,
+   "turnover_per_day": 1.43
+  },
+  "ML_y4h|H1|k3|eq": {
+   "days": 548,
+   "pct_day": -1.5177,
+   "pct_year": -554.0,
+   "sharpe": -6.11,
+   "t": -7.49,
+   "max_dd_pct": -829.5,
+   "by_year_pct": {
+    "2025": -679.6,
+    "2026": -427.4
+   },
+   "months_pos": "1/18",
+   "pct_year_wo_best5days": -620.0,
+   "top3_coins": [
+    "LABUSDT",
+    "SIRENUSDT",
+    "MYXUSDT"
+   ],
+   "pct_year_wo_top3_coins": -618.7,
+   "turnover_per_day": 20.17
+  },
+  "ML_y4h|H1|k3|invvol": {
+   "days": 548,
+   "pct_day": -2.2615,
+   "pct_year": -825.4,
+   "sharpe": -12.94,
+   "t": -15.86,
+   "max_dd_pct": -1236.1,
+   "by_year_pct": {
+    "2025": -886.9,
+    "2026": -763.5
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -849.5,
+   "top3_coins": [
+    "BERAUSDT",
+    "BEATUSDT",
+    "LIGHTUSDT"
+   ],
+   "pct_year_wo_top3_coins": -844.1,
+   "turnover_per_day": 23.94
+  },
+  "ML_y4h|H1|k5|eq": {
+   "days": 548,
+   "pct_day": -1.5285,
+   "pct_year": -557.9,
+   "sharpe": -9.44,
+   "t": -11.57,
+   "max_dd_pct": -835.3,
+   "by_year_pct": {
+    "2025": -658.4,
+    "2026": -456.6
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -595.1,
+   "top3_coins": [
+    "LABUSDT",
+    "SIRENUSDT",
+    "MYXUSDT"
+   ],
+   "pct_year_wo_top3_coins": -596.7,
+   "turnover_per_day": 17.98
+  },
+  "ML_y4h|H1|k5|invvol": {
+   "days": 548,
+   "pct_day": -2.1316,
+   "pct_year": -778.0,
+   "sharpe": -18.96,
+   "t": -23.23,
+   "max_dd_pct": -1164.1,
+   "by_year_pct": {
+    "2025": -813.6,
+    "2026": -742.2
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -789.5,
+   "top3_coins": [
+    "LIGHTUSDT",
+    "HOMEUSDT",
+    "PLAYUSDT"
+   ],
+   "pct_year_wo_top3_coins": -787.0,
+   "turnover_per_day": 21.09
+  },
+  "ML_y4h|H1|k8|eq": {
+   "days": 548,
+   "pct_day": -1.4339,
+   "pct_year": -523.4,
+   "sharpe": -12.99,
+   "t": -15.92,
+   "max_dd_pct": -784.3,
+   "by_year_pct": {
+    "2025": -590.8,
+    "2026": -455.5
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -545.5,
+   "top3_coins": [
+    "LABUSDT",
+    "MYXUSDT",
+    "HUSDT"
+   ],
+   "pct_year_wo_top3_coins": -546.4,
+   "turnover_per_day": 15.39
+  },
+  "ML_y4h|H1|k8|invvol": {
+   "days": 548,
+   "pct_day": -1.8635,
+   "pct_year": -680.2,
+   "sharpe": -25.08,
+   "t": -30.73,
+   "max_dd_pct": -1018.8,
+   "by_year_pct": {
+    "2025": -706.4,
+    "2026": -653.8
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -687.0,
+   "top3_coins": [
+    "HUSDT",
+    "LIGHTUSDT",
+    "BULLAUSDT"
+   ],
+   "pct_year_wo_top3_coins": -685.1,
+   "turnover_per_day": 17.64
+  },
+  "ML_y4h|H4|k3|eq": {
+   "days": 548,
+   "pct_day": -0.1656,
+   "pct_year": -60.4,
+   "sharpe": -0.77,
+   "t": -0.94,
+   "max_dd_pct": -133.9,
+   "by_year_pct": {
+    "2025": -143.0,
+    "2026": 22.7
+   },
+   "months_pos": "8/18",
+   "pct_year_wo_best5days": -118.0,
+   "top3_coins": [
+    "SIRENUSDT",
+    "LABUSDT",
+    "MYXUSDT"
+   ],
+   "pct_year_wo_top3_coins": -131.4,
+   "turnover_per_day": 6.86
+  },
+  "ML_y4h|H4|k3|invvol": {
+   "days": 548,
+   "pct_day": -0.5886,
+   "pct_year": -214.8,
+   "sharpe": -3.97,
+   "t": -4.87,
+   "max_dd_pct": -321.5,
+   "by_year_pct": {
+    "2025": -245.4,
+    "2026": -184.0
+   },
+   "months_pos": "3/18",
+   "pct_year_wo_best5days": -241.3,
+   "top3_coins": [
+    "BEATUSDT",
+    "HUSDT",
+    "LABUSDT"
+   ],
+   "pct_year_wo_top3_coins": -246.1,
+   "turnover_per_day": 7.78
+  },
+  "ML_y4h|H4|k5|eq": {
+   "days": 548,
+   "pct_day": -0.309,
+   "pct_year": -112.8,
+   "sharpe": -2.16,
+   "t": -2.65,
+   "max_dd_pct": -168.8,
+   "by_year_pct": {
+    "2025": -173.0,
+    "2026": -52.1
+   },
+   "months_pos": "6/18",
+   "pct_year_wo_best5days": -146.0,
+   "top3_coins": [
+    "SIRENUSDT",
+    "LABUSDT",
+    "MYXUSDT"
+   ],
+   "pct_year_wo_top3_coins": -157.8,
+   "turnover_per_day": 6.15
+  },
+  "ML_y4h|H4|k5|invvol": {
+   "days": 548,
+   "pct_day": -0.6379,
+   "pct_year": -232.8,
+   "sharpe": -6.47,
+   "t": -7.93,
+   "max_dd_pct": -348.4,
+   "by_year_pct": {
+    "2025": -247.6,
+    "2026": -218.0
+   },
+   "months_pos": "1/18",
+   "pct_year_wo_best5days": -246.9,
+   "top3_coins": [
+    "HUSDT",
+    "BEATUSDT",
+    "KAITOUSDT"
+   ],
+   "pct_year_wo_top3_coins": -247.5,
+   "turnover_per_day": 6.92
+  },
+  "ML_y4h|H4|k8|eq": {
+   "days": 548,
+   "pct_day": -0.3377,
+   "pct_year": -123.3,
+   "sharpe": -3.41,
+   "t": -4.18,
+   "max_dd_pct": -185.5,
+   "by_year_pct": {
+    "2025": -157.1,
+    "2026": -89.1
+   },
+   "months_pos": "4/18",
+   "pct_year_wo_best5days": -145.0,
+   "top3_coins": [
+    "SIRENUSDT",
+    "LABUSDT",
+    "HUSDT"
+   ],
+   "pct_year_wo_top3_coins": -151.8,
+   "turnover_per_day": 5.31
+  },
+  "ML_y4h|H4|k8|invvol": {
+   "days": 548,
+   "pct_day": -0.5735,
+   "pct_year": -209.3,
+   "sharpe": -8.35,
+   "t": -10.23,
+   "max_dd_pct": -314.4,
+   "by_year_pct": {
+    "2025": -213.2,
+    "2026": -205.5
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -218.9,
+   "top3_coins": [
+    "XPLUSDT",
+    "HUSDT",
+    "IPUSDT"
+   ],
+   "pct_year_wo_top3_coins": -219.9,
+   "turnover_per_day": 5.89
+  },
+  "ML_y4h|H24|k3|eq": {
+   "days": 548,
+   "pct_day": 0.2356,
+   "pct_year": 86.0,
+   "sharpe": 1.48,
+   "t": 1.82,
+   "max_dd_pct": -36.3,
+   "by_year_pct": {
+    "2025": 18.5,
+    "2026": 154.0
+   },
+   "months_pos": "10/18",
+   "pct_year_wo_best5days": 47.6,
+   "top3_coins": [
+    "LABUSDT",
+    "MYXUSDT",
+    "POWERUSDT"
+   ],
+   "pct_year_wo_top3_coins": 29.5,
+   "turnover_per_day": 1.48
+  },
+  "ML_y4h|H24|k3|invvol": {
+   "days": 548,
+   "pct_day": 0.0665,
+   "pct_year": 24.3,
+   "sharpe": 0.56,
+   "t": 0.69,
+   "max_dd_pct": -48.8,
+   "by_year_pct": {
+    "2025": -25.9,
+    "2026": 74.8
+   },
+   "months_pos": "10/18",
+   "pct_year_wo_best5days": 2.0,
+   "top3_coins": [
+    "BEATUSDT",
+    "LABUSDT",
+    "SLXUSDT"
+   ],
+   "pct_year_wo_top3_coins": -10.4,
+   "turnover_per_day": 1.6
+  },
+  "ML_y4h|H24|k5|eq": {
+   "days": 548,
+   "pct_day": 0.0916,
+   "pct_year": 33.5,
+   "sharpe": 0.81,
+   "t": 1.0,
+   "max_dd_pct": -31.4,
+   "by_year_pct": {
+    "2025": -11.4,
+    "2026": 78.7
+   },
+   "months_pos": "10/18",
+   "pct_year_wo_best5days": 9.4,
+   "top3_coins": [
+    "LABUSDT",
+    "POWERUSDT",
+    "MYXUSDT"
+   ],
+   "pct_year_wo_top3_coins": -1.8,
+   "turnover_per_day": 1.35
+  },
+  "ML_y4h|H24|k5|invvol": {
+   "days": 548,
+   "pct_day": -0.0527,
+   "pct_year": -19.2,
+   "sharpe": -0.61,
+   "t": -0.75,
+   "max_dd_pct": -57.0,
+   "by_year_pct": {
+    "2025": -38.0,
+    "2026": -0.3
+   },
+   "months_pos": "7/18",
+   "pct_year_wo_best5days": -34.1,
+   "top3_coins": [
+    "LABUSDT",
+    "SLXUSDT",
+    "BEATUSDT"
+   ],
+   "pct_year_wo_top3_coins": -36.3,
+   "turnover_per_day": 1.46
+  },
+  "ML_y4h|H24|k8|eq": {
+   "days": 548,
+   "pct_day": 0.018,
+   "pct_year": 6.6,
+   "sharpe": 0.22,
+   "t": 0.27,
+   "max_dd_pct": -28.1,
+   "by_year_pct": {
+    "2025": -16.6,
+    "2026": 29.9
+   },
+   "months_pos": "9/18",
+   "pct_year_wo_best5days": -8.8,
+   "top3_coins": [
+    "LABUSDT",
+    "POWERUSDT",
+    "MYXUSDT"
+   ],
+   "pct_year_wo_top3_coins": -16.1,
+   "turnover_per_day": 1.18
+  },
+  "ML_y4h|H24|k8|invvol": {
+   "days": 548,
+   "pct_day": -0.0924,
+   "pct_year": -33.7,
+   "sharpe": -1.46,
+   "t": -1.79,
+   "max_dd_pct": -56.9,
+   "by_year_pct": {
+    "2025": -34.8,
+    "2026": -32.6
+   },
+   "months_pos": "6/18",
+   "pct_year_wo_best5days": -44.0,
+   "top3_coins": [
+    "LABUSDT",
+    "XPLUSDT",
+    "KAITOUSDT"
+   ],
+   "pct_year_wo_top3_coins": -43.6,
+   "turnover_per_day": 1.29
+  },
+  "ML_y24h|H1|k3|eq": {
+   "days": 548,
+   "pct_day": -1.046,
+   "pct_year": -381.8,
+   "sharpe": -4.2,
+   "t": -5.14,
+   "max_dd_pct": -592.7,
+   "by_year_pct": {
+    "2025": -482.2,
+    "2026": -280.6
+   },
+   "months_pos": "3/18",
+   "pct_year_wo_best5days": -432.9,
+   "top3_coins": [
+    "LABUSDT",
+    "BEATUSDT",
+    "MYXUSDT"
+   ],
+   "pct_year_wo_top3_coins": -472.6,
+   "turnover_per_day": 13.87
+  },
+  "ML_y24h|H1|k3|invvol": {
+   "days": 548,
+   "pct_day": -1.6255,
+   "pct_year": -593.3,
+   "sharpe": -8.78,
+   "t": -10.76,
+   "max_dd_pct": -889.4,
+   "by_year_pct": {
+    "2025": -651.9,
+    "2026": -534.3
+   },
+   "months_pos": "1/18",
+   "pct_year_wo_best5days": -628.7,
+   "top3_coins": [
+    "LABUSDT",
+    "BEATUSDT",
+    "HUSDT"
+   ],
+   "pct_year_wo_top3_coins": -652.6,
+   "turnover_per_day": 17.0
+  },
+  "ML_y24h|H1|k5|eq": {
+   "days": 548,
+   "pct_day": -0.9938,
+   "pct_year": -362.7,
+   "sharpe": -5.82,
+   "t": -7.13,
+   "max_dd_pct": -552.0,
+   "by_year_pct": {
+    "2025": -465.6,
+    "2026": -259.1
+   },
+   "months_pos": "2/18",
+   "pct_year_wo_best5days": -397.2,
+   "top3_coins": [
+    "LABUSDT",
+    "BTWUSDT",
+    "BEATUSDT"
+   ],
+   "pct_year_wo_top3_coins": -417.4,
+   "turnover_per_day": 12.23
+  },
+  "ML_y24h|H1|k5|invvol": {
+   "days": 548,
+   "pct_day": -1.456,
+   "pct_year": -531.4,
+   "sharpe": -11.75,
+   "t": -14.4,
+   "max_dd_pct": -796.7,
+   "by_year_pct": {
+    "2025": -594.6,
+    "2026": -467.8
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -551.2,
+   "top3_coins": [
+    "LABUSDT",
+    "HUSDT",
+    "SLXUSDT"
+   ],
+   "pct_year_wo_top3_coins": -553.9,
+   "turnover_per_day": 14.65
+  },
+  "ML_y24h|H1|k8|eq": {
+   "days": 548,
+   "pct_day": -0.93,
+   "pct_year": -339.5,
+   "sharpe": -7.81,
+   "t": -9.57,
+   "max_dd_pct": -509.4,
+   "by_year_pct": {
+    "2025": -389.1,
+    "2026": -289.5
+   },
+   "months_pos": "1/18",
+   "pct_year_wo_best5days": -360.2,
+   "top3_coins": [
+    "LABUSDT",
+    "BTWUSDT",
+    "POWERUSDT"
+   ],
+   "pct_year_wo_top3_coins": -371.9,
+   "turnover_per_day": 10.58
+  },
+  "ML_y24h|H1|k8|invvol": {
+   "days": 548,
+   "pct_day": -1.2387,
+   "pct_year": -452.1,
+   "sharpe": -14.45,
+   "t": -17.71,
+   "max_dd_pct": -677.7,
+   "by_year_pct": {
+    "2025": -471.6,
+    "2026": -432.5
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -464.8,
+   "top3_coins": [
+    "XPLUSDT",
+    "SLXUSDT",
+    "LABUSDT"
+   ],
+   "pct_year_wo_top3_coins": -464.0,
+   "turnover_per_day": 12.32
+  },
+  "ML_y24h|H4|k3|eq": {
+   "days": 548,
+   "pct_day": -0.0972,
+   "pct_year": -35.5,
+   "sharpe": -0.44,
+   "t": -0.54,
+   "max_dd_pct": -132.8,
+   "by_year_pct": {
+    "2025": -119.9,
+    "2026": 49.5
+   },
+   "months_pos": "9/18",
+   "pct_year_wo_best5days": -85.3,
+   "top3_coins": [
+    "LABUSDT",
+    "BEATUSDT",
+    "SIRENUSDT"
+   ],
+   "pct_year_wo_top3_coins": -120.9,
+   "turnover_per_day": 5.15
+  },
+  "ML_y24h|H4|k3|invvol": {
+   "days": 548,
+   "pct_day": -0.488,
+   "pct_year": -178.1,
+   "sharpe": -2.87,
+   "t": -3.52,
+   "max_dd_pct": -301.7,
+   "by_year_pct": {
+    "2025": -224.8,
+    "2026": -131.1
+   },
+   "months_pos": "5/18",
+   "pct_year_wo_best5days": -212.7,
+   "top3_coins": [
+    "BEATUSDT",
+    "LABUSDT",
+    "HUSDT"
+   ],
+   "pct_year_wo_top3_coins": -236.1,
+   "turnover_per_day": 6.03
+  },
+  "ML_y24h|H4|k5|eq": {
+   "days": 548,
+   "pct_day": -0.186,
+   "pct_year": -67.9,
+   "sharpe": -1.23,
+   "t": -1.51,
+   "max_dd_pct": -141.9,
+   "by_year_pct": {
+    "2025": -127.9,
+    "2026": -7.5
+   },
+   "months_pos": "6/18",
+   "pct_year_wo_best5days": -101.1,
+   "top3_coins": [
+    "LABUSDT",
+    "BEATUSDT",
+    "HUSDT"
+   ],
+   "pct_year_wo_top3_coins": -120.6,
+   "turnover_per_day": 4.58
+  },
+  "ML_y24h|H4|k5|invvol": {
+   "days": 548,
+   "pct_day": -0.4666,
+   "pct_year": -170.3,
+   "sharpe": -4.09,
+   "t": -5.01,
+   "max_dd_pct": -259.1,
+   "by_year_pct": {
+    "2025": -195.4,
+    "2026": -145.0
+   },
+   "months_pos": "3/18",
+   "pct_year_wo_best5days": -190.2,
+   "top3_coins": [
+    "HUSDT",
+    "BEATUSDT",
+    "LABUSDT"
+   ],
+   "pct_year_wo_top3_coins": -194.0,
+   "turnover_per_day": 5.25
+  },
+  "ML_y24h|H4|k8|eq": {
+   "days": 548,
+   "pct_day": -0.2443,
+   "pct_year": -89.2,
+   "sharpe": -2.28,
+   "t": -2.8,
+   "max_dd_pct": -149.0,
+   "by_year_pct": {
+    "2025": -116.0,
+    "2026": -62.2
+   },
+   "months_pos": "5/18",
+   "pct_year_wo_best5days": -110.5,
+   "top3_coins": [
+    "LABUSDT",
+    "BEATUSDT",
+    "HUSDT"
+   ],
+   "pct_year_wo_top3_coins": -118.6,
+   "turnover_per_day": 3.99
+  },
+  "ML_y24h|H4|k8|invvol": {
+   "days": 548,
+   "pct_day": -0.424,
+   "pct_year": -154.8,
+   "sharpe": -5.31,
+   "t": -6.51,
+   "max_dd_pct": -233.9,
+   "by_year_pct": {
+    "2025": -153.6,
+    "2026": -155.9
+   },
+   "months_pos": "1/18",
+   "pct_year_wo_best5days": -168.3,
+   "top3_coins": [
+    "XPLUSDT",
+    "KAITOUSDT",
+    "SLXUSDT"
+   ],
+   "pct_year_wo_top3_coins": -170.2,
+   "turnover_per_day": 4.5
+  },
+  "ML_y24h|H24|k3|eq": {
+   "days": 548,
+   "pct_day": 0.289,
+   "pct_year": 105.5,
+   "sharpe": 1.54,
+   "t": 1.89,
+   "max_dd_pct": -37.7,
+   "by_year_pct": {
+    "2025": 45.5,
+    "2026": 165.9
+   },
+   "months_pos": "12/18",
+   "pct_year_wo_best5days": 59.9,
+   "top3_coins": [
+    "BEATUSDT",
+    "LABUSDT",
+    "POWERUSDT"
+   ],
+   "pct_year_wo_top3_coins": 39.3,
+   "turnover_per_day": 1.28
+  },
+  "ML_y24h|H24|k3|invvol": {
+   "days": 548,
+   "pct_day": 0.1117,
+   "pct_year": 40.8,
+   "sharpe": 0.76,
+   "t": 0.93,
+   "max_dd_pct": -45.0,
+   "by_year_pct": {
+    "2025": -12.8,
+    "2026": 94.7
+   },
+   "months_pos": "10/18",
+   "pct_year_wo_best5days": 9.2,
+   "top3_coins": [
+    "BEATUSDT",
+    "POWERUSDT",
+    "SLXUSDT"
+   ],
+   "pct_year_wo_top3_coins": -2.6,
+   "turnover_per_day": 1.41
+  },
+  "ML_y24h|H24|k5|eq": {
+   "days": 548,
+   "pct_day": 0.168,
+   "pct_year": 61.3,
+   "sharpe": 1.24,
+   "t": 1.52,
+   "max_dd_pct": -29.5,
+   "by_year_pct": {
+    "2025": 19.1,
+    "2026": 103.8
+   },
+   "months_pos": "11/18",
+   "pct_year_wo_best5days": 31.1,
+   "top3_coins": [
+    "BEATUSDT",
+    "LABUSDT",
+    "POWERUSDT"
+   ],
+   "pct_year_wo_top3_coins": 17.8,
+   "turnover_per_day": 1.15
+  },
+  "ML_y24h|H24|k5|invvol": {
+   "days": 548,
+   "pct_day": 0.024,
+   "pct_year": 8.7,
+   "sharpe": 0.22,
+   "t": 0.27,
+   "max_dd_pct": -39.5,
+   "by_year_pct": {
+    "2025": -20.5,
+    "2026": 38.2
+   },
+   "months_pos": "9/18",
+   "pct_year_wo_best5days": -14.8,
+   "top3_coins": [
+    "BEATUSDT",
+    "SLXUSDT",
+    "KAITOUSDT"
+   ],
+   "pct_year_wo_top3_coins": -14.7,
+   "turnover_per_day": 1.26
+  },
+  "ML_y24h|H24|k8|eq": {
+   "days": 548,
+   "pct_day": 0.083,
+   "pct_year": 30.3,
+   "sharpe": 0.86,
+   "t": 1.06,
+   "max_dd_pct": -22.0,
+   "by_year_pct": {
+    "2025": 13.0,
+    "2026": 47.8
+   },
+   "months_pos": "11/18",
+   "pct_year_wo_best5days": 10.6,
+   "top3_coins": [
+    "BEATUSDT",
+    "POWERUSDT",
+    "LABUSDT"
+   ],
+   "pct_year_wo_top3_coins": 5.3,
+   "turnover_per_day": 1.01
+  },
+  "ML_y24h|H24|k8|invvol": {
+   "days": 548,
+   "pct_day": -0.02,
+   "pct_year": -7.3,
+   "sharpe": -0.27,
+   "t": -0.33,
+   "max_dd_pct": -26.8,
+   "by_year_pct": {
+    "2025": -6.6,
+    "2026": -8.0
+   },
+   "months_pos": "10/18",
+   "pct_year_wo_best5days": -20.8,
+   "top3_coins": [
+    "XPLUSDT",
+    "KAITOUSDT",
+    "SLXUSDT"
+   ],
+   "pct_year_wo_top3_coins": -21.4,
+   "turnover_per_day": 1.12
+  },
+  "ML_yG0|H1|k3|eq": {
+   "days": 548,
+   "pct_day": -2.4505,
+   "pct_year": -894.4,
+   "sharpe": -10.85,
+   "t": -13.29,
+   "max_dd_pct": -1339.9,
+   "by_year_pct": {
+    "2025": -974.0,
+    "2026": -814.3
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -946.6,
+   "top3_coins": [
+    "SIRENUSDT",
+    "LABUSDT",
+    "MYXUSDT"
+   ],
+   "pct_year_wo_top3_coins": -958.5,
+   "turnover_per_day": 25.09
+  },
+  "ML_yG0|H1|k3|invvol": {
+   "days": 548,
+   "pct_day": -2.9415,
+   "pct_year": -1073.7,
+   "sharpe": -21.21,
+   "t": -25.99,
+   "max_dd_pct": -1607.7,
+   "by_year_pct": {
+    "2025": -1081.9,
+    "2026": -1065.4
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -1096.8,
+   "top3_coins": [
+    "LABUSDT",
+    "SIRENUSDT",
+    "BASUSDT"
+   ],
+   "pct_year_wo_top3_coins": -1092.1,
+   "turnover_per_day": 28.4
+  },
+  "ML_yG0|H1|k5|eq": {
+   "days": 548,
+   "pct_day": -2.3002,
+   "pct_year": -839.6,
+   "sharpe": -14.88,
+   "t": -18.24,
+   "max_dd_pct": -1257.5,
+   "by_year_pct": {
+    "2025": -921.5,
+    "2026": -757.0
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -870.1,
+   "top3_coins": [
+    "SIRENUSDT",
+    "LABUSDT",
+    "VELVETUSDT"
+   ],
+   "pct_year_wo_top3_coins": -876.0,
+   "turnover_per_day": 22.8
+  },
+  "ML_yG0|H1|k5|invvol": {
+   "days": 548,
+   "pct_day": -2.7331,
+   "pct_year": -997.6,
+   "sharpe": -31.27,
+   "t": -38.32,
+   "max_dd_pct": -1494.2,
+   "by_year_pct": {
+    "2025": -1016.5,
+    "2026": -978.6
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -1005.0,
+   "top3_coins": [
+    "TAUSDT",
+    "LIGHTUSDT",
+    "BTWUSDT"
+   ],
+   "pct_year_wo_top3_coins": -1003.4,
+   "turnover_per_day": 25.76
+  },
+  "ML_yG0|H1|k8|eq": {
+   "days": 548,
+   "pct_day": -2.1306,
+   "pct_year": -777.7,
+   "sharpe": -20.19,
+   "t": -24.73,
+   "max_dd_pct": -1165.5,
+   "by_year_pct": {
+    "2025": -804.5,
+    "2026": -750.7
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -793.9,
+   "top3_coins": [
+    "SIRENUSDT",
+    "VELVETUSDT",
+    "LIGHTUSDT"
+   ],
+   "pct_year_wo_top3_coins": -799.2,
+   "turnover_per_day": 20.53
+  },
+  "ML_yG0|H1|k8|invvol": {
+   "days": 548,
+   "pct_day": -2.4253,
+   "pct_year": -885.2,
+   "sharpe": -39.31,
+   "t": -48.17,
+   "max_dd_pct": -1326.4,
+   "by_year_pct": {
+    "2025": -881.5,
+    "2026": -889.0
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -888.6,
+   "top3_coins": [
+    "TAUSDT",
+    "FOLKSUSDT",
+    "LIGHTUSDT"
+   ],
+   "pct_year_wo_top3_coins": -888.2,
+   "turnover_per_day": 22.82
+  },
+  "ML_yG0|H4|k3|eq": {
+   "days": 548,
+   "pct_day": -0.5565,
+   "pct_year": -203.1,
+   "sharpe": -2.9,
+   "t": -3.56,
+   "max_dd_pct": -307.4,
+   "by_year_pct": {
+    "2025": -239.2,
+    "2026": -166.8
+   },
+   "months_pos": "3/18",
+   "pct_year_wo_best5days": -258.1,
+   "top3_coins": [
+    "SIRENUSDT",
+    "LABUSDT",
+    "MYXUSDT"
+   ],
+   "pct_year_wo_top3_coins": -276.8,
+   "turnover_per_day": 7.91
+  },
+  "ML_yG0|H4|k3|invvol": {
+   "days": 548,
+   "pct_day": -0.8347,
+   "pct_year": -304.7,
+   "sharpe": -7.54,
+   "t": -9.24,
+   "max_dd_pct": -456.9,
+   "by_year_pct": {
+    "2025": -301.2,
+    "2026": -308.1
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -331.1,
+   "top3_coins": [
+    "SIRENUSDT",
+    "LABUSDT",
+    "LIGHTUSDT"
+   ],
+   "pct_year_wo_top3_coins": -326.7,
+   "turnover_per_day": 8.64
+  },
+  "ML_yG0|H4|k5|eq": {
+   "days": 548,
+   "pct_day": -0.576,
+   "pct_year": -210.3,
+   "sharpe": -4.49,
+   "t": -5.5,
+   "max_dd_pct": -315.2,
+   "by_year_pct": {
+    "2025": -240.1,
+    "2026": -180.2
+   },
+   "months_pos": "2/18",
+   "pct_year_wo_best5days": -244.0,
+   "top3_coins": [
+    "SIRENUSDT",
+    "LABUSDT",
+    "AKEUSDT"
+   ],
+   "pct_year_wo_top3_coins": -252.0,
+   "turnover_per_day": 7.25
+  },
+  "ML_yG0|H4|k5|invvol": {
+   "days": 548,
+   "pct_day": -0.7985,
+   "pct_year": -291.4,
+   "sharpe": -11.59,
+   "t": -14.2,
+   "max_dd_pct": -437.1,
+   "by_year_pct": {
+    "2025": -287.5,
+    "2026": -295.4
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -302.0,
+   "top3_coins": [
+    "LABUSDT",
+    "LIGHTUSDT",
+    "AIGENSYNUSDT"
+   ],
+   "pct_year_wo_top3_coins": -297.4,
+   "turnover_per_day": 7.94
+  },
+  "ML_yG0|H4|k8|eq": {
+   "days": 548,
+   "pct_day": -0.5759,
+   "pct_year": -210.2,
+   "sharpe": -6.55,
+   "t": -8.02,
+   "max_dd_pct": -315.4,
+   "by_year_pct": {
+    "2025": -222.7,
+    "2026": -197.6
+   },
+   "months_pos": "1/18",
+   "pct_year_wo_best5days": -231.3,
+   "top3_coins": [
+    "SIRENUSDT",
+    "LABUSDT",
+    "AKEUSDT"
+   ],
+   "pct_year_wo_top3_coins": -236.1,
+   "turnover_per_day": 6.53
+  },
+  "ML_yG0|H4|k8|invvol": {
+   "days": 548,
+   "pct_day": -0.7243,
+   "pct_year": -264.4,
+   "sharpe": -14.73,
+   "t": -18.05,
+   "max_dd_pct": -396.8,
+   "by_year_pct": {
+    "2025": -255.0,
+    "2026": -273.8
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -271.6,
+   "top3_coins": [
+    "AKEUSDT",
+    "AIGENSYNUSDT",
+    "LIGHTUSDT"
+   ],
+   "pct_year_wo_top3_coins": -267.2,
+   "turnover_per_day": 7.09
+  },
+  "ML_yG0|H24|k3|eq": {
+   "days": 548,
+   "pct_day": 0.0161,
+   "pct_year": 5.9,
+   "sharpe": 0.11,
+   "t": 0.14,
+   "max_dd_pct": -60.8,
+   "by_year_pct": {
+    "2025": -17.9,
+    "2026": 29.9
+   },
+   "months_pos": "9/18",
+   "pct_year_wo_best5days": -36.6,
+   "top3_coins": [
+    "SIRENUSDT",
+    "MYXUSDT",
+    "PIPPINUSDT"
+   ],
+   "pct_year_wo_top3_coins": -48.7,
+   "turnover_per_day": 1.62
+  },
+  "ML_yG0|H24|k3|invvol": {
+   "days": 548,
+   "pct_day": -0.1024,
+   "pct_year": -37.4,
+   "sharpe": -1.24,
+   "t": -1.52,
+   "max_dd_pct": -61.4,
+   "by_year_pct": {
+    "2025": -58.9,
+    "2026": -15.7
+   },
+   "months_pos": "6/18",
+   "pct_year_wo_best5days": -60.6,
+   "top3_coins": [
+    "SIRENUSDT",
+    "PIPPINUSDT",
+    "ZECUSDT"
+   ],
+   "pct_year_wo_top3_coins": -66.8,
+   "turnover_per_day": 1.71
+  },
+  "ML_yG0|H24|k5|eq": {
+   "days": 548,
+   "pct_day": -0.034,
+   "pct_year": -12.4,
+   "sharpe": -0.35,
+   "t": -0.42,
+   "max_dd_pct": -43.0,
+   "by_year_pct": {
+    "2025": -27.0,
+    "2026": 2.3
+   },
+   "months_pos": "8/18",
+   "pct_year_wo_best5days": -40.4,
+   "top3_coins": [
+    "SIRENUSDT",
+    "MYXUSDT",
+    "AKEUSDT"
+   ],
+   "pct_year_wo_top3_coins": -47.3,
+   "turnover_per_day": 1.51
+  },
+  "ML_yG0|H24|k5|invvol": {
+   "days": 548,
+   "pct_day": -0.1383,
+   "pct_year": -50.5,
+   "sharpe": -2.65,
+   "t": -3.24,
+   "max_dd_pct": -75.9,
+   "by_year_pct": {
+    "2025": -54.6,
+    "2026": -46.3
+   },
+   "months_pos": "3/18",
+   "pct_year_wo_best5days": -61.5,
+   "top3_coins": [
+    "SIRENUSDT",
+    "PIPPINUSDT",
+    "ZECUSDT"
+   ],
+   "pct_year_wo_top3_coins": -64.0,
+   "turnover_per_day": 1.6
+  },
+  "ML_yG0|H24|k8|eq": {
+   "days": 548,
+   "pct_day": -0.0702,
+   "pct_year": -25.6,
+   "sharpe": -1.03,
+   "t": -1.26,
+   "max_dd_pct": -42.4,
+   "by_year_pct": {
+    "2025": -33.6,
+    "2026": -17.6
+   },
+   "months_pos": "6/18",
+   "pct_year_wo_best5days": -43.7,
+   "top3_coins": [
+    "SIRENUSDT",
+    "AKEUSDT",
+    "MYXUSDT"
+   ],
+   "pct_year_wo_top3_coins": -47.6,
+   "turnover_per_day": 1.38
+  },
+  "ML_yG0|H24|k8|invvol": {
+   "days": 548,
+   "pct_day": -0.1458,
+   "pct_year": -53.2,
+   "sharpe": -3.88,
+   "t": -4.76,
+   "max_dd_pct": -80.1,
+   "by_year_pct": {
+    "2025": -52.5,
+    "2026": -53.9
+   },
+   "months_pos": "2/18",
+   "pct_year_wo_best5days": -60.1,
+   "top3_coins": [
+    "SIRENUSDT",
+    "ZECUSDT",
+    "PIPPINUSDT"
+   ],
+   "pct_year_wo_top3_coins": -61.4,
+   "turnover_per_day": 1.47
+  },
+  "mom_r1h|H1|k3|eq": {
+   "days": 548,
+   "pct_day": -4.944,
+   "pct_year": -1804.6,
+   "sharpe": -19.91,
+   "t": -24.39,
+   "max_dd_pct": -2701.8,
+   "by_year_pct": {
+    "2025": -1758.2,
+    "2026": -1851.3
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -1860.3,
+   "top3_coins": [
+    "AIAUSDT",
+    "MYXUSDT",
+    "SIRENUSDT"
+   ],
+   "pct_year_wo_top3_coins": -1832.0,
+   "turnover_per_day": 38.89
+  },
+  "mom_r1h|H1|k3|invvol": {
+   "days": 548,
+   "pct_day": -5.2359,
+   "pct_year": -1911.1,
+   "sharpe": -29.43,
+   "t": -36.06,
+   "max_dd_pct": -2862.5,
+   "by_year_pct": {
+    "2025": -1859.4,
+    "2026": -1963.2
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -1941.1,
+   "top3_coins": [
+    "AIAUSDT",
+    "BAKEUSDT",
+    "EOSUSDT"
+   ],
+   "pct_year_wo_top3_coins": -1925.5,
+   "turnover_per_day": 41.4
+  },
+  "mom_r1h|H1|k5|eq": {
+   "days": 548,
+   "pct_day": -4.6881,
+   "pct_year": -1711.1,
+   "sharpe": -28.54,
+   "t": -34.97,
+   "max_dd_pct": -2564.7,
+   "by_year_pct": {
+    "2025": -1664.4,
+    "2026": -1758.3
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -1740.9,
+   "top3_coins": [
+    "AIAUSDT",
+    "MYXUSDT",
+    "BAKEUSDT"
+   ],
+   "pct_year_wo_top3_coins": -1726.6,
+   "turnover_per_day": 37.29
+  },
+  "mom_r1h|H1|k5|invvol": {
+   "days": 548,
+   "pct_day": -4.9459,
+   "pct_year": -1805.3,
+   "sharpe": -45.88,
+   "t": -56.22,
+   "max_dd_pct": -2707.4,
+   "by_year_pct": {
+    "2025": -1744.4,
+    "2026": -1866.6
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -1811.6,
+   "top3_coins": [
+    "AIAUSDT",
+    "BAKEUSDT",
+    "RAREUSDT"
+   ],
+   "pct_year_wo_top3_coins": -1811.2,
+   "turnover_per_day": 40.21
+  },
+  "mom_r1h|H1|k8|eq": {
+   "days": 548,
+   "pct_day": -4.314,
+   "pct_year": -1574.6,
+   "sharpe": -39.03,
+   "t": -47.82,
+   "max_dd_pct": -2360.3,
+   "by_year_pct": {
+    "2025": -1547.9,
+    "2026": -1601.5
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -1589.7,
+   "top3_coins": [
+    "AIAUSDT",
+    "MYXUSDT",
+    "BAKEUSDT"
+   ],
+   "pct_year_wo_top3_coins": -1583.9,
+   "turnover_per_day": 35.18
+  },
+  "mom_r1h|H1|k8|invvol": {
+   "days": 548,
+   "pct_day": -4.5395,
+   "pct_year": -1656.9,
+   "sharpe": -66.45,
+   "t": -81.43,
+   "max_dd_pct": -2484.7,
+   "by_year_pct": {
+    "2025": -1610.8,
+    "2026": -1703.4
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -1653.1,
+   "top3_coins": [
+    "AIAUSDT",
+    "BAKEUSDT",
+    "DEGOUSDT"
+   ],
+   "pct_year_wo_top3_coins": -1659.1,
+   "turnover_per_day": 38.2
+  },
+  "mom_r1h|H4|k3|eq": {
+   "days": 548,
+   "pct_day": -1.0444,
+   "pct_year": -381.2,
+   "sharpe": -6.49,
+   "t": -7.96,
+   "max_dd_pct": -569.7,
+   "by_year_pct": {
+    "2025": -412.6,
+    "2026": -349.5
+   },
+   "months_pos": "1/18",
+   "pct_year_wo_best5days": -442.8,
+   "top3_coins": [
+    "SIRENUSDT",
+    "MYXUSDT",
+    "LABUSDT"
+   ],
+   "pct_year_wo_top3_coins": -442.6,
+   "turnover_per_day": 9.76
+  },
+  "mom_r1h|H4|k3|invvol": {
+   "days": 548,
+   "pct_day": -1.1832,
+   "pct_year": -431.9,
+   "sharpe": -11.4,
+   "t": -13.97,
+   "max_dd_pct": -646.0,
+   "by_year_pct": {
+    "2025": -458.9,
+    "2026": -404.6
+   },
+   "months_pos": "1/18",
+   "pct_year_wo_best5days": -463.2,
+   "top3_coins": [
+    "SIRENUSDT",
+    "LABUSDT",
+    "MYXUSDT"
+   ],
+   "pct_year_wo_top3_coins": -456.7,
+   "turnover_per_day": 10.42
+  },
+  "mom_r1h|H4|k5|eq": {
+   "days": 548,
+   "pct_day": -1.0475,
+   "pct_year": -382.3,
+   "sharpe": -10.08,
+   "t": -12.35,
+   "max_dd_pct": -572.4,
+   "by_year_pct": {
+    "2025": -395.5,
+    "2026": -369.0
+   },
+   "months_pos": "1/18",
+   "pct_year_wo_best5days": -420.6,
+   "top3_coins": [
+    "SIRENUSDT",
+    "MYXUSDT",
+    "LABUSDT"
+   ],
+   "pct_year_wo_top3_coins": -419.6,
+   "turnover_per_day": 9.3
+  },
+  "mom_r1h|H4|k5|invvol": {
+   "days": 548,
+   "pct_day": -1.1725,
+   "pct_year": -427.9,
+   "sharpe": -19.8,
+   "t": -24.26,
+   "max_dd_pct": -641.2,
+   "by_year_pct": {
+    "2025": -425.5,
+    "2026": -430.4
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -442.0,
+   "top3_coins": [
+    "LABUSDT",
+    "SIRENUSDT",
+    "AIAUSDT"
+   ],
+   "pct_year_wo_top3_coins": -439.9,
+   "turnover_per_day": 10.07
+  },
+  "mom_r1h|H4|k8|eq": {
+   "days": 548,
+   "pct_day": -1.0039,
+   "pct_year": -366.4,
+   "sharpe": -14.74,
+   "t": -18.06,
+   "max_dd_pct": -548.7,
+   "by_year_pct": {
+    "2025": -376.0,
+    "2026": -356.8
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -389.3,
+   "top3_coins": [
+    "SIRENUSDT",
+    "MYXUSDT",
+    "LABUSDT"
+   ],
+   "pct_year_wo_top3_coins": -389.8,
+   "turnover_per_day": 8.74
+  },
+  "mom_r1h|H4|k8|invvol": {
+   "days": 548,
+   "pct_day": -1.1085,
+   "pct_year": -404.6,
+   "sharpe": -29.42,
+   "t": -36.05,
+   "max_dd_pct": -606.4,
+   "by_year_pct": {
+    "2025": -398.7,
+    "2026": -410.6
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -409.4,
+   "top3_coins": [
+    "LABUSDT",
+    "SIRENUSDT",
+    "AIAUSDT"
+   ],
+   "pct_year_wo_top3_coins": -410.0,
+   "turnover_per_day": 9.51
+  },
+  "mom_r1h|H24|k3|eq": {
+   "days": 548,
+   "pct_day": -0.118,
+   "pct_year": -43.1,
+   "sharpe": -1.64,
+   "t": -2.01,
+   "max_dd_pct": -65.8,
+   "by_year_pct": {
+    "2025": -38.1,
+    "2026": -48.1
+   },
+   "months_pos": "4/18",
+   "pct_year_wo_best5days": -73.6,
+   "top3_coins": [
+    "MYXUSDT",
+    "AIAUSDT",
+    "SIRENUSDT"
+   ],
+   "pct_year_wo_top3_coins": -72.2,
+   "turnover_per_day": 1.66
+  },
+  "mom_r1h|H24|k3|invvol": {
+   "days": 548,
+   "pct_day": -0.187,
+   "pct_year": -68.2,
+   "sharpe": -3.91,
+   "t": -4.79,
+   "max_dd_pct": -103.0,
+   "by_year_pct": {
+    "2025": -70.6,
+    "2026": -65.9
+   },
+   "months_pos": "3/18",
+   "pct_year_wo_best5days": -84.6,
+   "top3_coins": [
+    "MYXUSDT",
+    "AIAUSDT",
+    "PIPPINUSDT"
+   ],
+   "pct_year_wo_top3_coins": -79.4,
+   "turnover_per_day": 1.77
+  },
+  "mom_r1h|H24|k5|eq": {
+   "days": 548,
+   "pct_day": -0.139,
+   "pct_year": -50.7,
+   "sharpe": -2.92,
+   "t": -3.58,
+   "max_dd_pct": -76.1,
+   "by_year_pct": {
+    "2025": -46.6,
+    "2026": -54.9
+   },
+   "months_pos": "3/18",
+   "pct_year_wo_best5days": -69.7,
+   "top3_coins": [
+    "MYXUSDT",
+    "AIAUSDT",
+    "LABUSDT"
+   ],
+   "pct_year_wo_top3_coins": -67.6,
+   "turnover_per_day": 1.58
+  },
+  "mom_r1h|H24|k5|invvol": {
+   "days": 548,
+   "pct_day": -0.1876,
+   "pct_year": -68.5,
+   "sharpe": -6.85,
+   "t": -8.4,
+   "max_dd_pct": -102.7,
+   "by_year_pct": {
+    "2025": -69.8,
+    "2026": -67.1
+   },
+   "months_pos": "1/18",
+   "pct_year_wo_best5days": -76.3,
+   "top3_coins": [
+    "MYXUSDT",
+    "PIPPINUSDT",
+    "ZECUSDT"
+   ],
+   "pct_year_wo_top3_coins": -74.6,
+   "turnover_per_day": 1.71
+  },
+  "mom_r1h|H24|k8|eq": {
+   "days": 548,
+   "pct_day": -0.1382,
+   "pct_year": -50.4,
+   "sharpe": -4.38,
+   "t": -5.36,
+   "max_dd_pct": -75.5,
+   "by_year_pct": {
+    "2025": -51.4,
+    "2026": -49.4
+   },
+   "months_pos": "3/18",
+   "pct_year_wo_best5days": -62.1,
+   "top3_coins": [
+    "MYXUSDT",
+    "LABUSDT",
+    "PIPPINUSDT"
+   ],
+   "pct_year_wo_top3_coins": -61.0,
+   "turnover_per_day": 1.48
+  },
+  "mom_r1h|H24|k8|invvol": {
+   "days": 548,
+   "pct_day": -0.1756,
+   "pct_year": -64.1,
+   "sharpe": -9.8,
+   "t": -12.01,
+   "max_dd_pct": -96.1,
+   "by_year_pct": {
+    "2025": -67.4,
+    "2026": -60.8
+   },
+   "months_pos": "1/18",
+   "pct_year_wo_best5days": -68.8,
+   "top3_coins": [
+    "MYXUSDT",
+    "PIPPINUSDT",
+    "ZECUSDT"
+   ],
+   "pct_year_wo_top3_coins": -67.2,
+   "turnover_per_day": 1.61
+  },
+  "mom_r1h|H72|k3|eq": {
+   "days": 548,
+   "pct_day": 0.0275,
+   "pct_year": 10.0,
+   "sharpe": 0.67,
+   "t": 0.82,
+   "max_dd_pct": -15.9,
+   "by_year_pct": {
+    "2025": -4.5,
+    "2026": 24.7
+   },
+   "months_pos": "8/18",
+   "pct_year_wo_best5days": -6.3,
+   "top3_coins": [
+    "MYXUSDT",
+    "BEATUSDT",
+    "AIAUSDT"
+   ],
+   "pct_year_wo_top3_coins": -13.6,
+   "turnover_per_day": 0.56
+  },
+  "mom_r1h|H72|k3|invvol": {
+   "days": 548,
+   "pct_day": -0.0158,
+   "pct_year": -5.8,
+   "sharpe": -0.58,
+   "t": -0.71,
+   "max_dd_pct": -17.9,
+   "by_year_pct": {
+    "2025": -19.8,
+    "2026": 8.3
+   },
+   "months_pos": "9/18",
+   "pct_year_wo_best5days": -15.5,
+   "top3_coins": [
+    "MYXUSDT",
+    "BEATUSDT",
+    "AIAUSDT"
+   ],
+   "pct_year_wo_top3_coins": -20.0,
+   "turnover_per_day": 0.59
+  },
+  "mom_r1h|H72|k5|eq": {
+   "days": 548,
+   "pct_day": -0.0006,
+   "pct_year": -0.2,
+   "sharpe": -0.02,
+   "t": -0.03,
+   "max_dd_pct": -14.3,
+   "by_year_pct": {
+    "2025": -11.4,
+    "2026": 11.0
+   },
+   "months_pos": "6/18",
+   "pct_year_wo_best5days": -10.7,
+   "top3_coins": [
+    "MYXUSDT",
+    "BEATUSDT",
+    "LABUSDT"
+   ],
+   "pct_year_wo_top3_coins": -16.3,
+   "turnover_per_day": 0.54
+  },
+  "mom_r1h|H72|k5|invvol": {
+   "days": 548,
+   "pct_day": -0.0381,
+   "pct_year": -13.9,
+   "sharpe": -2.23,
+   "t": -2.74,
+   "max_dd_pct": -23.4,
+   "by_year_pct": {
+    "2025": -22.3,
+    "2026": -5.5
+   },
+   "months_pos": "4/18",
+   "pct_year_wo_best5days": -19.1,
+   "top3_coins": [
+    "BEATUSDT",
+    "MYXUSDT",
+    "LABUSDT"
+   ],
+   "pct_year_wo_top3_coins": -21.6,
+   "turnover_per_day": 0.58
+  },
+  "mom_r1h|H72|k8|eq": {
+   "days": 548,
+   "pct_day": -0.0176,
+   "pct_year": -6.4,
+   "sharpe": -0.97,
+   "t": -1.19,
+   "max_dd_pct": -12.3,
+   "by_year_pct": {
+    "2025": -14.3,
+    "2026": 1.5
+   },
+   "months_pos": "6/18",
+   "pct_year_wo_best5days": -13.0,
+   "top3_coins": [
+    "MYXUSDT",
+    "BEATUSDT",
+    "LABUSDT"
+   ],
+   "pct_year_wo_top3_coins": -16.5,
+   "turnover_per_day": 0.5
+  },
+  "mom_r1h|H72|k8|invvol": {
+   "days": 548,
+   "pct_day": -0.0464,
+   "pct_year": -16.9,
+   "sharpe": -4.19,
+   "t": -5.13,
+   "max_dd_pct": -25.5,
+   "by_year_pct": {
+    "2025": -21.7,
+    "2026": -12.1
+   },
+   "months_pos": "1/18",
+   "pct_year_wo_best5days": -20.1,
+   "top3_coins": [
+    "BEATUSDT",
+    "MYXUSDT",
+    "LABUSDT"
+   ],
+   "pct_year_wo_top3_coins": -20.7,
+   "turnover_per_day": 0.54
+  },
+  "mom_r1h|H168|k3|eq": {
+   "days": 548,
+   "pct_day": 0.0141,
+   "pct_year": 5.1,
+   "sharpe": 0.6,
+   "t": 0.73,
+   "max_dd_pct": -8.0,
+   "by_year_pct": {
+    "2025": -4.2,
+    "2026": 14.5
+   },
+   "months_pos": "9/18",
+   "pct_year_wo_best5days": -2.8,
+   "top3_coins": [
+    "RIVERUSDT",
+    "MYXUSDT",
+    "AIAUSDT"
+   ],
+   "pct_year_wo_top3_coins": -3.6,
+   "turnover_per_day": 0.25
+  },
+  "mom_r1h|H168|k3|invvol": {
+   "days": 548,
+   "pct_day": -0.0021,
+   "pct_year": -0.7,
+   "sharpe": -0.13,
+   "t": -0.16,
+   "max_dd_pct": -8.2,
+   "by_year_pct": {
+    "2025": -9.7,
+    "2026": 8.2
+   },
+   "months_pos": "8/18",
+   "pct_year_wo_best5days": -4.9,
+   "top3_coins": [
+    "BEATUSDT",
+    "AIAUSDT",
+    "LABUSDT"
+   ],
+   "pct_year_wo_top3_coins": -6.2,
+   "turnover_per_day": 0.26
+  },
+  "mom_r1h|H168|k5|eq": {
+   "days": 548,
+   "pct_day": 0.0049,
+   "pct_year": 1.8,
+   "sharpe": 0.32,
+   "t": 0.39,
+   "max_dd_pct": -6.1,
+   "by_year_pct": {
+    "2025": -5.0,
+    "2026": 8.6
+   },
+   "months_pos": "9/18",
+   "pct_year_wo_best5days": -2.8,
+   "top3_coins": [
+    "BEATUSDT",
+    "RIVERUSDT",
+    "AIAUSDT"
+   ],
+   "pct_year_wo_top3_coins": -4.5,
+   "turnover_per_day": 0.23
+  },
+  "mom_r1h|H168|k5|invvol": {
+   "days": 548,
+   "pct_day": -0.0107,
+   "pct_year": -3.9,
+   "sharpe": -1.01,
+   "t": -1.24,
+   "max_dd_pct": -9.6,
+   "by_year_pct": {
+    "2025": -9.0,
+    "2026": 1.3
+   },
+   "months_pos": "7/18",
+   "pct_year_wo_best5days": -6.8,
+   "top3_coins": [
+    "BEATUSDT",
+    "ZECUSDT",
+    "LABUSDT"
+   ],
+   "pct_year_wo_top3_coins": -8.2,
+   "turnover_per_day": 0.25
+  },
+  "mom_r1h|H168|k8|eq": {
+   "days": 548,
+   "pct_day": -0.0033,
+   "pct_year": -1.2,
+   "sharpe": -0.3,
+   "t": -0.37,
+   "max_dd_pct": -5.8,
+   "by_year_pct": {
+    "2025": -5.7,
+    "2026": 3.4
+   },
+   "months_pos": "7/18",
+   "pct_year_wo_best5days": -4.3,
+   "top3_coins": [
+    "BEATUSDT",
+    "RIVERUSDT",
+    "LABUSDT"
+   ],
+   "pct_year_wo_top3_coins": -5.8,
+   "turnover_per_day": 0.22
+  },
+  "mom_r1h|H168|k8|invvol": {
+   "days": 548,
+   "pct_day": -0.0157,
+   "pct_year": -5.7,
+   "sharpe": -2.08,
+   "t": -2.55,
+   "max_dd_pct": -9.7,
+   "by_year_pct": {
+    "2025": -7.9,
+    "2026": -3.5
+   },
+   "months_pos": "5/18",
+   "pct_year_wo_best5days": -7.9,
+   "top3_coins": [
+    "BEATUSDT",
+    "LABUSDT",
+    "AIAUSDT"
+   ],
+   "pct_year_wo_top3_coins": -8.4,
+   "turnover_per_day": 0.24
+  },
+  "rev_r1h|H1|k3|eq": {
+   "days": 548,
+   "pct_day": -4.2518,
+   "pct_year": -1551.9,
+   "sharpe": -17.83,
+   "t": -21.84,
+   "max_dd_pct": -2328.9,
+   "by_year_pct": {
+    "2025": -1651.9,
+    "2026": -1451.2
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -1576.0,
+   "top3_coins": [
+    "BTWUSDT",
+    "TAUSDT",
+    "PLAYUSDT"
+   ],
+   "pct_year_wo_top3_coins": -1571.9,
+   "turnover_per_day": 38.89
+  },
+  "rev_r1h|H1|k3|invvol": {
+   "days": 548,
+   "pct_day": -4.4964,
+   "pct_year": -1641.2,
+   "sharpe": -26.36,
+   "t": -32.3,
+   "max_dd_pct": -2461.0,
+   "by_year_pct": {
+    "2025": -1689.4,
+    "2026": -1592.7
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -1657.0,
+   "top3_coins": [
+    "TAUSDT",
+    "BTWUSDT",
+    "HOMEUSDT"
+   ],
+   "pct_year_wo_top3_coins": -1652.0,
+   "turnover_per_day": 41.4
+  },
+  "rev_r1h|H1|k5|eq": {
+   "days": 548,
+   "pct_day": -4.0478,
+   "pct_year": -1477.4,
+   "sharpe": -25.83,
+   "t": -31.65,
+   "max_dd_pct": -2213.9,
+   "by_year_pct": {
+    "2025": -1578.5,
+    "2026": -1375.6
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -1489.6,
+   "top3_coins": [
+    "BTWUSDT",
+    "TAUSDT",
+    "ALCHUSDT"
+   ],
+   "pct_year_wo_top3_coins": -1489.0,
+   "turnover_per_day": 37.29
+  },
+  "rev_r1h|H1|k5|invvol": {
+   "days": 548,
+   "pct_day": -4.3657,
+   "pct_year": -1593.5,
+   "sharpe": -43.19,
+   "t": -52.93,
+   "max_dd_pct": -2386.4,
+   "by_year_pct": {
+    "2025": -1637.2,
+    "2026": -1549.5
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -1597.2,
+   "top3_coins": [
+    "TAUSDT",
+    "ALCHUSDT",
+    "HOMEUSDT"
+   ],
+   "pct_year_wo_top3_coins": -1598.0,
+   "turnover_per_day": 40.21
+  },
+  "rev_r1h|H1|k8|eq": {
+   "days": 548,
+   "pct_day": -3.8178,
+   "pct_year": -1393.5,
+   "sharpe": -36.37,
+   "t": -44.56,
+   "max_dd_pct": -2087.9,
+   "by_year_pct": {
+    "2025": -1472.2,
+    "2026": -1314.2
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -1398.4,
+   "top3_coins": [
+    "BTWUSDT",
+    "ALCHUSDT",
+    "PLAYUSDT"
+   ],
+   "pct_year_wo_top3_coins": -1399.1,
+   "turnover_per_day": 35.18
+  },
+  "rev_r1h|H1|k8|invvol": {
+   "days": 548,
+   "pct_day": -4.1201,
+   "pct_year": -1503.8,
+   "sharpe": -66.81,
+   "t": -81.86,
+   "max_dd_pct": -2252.5,
+   "by_year_pct": {
+    "2025": -1535.2,
+    "2026": -1472.2
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -1500.7,
+   "top3_coins": [
+    "PLAYUSDT",
+    "TAUSDT",
+    "ALCHUSDT"
+   ],
+   "pct_year_wo_top3_coins": -1505.7,
+   "turnover_per_day": 38.2
+  },
+  "rev_r1h|H4|k3|eq": {
+   "days": 548,
+   "pct_day": -1.2635,
+   "pct_year": -461.2,
+   "sharpe": -7.93,
+   "t": -9.71,
+   "max_dd_pct": -692.8,
+   "by_year_pct": {
+    "2025": -445.9,
+    "2026": -476.6
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -482.9,
+   "top3_coins": [
+    "FHEUSDT",
+    "BSBUSDT",
+    "LIGHTUSDT"
+   ],
+   "pct_year_wo_top3_coins": -473.2,
+   "turnover_per_day": 9.76
+  },
+  "rev_r1h|H4|k3|invvol": {
+   "days": 548,
+   "pct_day": -1.2665,
+   "pct_year": -462.3,
+   "sharpe": -12.29,
+   "t": -15.05,
+   "max_dd_pct": -694.0,
+   "by_year_pct": {
+    "2025": -435.6,
+    "2026": -489.1
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -474.8,
+   "top3_coins": [
+    "AIOTUSDT",
+    "SIGNUSDT",
+    "FHEUSDT"
+   ],
+   "pct_year_wo_top3_coins": -467.5,
+   "turnover_per_day": 10.42
+  },
+  "rev_r1h|H4|k5|eq": {
+   "days": 548,
+   "pct_day": -1.1319,
+   "pct_year": -413.1,
+   "sharpe": -11.01,
+   "t": -13.49,
+   "max_dd_pct": -620.1,
+   "by_year_pct": {
+    "2025": -415.6,
+    "2026": -410.7
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -424.7,
+   "top3_coins": [
+    "LIGHTUSDT",
+    "BSBUSDT",
+    "BTWUSDT"
+   ],
+   "pct_year_wo_top3_coins": -419.2,
+   "turnover_per_day": 9.3
+  },
+  "rev_r1h|H4|k5|invvol": {
+   "days": 548,
+   "pct_day": -1.1591,
+   "pct_year": -423.1,
+   "sharpe": -19.84,
+   "t": -24.31,
+   "max_dd_pct": -634.3,
+   "by_year_pct": {
+    "2025": -422.0,
+    "2026": -424.2
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -427.9,
+   "top3_coins": [
+    "AIOTUSDT",
+    "BTRUSDT",
+    "BULLAUSDT"
+   ],
+   "pct_year_wo_top3_coins": -425.0,
+   "turnover_per_day": 10.07
+  },
+  "rev_r1h|H4|k8|eq": {
+   "days": 548,
+   "pct_day": -1.0157,
+   "pct_year": -370.7,
+   "sharpe": -15.06,
+   "t": -18.46,
+   "max_dd_pct": -556.0,
+   "by_year_pct": {
+    "2025": -376.5,
+    "2026": -364.9
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -377.0,
+   "top3_coins": [
+    "LIGHTUSDT",
+    "AIOTUSDT",
+    "FHEUSDT"
+   ],
+   "pct_year_wo_top3_coins": -374.1,
+   "turnover_per_day": 8.74
+  },
+  "rev_r1h|H4|k8|invvol": {
+   "days": 548,
+   "pct_day": -1.0487,
+   "pct_year": -382.8,
+   "sharpe": -28.3,
+   "t": -34.67,
+   "max_dd_pct": -573.7,
+   "by_year_pct": {
+    "2025": -386.8,
+    "2026": -378.7
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -385.8,
+   "top3_coins": [
+    "PLAYUSDT",
+    "TNSRUSDT",
+    "BULLAUSDT"
+   ],
+   "pct_year_wo_top3_coins": -384.3,
+   "turnover_per_day": 9.51
+  },
+  "rev_r1h|H24|k3|eq": {
+   "days": 548,
+   "pct_day": -0.275,
+   "pct_year": -100.4,
+   "sharpe": -3.82,
+   "t": -4.68,
+   "max_dd_pct": -152.6,
+   "by_year_pct": {
+    "2025": -107.5,
+    "2026": -93.2
+   },
+   "months_pos": "3/18",
+   "pct_year_wo_best5days": -110.2,
+   "top3_coins": [
+    "LIGHTUSDT",
+    "ZEREBROUSDT",
+    "BSBUSDT"
+   ],
+   "pct_year_wo_top3_coins": -104.4,
+   "turnover_per_day": 1.66
+  },
+  "rev_r1h|H24|k3|invvol": {
+   "days": 548,
+   "pct_day": -0.2282,
+   "pct_year": -83.3,
+   "sharpe": -4.78,
+   "t": -5.85,
+   "max_dd_pct": -126.3,
+   "by_year_pct": {
+    "2025": -80.4,
+    "2026": -86.2
+   },
+   "months_pos": "1/18",
+   "pct_year_wo_best5days": -90.7,
+   "top3_coins": [
+    "ZEREBROUSDT",
+    "ACEUSDT",
+    "FILUSDT"
+   ],
+   "pct_year_wo_top3_coins": -86.1,
+   "turnover_per_day": 1.77
+  },
+  "rev_r1h|H24|k5|eq": {
+   "days": 548,
+   "pct_day": -0.2317,
+   "pct_year": -84.6,
+   "sharpe": -4.88,
+   "t": -5.98,
+   "max_dd_pct": -128.0,
+   "by_year_pct": {
+    "2025": -90.6,
+    "2026": -78.4
+   },
+   "months_pos": "2/18",
+   "pct_year_wo_best5days": -90.7,
+   "top3_coins": [
+    "LIGHTUSDT",
+    "AKEUSDT",
+    "ZEREBROUSDT"
+   ],
+   "pct_year_wo_top3_coins": -87.1,
+   "turnover_per_day": 1.58
+  },
+  "rev_r1h|H24|k5|invvol": {
+   "days": 548,
+   "pct_day": -0.2079,
+   "pct_year": -75.9,
+   "sharpe": -7.6,
+   "t": -9.32,
+   "max_dd_pct": -114.4,
+   "by_year_pct": {
+    "2025": -73.3,
+    "2026": -78.5
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -78.9,
+   "top3_coins": [
+    "UBUSDT",
+    "PIEVERSEUSDT",
+    "PROMUSDT"
+   ],
+   "pct_year_wo_top3_coins": -77.8,
+   "turnover_per_day": 1.71
+  },
+  "rev_r1h|H24|k8|eq": {
+   "days": 548,
+   "pct_day": -0.204,
+   "pct_year": -74.4,
+   "sharpe": -6.47,
+   "t": -7.93,
+   "max_dd_pct": -112.5,
+   "by_year_pct": {
+    "2025": -75.2,
+    "2026": -73.7
+   },
+   "months_pos": "1/18",
+   "pct_year_wo_best5days": -78.2,
+   "top3_coins": [
+    "AKEUSDT",
+    "LIGHTUSDT",
+    "BTRUSDT"
+   ],
+   "pct_year_wo_top3_coins": -76.9,
+   "turnover_per_day": 1.48
+  },
+  "rev_r1h|H24|k8|invvol": {
+   "days": 548,
+   "pct_day": -0.1899,
+   "pct_year": -69.3,
+   "sharpe": -10.63,
+   "t": -13.03,
+   "max_dd_pct": -104.4,
+   "by_year_pct": {
+    "2025": -64.9,
+    "2026": -73.8
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -71.0,
+   "top3_coins": [
+    "UBUSDT",
+    "AKEUSDT",
+    "COTIUSDT"
+   ],
+   "pct_year_wo_top3_coins": -70.6,
+   "turnover_per_day": 1.61
+  },
+  "rev_r1h|H72|k3|eq": {
+   "days": 548,
+   "pct_day": -0.1609,
+   "pct_year": -58.7,
+   "sharpe": -3.92,
+   "t": -4.8,
+   "max_dd_pct": -89.8,
+   "by_year_pct": {
+    "2025": -44.4,
+    "2026": -73.1
+   },
+   "months_pos": "3/18",
+   "pct_year_wo_best5days": -65.1,
+   "top3_coins": [
+    "UBUSDT",
+    "FARTCOINUSDT",
+    "ZEREBROUSDT"
+   ],
+   "pct_year_wo_top3_coins": -61.7,
+   "turnover_per_day": 0.56
+  },
+  "rev_r1h|H72|k3|invvol": {
+   "days": 548,
+   "pct_day": -0.1241,
+   "pct_year": -45.3,
+   "sharpe": -4.56,
+   "t": -5.59,
+   "max_dd_pct": -69.2,
+   "by_year_pct": {
+    "2025": -30.8,
+    "2026": -59.9
+   },
+   "months_pos": "2/18",
+   "pct_year_wo_best5days": -49.4,
+   "top3_coins": [
+    "FARTCOINUSDT",
+    "NEIROUSDT",
+    "UBUSDT"
+   ],
+   "pct_year_wo_top3_coins": -47.9,
+   "turnover_per_day": 0.59
+  },
+  "rev_r1h|H72|k5|eq": {
+   "days": 548,
+   "pct_day": -0.1253,
+   "pct_year": -45.7,
+   "sharpe": -4.61,
+   "t": -5.65,
+   "max_dd_pct": -69.8,
+   "by_year_pct": {
+    "2025": -34.9,
+    "2026": -56.7
+   },
+   "months_pos": "2/18",
+   "pct_year_wo_best5days": -49.7,
+   "top3_coins": [
+    "UBUSDT",
+    "COTIUSDT",
+    "BTRUSDT"
+   ],
+   "pct_year_wo_top3_coins": -48.0,
+   "turnover_per_day": 0.54
+  },
+  "rev_r1h|H72|k5|invvol": {
+   "days": 548,
+   "pct_day": -0.0952,
+   "pct_year": -34.7,
+   "sharpe": -5.57,
+   "t": -6.83,
+   "max_dd_pct": -52.8,
+   "by_year_pct": {
+    "2025": -25.7,
+    "2026": -43.8
+   },
+   "months_pos": "1/18",
+   "pct_year_wo_best5days": -37.3,
+   "top3_coins": [
+    "UBUSDT",
+    "COTIUSDT",
+    "NEIROUSDT"
+   ],
+   "pct_year_wo_top3_coins": -36.6,
+   "turnover_per_day": 0.58
+  },
+  "rev_r1h|H72|k8|eq": {
+   "days": 548,
+   "pct_day": -0.0987,
+   "pct_year": -36.0,
+   "sharpe": -5.43,
+   "t": -6.65,
+   "max_dd_pct": -54.8,
+   "by_year_pct": {
+    "2025": -28.4,
+    "2026": -43.7
+   },
+   "months_pos": "1/18",
+   "pct_year_wo_best5days": -38.6,
+   "top3_coins": [
+    "UBUSDT",
+    "AKEUSDT",
+    "COTIUSDT"
+   ],
+   "pct_year_wo_top3_coins": -37.7,
+   "turnover_per_day": 0.5
+  },
+  "rev_r1h|H72|k8|invvol": {
+   "days": 548,
+   "pct_day": -0.077,
+   "pct_year": -28.1,
+   "sharpe": -6.95,
+   "t": -8.52,
+   "max_dd_pct": -42.6,
+   "by_year_pct": {
+    "2025": -22.8,
+    "2026": -33.5
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -29.6,
+   "top3_coins": [
+    "UBUSDT",
+    "COTIUSDT",
+    "NEIROUSDT"
+   ],
+   "pct_year_wo_top3_coins": -29.1,
+   "turnover_per_day": 0.54
+  },
+  "rev_r1h|H168|k3|eq": {
+   "days": 548,
+   "pct_day": -0.0722,
+   "pct_year": -26.3,
+   "sharpe": -3.06,
+   "t": -3.75,
+   "max_dd_pct": -40.6,
+   "by_year_pct": {
+    "2025": -17.0,
+    "2026": -35.7
+   },
+   "months_pos": "2/18",
+   "pct_year_wo_best5days": -31.5,
+   "top3_coins": [
+    "ALCHUSDT",
+    "ALLOUSDT",
+    "UBUSDT"
+   ],
+   "pct_year_wo_top3_coins": -28.2,
+   "turnover_per_day": 0.25
+  },
+  "rev_r1h|H168|k3|invvol": {
+   "days": 548,
+   "pct_day": -0.0584,
+   "pct_year": -21.3,
+   "sharpe": -3.64,
+   "t": -4.46,
+   "max_dd_pct": -33.1,
+   "by_year_pct": {
+    "2025": -12.1,
+    "2026": -30.6
+   },
+   "months_pos": "2/18",
+   "pct_year_wo_best5days": -24.7,
+   "top3_coins": [
+    "ALCHUSDT",
+    "FARTCOINUSDT",
+    "ALLOUSDT"
+   ],
+   "pct_year_wo_top3_coins": -23.1,
+   "turnover_per_day": 0.26
+  },
+  "rev_r1h|H168|k5|eq": {
+   "days": 548,
+   "pct_day": -0.0598,
+   "pct_year": -21.8,
+   "sharpe": -3.89,
+   "t": -4.76,
+   "max_dd_pct": -33.3,
+   "by_year_pct": {
+    "2025": -15.1,
+    "2026": -28.7
+   },
+   "months_pos": "1/18",
+   "pct_year_wo_best5days": -25.2,
+   "top3_coins": [
+    "SIRENUSDT",
+    "AKEUSDT",
+    "UBUSDT"
+   ],
+   "pct_year_wo_top3_coins": -23.4,
+   "turnover_per_day": 0.23
+  },
+  "rev_r1h|H168|k5|invvol": {
+   "days": 548,
+   "pct_day": -0.047,
+   "pct_year": -17.2,
+   "sharpe": -4.44,
+   "t": -5.45,
+   "max_dd_pct": -26.1,
+   "by_year_pct": {
+    "2025": -11.6,
+    "2026": -22.7
+   },
+   "months_pos": "2/18",
+   "pct_year_wo_best5days": -18.9,
+   "top3_coins": [
+    "AKEUSDT",
+    "COTIUSDT",
+    "HOMEUSDT"
+   ],
+   "pct_year_wo_top3_coins": -18.5,
+   "turnover_per_day": 0.25
+  },
+  "rev_r1h|H168|k8|eq": {
+   "days": 548,
+   "pct_day": -0.0476,
+   "pct_year": -17.4,
+   "sharpe": -4.41,
+   "t": -5.4,
+   "max_dd_pct": -26.4,
+   "by_year_pct": {
+    "2025": -12.8,
+    "2026": -21.9
+   },
+   "months_pos": "1/18",
+   "pct_year_wo_best5days": -19.7,
+   "top3_coins": [
+    "AKEUSDT",
+    "SIRENUSDT",
+    "COTIUSDT"
+   ],
+   "pct_year_wo_top3_coins": -18.8,
+   "turnover_per_day": 0.22
+  },
+  "rev_r1h|H168|k8|invvol": {
+   "days": 548,
+   "pct_day": -0.0378,
+   "pct_year": -13.8,
+   "sharpe": -5.01,
+   "t": -6.14,
+   "max_dd_pct": -21.0,
+   "by_year_pct": {
+    "2025": -11.3,
+    "2026": -16.3
+   },
+   "months_pos": "2/18",
+   "pct_year_wo_best5days": -15.0,
+   "top3_coins": [
+    "AKEUSDT",
+    "MYXUSDT",
+    "COTIUSDT"
+   ],
+   "pct_year_wo_top3_coins": -14.6,
+   "turnover_per_day": 0.24
+  },
+  "mom_r4h|H1|k3|eq": {
+   "days": 548,
+   "pct_day": -2.461,
+   "pct_year": -898.3,
+   "sharpe": -8.7,
+   "t": -10.66,
+   "max_dd_pct": -1344.9,
+   "by_year_pct": {
+    "2025": -1021.3,
+    "2026": -774.4
+   },
+   "months_pos": "1/18",
+   "pct_year_wo_best5days": -983.4,
+   "top3_coins": [
+    "SIRENUSDT",
+    "MYXUSDT",
+    "VELVETUSDT"
+   ],
+   "pct_year_wo_top3_coins": -973.1,
+   "turnover_per_day": 21.76
+  },
+  "mom_r4h|H1|k3|invvol": {
+   "days": 548,
+   "pct_day": -3.0192,
+   "pct_year": -1102.0,
+   "sharpe": -15.39,
+   "t": -18.86,
+   "max_dd_pct": -1648.0,
+   "by_year_pct": {
+    "2025": -1160.0,
+    "2026": -1043.6
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -1145.7,
+   "top3_coins": [
+    "AIAUSDT",
+    "MYXUSDT",
+    "VELVETUSDT"
+   ],
+   "pct_year_wo_top3_coins": -1131.6,
+   "turnover_per_day": 25.71
+  },
+  "mom_r4h|H1|k5|eq": {
+   "days": 548,
+   "pct_day": -2.3161,
+   "pct_year": -845.4,
+   "sharpe": -12.34,
+   "t": -15.12,
+   "max_dd_pct": -1265.3,
+   "by_year_pct": {
+    "2025": -933.8,
+    "2026": -756.3
+   },
+   "months_pos": "1/18",
+   "pct_year_wo_best5days": -896.1,
+   "top3_coins": [
+    "SIRENUSDT",
+    "MYXUSDT",
+    "AIAUSDT"
+   ],
+   "pct_year_wo_top3_coins": -891.5,
+   "turnover_per_day": 20.15
+  },
+  "mom_r4h|H1|k5|invvol": {
+   "days": 548,
+   "pct_day": -2.8137,
+   "pct_year": -1027.0,
+   "sharpe": -23.76,
+   "t": -29.11,
+   "max_dd_pct": -1536.2,
+   "by_year_pct": {
+    "2025": -1051.2,
+    "2026": -1002.7
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -1043.7,
+   "top3_coins": [
+    "AIAUSDT",
+    "LABUSDT",
+    "SIRENUSDT"
+   ],
+   "pct_year_wo_top3_coins": -1042.5,
+   "turnover_per_day": 24.21
+  },
+  "mom_r4h|H1|k8|eq": {
+   "days": 548,
+   "pct_day": -2.0642,
+   "pct_year": -753.4,
+   "sharpe": -16.49,
+   "t": -20.2,
+   "max_dd_pct": -1126.7,
+   "by_year_pct": {
+    "2025": -814.1,
+    "2026": -692.3
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -784.7,
+   "top3_coins": [
+    "SIRENUSDT",
+    "MYXUSDT",
+    "AIAUSDT"
+   ],
+   "pct_year_wo_top3_coins": -782.9,
+   "turnover_per_day": 18.24
+  },
+  "mom_r4h|H1|k8|invvol": {
+   "days": 548,
+   "pct_day": -2.4535,
+   "pct_year": -895.5,
+   "sharpe": -31.11,
+   "t": -38.11,
+   "max_dd_pct": -1341.2,
+   "by_year_pct": {
+    "2025": -901.5,
+    "2026": -889.5
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -903.8,
+   "top3_coins": [
+    "AIAUSDT",
+    "SIRENUSDT",
+    "LABUSDT"
+   ],
+   "pct_year_wo_top3_coins": -904.4,
+   "turnover_per_day": 21.88
+  },
+  "mom_r4h|H4|k3|eq": {
+   "days": 548,
+   "pct_day": -0.9846,
+   "pct_year": -359.4,
+   "sharpe": -4.29,
+   "t": -5.25,
+   "max_dd_pct": -548.9,
+   "by_year_pct": {
+    "2025": -441.4,
+    "2026": -276.8
+   },
+   "months_pos": "2/18",
+   "pct_year_wo_best5days": -437.4,
+   "top3_coins": [
+    "SIRENUSDT",
+    "AIAUSDT",
+    "MYXUSDT"
+   ],
+   "pct_year_wo_top3_coins": -439.3,
+   "turnover_per_day": 9.77
+  },
+  "mom_r4h|H4|k3|invvol": {
+   "days": 548,
+   "pct_day": -1.1775,
+   "pct_year": -429.8,
+   "sharpe": -7.61,
+   "t": -9.33,
+   "max_dd_pct": -648.4,
+   "by_year_pct": {
+    "2025": -494.5,
+    "2026": -364.6
+   },
+   "months_pos": "1/18",
+   "pct_year_wo_best5days": -469.1,
+   "top3_coins": [
+    "SIRENUSDT",
+    "AIAUSDT",
+    "LABUSDT"
+   ],
+   "pct_year_wo_top3_coins": -473.1,
+   "turnover_per_day": 10.43
+  },
+  "mom_r4h|H4|k5|eq": {
+   "days": 548,
+   "pct_day": -0.9866,
+   "pct_year": -360.1,
+   "sharpe": -6.54,
+   "t": -8.01,
+   "max_dd_pct": -546.7,
+   "by_year_pct": {
+    "2025": -420.5,
+    "2026": -299.3
+   },
+   "months_pos": "1/18",
+   "pct_year_wo_best5days": -408.2,
+   "top3_coins": [
+    "SIRENUSDT",
+    "AIAUSDT",
+    "MYXUSDT"
+   ],
+   "pct_year_wo_top3_coins": -411.6,
+   "turnover_per_day": 9.35
+  },
+  "mom_r4h|H4|k5|invvol": {
+   "days": 548,
+   "pct_day": -1.1226,
+   "pct_year": -409.8,
+   "sharpe": -12.1,
+   "t": -14.83,
+   "max_dd_pct": -617.8,
+   "by_year_pct": {
+    "2025": -450.3,
+    "2026": -368.9
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -429.2,
+   "top3_coins": [
+    "LABUSDT",
+    "AIAUSDT",
+    "SIRENUSDT"
+   ],
+   "pct_year_wo_top3_coins": -431.1,
+   "turnover_per_day": 10.1
+  },
+  "mom_r4h|H4|k8|eq": {
+   "days": 548,
+   "pct_day": -0.9359,
+   "pct_year": -341.6,
+   "sharpe": -9.2,
+   "t": -11.27,
+   "max_dd_pct": -515.2,
+   "by_year_pct": {
+    "2025": -389.2,
+    "2026": -293.6
+   },
+   "months_pos": "1/18",
+   "pct_year_wo_best5days": -372.2,
+   "top3_coins": [
+    "SIRENUSDT",
+    "AIAUSDT",
+    "MYXUSDT"
+   ],
+   "pct_year_wo_top3_coins": -373.8,
+   "turnover_per_day": 8.81
+  },
+  "mom_r4h|H4|k8|invvol": {
+   "days": 548,
+   "pct_day": -1.0397,
+   "pct_year": -379.5,
+   "sharpe": -16.34,
+   "t": -20.03,
+   "max_dd_pct": -570.0,
+   "by_year_pct": {
+    "2025": -409.8,
+    "2026": -349.0
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -391.4,
+   "top3_coins": [
+    "LABUSDT",
+    "AIAUSDT",
+    "MYXUSDT"
+   ],
+   "pct_year_wo_top3_coins": -390.7,
+   "turnover_per_day": 9.58
+  },
+  "mom_r4h|H24|k3|eq": {
+   "days": 548,
+   "pct_day": -0.0785,
+   "pct_year": -28.6,
+   "sharpe": -0.69,
+   "t": -0.84,
+   "max_dd_pct": -53.8,
+   "by_year_pct": {
+    "2025": -35.6,
+    "2026": -21.7
+   },
+   "months_pos": "5/18",
+   "pct_year_wo_best5days": -67.3,
+   "top3_coins": [
+    "MYXUSDT",
+    "PIPPINUSDT",
+    "AIAUSDT"
+   ],
+   "pct_year_wo_top3_coins": -68.1,
+   "turnover_per_day": 1.66
+  },
+  "mom_r4h|H24|k3|invvol": {
+   "days": 548,
+   "pct_day": -0.1671,
+   "pct_year": -61.0,
+   "sharpe": -2.09,
+   "t": -2.56,
+   "max_dd_pct": -94.3,
+   "by_year_pct": {
+    "2025": -68.9,
+    "2026": -53.0
+   },
+   "months_pos": "3/18",
+   "pct_year_wo_best5days": -84.7,
+   "top3_coins": [
+    "PIPPINUSDT",
+    "ZECUSDT",
+    "MYXUSDT"
+   ],
+   "pct_year_wo_top3_coins": -85.1,
+   "turnover_per_day": 1.76
+  },
+  "mom_r4h|H24|k5|eq": {
+   "days": 548,
+   "pct_day": -0.099,
+   "pct_year": -36.1,
+   "sharpe": -1.25,
+   "t": -1.53,
+   "max_dd_pct": -59.9,
+   "by_year_pct": {
+    "2025": -48.6,
+    "2026": -23.5
+   },
+   "months_pos": "4/18",
+   "pct_year_wo_best5days": -64.2,
+   "top3_coins": [
+    "MYXUSDT",
+    "PIPPINUSDT",
+    "ZECUSDT"
+   ],
+   "pct_year_wo_top3_coins": -63.7,
+   "turnover_per_day": 1.58
+  },
+  "mom_r4h|H24|k5|invvol": {
+   "days": 548,
+   "pct_day": -0.1567,
+   "pct_year": -57.2,
+   "sharpe": -3.08,
+   "t": -3.78,
+   "max_dd_pct": -87.6,
+   "by_year_pct": {
+    "2025": -71.6,
+    "2026": -42.7
+   },
+   "months_pos": "3/18",
+   "pct_year_wo_best5days": -72.6,
+   "top3_coins": [
+    "ZECUSDT",
+    "PIPPINUSDT",
+    "MYXUSDT"
+   ],
+   "pct_year_wo_top3_coins": -73.2,
+   "turnover_per_day": 1.7
+  },
+  "mom_r4h|H24|k8|eq": {
+   "days": 548,
+   "pct_day": -0.1146,
+   "pct_year": -41.8,
+   "sharpe": -2.11,
+   "t": -2.59,
+   "max_dd_pct": -64.1,
+   "by_year_pct": {
+    "2025": -50.2,
+    "2026": -33.4
+   },
+   "months_pos": "3/18",
+   "pct_year_wo_best5days": -60.2,
+   "top3_coins": [
+    "MYXUSDT",
+    "PIPPINUSDT",
+    "ZECUSDT"
+   ],
+   "pct_year_wo_top3_coins": -59.2,
+   "turnover_per_day": 1.48
+  },
+  "mom_r4h|H24|k8|invvol": {
+   "days": 548,
+   "pct_day": -0.1564,
+   "pct_year": -57.1,
+   "sharpe": -4.68,
+   "t": -5.73,
+   "max_dd_pct": -85.8,
+   "by_year_pct": {
+    "2025": -67.4,
+    "2026": -46.7
+   },
+   "months_pos": "1/18",
+   "pct_year_wo_best5days": -67.3,
+   "top3_coins": [
+    "ZECUSDT",
+    "PIPPINUSDT",
+    "MYXUSDT"
+   ],
+   "pct_year_wo_top3_coins": -65.4,
+   "turnover_per_day": 1.61
+  },
+  "mom_r4h|H72|k3|eq": {
+   "days": 548,
+   "pct_day": 0.0762,
+   "pct_year": 27.8,
+   "sharpe": 1.14,
+   "t": 1.39,
+   "max_dd_pct": -22.9,
+   "by_year_pct": {
+    "2025": -7.9,
+    "2026": 63.8
+   },
+   "months_pos": "10/18",
+   "pct_year_wo_best5days": 5.9,
+   "top3_coins": [
+    "MYXUSDT",
+    "BEATUSDT",
+    "AIAUSDT"
+   ],
+   "pct_year_wo_top3_coins": -7.1,
+   "turnover_per_day": 0.56
+  },
+  "mom_r4h|H72|k3|invvol": {
+   "days": 548,
+   "pct_day": 0.0205,
+   "pct_year": 7.5,
+   "sharpe": 0.43,
+   "t": 0.53,
+   "max_dd_pct": -22.1,
+   "by_year_pct": {
+    "2025": -20.6,
+    "2026": 35.8
+   },
+   "months_pos": "9/18",
+   "pct_year_wo_best5days": -7.1,
+   "top3_coins": [
+    "BEATUSDT",
+    "MYXUSDT",
+    "PIPPINUSDT"
+   ],
+   "pct_year_wo_top3_coins": -15.0,
+   "turnover_per_day": 0.59
+  },
+  "mom_r4h|H72|k5|eq": {
+   "days": 548,
+   "pct_day": 0.0452,
+   "pct_year": 16.5,
+   "sharpe": 0.92,
+   "t": 1.13,
+   "max_dd_pct": -18.2,
+   "by_year_pct": {
+    "2025": -6.5,
+    "2026": 39.7
+   },
+   "months_pos": "9/18",
+   "pct_year_wo_best5days": -0.9,
+   "top3_coins": [
+    "MYXUSDT",
+    "BEATUSDT",
+    "AIAUSDT"
+   ],
+   "pct_year_wo_top3_coins": -8.8,
+   "turnover_per_day": 0.53
+  },
+  "mom_r4h|H72|k5|invvol": {
+   "days": 548,
+   "pct_day": -0.0044,
+   "pct_year": -1.6,
+   "sharpe": -0.14,
+   "t": -0.17,
+   "max_dd_pct": -16.5,
+   "by_year_pct": {
+    "2025": -18.2,
+    "2026": 15.1
+   },
+   "months_pos": "10/18",
+   "pct_year_wo_best5days": -12.1,
+   "top3_coins": [
+    "MYXUSDT",
+    "BEATUSDT",
+    "ZECUSDT"
+   ],
+   "pct_year_wo_top3_coins": -15.2,
+   "turnover_per_day": 0.57
+  },
+  "mom_r4h|H72|k8|eq": {
+   "days": 548,
+   "pct_day": 0.0117,
+   "pct_year": 4.3,
+   "sharpe": 0.35,
+   "t": 0.43,
+   "max_dd_pct": -14.6,
+   "by_year_pct": {
+    "2025": -10.9,
+    "2026": 19.6
+   },
+   "months_pos": "9/18",
+   "pct_year_wo_best5days": -7.5,
+   "top3_coins": [
+    "MYXUSDT",
+    "BEATUSDT",
+    "AIAUSDT"
+   ],
+   "pct_year_wo_top3_coins": -12.5,
+   "turnover_per_day": 0.5
+  },
+  "mom_r4h|H72|k8|invvol": {
+   "days": 548,
+   "pct_day": -0.0303,
+   "pct_year": -11.1,
+   "sharpe": -1.47,
+   "t": -1.8,
+   "max_dd_pct": -18.4,
+   "by_year_pct": {
+    "2025": -20.3,
+    "2026": -1.8
+   },
+   "months_pos": "5/18",
+   "pct_year_wo_best5days": -17.1,
+   "top3_coins": [
+    "BEATUSDT",
+    "MYXUSDT",
+    "ZECUSDT"
+   ],
+   "pct_year_wo_top3_coins": -18.1,
+   "turnover_per_day": 0.54
+  },
+  "mom_r4h|H168|k3|eq": {
+   "days": 548,
+   "pct_day": 0.0606,
+   "pct_year": 22.1,
+   "sharpe": 1.48,
+   "t": 1.81,
+   "max_dd_pct": -10.7,
+   "by_year_pct": {
+    "2025": -1.6,
+    "2026": 45.9
+   },
+   "months_pos": "11/18",
+   "pct_year_wo_best5days": 8.9,
+   "top3_coins": [
+    "BEATUSDT",
+    "AIAUSDT",
+    "PIPPINUSDT"
+   ],
+   "pct_year_wo_top3_coins": 7.1,
+   "turnover_per_day": 0.25
+  },
+  "mom_r4h|H168|k3|invvol": {
+   "days": 548,
+   "pct_day": 0.0298,
+   "pct_year": 10.9,
+   "sharpe": 1.04,
+   "t": 1.27,
+   "max_dd_pct": -8.8,
+   "by_year_pct": {
+    "2025": -7.7,
+    "2026": 29.6
+   },
+   "months_pos": "11/18",
+   "pct_year_wo_best5days": 2.9,
+   "top3_coins": [
+    "BEATUSDT",
+    "PIPPINUSDT",
+    "ZECUSDT"
+   ],
+   "pct_year_wo_top3_coins": -0.7,
+   "turnover_per_day": 0.26
+  },
+  "mom_r4h|H168|k5|eq": {
+   "days": 548,
+   "pct_day": 0.0359,
+   "pct_year": 13.1,
+   "sharpe": 1.25,
+   "t": 1.53,
+   "max_dd_pct": -8.0,
+   "by_year_pct": {
+    "2025": -1.0,
+    "2026": 27.3
+   },
+   "months_pos": "11/18",
+   "pct_year_wo_best5days": 3.6,
+   "top3_coins": [
+    "BEATUSDT",
+    "AIAUSDT",
+    "RIVERUSDT"
+   ],
+   "pct_year_wo_top3_coins": 3.5,
+   "turnover_per_day": 0.23
+  },
+  "mom_r4h|H168|k5|invvol": {
+   "days": 548,
+   "pct_day": 0.0105,
+   "pct_year": 3.9,
+   "sharpe": 0.55,
+   "t": 0.67,
+   "max_dd_pct": -5.8,
+   "by_year_pct": {
+    "2025": -6.1,
+    "2026": 13.9
+   },
+   "months_pos": "10/18",
+   "pct_year_wo_best5days": -1.4,
+   "top3_coins": [
+    "BEATUSDT",
+    "ZECUSDT",
+    "SLXUSDT"
+   ],
+   "pct_year_wo_top3_coins": -2.7,
+   "turnover_per_day": 0.25
+  },
+  "mom_r4h|H168|k8|eq": {
+   "days": 548,
+   "pct_day": 0.0199,
+   "pct_year": 7.2,
+   "sharpe": 0.99,
+   "t": 1.21,
+   "max_dd_pct": -5.9,
+   "by_year_pct": {
+    "2025": -1.7,
+    "2026": 16.2
+   },
+   "months_pos": "10/18",
+   "pct_year_wo_best5days": 0.9,
+   "top3_coins": [
+    "BEATUSDT",
+    "AIAUSDT",
+    "RIVERUSDT"
+   ],
+   "pct_year_wo_top3_coins": 0.7,
+   "turnover_per_day": 0.22
+  },
+  "mom_r4h|H168|k8|invvol": {
+   "days": 548,
+   "pct_day": -0.0024,
+   "pct_year": -0.9,
+   "sharpe": -0.18,
+   "t": -0.22,
+   "max_dd_pct": -6.0,
+   "by_year_pct": {
+    "2025": -6.1,
+    "2026": 4.4
+   },
+   "months_pos": "9/18",
+   "pct_year_wo_best5days": -4.6,
+   "top3_coins": [
+    "BEATUSDT",
+    "ZECUSDT",
+    "SLXUSDT"
+   ],
+   "pct_year_wo_top3_coins": -4.4,
+   "turnover_per_day": 0.24
+  },
+  "rev_r4h|H1|k3|eq": {
+   "days": 548,
+   "pct_day": -2.6704,
+   "pct_year": -974.7,
+   "sharpe": -9.83,
+   "t": -12.04,
+   "max_dd_pct": -1466.8,
+   "by_year_pct": {
+    "2025": -904.8,
+    "2026": -1045.2
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -1012.9,
+   "top3_coins": [
+    "LIGHTUSDT",
+    "AIOTUSDT",
+    "FHEUSDT"
+   ],
+   "pct_year_wo_top3_coins": -993.1,
+   "turnover_per_day": 21.77
+  },
+  "rev_r4h|H1|k3|invvol": {
+   "days": 548,
+   "pct_day": -3.0097,
+   "pct_year": -1098.5,
+   "sharpe": -16.15,
+   "t": -19.79,
+   "max_dd_pct": -1651.2,
+   "by_year_pct": {
+    "2025": -1032.4,
+    "2026": -1165.1
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -1119.0,
+   "top3_coins": [
+    "LIGHTUSDT",
+    "AIOTUSDT",
+    "EDENUSDT"
+   ],
+   "pct_year_wo_top3_coins": -1110.4,
+   "turnover_per_day": 25.71
+  },
+  "rev_r4h|H1|k5|eq": {
+   "days": 548,
+   "pct_day": -2.3859,
+   "pct_year": -870.9,
+   "sharpe": -13.33,
+   "t": -16.33,
+   "max_dd_pct": -1308.9,
+   "by_year_pct": {
+    "2025": -830.0,
+    "2026": -912.0
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -894.1,
+   "top3_coins": [
+    "AIGENSYNUSDT",
+    "AIOTUSDT",
+    "LIGHTUSDT"
+   ],
+   "pct_year_wo_top3_coins": -881.5,
+   "turnover_per_day": 20.15
+  },
+  "rev_r4h|H1|k5|invvol": {
+   "days": 548,
+   "pct_day": -2.7689,
+   "pct_year": -1010.6,
+   "sharpe": -25.44,
+   "t": -31.18,
+   "max_dd_pct": -1517.2,
+   "by_year_pct": {
+    "2025": -963.6,
+    "2026": -1058.0
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -1021.3,
+   "top3_coins": [
+    "AIGENSYNUSDT",
+    "SPKUSDT",
+    "AIOTUSDT"
+   ],
+   "pct_year_wo_top3_coins": -1016.4,
+   "turnover_per_day": 24.21
+  },
+  "rev_r4h|H1|k8|eq": {
+   "days": 548,
+   "pct_day": -2.1367,
+   "pct_year": -779.9,
+   "sharpe": -18.0,
+   "t": -22.05,
+   "max_dd_pct": -1170.9,
+   "by_year_pct": {
+    "2025": -751.9,
+    "2026": -808.1
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -794.4,
+   "top3_coins": [
+    "AIOTUSDT",
+    "SPKUSDT",
+    "ARCUSDT"
+   ],
+   "pct_year_wo_top3_coins": -786.9,
+   "turnover_per_day": 18.24
+  },
+  "rev_r4h|H1|k8|invvol": {
+   "days": 548,
+   "pct_day": -2.4882,
+   "pct_year": -908.2,
+   "sharpe": -35.26,
+   "t": -43.2,
+   "max_dd_pct": -1361.9,
+   "by_year_pct": {
+    "2025": -873.6,
+    "2026": -943.0
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -912.4,
+   "top3_coins": [
+    "SPKUSDT",
+    "MUSDT",
+    "AIOTUSDT"
+   ],
+   "pct_year_wo_top3_coins": -910.7,
+   "turnover_per_day": 21.88
+  },
+  "rev_r4h|H4|k3|eq": {
+   "days": 548,
+   "pct_day": -1.3261,
+   "pct_year": -484.0,
+   "sharpe": -5.89,
+   "t": -7.22,
+   "max_dd_pct": -725.6,
+   "by_year_pct": {
+    "2025": -418.9,
+    "2026": -549.6
+   },
+   "months_pos": "1/18",
+   "pct_year_wo_best5days": -517.1,
+   "top3_coins": [
+    "ESPORTSUSDT",
+    "COAIUSDT",
+    "LIGHTUSDT"
+   ],
+   "pct_year_wo_top3_coins": -506.9,
+   "turnover_per_day": 9.77
+  },
+  "rev_r4h|H4|k3|invvol": {
+   "days": 548,
+   "pct_day": -1.2743,
+   "pct_year": -465.1,
+   "sharpe": -8.41,
+   "t": -10.3,
+   "max_dd_pct": -697.4,
+   "by_year_pct": {
+    "2025": -401.2,
+    "2026": -529.5
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -488.3,
+   "top3_coins": [
+    "COAIUSDT",
+    "AIOTUSDT",
+    "BASUSDT"
+   ],
+   "pct_year_wo_top3_coins": -478.4,
+   "turnover_per_day": 10.43
+  },
+  "rev_r4h|H4|k5|eq": {
+   "days": 548,
+   "pct_day": -1.203,
+   "pct_year": -439.1,
+   "sharpe": -8.18,
+   "t": -10.02,
+   "max_dd_pct": -657.2,
+   "by_year_pct": {
+    "2025": -395.9,
+    "2026": -482.6
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -458.5,
+   "top3_coins": [
+    "ESPORTSUSDT",
+    "COAIUSDT",
+    "LIGHTUSDT"
+   ],
+   "pct_year_wo_top3_coins": -453.0,
+   "turnover_per_day": 9.35
+  },
+  "rev_r4h|H4|k5|invvol": {
+   "days": 548,
+   "pct_day": -1.2165,
+   "pct_year": -444.0,
+   "sharpe": -13.52,
+   "t": -16.57,
+   "max_dd_pct": -664.5,
+   "by_year_pct": {
+    "2025": -401.4,
+    "2026": -486.9
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -453.7,
+   "top3_coins": [
+    "SPKUSDT",
+    "AIOTUSDT",
+    "BASUSDT"
+   ],
+   "pct_year_wo_top3_coins": -449.8,
+   "turnover_per_day": 10.1
+  },
+  "rev_r4h|H4|k8|eq": {
+   "days": 548,
+   "pct_day": -1.0994,
+   "pct_year": -401.3,
+   "sharpe": -11.15,
+   "t": -13.66,
+   "max_dd_pct": -599.8,
+   "by_year_pct": {
+    "2025": -369.4,
+    "2026": -433.4
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -413.4,
+   "top3_coins": [
+    "ESPORTSUSDT",
+    "LIGHTUSDT",
+    "COAIUSDT"
+   ],
+   "pct_year_wo_top3_coins": -409.7,
+   "turnover_per_day": 8.81
+  },
+  "rev_r4h|H4|k8|invvol": {
+   "days": 548,
+   "pct_day": -1.1313,
+   "pct_year": -412.9,
+   "sharpe": -18.65,
+   "t": -22.85,
+   "max_dd_pct": -617.7,
+   "by_year_pct": {
+    "2025": -380.8,
+    "2026": -445.2
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -418.3,
+   "top3_coins": [
+    "SPKUSDT",
+    "COTIUSDT",
+    "ESPORTSUSDT"
+   ],
+   "pct_year_wo_top3_coins": -415.9,
+   "turnover_per_day": 9.58
+  },
+  "rev_r4h|H24|k3|eq": {
+   "days": 548,
+   "pct_day": -0.3132,
+   "pct_year": -114.3,
+   "sharpe": -2.74,
+   "t": -3.36,
+   "max_dd_pct": -175.6,
+   "by_year_pct": {
+    "2025": -109.5,
+    "2026": -119.2
+   },
+   "months_pos": "3/18",
+   "pct_year_wo_best5days": -137.1,
+   "top3_coins": [
+    "LIGHTUSDT",
+    "COAIUSDT",
+    "SPXUSDT"
+   ],
+   "pct_year_wo_top3_coins": -122.3,
+   "turnover_per_day": 1.66
+  },
+  "rev_r4h|H24|k3|invvol": {
+   "days": 548,
+   "pct_day": -0.2467,
+   "pct_year": -90.0,
+   "sharpe": -3.09,
+   "t": -3.79,
+   "max_dd_pct": -137.2,
+   "by_year_pct": {
+    "2025": -81.5,
+    "2026": -98.7
+   },
+   "months_pos": "1/18",
+   "pct_year_wo_best5days": -104.0,
+   "top3_coins": [
+    "PROMUSDT",
+    "LIGHTUSDT",
+    "BANKUSDT"
+   ],
+   "pct_year_wo_top3_coins": -95.2,
+   "turnover_per_day": 1.76
+  },
+  "rev_r4h|H24|k5|eq": {
+   "days": 548,
+   "pct_day": -0.2703,
+   "pct_year": -98.6,
+   "sharpe": -3.41,
+   "t": -4.18,
+   "max_dd_pct": -149.9,
+   "by_year_pct": {
+    "2025": -87.9,
+    "2026": -109.5
+   },
+   "months_pos": "2/18",
+   "pct_year_wo_best5days": -112.9,
+   "top3_coins": [
+    "LIGHTUSDT",
+    "SPXUSDT",
+    "COAIUSDT"
+   ],
+   "pct_year_wo_top3_coins": -103.7,
+   "turnover_per_day": 1.58
+  },
+  "rev_r4h|H24|k5|invvol": {
+   "days": 548,
+   "pct_day": -0.2376,
+   "pct_year": -86.7,
+   "sharpe": -4.69,
+   "t": -5.75,
+   "max_dd_pct": -131.0,
+   "by_year_pct": {
+    "2025": -70.8,
+    "2026": -102.7
+   },
+   "months_pos": "1/18",
+   "pct_year_wo_best5days": -93.3,
+   "top3_coins": [
+    "SIRENUSDT",
+    "ACEUSDT",
+    "PROMUSDT"
+   ],
+   "pct_year_wo_top3_coins": -90.0,
+   "turnover_per_day": 1.7
+  },
+  "rev_r4h|H24|k8|eq": {
+   "days": 548,
+   "pct_day": -0.2265,
+   "pct_year": -82.7,
+   "sharpe": -4.2,
+   "t": -5.14,
+   "max_dd_pct": -124.9,
+   "by_year_pct": {
+    "2025": -75.9,
+    "2026": -89.5
+   },
+   "months_pos": "2/18",
+   "pct_year_wo_best5days": -91.7,
+   "top3_coins": [
+    "LIGHTUSDT",
+    "SPXUSDT",
+    "BANKUSDT"
+   ],
+   "pct_year_wo_top3_coins": -86.5,
+   "turnover_per_day": 1.48
+  },
+  "rev_r4h|H24|k8|invvol": {
+   "days": 548,
+   "pct_day": -0.2084,
+   "pct_year": -76.1,
+   "sharpe": -6.27,
+   "t": -7.68,
+   "max_dd_pct": -114.5,
+   "by_year_pct": {
+    "2025": -64.4,
+    "2026": -87.8
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -79.4,
+   "top3_coins": [
+    "BANKUSDT",
+    "COTIUSDT",
+    "SPXUSDT"
+   ],
+   "pct_year_wo_top3_coins": -78.4,
+   "turnover_per_day": 1.61
+  },
+  "rev_r4h|H72|k3|eq": {
+   "days": 548,
+   "pct_day": -0.2088,
+   "pct_year": -76.2,
+   "sharpe": -3.12,
+   "t": -3.82,
+   "max_dd_pct": -119.7,
+   "by_year_pct": {
+    "2025": -40.6,
+    "2026": -112.1
+   },
+   "months_pos": "4/18",
+   "pct_year_wo_best5days": -91.6,
+   "top3_coins": [
+    "FARTCOINUSDT",
+    "UBUSDT",
+    "HUSDT"
+   ],
+   "pct_year_wo_top3_coins": -81.0,
+   "turnover_per_day": 0.56
+  },
+  "rev_r4h|H72|k3|invvol": {
+   "days": 548,
+   "pct_day": -0.1598,
+   "pct_year": -58.3,
+   "sharpe": -3.34,
+   "t": -4.1,
+   "max_dd_pct": -92.7,
+   "by_year_pct": {
+    "2025": -29.7,
+    "2026": -87.2
+   },
+   "months_pos": "4/18",
+   "pct_year_wo_best5days": -67.2,
+   "top3_coins": [
+    "FARTCOINUSDT",
+    "BANANAS31USDT",
+    "UBUSDT"
+   ],
+   "pct_year_wo_top3_coins": -62.4,
+   "turnover_per_day": 0.59
+  },
+  "rev_r4h|H72|k5|eq": {
+   "days": 548,
+   "pct_day": -0.1702,
+   "pct_year": -62.1,
+   "sharpe": -3.48,
+   "t": -4.27,
+   "max_dd_pct": -94.8,
+   "by_year_pct": {
+    "2025": -39.2,
+    "2026": -85.2
+   },
+   "months_pos": "4/18",
+   "pct_year_wo_best5days": -72.3,
+   "top3_coins": [
+    "UBUSDT",
+    "WIFUSDT",
+    "COTIUSDT"
+   ],
+   "pct_year_wo_top3_coins": -65.1,
+   "turnover_per_day": 0.53
+  },
+  "rev_r4h|H72|k5|invvol": {
+   "days": 548,
+   "pct_day": -0.1281,
+   "pct_year": -46.8,
+   "sharpe": -3.95,
+   "t": -4.84,
+   "max_dd_pct": -71.5,
+   "by_year_pct": {
+    "2025": -29.4,
+    "2026": -64.3
+   },
+   "months_pos": "4/18",
+   "pct_year_wo_best5days": -52.1,
+   "top3_coins": [
+    "BANANAS31USDT",
+    "COTIUSDT",
+    "FILUSDT"
+   ],
+   "pct_year_wo_top3_coins": -49.3,
+   "turnover_per_day": 0.57
+  },
+  "rev_r4h|H72|k8|eq": {
+   "days": 548,
+   "pct_day": -0.1275,
+   "pct_year": -46.5,
+   "sharpe": -3.8,
+   "t": -4.65,
+   "max_dd_pct": -71.1,
+   "by_year_pct": {
+    "2025": -31.4,
+    "2026": -61.7
+   },
+   "months_pos": "3/18",
+   "pct_year_wo_best5days": -53.3,
+   "top3_coins": [
+    "COTIUSDT",
+    "UBUSDT",
+    "MOODENGUSDT"
+   ],
+   "pct_year_wo_top3_coins": -48.9,
+   "turnover_per_day": 0.5
+  },
+  "rev_r4h|H72|k8|invvol": {
+   "days": 548,
+   "pct_day": -0.0927,
+   "pct_year": -33.8,
+   "sharpe": -4.49,
+   "t": -5.5,
+   "max_dd_pct": -51.9,
+   "by_year_pct": {
+    "2025": -24.0,
+    "2026": -43.8
+   },
+   "months_pos": "1/18",
+   "pct_year_wo_best5days": -37.1,
+   "top3_coins": [
+    "COTIUSDT",
+    "FILUSDT",
+    "ONDOUSDT"
+   ],
+   "pct_year_wo_top3_coins": -36.0,
+   "turnover_per_day": 0.54
+  },
+  "rev_r4h|H168|k3|eq": {
+   "days": 548,
+   "pct_day": -0.1186,
+   "pct_year": -43.3,
+   "sharpe": -2.9,
+   "t": -3.55,
+   "max_dd_pct": -68.6,
+   "by_year_pct": {
+    "2025": -19.6,
+    "2026": -67.1
+   },
+   "months_pos": "4/18",
+   "pct_year_wo_best5days": -53.7,
+   "top3_coins": [
+    "ALCHUSDT",
+    "FARTCOINUSDT",
+    "BANANAS31USDT"
+   ],
+   "pct_year_wo_top3_coins": -46.1,
+   "turnover_per_day": 0.25
+  },
+  "rev_r4h|H168|k3|invvol": {
+   "days": 548,
+   "pct_day": -0.0902,
+   "pct_year": -32.9,
+   "sharpe": -3.14,
+   "t": -3.84,
+   "max_dd_pct": -51.4,
+   "by_year_pct": {
+    "2025": -14.0,
+    "2026": -51.9
+   },
+   "months_pos": "3/18",
+   "pct_year_wo_best5days": -39.0,
+   "top3_coins": [
+    "FARTCOINUSDT",
+    "ALCHUSDT",
+    "ARCUSDT"
+   ],
+   "pct_year_wo_top3_coins": -35.5,
+   "turnover_per_day": 0.26
+  },
+  "rev_r4h|H168|k5|eq": {
+   "days": 548,
+   "pct_day": -0.0908,
+   "pct_year": -33.1,
+   "sharpe": -3.17,
+   "t": -3.88,
+   "max_dd_pct": -50.5,
+   "by_year_pct": {
+    "2025": -19.0,
+    "2026": -47.4
+   },
+   "months_pos": "2/18",
+   "pct_year_wo_best5days": -39.9,
+   "top3_coins": [
+    "ALLOUSDT",
+    "COTIUSDT",
+    "ORCAUSDT"
+   ],
+   "pct_year_wo_top3_coins": -35.1,
+   "turnover_per_day": 0.23
+  },
+  "rev_r4h|H168|k5|invvol": {
+   "days": 548,
+   "pct_day": -0.0682,
+   "pct_year": -24.9,
+   "sharpe": -3.56,
+   "t": -4.36,
+   "max_dd_pct": -38.3,
+   "by_year_pct": {
+    "2025": -14.5,
+    "2026": -35.4
+   },
+   "months_pos": "2/18",
+   "pct_year_wo_best5days": -28.2,
+   "top3_coins": [
+    "COTIUSDT",
+    "HOMEUSDT",
+    "ORCAUSDT"
+   ],
+   "pct_year_wo_top3_coins": -26.7,
+   "turnover_per_day": 0.25
+  },
+  "rev_r4h|H168|k8|eq": {
+   "days": 548,
+   "pct_day": -0.0707,
+   "pct_year": -25.8,
+   "sharpe": -3.51,
+   "t": -4.31,
+   "max_dd_pct": -39.3,
+   "by_year_pct": {
+    "2025": -16.9,
+    "2026": -34.8
+   },
+   "months_pos": "2/18",
+   "pct_year_wo_best5days": -30.3,
+   "top3_coins": [
+    "COTIUSDT",
+    "ALLOUSDT",
+    "ORCAUSDT"
+   ],
+   "pct_year_wo_top3_coins": -27.6,
+   "turnover_per_day": 0.22
+  },
+  "rev_r4h|H168|k8|invvol": {
+   "days": 548,
+   "pct_day": -0.051,
+   "pct_year": -18.6,
+   "sharpe": -3.82,
+   "t": -4.69,
+   "max_dd_pct": -28.6,
+   "by_year_pct": {
+    "2025": -13.1,
+    "2026": -24.2
+   },
+   "months_pos": "1/18",
+   "pct_year_wo_best5days": -20.7,
+   "top3_coins": [
+    "COTIUSDT",
+    "FILUSDT",
+    "ORCAUSDT"
+   ],
+   "pct_year_wo_top3_coins": -20.1,
+   "turnover_per_day": 0.24
+  },
+  "mom_r24h|H1|k3|eq": {
+   "days": 548,
+   "pct_day": -1.1384,
+   "pct_year": -415.5,
+   "sharpe": -3.67,
+   "t": -4.5,
+   "max_dd_pct": -631.2,
+   "by_year_pct": {
+    "2025": -433.2,
+    "2026": -397.6
+   },
+   "months_pos": "2/18",
+   "pct_year_wo_best5days": -505.4,
+   "top3_coins": [
+    "MYXUSDT",
+    "AIAUSDT",
+    "SIRENUSDT"
+   ],
+   "pct_year_wo_top3_coins": -505.0,
+   "turnover_per_day": 9.95
+  },
+  "mom_r24h|H1|k3|invvol": {
+   "days": 548,
+   "pct_day": -1.597,
+   "pct_year": -582.9,
+   "sharpe": -7.25,
+   "t": -8.89,
+   "max_dd_pct": -875.9,
+   "by_year_pct": {
+    "2025": -586.9,
+    "2026": -578.9
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -633.7,
+   "top3_coins": [
+    "ZECUSDT",
+    "PIPPINUSDT",
+    "AIAUSDT"
+   ],
+   "pct_year_wo_top3_coins": -626.2,
+   "turnover_per_day": 13.09
+  },
+  "mom_r24h|H1|k5|eq": {
+   "days": 548,
+   "pct_day": -1.0414,
+   "pct_year": -380.1,
+   "sharpe": -5.21,
+   "t": -6.39,
+   "max_dd_pct": -574.4,
+   "by_year_pct": {
+    "2025": -402.6,
+    "2026": -357.4
+   },
+   "months_pos": "3/18",
+   "pct_year_wo_best5days": -432.1,
+   "top3_coins": [
+    "SIRENUSDT",
+    "MYXUSDT",
+    "AIAUSDT"
+   ],
+   "pct_year_wo_top3_coins": -437.8,
+   "turnover_per_day": 8.95
+  },
+  "mom_r24h|H1|k5|invvol": {
+   "days": 548,
+   "pct_day": -1.4007,
+   "pct_year": -511.3,
+   "sharpe": -10.61,
+   "t": -13.0,
+   "max_dd_pct": -766.3,
+   "by_year_pct": {
+    "2025": -528.9,
+    "2026": -493.5
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -536.2,
+   "top3_coins": [
+    "ZECUSDT",
+    "AIAUSDT",
+    "SIRENUSDT"
+   ],
+   "pct_year_wo_top3_coins": -532.6,
+   "turnover_per_day": 12.14
+  },
+  "mom_r24h|H1|k8|eq": {
+   "days": 548,
+   "pct_day": -0.9148,
+   "pct_year": -333.9,
+   "sharpe": -6.69,
+   "t": -8.2,
+   "max_dd_pct": -502.2,
+   "by_year_pct": {
+    "2025": -357.4,
+    "2026": -310.2
+   },
+   "months_pos": "1/18",
+   "pct_year_wo_best5days": -367.0,
+   "top3_coins": [
+    "AIAUSDT",
+    "SIRENUSDT",
+    "MYXUSDT"
+   ],
+   "pct_year_wo_top3_coins": -372.3,
+   "turnover_per_day": 8.0
+  },
+  "mom_r24h|H1|k8|invvol": {
+   "days": 548,
+   "pct_day": -1.2132,
+   "pct_year": -442.8,
+   "sharpe": -13.59,
+   "t": -16.65,
+   "max_dd_pct": -663.3,
+   "by_year_pct": {
+    "2025": -456.7,
+    "2026": -428.8
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -461.0,
+   "top3_coins": [
+    "ZECUSDT",
+    "AIAUSDT",
+    "SKYAIUSDT"
+   ],
+   "pct_year_wo_top3_coins": -458.9,
+   "turnover_per_day": 10.73
+  },
+  "mom_r24h|H4|k3|eq": {
+   "days": 548,
+   "pct_day": -0.3055,
+   "pct_year": -111.5,
+   "sharpe": -1.12,
+   "t": -1.37,
+   "max_dd_pct": -175.4,
+   "by_year_pct": {
+    "2025": -161.6,
+    "2026": -61.0
+   },
+   "months_pos": "6/18",
+   "pct_year_wo_best5days": -189.6,
+   "top3_coins": [
+    "MYXUSDT",
+    "SIRENUSDT",
+    "AIAUSDT"
+   ],
+   "pct_year_wo_top3_coins": -211.7,
+   "turnover_per_day": 4.55
+  },
+  "mom_r24h|H4|k3|invvol": {
+   "days": 548,
+   "pct_day": -0.5595,
+   "pct_year": -204.2,
+   "sharpe": -2.86,
+   "t": -3.5,
+   "max_dd_pct": -310.4,
+   "by_year_pct": {
+    "2025": -234.8,
+    "2026": -173.4
+   },
+   "months_pos": "3/18",
+   "pct_year_wo_best5days": -257.2,
+   "top3_coins": [
+    "ZECUSDT",
+    "PIPPINUSDT",
+    "SIRENUSDT"
+   ],
+   "pct_year_wo_top3_coins": -264.5,
+   "turnover_per_day": 5.64
+  },
+  "mom_r24h|H4|k5|eq": {
+   "days": 548,
+   "pct_day": -0.3937,
+   "pct_year": -143.7,
+   "sharpe": -2.2,
+   "t": -2.7,
+   "max_dd_pct": -219.1,
+   "by_year_pct": {
+    "2025": -180.7,
+    "2026": -106.5
+   },
+   "months_pos": "5/18",
+   "pct_year_wo_best5days": -189.8,
+   "top3_coins": [
+    "MYXUSDT",
+    "SIRENUSDT",
+    "AIAUSDT"
+   ],
+   "pct_year_wo_top3_coins": -206.8,
+   "turnover_per_day": 4.18
+  },
+  "mom_r24h|H4|k5|invvol": {
+   "days": 548,
+   "pct_day": -0.5769,
+   "pct_year": -210.6,
+   "sharpe": -4.87,
+   "t": -5.96,
+   "max_dd_pct": -316.1,
+   "by_year_pct": {
+    "2025": -246.6,
+    "2026": -174.3
+   },
+   "months_pos": "2/18",
+   "pct_year_wo_best5days": -236.7,
+   "top3_coins": [
+    "ZECUSDT",
+    "PIPPINUSDT",
+    "SIRENUSDT"
+   ],
+   "pct_year_wo_top3_coins": -243.7,
+   "turnover_per_day": 5.27
+  },
+  "mom_r24h|H4|k8|eq": {
+   "days": 548,
+   "pct_day": -0.3664,
+   "pct_year": -133.7,
+   "sharpe": -2.99,
+   "t": -3.66,
+   "max_dd_pct": -203.1,
+   "by_year_pct": {
+    "2025": -162.5,
+    "2026": -104.8
+   },
+   "months_pos": "4/18",
+   "pct_year_wo_best5days": -164.6,
+   "top3_coins": [
+    "MYXUSDT",
+    "SIRENUSDT",
+    "ZECUSDT"
+   ],
+   "pct_year_wo_top3_coins": -176.1,
+   "turnover_per_day": 3.77
+  },
+  "mom_r24h|H4|k8|invvol": {
+   "days": 548,
+   "pct_day": -0.5069,
+   "pct_year": -185.0,
+   "sharpe": -6.27,
+   "t": -7.68,
+   "max_dd_pct": -277.7,
+   "by_year_pct": {
+    "2025": -212.1,
+    "2026": -157.7
+   },
+   "months_pos": "1/18",
+   "pct_year_wo_best5days": -203.4,
+   "top3_coins": [
+    "ZECUSDT",
+    "PIPPINUSDT",
+    "AIAUSDT"
+   ],
+   "pct_year_wo_top3_coins": -205.1,
+   "turnover_per_day": 4.7
+  },
+  "mom_r24h|H24|k3|eq": {
+   "days": 548,
+   "pct_day": -0.1158,
+   "pct_year": -42.3,
+   "sharpe": -0.54,
+   "t": -0.66,
+   "max_dd_pct": -103.1,
+   "by_year_pct": {
+    "2025": -133.8,
+    "2026": 49.9
+   },
+   "months_pos": "7/18",
+   "pct_year_wo_best5days": -106.8,
+   "top3_coins": [
+    "MYXUSDT",
+    "LABUSDT",
+    "BEATUSDT"
+   ],
+   "pct_year_wo_top3_coins": -112.1,
+   "turnover_per_day": 1.64
+  },
+  "mom_r24h|H24|k3|invvol": {
+   "days": 548,
+   "pct_day": -0.2169,
+   "pct_year": -79.2,
+   "sharpe": -1.37,
+   "t": -1.68,
+   "max_dd_pct": -120.2,
+   "by_year_pct": {
+    "2025": -146.6,
+    "2026": -11.2
+   },
+   "months_pos": "6/18",
+   "pct_year_wo_best5days": -128.9,
+   "top3_coins": [
+    "MYXUSDT",
+    "RIVERUSDT",
+    "BEATUSDT"
+   ],
+   "pct_year_wo_top3_coins": -121.0,
+   "turnover_per_day": 1.76
+  },
+  "mom_r24h|H24|k5|eq": {
+   "days": 548,
+   "pct_day": -0.1301,
+   "pct_year": -47.5,
+   "sharpe": -0.9,
+   "t": -1.11,
+   "max_dd_pct": -89.0,
+   "by_year_pct": {
+    "2025": -117.8,
+    "2026": 23.3
+   },
+   "months_pos": "5/18",
+   "pct_year_wo_best5days": -87.6,
+   "top3_coins": [
+    "MYXUSDT",
+    "RIVERUSDT",
+    "BEATUSDT"
+   ],
+   "pct_year_wo_top3_coins": -94.3,
+   "turnover_per_day": 1.57
+  },
+  "mom_r24h|H24|k5|invvol": {
+   "days": 548,
+   "pct_day": -0.1905,
+   "pct_year": -69.5,
+   "sharpe": -1.95,
+   "t": -2.39,
+   "max_dd_pct": -104.1,
+   "by_year_pct": {
+    "2025": -116.7,
+    "2026": -22.0
+   },
+   "months_pos": "5/18",
+   "pct_year_wo_best5days": -97.9,
+   "top3_coins": [
+    "MYXUSDT",
+    "ZECUSDT",
+    "RIVERUSDT"
+   ],
+   "pct_year_wo_top3_coins": -93.2,
+   "turnover_per_day": 1.7
+  },
+  "mom_r24h|H24|k8|eq": {
+   "days": 548,
+   "pct_day": -0.1328,
+   "pct_year": -48.5,
+   "sharpe": -1.34,
+   "t": -1.64,
+   "max_dd_pct": -81.5,
+   "by_year_pct": {
+    "2025": -97.5,
+    "2026": 0.9
+   },
+   "months_pos": "5/18",
+   "pct_year_wo_best5days": -74.6,
+   "top3_coins": [
+    "MYXUSDT",
+    "RIVERUSDT",
+    "BEATUSDT"
+   ],
+   "pct_year_wo_top3_coins": -79.4,
+   "turnover_per_day": 1.48
+  },
+  "mom_r24h|H24|k8|invvol": {
+   "days": 548,
+   "pct_day": -0.1841,
+   "pct_year": -67.2,
+   "sharpe": -2.89,
+   "t": -3.54,
+   "max_dd_pct": -100.9,
+   "by_year_pct": {
+    "2025": -99.3,
+    "2026": -34.9
+   },
+   "months_pos": "5/18",
+   "pct_year_wo_best5days": -83.3,
+   "top3_coins": [
+    "ZECUSDT",
+    "BEATUSDT",
+    "RIVERUSDT"
+   ],
+   "pct_year_wo_top3_coins": -82.3,
+   "turnover_per_day": 1.61
+  },
+  "mom_r24h|H72|k3|eq": {
+   "days": 548,
+   "pct_day": 0.2898,
+   "pct_year": 105.8,
+   "sharpe": 2.09,
+   "t": 2.57,
+   "max_dd_pct": -30.5,
+   "by_year_pct": {
+    "2025": 48.8,
+    "2026": 163.1
+   },
+   "months_pos": "14/18",
+   "pct_year_wo_best5days": 71.0,
+   "top3_coins": [
+    "BEATUSDT",
+    "MYXUSDT",
+    "AIAUSDT"
+   ],
+   "pct_year_wo_top3_coins": 26.1,
+   "turnover_per_day": 0.55
+  },
+  "mom_r24h|H72|k3|invvol": {
+   "days": 548,
+   "pct_day": 0.1857,
+   "pct_year": 67.8,
+   "sharpe": 1.77,
+   "t": 2.17,
+   "max_dd_pct": -30.5,
+   "by_year_pct": {
+    "2025": 27.6,
+    "2026": 108.3
+   },
+   "months_pos": "14/18",
+   "pct_year_wo_best5days": 35.6,
+   "top3_coins": [
+    "BEATUSDT",
+    "MYXUSDT",
+    "AIAUSDT"
+   ],
+   "pct_year_wo_top3_coins": 11.7,
+   "turnover_per_day": 0.58
+  },
+  "mom_r24h|H72|k5|eq": {
+   "days": 548,
+   "pct_day": 0.1771,
+   "pct_year": 64.6,
+   "sharpe": 1.84,
+   "t": 2.26,
+   "max_dd_pct": -25.9,
+   "by_year_pct": {
+    "2025": 23.4,
+    "2026": 106.1
+   },
+   "months_pos": "13/18",
+   "pct_year_wo_best5days": 37.4,
+   "top3_coins": [
+    "MYXUSDT",
+    "BEATUSDT",
+    "AIAUSDT"
+   ],
+   "pct_year_wo_top3_coins": 11.3,
+   "turnover_per_day": 0.53
+  },
+  "mom_r24h|H72|k5|invvol": {
+   "days": 548,
+   "pct_day": 0.0657,
+   "pct_year": 24.0,
+   "sharpe": 0.95,
+   "t": 1.17,
+   "max_dd_pct": -26.5,
+   "by_year_pct": {
+    "2025": -1.5,
+    "2026": 49.6
+   },
+   "months_pos": "12/18",
+   "pct_year_wo_best5days": 1.6,
+   "top3_coins": [
+    "MYXUSDT",
+    "BEATUSDT",
+    "RIVERUSDT"
+   ],
+   "pct_year_wo_top3_coins": -5.8,
+   "turnover_per_day": 0.57
+  },
+  "mom_r24h|H72|k8|eq": {
+   "days": 548,
+   "pct_day": 0.09,
+   "pct_year": 32.9,
+   "sharpe": 1.32,
+   "t": 1.62,
+   "max_dd_pct": -21.4,
+   "by_year_pct": {
+    "2025": 4.6,
+    "2026": 61.3
+   },
+   "months_pos": "13/18",
+   "pct_year_wo_best5days": 12.8,
+   "top3_coins": [
+    "MYXUSDT",
+    "BEATUSDT",
+    "AIAUSDT"
+   ],
+   "pct_year_wo_top3_coins": -3.3,
+   "turnover_per_day": 0.49
+  },
+  "mom_r24h|H72|k8|invvol": {
+   "days": 548,
+   "pct_day": -0.01,
+   "pct_year": -3.6,
+   "sharpe": -0.22,
+   "t": -0.27,
+   "max_dd_pct": -21.2,
+   "by_year_pct": {
+    "2025": -21.3,
+    "2026": 14.1
+   },
+   "months_pos": "8/18",
+   "pct_year_wo_best5days": -16.0,
+   "top3_coins": [
+    "BEATUSDT",
+    "MYXUSDT",
+    "ZECUSDT"
+   ],
+   "pct_year_wo_top3_coins": -19.1,
+   "turnover_per_day": 0.54
+  },
+  "mom_r24h|H168|k3|eq": {
+   "days": 548,
+   "pct_day": 0.18,
+   "pct_year": 65.7,
+   "sharpe": 1.99,
+   "t": 2.44,
+   "max_dd_pct": -18.5,
+   "by_year_pct": {
+    "2025": 20.7,
+    "2026": 111.1
+   },
+   "months_pos": "12/18",
+   "pct_year_wo_best5days": 39.4,
+   "top3_coins": [
+    "BEATUSDT",
+    "RIVERUSDT",
+    "AIAUSDT"
+   ],
+   "pct_year_wo_top3_coins": 25.9,
+   "turnover_per_day": 0.24
+  },
+  "mom_r24h|H168|k3|invvol": {
+   "days": 548,
+   "pct_day": 0.1384,
+   "pct_year": 50.5,
+   "sharpe": 2.04,
+   "t": 2.5,
+   "max_dd_pct": -15.9,
+   "by_year_pct": {
+    "2025": 21.7,
+    "2026": 79.5
+   },
+   "months_pos": "13/18",
+   "pct_year_wo_best5days": 30.5,
+   "top3_coins": [
+    "BEATUSDT",
+    "PIPPINUSDT",
+    "RIVERUSDT"
+   ],
+   "pct_year_wo_top3_coins": 22.8,
+   "turnover_per_day": 0.26
+  },
+  "mom_r24h|H168|k5|eq": {
+   "days": 548,
+   "pct_day": 0.1178,
+   "pct_year": 43.0,
+   "sharpe": 1.92,
+   "t": 2.35,
+   "max_dd_pct": -14.4,
+   "by_year_pct": {
+    "2025": 16.7,
+    "2026": 69.5
+   },
+   "months_pos": "11/18",
+   "pct_year_wo_best5days": 25.8,
+   "top3_coins": [
+    "BEATUSDT",
+    "RIVERUSDT",
+    "AIAUSDT"
+   ],
+   "pct_year_wo_top3_coins": 17.2,
+   "turnover_per_day": 0.23
+  },
+  "mom_r24h|H168|k5|invvol": {
+   "days": 548,
+   "pct_day": 0.0676,
+   "pct_year": 24.7,
+   "sharpe": 1.56,
+   "t": 1.91,
+   "max_dd_pct": -12.3,
+   "by_year_pct": {
+    "2025": 10.5,
+    "2026": 39.0
+   },
+   "months_pos": "13/18",
+   "pct_year_wo_best5days": 13.5,
+   "top3_coins": [
+    "BEATUSDT",
+    "MYXUSDT",
+    "PIPPINUSDT"
+   ],
+   "pct_year_wo_top3_coins": 8.9,
+   "turnover_per_day": 0.25
+  },
+  "mom_r24h|H168|k8|eq": {
+   "days": 548,
+   "pct_day": 0.0716,
+   "pct_year": 26.2,
+   "sharpe": 1.67,
+   "t": 2.04,
+   "max_dd_pct": -9.8,
+   "by_year_pct": {
+    "2025": 10.1,
+    "2026": 42.3
+   },
+   "months_pos": "11/18",
+   "pct_year_wo_best5days": 14.6,
+   "top3_coins": [
+    "BEATUSDT",
+    "RIVERUSDT",
+    "AIAUSDT"
+   ],
+   "pct_year_wo_top3_coins": 8.7,
+   "turnover_per_day": 0.22
+  },
+  "mom_r24h|H168|k8|invvol": {
+   "days": 548,
+   "pct_day": 0.0194,
+   "pct_year": 7.1,
+   "sharpe": 0.66,
+   "t": 0.81,
+   "max_dd_pct": -8.9,
+   "by_year_pct": {
+    "2025": -0.4,
+    "2026": 14.6
+   },
+   "months_pos": "11/18",
+   "pct_year_wo_best5days": -0.0,
+   "top3_coins": [
+    "BEATUSDT",
+    "ZECUSDT",
+    "AIAUSDT"
+   ],
+   "pct_year_wo_top3_coins": -2.0,
+   "turnover_per_day": 0.23
+  },
+  "rev_r24h|H1|k3|eq": {
+   "days": 548,
+   "pct_day": -1.2001,
+   "pct_year": -438.0,
+   "sharpe": -3.99,
+   "t": -4.89,
+   "max_dd_pct": -694.7,
+   "by_year_pct": {
+    "2025": -451.3,
+    "2026": -424.7
+   },
+   "months_pos": "1/18",
+   "pct_year_wo_best5days": -489.8,
+   "top3_coins": [
+    "HUSDT",
+    "BTWUSDT",
+    "COAIUSDT"
+   ],
+   "pct_year_wo_top3_coins": -470.6,
+   "turnover_per_day": 9.95
+  },
+  "rev_r24h|H1|k3|invvol": {
+   "days": 548,
+   "pct_day": -1.4628,
+   "pct_year": -533.9,
+   "sharpe": -7.01,
+   "t": -8.58,
+   "max_dd_pct": -810.8,
+   "by_year_pct": {
+    "2025": -518.7,
+    "2026": -549.2
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -562.4,
+   "top3_coins": [
+    "HUSDT",
+    "ZEREBROUSDT",
+    "ACEUSDT"
+   ],
+   "pct_year_wo_top3_coins": -555.1,
+   "turnover_per_day": 13.09
+  },
+  "rev_r24h|H1|k5|eq": {
+   "days": 548,
+   "pct_day": -1.0391,
+   "pct_year": -379.3,
+   "sharpe": -5.37,
+   "t": -6.58,
+   "max_dd_pct": -574.9,
+   "by_year_pct": {
+    "2025": -377.9,
+    "2026": -380.6
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -409.9,
+   "top3_coins": [
+    "BTWUSDT",
+    "BTRUSDT",
+    "HUSDT"
+   ],
+   "pct_year_wo_top3_coins": -397.2,
+   "turnover_per_day": 8.95
+  },
+  "rev_r24h|H1|k5|invvol": {
+   "days": 548,
+   "pct_day": -1.3891,
+   "pct_year": -507.0,
+   "sharpe": -11.35,
+   "t": -13.9,
+   "max_dd_pct": -763.0,
+   "by_year_pct": {
+    "2025": -459.3,
+    "2026": -555.1
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -519.2,
+   "top3_coins": [
+    "ZEREBROUSDT",
+    "ACEUSDT",
+    "WLFIUSDT"
+   ],
+   "pct_year_wo_top3_coins": -517.2,
+   "turnover_per_day": 12.14
+  },
+  "rev_r24h|H1|k8|eq": {
+   "days": 548,
+   "pct_day": -0.9204,
+   "pct_year": -336.0,
+   "sharpe": -7.02,
+   "t": -8.6,
+   "max_dd_pct": -508.1,
+   "by_year_pct": {
+    "2025": -327.6,
+    "2026": -344.4
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -356.4,
+   "top3_coins": [
+    "BTWUSDT",
+    "HUSDT",
+    "ZEREBROUSDT"
+   ],
+   "pct_year_wo_top3_coins": -349.1,
+   "turnover_per_day": 8.0
+  },
+  "rev_r24h|H1|k8|invvol": {
+   "days": 548,
+   "pct_day": -1.2043,
+   "pct_year": -439.6,
+   "sharpe": -15.02,
+   "t": -18.41,
+   "max_dd_pct": -661.5,
+   "by_year_pct": {
+    "2025": -395.2,
+    "2026": -484.3
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -447.3,
+   "top3_coins": [
+    "HEMIUSDT",
+    "ZEREBROUSDT",
+    "PIEVERSEUSDT"
+   ],
+   "pct_year_wo_top3_coins": -445.0,
+   "turnover_per_day": 10.73
+  },
+  "rev_r24h|H4|k3|eq": {
+   "days": 548,
+   "pct_day": -0.7654,
+   "pct_year": -279.4,
+   "sharpe": -2.85,
+   "t": -3.49,
+   "max_dd_pct": -471.9,
+   "by_year_pct": {
+    "2025": -242.4,
+    "2026": -316.7
+   },
+   "months_pos": "3/18",
+   "pct_year_wo_best5days": -323.4,
+   "top3_coins": [
+    "HUSDT",
+    "COAIUSDT",
+    "LIGHTUSDT"
+   ],
+   "pct_year_wo_top3_coins": -311.7,
+   "turnover_per_day": 4.55
+  },
+  "rev_r24h|H4|k3|invvol": {
+   "days": 548,
+   "pct_day": -0.7613,
+   "pct_year": -277.9,
+   "sharpe": -3.95,
+   "t": -4.84,
+   "max_dd_pct": -432.1,
+   "by_year_pct": {
+    "2025": -243.8,
+    "2026": -312.2
+   },
+   "months_pos": "1/18",
+   "pct_year_wo_best5days": -307.6,
+   "top3_coins": [
+    "HUSDT",
+    "BANKUSDT",
+    "ZEREBROUSDT"
+   ],
+   "pct_year_wo_top3_coins": -300.5,
+   "turnover_per_day": 5.64
+  },
+  "rev_r24h|H4|k5|eq": {
+   "days": 548,
+   "pct_day": -0.5808,
+   "pct_year": -212.0,
+   "sharpe": -3.3,
+   "t": -4.04,
+   "max_dd_pct": -337.4,
+   "by_year_pct": {
+    "2025": -184.1,
+    "2026": -240.1
+   },
+   "months_pos": "3/18",
+   "pct_year_wo_best5days": -240.0,
+   "top3_coins": [
+    "HUSDT",
+    "COAIUSDT",
+    "LIGHTUSDT"
+   ],
+   "pct_year_wo_top3_coins": -232.3,
+   "turnover_per_day": 4.18
+  },
+  "rev_r24h|H4|k5|invvol": {
+   "days": 548,
+   "pct_day": -0.6355,
+   "pct_year": -232.0,
+   "sharpe": -5.51,
+   "t": -6.75,
+   "max_dd_pct": -352.4,
+   "by_year_pct": {
+    "2025": -187.3,
+    "2026": -276.9
+   },
+   "months_pos": "1/18",
+   "pct_year_wo_best5days": -248.0,
+   "top3_coins": [
+    "HUSDT",
+    "ACEUSDT",
+    "PLAYUSDT"
+   ],
+   "pct_year_wo_top3_coins": -245.2,
+   "turnover_per_day": 5.27
+  },
+  "rev_r24h|H4|k8|eq": {
+   "days": 548,
+   "pct_day": -0.5003,
+   "pct_year": -182.6,
+   "sharpe": -4.17,
+   "t": -5.1,
+   "max_dd_pct": -280.2,
+   "by_year_pct": {
+    "2025": -160.7,
+    "2026": -204.7
+   },
+   "months_pos": "1/18",
+   "pct_year_wo_best5days": -201.0,
+   "top3_coins": [
+    "HUSDT",
+    "BTWUSDT",
+    "LIGHTUSDT"
+   ],
+   "pct_year_wo_top3_coins": -196.1,
+   "turnover_per_day": 3.77
+  },
+  "rev_r24h|H4|k8|invvol": {
+   "days": 548,
+   "pct_day": -0.5547,
+   "pct_year": -202.5,
+   "sharpe": -7.19,
+   "t": -8.8,
+   "max_dd_pct": -305.2,
+   "by_year_pct": {
+    "2025": -166.8,
+    "2026": -238.4
+   },
+   "months_pos": "1/18",
+   "pct_year_wo_best5days": -211.9,
+   "top3_coins": [
+    "HUSDT",
+    "PROMUSDT",
+    "XRPUSDT"
+   ],
+   "pct_year_wo_top3_coins": -209.2,
+   "turnover_per_day": 4.7
+  },
+  "rev_r24h|H24|k3|eq": {
+   "days": 548,
+   "pct_day": -0.272,
+   "pct_year": -99.3,
+   "sharpe": -1.27,
+   "t": -1.55,
+   "max_dd_pct": -189.6,
+   "by_year_pct": {
+    "2025": -10.8,
+    "2026": -188.4
+   },
+   "months_pos": "8/18",
+   "pct_year_wo_best5days": -143.1,
+   "top3_coins": [
+    "HUSDT",
+    "ARCUSDT",
+    "TAUSDT"
+   ],
+   "pct_year_wo_top3_coins": -126.2,
+   "turnover_per_day": 1.64
+  },
+  "rev_r24h|H24|k3|invvol": {
+   "days": 548,
+   "pct_day": -0.1954,
+   "pct_year": -71.3,
+   "sharpe": -1.24,
+   "t": -1.52,
+   "max_dd_pct": -128.9,
+   "by_year_pct": {
+    "2025": -3.5,
+    "2026": -139.6
+   },
+   "months_pos": "7/18",
+   "pct_year_wo_best5days": -107.0,
+   "top3_coins": [
+    "HUSDT",
+    "XPLUSDT",
+    "ARCUSDT"
+   ],
+   "pct_year_wo_top3_coins": -94.0,
+   "turnover_per_day": 1.76
+  },
+  "rev_r24h|H24|k5|eq": {
+   "days": 548,
+   "pct_day": -0.237,
+   "pct_year": -86.5,
+   "sharpe": -1.65,
+   "t": -2.02,
+   "max_dd_pct": -150.2,
+   "by_year_pct": {
+    "2025": -18.6,
+    "2026": -154.9
+   },
+   "months_pos": "7/18",
+   "pct_year_wo_best5days": -113.4,
+   "top3_coins": [
+    "HUSDT",
+    "TAUSDT",
+    "ARCUSDT"
+   ],
+   "pct_year_wo_top3_coins": -104.7,
+   "turnover_per_day": 1.57
+  },
+  "rev_r24h|H24|k5|invvol": {
+   "days": 548,
+   "pct_day": -0.2019,
+   "pct_year": -73.7,
+   "sharpe": -2.08,
+   "t": -2.55,
+   "max_dd_pct": -122.4,
+   "by_year_pct": {
+    "2025": -25.1,
+    "2026": -122.7
+   },
+   "months_pos": "5/18",
+   "pct_year_wo_best5days": -90.3,
+   "top3_coins": [
+    "HUSDT",
+    "XPLUSDT",
+    "XRPUSDT"
+   ],
+   "pct_year_wo_top3_coins": -86.7,
+   "turnover_per_day": 1.7
+  },
+  "rev_r24h|H24|k8|eq": {
+   "days": 548,
+   "pct_day": -0.2086,
+   "pct_year": -76.1,
+   "sharpe": -2.12,
+   "t": -2.59,
+   "max_dd_pct": -127.8,
+   "by_year_pct": {
+    "2025": -29.1,
+    "2026": -123.6
+   },
+   "months_pos": "5/18",
+   "pct_year_wo_best5days": -93.5,
+   "top3_coins": [
+    "HUSDT",
+    "POWERUSDT",
+    "XRPUSDT"
+   ],
+   "pct_year_wo_top3_coins": -89.0,
+   "turnover_per_day": 1.48
+  },
+  "rev_r24h|H24|k8|invvol": {
+   "days": 548,
+   "pct_day": -0.181,
+   "pct_year": -66.1,
+   "sharpe": -2.86,
+   "t": -3.51,
+   "max_dd_pct": -106.9,
+   "by_year_pct": {
+    "2025": -32.6,
+    "2026": -99.8
+   },
+   "months_pos": "3/18",
+   "pct_year_wo_best5days": -76.0,
+   "top3_coins": [
+    "HUSDT",
+    "XRPUSDT",
+    "OPUSDT"
+   ],
+   "pct_year_wo_top3_coins": -75.3,
+   "turnover_per_day": 1.61
+  },
+  "rev_r24h|H72|k3|eq": {
+   "days": 548,
+   "pct_day": -0.4198,
+   "pct_year": -153.2,
+   "sharpe": -3.04,
+   "t": -3.72,
+   "max_dd_pct": -240.5,
+   "by_year_pct": {
+    "2025": -96.4,
+    "2026": -210.4
+   },
+   "months_pos": "4/18",
+   "pct_year_wo_best5days": -188.5,
+   "top3_coins": [
+    "HUSDT",
+    "SIRENUSDT",
+    "ENAUSDT"
+   ],
+   "pct_year_wo_top3_coins": -170.0,
+   "turnover_per_day": 0.55
+  },
+  "rev_r24h|H72|k3|invvol": {
+   "days": 548,
+   "pct_day": -0.323,
+   "pct_year": -117.9,
+   "sharpe": -3.08,
+   "t": -3.78,
+   "max_dd_pct": -187.3,
+   "by_year_pct": {
+    "2025": -77.0,
+    "2026": -159.1
+   },
+   "months_pos": "4/18",
+   "pct_year_wo_best5days": -137.7,
+   "top3_coins": [
+    "COTIUSDT",
+    "HUSDT",
+    "ENAUSDT"
+   ],
+   "pct_year_wo_top3_coins": -130.0,
+   "turnover_per_day": 0.58
+  },
+  "rev_r24h|H72|k5|eq": {
+   "days": 548,
+   "pct_day": -0.3,
+   "pct_year": -109.5,
+   "sharpe": -3.13,
+   "t": -3.83,
+   "max_dd_pct": -172.9,
+   "by_year_pct": {
+    "2025": -68.3,
+    "2026": -151.0
+   },
+   "months_pos": "4/18",
+   "pct_year_wo_best5days": -132.2,
+   "top3_coins": [
+    "SIRENUSDT",
+    "HUSDT",
+    "COTIUSDT"
+   ],
+   "pct_year_wo_top3_coins": -121.7,
+   "turnover_per_day": 0.53
+  },
+  "rev_r24h|H72|k5|invvol": {
+   "days": 548,
+   "pct_day": -0.1969,
+   "pct_year": -71.9,
+   "sharpe": -2.86,
+   "t": -3.5,
+   "max_dd_pct": -115.0,
+   "by_year_pct": {
+    "2025": -45.4,
+    "2026": -98.5
+   },
+   "months_pos": "4/18",
+   "pct_year_wo_best5days": -83.4,
+   "top3_coins": [
+    "COTIUSDT",
+    "VIRTUALUSDT",
+    "WIFUSDT"
+   ],
+   "pct_year_wo_top3_coins": -78.4,
+   "turnover_per_day": 0.57
+  },
+  "rev_r24h|H72|k8|eq": {
+   "days": 548,
+   "pct_day": -0.2038,
+   "pct_year": -74.4,
+   "sharpe": -2.99,
+   "t": -3.66,
+   "max_dd_pct": -118.9,
+   "by_year_pct": {
+    "2025": -46.3,
+    "2026": -102.7
+   },
+   "months_pos": "3/18",
+   "pct_year_wo_best5days": -90.3,
+   "top3_coins": [
+    "SIRENUSDT",
+    "HUSDT",
+    "COTIUSDT"
+   ],
+   "pct_year_wo_top3_coins": -83.6,
+   "turnover_per_day": 0.49
+  },
+  "rev_r24h|H72|k8|invvol": {
+   "days": 548,
+   "pct_day": -0.1115,
+   "pct_year": -40.7,
+   "sharpe": -2.43,
+   "t": -2.98,
+   "max_dd_pct": -68.0,
+   "by_year_pct": {
+    "2025": -22.4,
+    "2026": -59.2
+   },
+   "months_pos": "2/18",
+   "pct_year_wo_best5days": -48.9,
+   "top3_coins": [
+    "FILUSDT",
+    "COTIUSDT",
+    "SKYAIUSDT"
+   ],
+   "pct_year_wo_top3_coins": -45.6,
+   "turnover_per_day": 0.54
+  },
+  "rev_r24h|H168|k3|eq": {
+   "days": 548,
+   "pct_day": -0.2376,
+   "pct_year": -86.7,
+   "sharpe": -2.63,
+   "t": -3.22,
+   "max_dd_pct": -140.2,
+   "by_year_pct": {
+    "2025": -41.6,
+    "2026": -132.2
+   },
+   "months_pos": "5/18",
+   "pct_year_wo_best5days": -110.3,
+   "top3_coins": [
+    "ALLOUSDT",
+    "FARTCOINUSDT",
+    "BANANAS31USDT"
+   ],
+   "pct_year_wo_top3_coins": -94.3,
+   "turnover_per_day": 0.24
+  },
+  "rev_r24h|H168|k3|invvol": {
+   "days": 548,
+   "pct_day": -0.1984,
+   "pct_year": -72.4,
+   "sharpe": -2.93,
+   "t": -3.59,
+   "max_dd_pct": -114.8,
+   "by_year_pct": {
+    "2025": -43.2,
+    "2026": -101.9
+   },
+   "months_pos": "4/18",
+   "pct_year_wo_best5days": -86.3,
+   "top3_coins": [
+    "ALLOUSDT",
+    "FARTCOINUSDT",
+    "ORCAUSDT"
+   ],
+   "pct_year_wo_top3_coins": -79.7,
+   "turnover_per_day": 0.26
+  },
+  "rev_r24h|H168|k5|eq": {
+   "days": 548,
+   "pct_day": -0.1722,
+   "pct_year": -62.9,
+   "sharpe": -2.8,
+   "t": -3.43,
+   "max_dd_pct": -101.0,
+   "by_year_pct": {
+    "2025": -36.4,
+    "2026": -89.5
+   },
+   "months_pos": "4/18",
+   "pct_year_wo_best5days": -78.2,
+   "top3_coins": [
+    "ALLOUSDT",
+    "ORCAUSDT",
+    "BANANAS31USDT"
+   ],
+   "pct_year_wo_top3_coins": -68.1,
+   "turnover_per_day": 0.23
+  },
+  "rev_r24h|H168|k5|invvol": {
+   "days": 548,
+   "pct_day": -0.1247,
+   "pct_year": -45.5,
+   "sharpe": -2.88,
+   "t": -3.53,
+   "max_dd_pct": -71.8,
+   "by_year_pct": {
+    "2025": -30.8,
+    "2026": -60.4
+   },
+   "months_pos": "4/18",
+   "pct_year_wo_best5days": -53.0,
+   "top3_coins": [
+    "ORCAUSDT",
+    "COTIUSDT",
+    "ALLOUSDT"
+   ],
+   "pct_year_wo_top3_coins": -50.5,
+   "turnover_per_day": 0.25
+  },
+  "rev_r24h|H168|k8|eq": {
+   "days": 548,
+   "pct_day": -0.122,
+   "pct_year": -44.5,
+   "sharpe": -2.84,
+   "t": -3.48,
+   "max_dd_pct": -71.3,
+   "by_year_pct": {
+    "2025": -28.4,
+    "2026": -60.8
+   },
+   "months_pos": "3/18",
+   "pct_year_wo_best5days": -54.4,
+   "top3_coins": [
+    "ORCAUSDT",
+    "MUBARAKUSDT",
+    "FARTCOINUSDT"
+   ],
+   "pct_year_wo_top3_coins": -48.2,
+   "turnover_per_day": 0.22
+  },
+  "rev_r24h|H168|k8|invvol": {
+   "days": 548,
+   "pct_day": -0.0723,
+   "pct_year": -26.4,
+   "sharpe": -2.46,
+   "t": -3.02,
+   "max_dd_pct": -43.3,
+   "by_year_pct": {
+    "2025": -18.5,
+    "2026": -34.3
+   },
+   "months_pos": "4/18",
+   "pct_year_wo_best5days": -31.3,
+   "top3_coins": [
+    "ORCAUSDT",
+    "MUBARAKUSDT",
+    "COTIUSDT"
+   ],
+   "pct_year_wo_top3_coins": -29.9,
+   "turnover_per_day": 0.23
+  },
+  "mom_r7d|H1|k3|eq": {
+   "days": 548,
+   "pct_day": 0.2005,
+   "pct_year": 73.2,
+   "sharpe": 0.65,
+   "t": 0.8,
+   "max_dd_pct": -100.6,
+   "by_year_pct": {
+    "2025": -52.5,
+    "2026": 199.7
+   },
+   "months_pos": "11/18",
+   "pct_year_wo_best5days": -11.4,
+   "top3_coins": [
+    "LABUSDT",
+    "RIVERUSDT",
+    "BEATUSDT"
+   ],
+   "pct_year_wo_top3_coins": -38.5,
+   "turnover_per_day": 3.92
+  },
+  "mom_r7d|H1|k3|invvol": {
+   "days": 548,
+   "pct_day": -0.2485,
+   "pct_year": -90.7,
+   "sharpe": -1.2,
+   "t": -1.47,
+   "max_dd_pct": -159.4,
+   "by_year_pct": {
+    "2025": -161.0,
+    "2026": -19.8
+   },
+   "months_pos": "7/18",
+   "pct_year_wo_best5days": -140.0,
+   "top3_coins": [
+    "BEATUSDT",
+    "PIPPINUSDT",
+    "SIRENUSDT"
+   ],
+   "pct_year_wo_top3_coins": -148.8,
+   "turnover_per_day": 5.54
+  },
+  "mom_r7d|H1|k5|eq": {
+   "days": 548,
+   "pct_day": -0.0437,
+   "pct_year": -16.0,
+   "sharpe": -0.21,
+   "t": -0.25,
+   "max_dd_pct": -103.8,
+   "by_year_pct": {
+    "2025": -98.8,
+    "2026": 67.5
+   },
+   "months_pos": "10/18",
+   "pct_year_wo_best5days": -70.2,
+   "top3_coins": [
+    "LABUSDT",
+    "RIVERUSDT",
+    "BEATUSDT"
+   ],
+   "pct_year_wo_top3_coins": -94.3,
+   "turnover_per_day": 3.75
+  },
+  "mom_r7d|H1|k5|invvol": {
+   "days": 548,
+   "pct_day": -0.4164,
+   "pct_year": -152.0,
+   "sharpe": -3.22,
+   "t": -3.95,
+   "max_dd_pct": -234.9,
+   "by_year_pct": {
+    "2025": -186.6,
+    "2026": -117.1
+   },
+   "months_pos": "2/18",
+   "pct_year_wo_best5days": -179.2,
+   "top3_coins": [
+    "BEATUSDT",
+    "RIVERUSDT",
+    "PIPPINUSDT"
+   ],
+   "pct_year_wo_top3_coins": -185.0,
+   "turnover_per_day": 5.48
+  },
+  "mom_r7d|H1|k8|eq": {
+   "days": 548,
+   "pct_day": -0.1559,
+   "pct_year": -56.9,
+   "sharpe": -1.11,
+   "t": -1.35,
+   "max_dd_pct": -111.7,
+   "by_year_pct": {
+    "2025": -120.1,
+    "2026": 6.7
+   },
+   "months_pos": "6/18",
+   "pct_year_wo_best5days": -91.0,
+   "top3_coins": [
+    "LABUSDT",
+    "RIVERUSDT",
+    "BEATUSDT"
+   ],
+   "pct_year_wo_top3_coins": -103.6,
+   "turnover_per_day": 3.3
+  },
+  "mom_r7d|H1|k8|invvol": {
+   "days": 548,
+   "pct_day": -0.4283,
+   "pct_year": -156.3,
+   "sharpe": -5.11,
+   "t": -6.26,
+   "max_dd_pct": -238.6,
+   "by_year_pct": {
+    "2025": -181.4,
+    "2026": -131.2
+   },
+   "months_pos": "1/18",
+   "pct_year_wo_best5days": -172.1,
+   "top3_coins": [
+    "BEATUSDT",
+    "ZECUSDT",
+    "AKEUSDT"
+   ],
+   "pct_year_wo_top3_coins": -171.9,
+   "turnover_per_day": 4.87
+  },
+  "mom_r7d|H4|k3|eq": {
+   "days": 548,
+   "pct_day": 0.4306,
+   "pct_year": 157.2,
+   "sharpe": 1.46,
+   "t": 1.79,
+   "max_dd_pct": -63.0,
+   "by_year_pct": {
+    "2025": 42.3,
+    "2026": 272.8
+   },
+   "months_pos": "12/18",
+   "pct_year_wo_best5days": 71.7,
+   "top3_coins": [
+    "RIVERUSDT",
+    "LABUSDT",
+    "BEATUSDT"
+   ],
+   "pct_year_wo_top3_coins": 38.2,
+   "turnover_per_day": 1.89
+  },
+  "mom_r7d|H4|k3|invvol": {
+   "days": 548,
+   "pct_day": 0.1398,
+   "pct_year": 51.0,
+   "sharpe": 0.69,
+   "t": 0.85,
+   "max_dd_pct": -78.7,
+   "by_year_pct": {
+    "2025": -26.9,
+    "2026": 129.6
+   },
+   "months_pos": "12/18",
+   "pct_year_wo_best5days": 0.6,
+   "top3_coins": [
+    "BEATUSDT",
+    "RIVERUSDT",
+    "LABUSDT"
+   ],
+   "pct_year_wo_top3_coins": -18.2,
+   "turnover_per_day": 2.66
+  },
+  "mom_r7d|H4|k5|eq": {
+   "days": 548,
+   "pct_day": 0.2233,
+   "pct_year": 81.5,
+   "sharpe": 1.13,
+   "t": 1.38,
+   "max_dd_pct": -52.7,
+   "by_year_pct": {
+    "2025": 8.2,
+    "2026": 155.3
+   },
+   "months_pos": "11/18",
+   "pct_year_wo_best5days": 26.8,
+   "top3_coins": [
+    "LABUSDT",
+    "RIVERUSDT",
+    "BEATUSDT"
+   ],
+   "pct_year_wo_top3_coins": -0.1,
+   "turnover_per_day": 1.77
+  },
+  "mom_r7d|H4|k5|invvol": {
+   "days": 548,
+   "pct_day": -0.042,
+   "pct_year": -15.3,
+   "sharpe": -0.34,
+   "t": -0.42,
+   "max_dd_pct": -68.3,
+   "by_year_pct": {
+    "2025": -54.5,
+    "2026": 24.1
+   },
+   "months_pos": "9/18",
+   "pct_year_wo_best5days": -43.3,
+   "top3_coins": [
+    "BEATUSDT",
+    "RIVERUSDT",
+    "LABUSDT"
+   ],
+   "pct_year_wo_top3_coins": -51.1,
+   "turnover_per_day": 2.54
+  },
+  "mom_r7d|H4|k8|eq": {
+   "days": 548,
+   "pct_day": 0.0567,
+   "pct_year": 20.7,
+   "sharpe": 0.42,
+   "t": 0.51,
+   "max_dd_pct": -56.4,
+   "by_year_pct": {
+    "2025": -29.7,
+    "2026": 71.5
+   },
+   "months_pos": "10/18",
+   "pct_year_wo_best5days": -14.4,
+   "top3_coins": [
+    "RIVERUSDT",
+    "LABUSDT",
+    "BEATUSDT"
+   ],
+   "pct_year_wo_top3_coins": -29.3,
+   "turnover_per_day": 1.57
+  },
+  "mom_r7d|H4|k8|invvol": {
+   "days": 548,
+   "pct_day": -0.1297,
+   "pct_year": -47.3,
+   "sharpe": -1.59,
+   "t": -1.95,
+   "max_dd_pct": -88.8,
+   "by_year_pct": {
+    "2025": -72.8,
+    "2026": -21.7
+   },
+   "months_pos": "4/18",
+   "pct_year_wo_best5days": -64.6,
+   "top3_coins": [
+    "BEATUSDT",
+    "ZECUSDT",
+    "PUMPUSDT"
+   ],
+   "pct_year_wo_top3_coins": -67.0,
+   "turnover_per_day": 2.24
+  },
+  "mom_r7d|H24|k3|eq": {
+   "days": 548,
+   "pct_day": 0.4227,
+   "pct_year": 154.3,
+   "sharpe": 1.58,
+   "t": 1.94,
+   "max_dd_pct": -57.9,
+   "by_year_pct": {
+    "2025": 55.7,
+    "2026": 253.6
+   },
+   "months_pos": "13/18",
+   "pct_year_wo_best5days": 73.8,
+   "top3_coins": [
+    "RIVERUSDT",
+    "BEATUSDT",
+    "LABUSDT"
+   ],
+   "pct_year_wo_top3_coins": 42.1,
+   "turnover_per_day": 0.73
+  },
+  "mom_r7d|H24|k3|invvol": {
+   "days": 548,
+   "pct_day": 0.1999,
+   "pct_year": 73.0,
+   "sharpe": 1.05,
+   "t": 1.29,
+   "max_dd_pct": -47.1,
+   "by_year_pct": {
+    "2025": 1.4,
+    "2026": 145.1
+   },
+   "months_pos": "12/18",
+   "pct_year_wo_best5days": 28.2,
+   "top3_coins": [
+    "BEATUSDT",
+    "RIVERUSDT",
+    "LABUSDT"
+   ],
+   "pct_year_wo_top3_coins": 3.5,
+   "turnover_per_day": 0.95
+  },
+  "mom_r7d|H24|k5|eq": {
+   "days": 548,
+   "pct_day": 0.2821,
+   "pct_year": 103.0,
+   "sharpe": 1.56,
+   "t": 1.91,
+   "max_dd_pct": -36.7,
+   "by_year_pct": {
+    "2025": 39.5,
+    "2026": 166.9
+   },
+   "months_pos": "12/18",
+   "pct_year_wo_best5days": 52.9,
+   "top3_coins": [
+    "RIVERUSDT",
+    "LABUSDT",
+    "BEATUSDT"
+   ],
+   "pct_year_wo_top3_coins": 25.1,
+   "turnover_per_day": 0.68
+  },
+  "mom_r7d|H24|k5|invvol": {
+   "days": 548,
+   "pct_day": 0.0736,
+   "pct_year": 26.9,
+   "sharpe": 0.64,
+   "t": 0.78,
+   "max_dd_pct": -35.2,
+   "by_year_pct": {
+    "2025": -9.4,
+    "2026": 63.4
+   },
+   "months_pos": "10/18",
+   "pct_year_wo_best5days": -0.3,
+   "top3_coins": [
+    "BEATUSDT",
+    "RIVERUSDT",
+    "LABUSDT"
+   ],
+   "pct_year_wo_top3_coins": -9.5,
+   "turnover_per_day": 0.89
+  },
+  "mom_r7d|H24|k8|eq": {
+   "days": 548,
+   "pct_day": 0.1539,
+   "pct_year": 56.2,
+   "sharpe": 1.24,
+   "t": 1.52,
+   "max_dd_pct": -31.6,
+   "by_year_pct": {
+    "2025": 14.1,
+    "2026": 98.5
+   },
+   "months_pos": "11/18",
+   "pct_year_wo_best5days": 24.3,
+   "top3_coins": [
+    "RIVERUSDT",
+    "BEATUSDT",
+    "LABUSDT"
+   ],
+   "pct_year_wo_top3_coins": 4.4,
+   "turnover_per_day": 0.61
+  },
+  "mom_r7d|H24|k8|invvol": {
+   "days": 548,
+   "pct_day": 0.0006,
+   "pct_year": 0.2,
+   "sharpe": 0.01,
+   "t": 0.01,
+   "max_dd_pct": -35.5,
+   "by_year_pct": {
+    "2025": -22.6,
+    "2026": 23.2
+   },
+   "months_pos": "8/18",
+   "pct_year_wo_best5days": -15.3,
+   "top3_coins": [
+    "BEATUSDT",
+    "ZECUSDT",
+    "PUMPUSDT"
+   ],
+   "pct_year_wo_top3_coins": -21.7,
+   "turnover_per_day": 0.81
+  },
+  "mom_r7d|H72|k3|eq": {
+   "days": 548,
+   "pct_day": 0.5079,
+   "pct_year": 185.4,
+   "sharpe": 2.21,
+   "t": 2.71,
+   "max_dd_pct": -52.8,
+   "by_year_pct": {
+    "2025": 120.1,
+    "2026": 251.2
+   },
+   "months_pos": "12/18",
+   "pct_year_wo_best5days": 121.4,
+   "top3_coins": [
+    "RIVERUSDT",
+    "BEATUSDT",
+    "LABUSDT"
+   ],
+   "pct_year_wo_top3_coins": 110.5,
+   "turnover_per_day": 0.38
+  },
+  "mom_r7d|H72|k3|invvol": {
+   "days": 548,
+   "pct_day": 0.3616,
+   "pct_year": 132.0,
+   "sharpe": 2.19,
+   "t": 2.69,
+   "max_dd_pct": -45.5,
+   "by_year_pct": {
+    "2025": 87.2,
+    "2026": 177.1
+   },
+   "months_pos": "12/18",
+   "pct_year_wo_best5days": 91.6,
+   "top3_coins": [
+    "BEATUSDT",
+    "RIVERUSDT",
+    "SIRENUSDT"
+   ],
+   "pct_year_wo_top3_coins": 67.9,
+   "turnover_per_day": 0.45
+  },
+  "mom_r7d|H72|k5|eq": {
+   "days": 548,
+   "pct_day": 0.3344,
+   "pct_year": 122.0,
+   "sharpe": 2.15,
+   "t": 2.63,
+   "max_dd_pct": -37.8,
+   "by_year_pct": {
+    "2025": 88.7,
+    "2026": 155.6
+   },
+   "months_pos": "12/18",
+   "pct_year_wo_best5days": 79.6,
+   "top3_coins": [
+    "RIVERUSDT",
+    "BEATUSDT",
+    "AIAUSDT"
+   ],
+   "pct_year_wo_top3_coins": 72.3,
+   "turnover_per_day": 0.36
+  },
+  "mom_r7d|H72|k5|invvol": {
+   "days": 548,
+   "pct_day": 0.1648,
+   "pct_year": 60.1,
+   "sharpe": 1.61,
+   "t": 1.97,
+   "max_dd_pct": -28.3,
+   "by_year_pct": {
+    "2025": 44.6,
+    "2026": 75.8
+   },
+   "months_pos": "11/18",
+   "pct_year_wo_best5days": 38.4,
+   "top3_coins": [
+    "BEATUSDT",
+    "SIRENUSDT",
+    "NEARUSDT"
+   ],
+   "pct_year_wo_top3_coins": 29.1,
+   "turnover_per_day": 0.43
+  },
+  "mom_r7d|H72|k8|eq": {
+   "days": 548,
+   "pct_day": 0.2223,
+   "pct_year": 81.1,
+   "sharpe": 2.04,
+   "t": 2.5,
+   "max_dd_pct": -25.8,
+   "by_year_pct": {
+    "2025": 64.7,
+    "2026": 97.7
+   },
+   "months_pos": "12/18",
+   "pct_year_wo_best5days": 51.8,
+   "top3_coins": [
+    "AIAUSDT",
+    "RIVERUSDT",
+    "BEATUSDT"
+   ],
+   "pct_year_wo_top3_coins": 45.8,
+   "turnover_per_day": 0.33
+  },
+  "mom_r7d|H72|k8|invvol": {
+   "days": 548,
+   "pct_day": 0.0852,
+   "pct_year": 31.1,
+   "sharpe": 1.21,
+   "t": 1.48,
+   "max_dd_pct": -19.4,
+   "by_year_pct": {
+    "2025": 30.0,
+    "2026": 32.2
+   },
+   "months_pos": "12/18",
+   "pct_year_wo_best5days": 16.8,
+   "top3_coins": [
+    "BEATUSDT",
+    "ZECUSDT",
+    "SIRENUSDT"
+   ],
+   "pct_year_wo_top3_coins": 10.9,
+   "turnover_per_day": 0.39
+  },
+  "mom_r7d|H168|k3|eq": {
+   "days": 548,
+   "pct_day": 0.316,
+   "pct_year": 115.4,
+   "sharpe": 1.66,
+   "t": 2.03,
+   "max_dd_pct": -60.2,
+   "by_year_pct": {
+    "2025": 103.2,
+    "2026": 127.6
+   },
+   "months_pos": "10/18",
+   "pct_year_wo_best5days": 59.4,
+   "top3_coins": [
+    "LABUSDT",
+    "RIVERUSDT",
+    "PIPPINUSDT"
+   ],
+   "pct_year_wo_top3_coins": 58.5,
+   "turnover_per_day": 0.23
+  },
+  "mom_r7d|H168|k3|invvol": {
+   "days": 548,
+   "pct_day": 0.2809,
+   "pct_year": 102.5,
+   "sharpe": 2.0,
+   "t": 2.45,
+   "max_dd_pct": -54.9,
+   "by_year_pct": {
+    "2025": 97.2,
+    "2026": 108.0
+   },
+   "months_pos": "14/18",
+   "pct_year_wo_best5days": 66.9,
+   "top3_coins": [
+    "SIRENUSDT",
+    "LABUSDT",
+    "BEATUSDT"
+   ],
+   "pct_year_wo_top3_coins": 63.1,
+   "turnover_per_day": 0.25
+  },
+  "mom_r7d|H168|k5|eq": {
+   "days": 548,
+   "pct_day": 0.2077,
+   "pct_year": 75.8,
+   "sharpe": 1.61,
+   "t": 1.97,
+   "max_dd_pct": -41.8,
+   "by_year_pct": {
+    "2025": 76.4,
+    "2026": 75.3
+   },
+   "months_pos": "11/18",
+   "pct_year_wo_best5days": 38.1,
+   "top3_coins": [
+    "LABUSDT",
+    "RIVERUSDT",
+    "XPLUSDT"
+   ],
+   "pct_year_wo_top3_coins": 40.2,
+   "turnover_per_day": 0.22
+  },
+  "mom_r7d|H168|k5|invvol": {
+   "days": 548,
+   "pct_day": 0.1423,
+   "pct_year": 51.9,
+   "sharpe": 1.61,
+   "t": 1.97,
+   "max_dd_pct": -35.1,
+   "by_year_pct": {
+    "2025": 56.0,
+    "2026": 47.8
+   },
+   "months_pos": "14/18",
+   "pct_year_wo_best5days": 31.3,
+   "top3_coins": [
+    "LABUSDT",
+    "SIRENUSDT",
+    "XPLUSDT"
+   ],
+   "pct_year_wo_top3_coins": 30.1,
+   "turnover_per_day": 0.24
+  },
+  "mom_r7d|H168|k8|eq": {
+   "days": 548,
+   "pct_day": 0.1473,
+   "pct_year": 53.8,
+   "sharpe": 1.63,
+   "t": 2.0,
+   "max_dd_pct": -28.3,
+   "by_year_pct": {
+    "2025": 58.4,
+    "2026": 49.0
+   },
+   "months_pos": "12/18",
+   "pct_year_wo_best5days": 27.5,
+   "top3_coins": [
+    "LABUSDT",
+    "RIVERUSDT",
+    "AIAUSDT"
+   ],
+   "pct_year_wo_top3_coins": 28.4,
+   "turnover_per_day": 0.21
+  },
+  "mom_r7d|H168|k8|invvol": {
+   "days": 548,
+   "pct_day": 0.0794,
+   "pct_year": 29.0,
+   "sharpe": 1.28,
+   "t": 1.57,
+   "max_dd_pct": -22.5,
+   "by_year_pct": {
+    "2025": 40.6,
+    "2026": 17.3
+   },
+   "months_pos": "14/18",
+   "pct_year_wo_best5days": 16.3,
+   "top3_coins": [
+    "BEATUSDT",
+    "SIRENUSDT",
+    "ZECUSDT"
+   ],
+   "pct_year_wo_top3_coins": 14.8,
+   "turnover_per_day": 0.23
+  },
+  "rev_r7d|H1|k3|eq": {
+   "days": 548,
+   "pct_day": -1.1219,
+   "pct_year": -409.5,
+   "sharpe": -3.69,
+   "t": -4.52,
+   "max_dd_pct": -641.5,
+   "by_year_pct": {
+    "2025": -298.4,
+    "2026": -521.4
+   },
+   "months_pos": "2/18",
+   "pct_year_wo_best5days": -484.1,
+   "top3_coins": [
+    "IPUSDT",
+    "UBUSDT",
+    "VELVETUSDT"
+   ],
+   "pct_year_wo_top3_coins": -437.0,
+   "turnover_per_day": 3.92
+  },
+  "rev_r7d|H1|k3|invvol": {
+   "days": 548,
+   "pct_day": -1.0476,
+   "pct_year": -382.4,
+   "sharpe": -5.19,
+   "t": -6.36,
+   "max_dd_pct": -587.9,
+   "by_year_pct": {
+    "2025": -305.3,
+    "2026": -460.0
+   },
+   "months_pos": "1/18",
+   "pct_year_wo_best5days": -423.3,
+   "top3_coins": [
+    "COTIUSDT",
+    "IPUSDT",
+    "TAUSDT"
+   ],
+   "pct_year_wo_top3_coins": -407.2,
+   "turnover_per_day": 5.54
+  },
+  "rev_r7d|H1|k5|eq": {
+   "days": 548,
+   "pct_day": -0.8234,
+   "pct_year": -300.5,
+   "sharpe": -3.98,
+   "t": -4.88,
+   "max_dd_pct": -470.3,
+   "by_year_pct": {
+    "2025": -228.7,
+    "2026": -372.9
+   },
+   "months_pos": "1/18",
+   "pct_year_wo_best5days": -351.7,
+   "top3_coins": [
+    "COTIUSDT",
+    "UBUSDT",
+    "VELVETUSDT"
+   ],
+   "pct_year_wo_top3_coins": -318.8,
+   "turnover_per_day": 3.75
+  },
+  "rev_r7d|H1|k5|invvol": {
+   "days": 548,
+   "pct_day": -0.8377,
+   "pct_year": -305.8,
+   "sharpe": -6.69,
+   "t": -8.19,
+   "max_dd_pct": -466.2,
+   "by_year_pct": {
+    "2025": -257.4,
+    "2026": -354.5
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -328.8,
+   "top3_coins": [
+    "TAUSDT",
+    "COTIUSDT",
+    "UBUSDT"
+   ],
+   "pct_year_wo_top3_coins": -322.0,
+   "turnover_per_day": 5.48
+  },
+  "rev_r7d|H1|k8|eq": {
+   "days": 548,
+   "pct_day": -0.5963,
+   "pct_year": -217.7,
+   "sharpe": -4.28,
+   "t": -5.24,
+   "max_dd_pct": -333.6,
+   "by_year_pct": {
+    "2025": -166.2,
+    "2026": -269.5
+   },
+   "months_pos": "2/18",
+   "pct_year_wo_best5days": -251.2,
+   "top3_coins": [
+    "TAUSDT",
+    "BSBUSDT",
+    "ARCUSDT"
+   ],
+   "pct_year_wo_top3_coins": -230.0,
+   "turnover_per_day": 3.3
+  },
+  "rev_r7d|H1|k8|invvol": {
+   "days": 548,
+   "pct_day": -0.6607,
+   "pct_year": -241.1,
+   "sharpe": -8.1,
+   "t": -9.92,
+   "max_dd_pct": -363.5,
+   "by_year_pct": {
+    "2025": -201.3,
+    "2026": -281.2
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -254.6,
+   "top3_coins": [
+    "TAUSDT",
+    "COTIUSDT",
+    "BSBUSDT"
+   ],
+   "pct_year_wo_top3_coins": -249.3,
+   "turnover_per_day": 4.87
+  },
+  "rev_r7d|H4|k3|eq": {
+   "days": 548,
+   "pct_day": -0.8758,
+   "pct_year": -319.7,
+   "sharpe": -2.99,
+   "t": -3.66,
+   "max_dd_pct": -505.3,
+   "by_year_pct": {
+    "2025": -209.8,
+    "2026": -430.4
+   },
+   "months_pos": "4/18",
+   "pct_year_wo_best5days": -389.0,
+   "top3_coins": [
+    "VELVETUSDT",
+    "UBUSDT",
+    "IPUSDT"
+   ],
+   "pct_year_wo_top3_coins": -351.7,
+   "turnover_per_day": 1.89
+  },
+  "rev_r7d|H4|k3|invvol": {
+   "days": 548,
+   "pct_day": -0.7638,
+   "pct_year": -278.8,
+   "sharpe": -3.82,
+   "t": -4.68,
+   "max_dd_pct": -432.5,
+   "by_year_pct": {
+    "2025": -194.6,
+    "2026": -363.5
+   },
+   "months_pos": "2/18",
+   "pct_year_wo_best5days": -318.1,
+   "top3_coins": [
+    "VELVETUSDT",
+    "ALLOUSDT",
+    "HUSDT"
+   ],
+   "pct_year_wo_top3_coins": -307.7,
+   "turnover_per_day": 2.66
+  },
+  "rev_r7d|H4|k5|eq": {
+   "days": 548,
+   "pct_day": -0.6341,
+   "pct_year": -231.4,
+   "sharpe": -3.21,
+   "t": -3.94,
+   "max_dd_pct": -365.3,
+   "by_year_pct": {
+    "2025": -162.7,
+    "2026": -300.7
+   },
+   "months_pos": "4/18",
+   "pct_year_wo_best5days": -277.3,
+   "top3_coins": [
+    "UBUSDT",
+    "VELVETUSDT",
+    "ALLOUSDT"
+   ],
+   "pct_year_wo_top3_coins": -253.6,
+   "turnover_per_day": 1.77
+  },
+  "rev_r7d|H4|k5|invvol": {
+   "days": 548,
+   "pct_day": -0.5407,
+   "pct_year": -197.4,
+   "sharpe": -4.41,
+   "t": -5.41,
+   "max_dd_pct": -305.0,
+   "by_year_pct": {
+    "2025": -150.8,
+    "2026": -244.2
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -219.5,
+   "top3_coins": [
+    "UBUSDT",
+    "TAUSDT",
+    "FARTCOINUSDT"
+   ],
+   "pct_year_wo_top3_coins": -213.8,
+   "turnover_per_day": 2.54
+  },
+  "rev_r7d|H4|k8|eq": {
+   "days": 548,
+   "pct_day": -0.4161,
+   "pct_year": -151.9,
+   "sharpe": -3.09,
+   "t": -3.79,
+   "max_dd_pct": -236.7,
+   "by_year_pct": {
+    "2025": -106.3,
+    "2026": -197.8
+   },
+   "months_pos": "3/18",
+   "pct_year_wo_best5days": -183.5,
+   "top3_coins": [
+    "UBUSDT",
+    "FARTCOINUSDT",
+    "TAUSDT"
+   ],
+   "pct_year_wo_top3_coins": -165.4,
+   "turnover_per_day": 1.57
+  },
+  "rev_r7d|H4|k8|invvol": {
+   "days": 548,
+   "pct_day": -0.3725,
+   "pct_year": -135.9,
+   "sharpe": -4.6,
+   "t": -5.64,
+   "max_dd_pct": -206.8,
+   "by_year_pct": {
+    "2025": -104.3,
+    "2026": -167.8
+   },
+   "months_pos": "0/18",
+   "pct_year_wo_best5days": -149.7,
+   "top3_coins": [
+    "TAUSDT",
+    "FARTCOINUSDT",
+    "UBUSDT"
+   ],
+   "pct_year_wo_top3_coins": -144.8,
+   "turnover_per_day": 2.24
+  },
+  "rev_r7d|H24|k3|eq": {
+   "days": 548,
+   "pct_day": -0.5948,
+   "pct_year": -217.1,
+   "sharpe": -2.23,
+   "t": -2.73,
+   "max_dd_pct": -343.4,
+   "by_year_pct": {
+    "2025": -119.7,
+    "2026": -315.2
+   },
+   "months_pos": "5/18",
+   "pct_year_wo_best5days": -290.3,
+   "top3_coins": [
+    "POWERUSDT",
+    "UBUSDT",
+    "BTRUSDT"
+   ],
+   "pct_year_wo_top3_coins": -252.3,
+   "turnover_per_day": 0.73
+  },
+  "rev_r7d|H24|k3|invvol": {
+   "days": 548,
+   "pct_day": -0.4225,
+   "pct_year": -154.2,
+   "sharpe": -2.23,
+   "t": -2.73,
+   "max_dd_pct": -239.2,
+   "by_year_pct": {
+    "2025": -80.2,
+    "2026": -228.7
+   },
+   "months_pos": "5/18",
+   "pct_year_wo_best5days": -199.3,
+   "top3_coins": [
+    "VELVETUSDT",
+    "ALLOUSDT",
+    "UBUSDT"
+   ],
+   "pct_year_wo_top3_coins": -184.0,
+   "turnover_per_day": 0.95
+  },
+  "rev_r7d|H24|k5|eq": {
+   "days": 548,
+   "pct_day": -0.4398,
+   "pct_year": -160.5,
+   "sharpe": -2.44,
+   "t": -2.99,
+   "max_dd_pct": -256.3,
+   "by_year_pct": {
+    "2025": -97.4,
+    "2026": -224.1
+   },
+   "months_pos": "6/18",
+   "pct_year_wo_best5days": -203.9,
+   "top3_coins": [
+    "TAUSDT",
+    "POWERUSDT",
+    "UBUSDT"
+   ],
+   "pct_year_wo_top3_coins": -184.5,
+   "turnover_per_day": 0.68
+  },
+  "rev_r7d|H24|k5|invvol": {
+   "days": 548,
+   "pct_day": -0.2798,
+   "pct_year": -102.1,
+   "sharpe": -2.42,
+   "t": -2.96,
+   "max_dd_pct": -159.4,
+   "by_year_pct": {
+    "2025": -62.5,
+    "2026": -142.0
+   },
+   "months_pos": "4/18",
+   "pct_year_wo_best5days": -127.7,
+   "top3_coins": [
+    "FARTCOINUSDT",
+    "TAUSDT",
+    "ALLOUSDT"
+   ],
+   "pct_year_wo_top3_coins": -120.7,
+   "turnover_per_day": 0.89
+  },
+  "rev_r7d|H24|k8|eq": {
+   "days": 548,
+   "pct_day": -0.2951,
+   "pct_year": -107.7,
+   "sharpe": -2.39,
+   "t": -2.93,
+   "max_dd_pct": -172.8,
+   "by_year_pct": {
+    "2025": -66.8,
+    "2026": -149.0
+   },
+   "months_pos": "4/18",
+   "pct_year_wo_best5days": -136.0,
+   "top3_coins": [
+    "TAUSDT",
+    "FARTCOINUSDT",
+    "POWERUSDT"
+   ],
+   "pct_year_wo_top3_coins": -123.8,
+   "turnover_per_day": 0.61
+  },
+  "rev_r7d|H24|k8|invvol": {
+   "days": 548,
+   "pct_day": -0.1831,
+   "pct_year": -66.8,
+   "sharpe": -2.36,
+   "t": -2.89,
+   "max_dd_pct": -104.8,
+   "by_year_pct": {
+    "2025": -41.8,
+    "2026": -92.1
+   },
+   "months_pos": "3/18",
+   "pct_year_wo_best5days": -80.9,
+   "top3_coins": [
+    "FARTCOINUSDT",
+    "TAUSDT",
+    "UBUSDT"
+   ],
+   "pct_year_wo_top3_coins": -78.4,
+   "turnover_per_day": 0.81
+  },
+  "rev_r7d|H72|k3|eq": {
+   "days": 548,
+   "pct_day": -0.5984,
+   "pct_year": -218.4,
+   "sharpe": -2.61,
+   "t": -3.19,
+   "max_dd_pct": -337.6,
+   "by_year_pct": {
+    "2025": -153.3,
+    "2026": -284.0
+   },
+   "months_pos": "4/18",
+   "pct_year_wo_best5days": -278.6,
+   "top3_coins": [
+    "POWERUSDT",
+    "UBUSDT",
+    "NMRUSDT"
+   ],
+   "pct_year_wo_top3_coins": -244.3,
+   "turnover_per_day": 0.38
+  },
+  "rev_r7d|H72|k3|invvol": {
+   "days": 548,
+   "pct_day": -0.467,
+   "pct_year": -170.5,
+   "sharpe": -2.83,
+   "t": -3.47,
+   "max_dd_pct": -258.4,
+   "by_year_pct": {
+    "2025": -124.6,
+    "2026": -216.7
+   },
+   "months_pos": "5/18",
+   "pct_year_wo_best5days": -207.1,
+   "top3_coins": [
+    "POWERUSDT",
+    "ALLOUSDT",
+    "UBUSDT"
+   ],
+   "pct_year_wo_top3_coins": -189.6,
+   "turnover_per_day": 0.45
+  },
+  "rev_r7d|H72|k5|eq": {
+   "days": 548,
+   "pct_day": -0.4186,
+   "pct_year": -152.8,
+   "sharpe": -2.69,
+   "t": -3.3,
+   "max_dd_pct": -236.0,
+   "by_year_pct": {
+    "2025": -119.4,
+    "2026": -186.5
+   },
+   "months_pos": "4/18",
+   "pct_year_wo_best5days": -189.8,
+   "top3_coins": [
+    "POWERUSDT",
+    "UBUSDT",
+    "TAUSDT"
+   ],
+   "pct_year_wo_top3_coins": -169.0,
+   "turnover_per_day": 0.36
+  },
+  "rev_r7d|H72|k5|invvol": {
+   "days": 548,
+   "pct_day": -0.2636,
+   "pct_year": -96.2,
+   "sharpe": -2.57,
+   "t": -3.15,
+   "max_dd_pct": -147.2,
+   "by_year_pct": {
+    "2025": -79.4,
+    "2026": -113.1
+   },
+   "months_pos": "4/18",
+   "pct_year_wo_best5days": -115.9,
+   "top3_coins": [
+    "POWERUSDT",
+    "FARTCOINUSDT",
+    "ALLOUSDT"
+   ],
+   "pct_year_wo_top3_coins": -109.1,
+   "turnover_per_day": 0.43
+  },
+  "rev_r7d|H72|k8|eq": {
+   "days": 548,
+   "pct_day": -0.2989,
+   "pct_year": -109.1,
+   "sharpe": -2.75,
+   "t": -3.37,
+   "max_dd_pct": -167.7,
+   "by_year_pct": {
+    "2025": -92.6,
+    "2026": -125.8
+   },
+   "months_pos": "4/18",
+   "pct_year_wo_best5days": -133.0,
+   "top3_coins": [
+    "POWERUSDT",
+    "TAUSDT",
+    "FARTCOINUSDT"
+   ],
+   "pct_year_wo_top3_coins": -120.4,
+   "turnover_per_day": 0.33
+  },
+  "rev_r7d|H72|k8|invvol": {
+   "days": 548,
+   "pct_day": -0.1743,
+   "pct_year": -63.6,
+   "sharpe": -2.47,
+   "t": -3.03,
+   "max_dd_pct": -97.5,
+   "by_year_pct": {
+    "2025": -61.3,
+    "2026": -66.0
+   },
+   "months_pos": "5/18",
+   "pct_year_wo_best5days": -77.5,
+   "top3_coins": [
+    "FARTCOINUSDT",
+    "XLMUSDT",
+    "ORCAUSDT"
+   ],
+   "pct_year_wo_top3_coins": -72.5,
+   "turnover_per_day": 0.39
+  },
+  "rev_r7d|H168|k3|eq": {
+   "days": 548,
+   "pct_day": -0.3712,
+   "pct_year": -135.5,
+   "sharpe": -1.94,
+   "t": -2.38,
+   "max_dd_pct": -209.2,
+   "by_year_pct": {
+    "2025": -123.4,
+    "2026": -147.7
+   },
+   "months_pos": "6/18",
+   "pct_year_wo_best5days": -175.3,
+   "top3_coins": [
+    "POWERUSDT",
+    "BANANAS31USDT",
+    "PIEVERSEUSDT"
+   ],
+   "pct_year_wo_top3_coins": -152.8,
+   "turnover_per_day": 0.23
+  },
+  "rev_r7d|H168|k3|invvol": {
+   "days": 548,
+   "pct_day": -0.3393,
+   "pct_year": -123.8,
+   "sharpe": -2.41,
+   "t": -2.96,
+   "max_dd_pct": -187.3,
+   "by_year_pct": {
+    "2025": -118.2,
+    "2026": -129.5
+   },
+   "months_pos": "3/18",
+   "pct_year_wo_best5days": -152.3,
+   "top3_coins": [
+    "ENSOUSDT",
+    "ALLOUSDT",
+    "PIEVERSEUSDT"
+   ],
+   "pct_year_wo_top3_coins": -136.5,
+   "turnover_per_day": 0.25
+  },
+  "rev_r7d|H168|k5|eq": {
+   "days": 548,
+   "pct_day": -0.2602,
+   "pct_year": -95.0,
+   "sharpe": -2.02,
+   "t": -2.47,
+   "max_dd_pct": -145.8,
+   "by_year_pct": {
+    "2025": -95.4,
+    "2026": -94.5
+   },
+   "months_pos": "6/18",
+   "pct_year_wo_best5days": -120.1,
+   "top3_coins": [
+    "ENSOUSDT",
+    "PIEVERSEUSDT",
+    "BANANAS31USDT"
+   ],
+   "pct_year_wo_top3_coins": -106.7,
+   "turnover_per_day": 0.22
+  },
+  "rev_r7d|H168|k5|invvol": {
+   "days": 548,
+   "pct_day": -0.1981,
+   "pct_year": -72.3,
+   "sharpe": -2.24,
+   "t": -2.74,
+   "max_dd_pct": -110.1,
+   "by_year_pct": {
+    "2025": -76.0,
+    "2026": -68.6
+   },
+   "months_pos": "3/18",
+   "pct_year_wo_best5days": -88.6,
+   "top3_coins": [
+    "ALLOUSDT",
+    "ENSOUSDT",
+    "XLMUSDT"
+   ],
+   "pct_year_wo_top3_coins": -81.9,
+   "turnover_per_day": 0.24
+  },
+  "rev_r7d|H168|k8|eq": {
+   "days": 548,
+   "pct_day": -0.196,
+   "pct_year": -71.5,
+   "sharpe": -2.17,
+   "t": -2.66,
+   "max_dd_pct": -109.6,
+   "by_year_pct": {
+    "2025": -76.0,
+    "2026": -67.0
+   },
+   "months_pos": "5/18",
+   "pct_year_wo_best5days": -89.1,
+   "top3_coins": [
+    "ENSOUSDT",
+    "BANANAS31USDT",
+    "PIEVERSEUSDT"
+   ],
+   "pct_year_wo_top3_coins": -79.7,
+   "turnover_per_day": 0.21
+  },
+  "rev_r7d|H168|k8|invvol": {
+   "days": 548,
+   "pct_day": -0.1312,
+   "pct_year": -47.9,
+   "sharpe": -2.12,
+   "t": -2.6,
+   "max_dd_pct": -76.4,
+   "by_year_pct": {
+    "2025": -58.9,
+    "2026": -36.7
+   },
+   "months_pos": "3/18",
+   "pct_year_wo_best5days": -60.2,
+   "top3_coins": [
+    "XLMUSDT",
+    "ADAUSDT",
+    "MUBARAKUSDT"
+   ],
+   "pct_year_wo_top3_coins": -54.5,
+   "turnover_per_day": 0.23
+  }
+ },
+ "baskets_no_cost": {
+  "ML_y1h|H1|k5|eq": {
+   "days": 548,
+   "pct_day": 0.4514,
+   "pct_year": 164.8,
+   "sharpe": 2.85,
+   "t": 3.5,
+   "max_dd_pct": -35.1,
+   "by_year_pct": {
+    "2025": 105.0,
+    "2026": 225.0
+   },
+   "months_pos": "15/18",
+   "pct_year_wo_best5days": 129.0
+  },
+  "ML_y1h|H4|k5|eq": {
+   "days": 548,
+   "pct_day": 0.2502,
+   "pct_year": 91.3,
+   "sharpe": 2.13,
+   "t": 2.61,
+   "max_dd_pct": -24.4,
+   "by_year_pct": {
+    "2025": 70.5,
+    "2026": 112.4
+   },
+   "months_pos": "14/18",
+   "pct_year_wo_best5days": 63.6
+  },
+  "ML_y1h|H24|k5|eq": {
+   "days": 548,
+   "pct_day": 0.1875,
+   "pct_year": 68.4,
+   "sharpe": 1.96,
+   "t": 2.41,
+   "max_dd_pct": -28.7,
+   "by_year_pct": {
+    "2025": 38.0,
+    "2026": 99.1
+   },
+   "months_pos": "15/18",
+   "pct_year_wo_best5days": 45.3
+  },
+  "ML_y4h|H1|k5|eq": {
+   "days": 548,
+   "pct_day": 0.651,
+   "pct_year": 237.6,
+   "sharpe": 4.06,
+   "t": 4.97,
+   "max_dd_pct": -27.6,
+   "by_year_pct": {
+    "2025": 160.1,
+    "2026": 315.7
+   },
+   "months_pos": "16/18",
+   "pct_year_wo_best5days": 194.0
+  },
+  "ML_y4h|H4|k5|eq": {
+   "days": 548,
+   "pct_day": 0.5278,
+   "pct_year": 192.6,
+   "sharpe": 3.74,
+   "t": 4.58,
+   "max_dd_pct": -28.9,
+   "by_year_pct": {
+    "2025": 133.8,
+    "2026": 251.9
+   },
+   "months_pos": "15/18",
+   "pct_year_wo_best5days": 157.2
+  },
+  "ML_y4h|H24|k5|eq": {
+   "days": 548,
+   "pct_day": 0.3643,
+   "pct_year": 133.0,
+   "sharpe": 3.27,
+   "t": 4.01,
+   "max_dd_pct": -24.8,
+   "by_year_pct": {
+    "2025": 77.0,
+    "2026": 189.3
+   },
+   "months_pos": "15/18",
+   "pct_year_wo_best5days": 108.3
+  },
+  "ML_y24h|H1|k5|eq": {
+   "days": 548,
+   "pct_day": 0.5824,
+   "pct_year": 212.6,
+   "sharpe": 3.45,
+   "t": 4.23,
+   "max_dd_pct": -30.3,
+   "by_year_pct": {
+    "2025": 134.2,
+    "2026": 291.5
+   },
+   "months_pos": "15/18",
+   "pct_year_wo_best5days": 172.6
+  },
+  "ML_y24h|H4|k5|eq": {
+   "days": 548,
+   "pct_day": 0.5278,
+   "pct_year": 192.7,
+   "sharpe": 3.52,
+   "t": 4.32,
+   "max_dd_pct": -17.2,
+   "by_year_pct": {
+    "2025": 131.5,
+    "2026": 254.3
+   },
+   "months_pos": "15/18",
+   "pct_year_wo_best5days": 156.7
+  },
+  "ML_y24h|H24|k5|eq": {
+   "days": 548,
+   "pct_day": 0.4691,
+   "pct_year": 171.2,
+   "sharpe": 3.51,
+   "t": 4.31,
+   "max_dd_pct": -27.0,
+   "by_year_pct": {
+    "2025": 114.1,
+    "2026": 228.8
+   },
+   "months_pos": "13/18",
+   "pct_year_wo_best5days": 139.8
+  },
+  "ML_yG0|H1|k5|eq": {
+   "days": 548,
+   "pct_day": 0.2527,
+   "pct_year": 92.2,
+   "sharpe": 1.66,
+   "t": 2.03,
+   "max_dd_pct": -37.2,
+   "by_year_pct": {
+    "2025": 41.6,
+    "2026": 143.3
+   },
+   "months_pos": "12/18",
+   "pct_year_wo_best5days": 54.3
+  },
+  "ML_yG0|H4|k5|eq": {
+   "days": 548,
+   "pct_day": 0.2082,
+   "pct_year": 76.0,
+   "sharpe": 1.64,
+   "t": 2.01,
+   "max_dd_pct": -39.2,
+   "by_year_pct": {
+    "2025": 61.7,
+    "2026": 90.4
+   },
+   "months_pos": "13/18",
+   "pct_year_wo_best5days": 40.7
+  },
+  "ML_yG0|H24|k5|eq": {
+   "days": 548,
+   "pct_day": 0.1029,
+   "pct_year": 37.6,
+   "sharpe": 1.06,
+   "t": 1.3,
+   "max_dd_pct": -42.6,
+   "by_year_pct": {
+    "2025": 31.3,
+    "2026": 43.9
+   },
+   "months_pos": "12/18",
+   "pct_year_wo_best5days": 10.1
+  },
+  "mom_r1h|H1|k5|eq": {
+   "days": 548,
+   "pct_day": -0.3412,
+   "pct_year": -124.5,
+   "sharpe": -2.14,
+   "t": -2.63,
+   "max_dd_pct": -199.3,
+   "by_year_pct": {
+    "2025": -52.1,
+    "2026": -197.5
+   },
+   "months_pos": "7/18",
+   "pct_year_wo_best5days": -167.0
+  },
+  "mom_r1h|H4|k5|eq": {
+   "days": 548,
+   "pct_day": 0.0344,
+   "pct_year": 12.6,
+   "sharpe": 0.33,
+   "t": 0.41,
+   "max_dd_pct": -53.4,
+   "by_year_pct": {
+    "2025": 5.8,
+    "2026": 19.4
+   },
+   "months_pos": "10/18",
+   "pct_year_wo_best5days": -28.4
+  },
+  "mom_r1h|H24|k5|eq": {
+   "days": 548,
+   "pct_day": 0.0485,
+   "pct_year": 17.7,
+   "sharpe": 1.03,
+   "t": 1.26,
+   "max_dd_pct": -19.3,
+   "by_year_pct": {
+    "2025": 21.3,
+    "2026": 14.0
+   },
+   "months_pos": "10/18",
+   "pct_year_wo_best5days": -1.1
+  },
+  "mom_r1h|H72|k5|eq": {
+   "days": 548,
+   "pct_day": 0.0617,
+   "pct_year": 22.5,
+   "sharpe": 2.31,
+   "t": 2.83,
+   "max_dd_pct": -5.3,
+   "by_year_pct": {
+    "2025": 10.7,
+    "2026": 34.4
+   },
+   "months_pos": "11/18",
+   "pct_year_wo_best5days": 12.1
+  },
+  "mom_r1h|H168|k5|eq": {
+   "days": 548,
+   "pct_day": 0.0321,
+   "pct_year": 11.7,
+   "sharpe": 2.11,
+   "t": 2.59,
+   "max_dd_pct": -4.4,
+   "by_year_pct": {
+    "2025": 4.4,
+    "2026": 19.1
+   },
+   "months_pos": "14/18",
+   "pct_year_wo_best5days": 7.1
+  },
+  "rev_r1h|H1|k5|eq": {
+   "days": 548,
+   "pct_day": 0.3407,
+   "pct_year": 124.3,
+   "sharpe": 2.14,
+   "t": 2.62,
+   "max_dd_pct": -49.1,
+   "by_year_pct": {
+    "2025": 51.8,
+    "2026": 197.4
+   },
+   "months_pos": "11/18",
+   "pct_year_wo_best5days": 97.7
+  },
+  "rev_r1h|H4|k5|eq": {
+   "days": 548,
+   "pct_day": -0.0343,
+   "pct_year": -12.5,
+   "sharpe": -0.33,
+   "t": -0.41,
+   "max_dd_pct": -89.8,
+   "by_year_pct": {
+    "2025": -5.7,
+    "2026": -19.3
+   },
+   "months_pos": "8/18",
+   "pct_year_wo_best5days": -28.2
+  },
+  "rev_r1h|H24|k5|eq": {
+   "days": 548,
+   "pct_day": -0.0486,
+   "pct_year": -17.7,
+   "sharpe": -1.04,
+   "t": -1.27,
+   "max_dd_pct": -35.0,
+   "by_year_pct": {
+    "2025": -21.4,
+    "2026": -14.1
+   },
+   "months_pos": "8/18",
+   "pct_year_wo_best5days": -24.4
+  },
+  "rev_r1h|H72|k5|eq": {
+   "days": 548,
+   "pct_day": -0.0617,
+   "pct_year": -22.5,
+   "sharpe": -2.31,
+   "t": -2.83,
+   "max_dd_pct": -38.0,
+   "by_year_pct": {
+    "2025": -10.7,
+    "2026": -34.4
+   },
+   "months_pos": "7/18",
+   "pct_year_wo_best5days": -26.8
+  },
+  "rev_r1h|H168|k5|eq": {
+   "days": 548,
+   "pct_day": -0.0322,
+   "pct_year": -11.7,
+   "sharpe": -2.12,
+   "t": -2.59,
+   "max_dd_pct": -18.6,
+   "by_year_pct": {
+    "2025": -4.4,
+    "2026": -19.1
+   },
+   "months_pos": "4/18",
+   "pct_year_wo_best5days": -15.2
+  },
+  "mom_r4h|H1|k5|eq": {
+   "days": 548,
+   "pct_day": 0.0256,
+   "pct_year": 9.3,
+   "sharpe": 0.14,
+   "t": 0.17,
+   "max_dd_pct": -75.4,
+   "by_year_pct": {
+    "2025": -60.0,
+    "2026": 79.2
+   },
+   "months_pos": "9/18",
+   "pct_year_wo_best5days": -47.6
+  },
+  "mom_r4h|H4|k5|eq": {
+   "days": 548,
+   "pct_day": 0.1043,
+   "pct_year": 38.1,
+   "sharpe": 0.7,
+   "t": 0.86,
+   "max_dd_pct": -57.6,
+   "by_year_pct": {
+    "2025": -16.9,
+    "2026": 93.5
+   },
+   "months_pos": "9/18",
+   "pct_year_wo_best5days": -12.1
+  },
+  "mom_r4h|H24|k5|eq": {
+   "days": 548,
+   "pct_day": 0.0917,
+   "pct_year": 33.5,
+   "sharpe": 1.16,
+   "t": 1.42,
+   "max_dd_pct": -25.2,
+   "by_year_pct": {
+    "2025": 18.4,
+    "2026": 48.6
+   },
+   "months_pos": "11/18",
+   "pct_year_wo_best5days": 5.5
+  },
+  "mom_r4h|H72|k5|eq": {
+   "days": 548,
+   "pct_day": 0.1071,
+   "pct_year": 39.1,
+   "sharpe": 2.21,
+   "t": 2.7,
+   "max_dd_pct": -10.8,
+   "by_year_pct": {
+    "2025": 14.7,
+    "2026": 63.7
+   },
+   "months_pos": "14/18",
+   "pct_year_wo_best5days": 21.6
+  },
+  "mom_r4h|H168|k5|eq": {
+   "days": 548,
+   "pct_day": 0.0632,
+   "pct_year": 23.1,
+   "sharpe": 2.22,
+   "t": 2.72,
+   "max_dd_pct": -6.4,
+   "by_year_pct": {
+    "2025": 7.8,
+    "2026": 38.4
+   },
+   "months_pos": "14/18",
+   "pct_year_wo_best5days": 13.6
+  },
+  "rev_r4h|H1|k5|eq": {
+   "days": 548,
+   "pct_day": -0.0255,
+   "pct_year": -9.3,
+   "sharpe": -0.14,
+   "t": -0.17,
+   "max_dd_pct": -141.7,
+   "by_year_pct": {
+    "2025": 60.1,
+    "2026": -79.2
+   },
+   "months_pos": "9/18",
+   "pct_year_wo_best5days": -40.2
+  },
+  "rev_r4h|H4|k5|eq": {
+   "days": 548,
+   "pct_day": -0.1045,
+   "pct_year": -38.1,
+   "sharpe": -0.7,
+   "t": -0.86,
+   "max_dd_pct": -131.2,
+   "by_year_pct": {
+    "2025": 16.8,
+    "2026": -93.5
+   },
+   "months_pos": "9/18",
+   "pct_year_wo_best5days": -61.7
+  },
+  "rev_r4h|H24|k5|eq": {
+   "days": 548,
+   "pct_day": -0.0916,
+   "pct_year": -33.4,
+   "sharpe": -1.16,
+   "t": -1.42,
+   "max_dd_pct": -59.0,
+   "by_year_pct": {
+    "2025": -18.4,
+    "2026": -48.6
+   },
+   "months_pos": "7/18",
+   "pct_year_wo_best5days": -48.8
+  },
+  "rev_r4h|H72|k5|eq": {
+   "days": 548,
+   "pct_day": -0.1071,
+   "pct_year": -39.1,
+   "sharpe": -2.21,
+   "t": -2.7,
+   "max_dd_pct": -65.9,
+   "by_year_pct": {
+    "2025": -14.7,
+    "2026": -63.7
+   },
+   "months_pos": "4/18",
+   "pct_year_wo_best5days": -49.3
+  },
+  "rev_r4h|H168|k5|eq": {
+   "days": 548,
+   "pct_day": -0.0632,
+   "pct_year": -23.1,
+   "sharpe": -2.22,
+   "t": -2.72,
+   "max_dd_pct": -36.6,
+   "by_year_pct": {
+    "2025": -7.8,
+    "2026": -38.4
+   },
+   "months_pos": "4/18",
+   "pct_year_wo_best5days": -29.9
+  },
+  "mom_r24h|H1|k5|eq": {
+   "days": 548,
+   "pct_day": -0.0003,
+   "pct_year": -0.1,
+   "sharpe": -0.0,
+   "t": -0.0,
+   "max_dd_pct": -76.6,
+   "by_year_pct": {
+    "2025": -20.9,
+    "2026": 20.9
+   },
+   "months_pos": "8/18",
+   "pct_year_wo_best5days": -54.2
+  },
+  "mom_r24h|H4|k5|eq": {
+   "days": 548,
+   "pct_day": 0.0953,
+   "pct_year": 34.8,
+   "sharpe": 0.54,
+   "t": 0.66,
+   "max_dd_pct": -53.1,
+   "by_year_pct": {
+    "2025": -6.4,
+    "2026": 76.3
+   },
+   "months_pos": "10/18",
+   "pct_year_wo_best5days": -12.0
+  },
+  "mom_r24h|H24|k5|eq": {
+   "days": 548,
+   "pct_day": 0.0565,
+   "pct_year": 20.6,
+   "sharpe": 0.39,
+   "t": 0.48,
+   "max_dd_pct": -61.9,
+   "by_year_pct": {
+    "2025": -56.8,
+    "2026": 98.6
+   },
+   "months_pos": "10/18",
+   "pct_year_wo_best5days": -19.9
+  },
+  "mom_r24h|H72|k5|eq": {
+   "days": 548,
+   "pct_day": 0.2268,
+   "pct_year": 82.8,
+   "sharpe": 2.38,
+   "t": 2.91,
+   "max_dd_pct": -19.4,
+   "by_year_pct": {
+    "2025": 36.5,
+    "2026": 129.4
+   },
+   "months_pos": "14/18",
+   "pct_year_wo_best5days": 55.7
+  },
+  "mom_r24h|H168|k5|eq": {
+   "days": 548,
+   "pct_day": 0.1359,
+   "pct_year": 49.6,
+   "sharpe": 2.22,
+   "t": 2.71,
+   "max_dd_pct": -11.9,
+   "by_year_pct": {
+    "2025": 19.2,
+    "2026": 80.3
+   },
+   "months_pos": "13/18",
+   "pct_year_wo_best5days": 32.5
+  },
+  "rev_r24h|H1|k5|eq": {
+   "days": 548,
+   "pct_day": 0.0003,
+   "pct_year": 0.1,
+   "sharpe": 0.0,
+   "t": 0.0,
+   "max_dd_pct": -108.4,
+   "by_year_pct": {
+    "2025": 20.9,
+    "2026": -20.9
+   },
+   "months_pos": "10/18",
+   "pct_year_wo_best5days": -34.9
+  },
+  "rev_r24h|H4|k5|eq": {
+   "days": 548,
+   "pct_day": -0.0953,
+   "pct_year": -34.8,
+   "sharpe": -0.54,
+   "t": -0.66,
+   "max_dd_pct": -119.0,
+   "by_year_pct": {
+    "2025": 6.4,
+    "2026": -76.3
+   },
+   "months_pos": "8/18",
+   "pct_year_wo_best5days": -64.6
+  },
+  "rev_r24h|H24|k5|eq": {
+   "days": 548,
+   "pct_day": -0.0565,
+   "pct_year": -20.6,
+   "sharpe": -0.39,
+   "t": -0.48,
+   "max_dd_pct": -92.6,
+   "by_year_pct": {
+    "2025": 56.8,
+    "2026": -98.6
+   },
+   "months_pos": "8/18",
+   "pct_year_wo_best5days": -48.1
+  },
+  "rev_r24h|H72|k5|eq": {
+   "days": 548,
+   "pct_day": -0.2268,
+   "pct_year": -82.8,
+   "sharpe": -2.38,
+   "t": -2.91,
+   "max_dd_pct": -140.2,
+   "by_year_pct": {
+    "2025": -36.5,
+    "2026": -129.4
+   },
+   "months_pos": "4/18",
+   "pct_year_wo_best5days": -105.4
+  },
+  "rev_r24h|H168|k5|eq": {
+   "days": 548,
+   "pct_day": -0.1359,
+   "pct_year": -49.6,
+   "sharpe": -2.22,
+   "t": -2.71,
+   "max_dd_pct": -82.9,
+   "by_year_pct": {
+    "2025": -19.2,
+    "2026": -80.3
+   },
+   "months_pos": "4/18",
+   "pct_year_wo_best5days": -64.8
+  },
+  "mom_r7d|H1|k5|eq": {
+   "days": 548,
+   "pct_day": 0.3316,
+   "pct_year": 121.0,
+   "sharpe": 1.61,
+   "t": 1.97,
+   "max_dd_pct": -43.9,
+   "by_year_pct": {
+    "2025": 33.2,
+    "2026": 209.5
+   },
+   "months_pos": "12/18",
+   "pct_year_wo_best5days": 66.2
+  },
+  "mom_r7d|H4|k5|eq": {
+   "days": 548,
+   "pct_day": 0.3718,
+   "pct_year": 135.7,
+   "sharpe": 1.9,
+   "t": 2.33,
+   "max_dd_pct": -31.7,
+   "by_year_pct": {
+    "2025": 54.9,
+    "2026": 217.1
+   },
+   "months_pos": "12/18",
+   "pct_year_wo_best5days": 81.7
+  },
+  "mom_r7d|H24|k5|eq": {
+   "days": 548,
+   "pct_day": 0.3013,
+   "pct_year": 110.0,
+   "sharpe": 1.69,
+   "t": 2.07,
+   "max_dd_pct": -30.2,
+   "by_year_pct": {
+    "2025": 40.4,
+    "2026": 180.1
+   },
+   "months_pos": "12/18",
+   "pct_year_wo_best5days": 60.7
+  },
+  "mom_r7d|H72|k5|eq": {
+   "days": 548,
+   "pct_day": 0.3156,
+   "pct_year": 115.2,
+   "sharpe": 2.06,
+   "t": 2.52,
+   "max_dd_pct": -36.7,
+   "by_year_pct": {
+    "2025": 77.9,
+    "2026": 152.8
+   },
+   "months_pos": "12/18",
+   "pct_year_wo_best5days": 73.9
+  },
+  "mom_r7d|H168|k5|eq": {
+   "days": 548,
+   "pct_day": 0.1868,
+   "pct_year": 68.2,
+   "sharpe": 1.45,
+   "t": 1.78,
+   "max_dd_pct": -42.5,
+   "by_year_pct": {
+    "2025": 66.2,
+    "2026": 70.1
+   },
+   "months_pos": "12/18",
+   "pct_year_wo_best5days": 31.3
+  },
+  "rev_r7d|H1|k5|eq": {
+   "days": 548,
+   "pct_day": -0.3316,
+   "pct_year": -121.0,
+   "sharpe": -1.61,
+   "t": -1.97,
+   "max_dd_pct": -211.1,
+   "by_year_pct": {
+    "2025": -33.2,
+    "2026": -209.5
+   },
+   "months_pos": "6/18",
+   "pct_year_wo_best5days": -172.5
+  },
+  "rev_r7d|H4|k5|eq": {
+   "days": 548,
+   "pct_day": -0.3718,
+   "pct_year": -135.7,
+   "sharpe": -1.9,
+   "t": -2.33,
+   "max_dd_pct": -226.1,
+   "by_year_pct": {
+    "2025": -54.9,
+    "2026": -217.1
+   },
+   "months_pos": "6/18",
+   "pct_year_wo_best5days": -181.5
+  },
+  "rev_r7d|H24|k5|eq": {
+   "days": 548,
+   "pct_day": -0.3013,
+   "pct_year": -110.0,
+   "sharpe": -1.69,
+   "t": -2.07,
+   "max_dd_pct": -190.3,
+   "by_year_pct": {
+    "2025": -40.4,
+    "2026": -180.1
+   },
+   "months_pos": "6/18",
+   "pct_year_wo_best5days": -152.8
+  },
+  "rev_r7d|H72|k5|eq": {
+   "days": 548,
+   "pct_day": -0.3156,
+   "pct_year": -115.2,
+   "sharpe": -2.06,
+   "t": -2.52,
+   "max_dd_pct": -180.6,
+   "by_year_pct": {
+    "2025": -77.9,
+    "2026": -152.8
+   },
+   "months_pos": "6/18",
+   "pct_year_wo_best5days": -152.1
+  },
+  "rev_r7d|H168|k5|eq": {
+   "days": 548,
+   "pct_day": -0.1868,
+   "pct_year": -68.2,
+   "sharpe": -1.45,
+   "t": -1.78,
+   "max_dd_pct": -106.0,
+   "by_year_pct": {
+    "2025": -66.2,
+    "2026": -70.1
+   },
+   "months_pos": "6/18",
+   "pct_year_wo_best5days": -93.4
+  }
+ },
+ "scanner_deciles": {
+  "ML_y1h": {
+   "long_top10": {
+    "n": 111768,
+    "mean_R": -0.4907,
+    "mean_pct": -0.2351,
+    "win": 0.321,
+    "t_daily": -17.79,
+    "months_pos": "0/18",
+    "by_year_pct": {
+     "2025": -0.2485,
+     "2026": -0.22
+    },
+    "mean_pct_wo_top3_coins": -0.2436
+   },
+   "short_bot10": {
+    "n": 85557,
+    "mean_R": -0.1648,
+    "mean_pct": -0.196,
+    "win": 0.357,
+    "t_daily": -9.4,
+    "months_pos": "1/18",
+    "by_year_pct": {
+     "2025": -0.2138,
+     "2026": -0.1753
+    },
+    "mean_pct_wo_top3_coins": -0.2087
+   }
+  },
+  "ML_y4h": {
+   "long_top10": {
+    "n": 112027,
+    "mean_R": -0.5477,
+    "mean_pct": -0.2162,
+    "win": 0.319,
+    "t_daily": -15.47,
+    "months_pos": "0/18",
+    "by_year_pct": {
+     "2025": -0.2313,
+     "2026": -0.1992
+    },
+    "mean_pct_wo_top3_coins": -0.2258
+   },
+   "short_bot10": {
+    "n": 85303,
+    "mean_R": -0.1473,
+    "mean_pct": -0.1885,
+    "win": 0.359,
+    "t_daily": -8.36,
+    "months_pos": "1/18",
+    "by_year_pct": {
+     "2025": -0.1914,
+     "2026": -0.1852
+    },
+    "mean_pct_wo_top3_coins": -0.2029
+   }
+  },
+  "ML_y24h": {
+   "long_top10": {
+    "n": 112032,
+    "mean_R": -0.5895,
+    "mean_pct": -0.2137,
+    "win": 0.315,
+    "t_daily": -15.25,
+    "months_pos": "0/18",
+    "by_year_pct": {
+     "2025": -0.2373,
+     "2026": -0.187
+    },
+    "mean_pct_wo_top3_coins": -0.2278
+   },
+   "short_bot10": {
+    "n": 85253,
+    "mean_R": -0.1443,
+    "mean_pct": -0.1914,
+    "win": 0.359,
+    "t_daily": -8.2,
+    "months_pos": "1/18",
+    "by_year_pct": {
+     "2025": -0.1974,
+     "2026": -0.1844
+    },
+    "mean_pct_wo_top3_coins": -0.2131
+   }
+  },
+  "ML_yG0": {
+   "long_top10": {
+    "n": 111591,
+    "mean_R": -0.5149,
+    "mean_pct": -0.2277,
+    "win": 0.32,
+    "t_daily": -14.62,
+    "months_pos": "0/18",
+    "by_year_pct": {
+     "2025": -0.2513,
+     "2026": -0.201
+    },
+    "mean_pct_wo_top3_coins": -0.2452
+   },
+   "short_bot10": {
+    "n": 86116,
+    "mean_R": -0.2731,
+    "mean_pct": -0.1994,
+    "win": 0.35,
+    "t_daily": -12.58,
+    "months_pos": "0/18",
+    "by_year_pct": {
+     "2025": -0.1979,
+     "2026": -0.2012
+    },
+    "mean_pct_wo_top3_coins": -0.2062
+   }
+  },
+  "mom_r1h": {
+   "long_top10": {
+    "n": 111901,
+    "mean_R": -0.2809,
+    "mean_pct": -0.2659,
+    "win": 0.323,
+    "t_daily": -17.51,
+    "months_pos": "0/18",
+    "by_year_pct": {
+     "2025": -0.2604,
+     "2026": -0.272
+    },
+    "mean_pct_wo_top3_coins": -0.2739
+   },
+   "short_bot10": {
+    "n": 85262,
+    "mean_R": -0.2203,
+    "mean_pct": -0.22,
+    "win": 0.349,
+    "t_daily": -12.26,
+    "months_pos": "0/18",
+    "by_year_pct": {
+     "2025": -0.2079,
+     "2026": -0.234
+    },
+    "mean_pct_wo_top3_coins": -0.2306
+   }
+  },
+  "rev_r1h": {
+   "long_top10": {
+    "n": 111516,
+    "mean_R": -0.2718,
+    "mean_pct": -0.2787,
+    "win": 0.329,
+    "t_daily": -17.81,
+    "months_pos": "0/18",
+    "by_year_pct": {
+     "2025": -0.2802,
+     "2026": -0.277
+    },
+    "mean_pct_wo_top3_coins": -0.2837
+   },
+   "short_bot10": {
+    "n": 85624,
+    "mean_R": -0.2129,
+    "mean_pct": -0.2204,
+    "win": 0.348,
+    "t_daily": -12.92,
+    "months_pos": "0/18",
+    "by_year_pct": {
+     "2025": -0.2074,
+     "2026": -0.2356
+    },
+    "mean_pct_wo_top3_coins": -0.2293
+   }
+  },
+  "mom_r4h": {
+   "long_top10": {
+    "n": 111827,
+    "mean_R": -0.2561,
+    "mean_pct": -0.247,
+    "win": 0.328,
+    "t_daily": -14.08,
+    "months_pos": "0/18",
+    "by_year_pct": {
+     "2025": -0.2792,
+     "2026": -0.2108
+    },
+    "mean_pct_wo_top3_coins": -0.2708
+   },
+   "short_bot10": {
+    "n": 85323,
+    "mean_R": -0.2144,
+    "mean_pct": -0.2052,
+    "win": 0.349,
+    "t_daily": -10.25,
+    "months_pos": "1/18",
+    "by_year_pct": {
+     "2025": -0.2299,
+     "2026": -0.1764
+    },
+    "mean_pct_wo_top3_coins": -0.2254
+   }
+  },
+  "rev_r4h": {
+   "long_top10": {
+    "n": 111596,
+    "mean_R": -0.2795,
+    "mean_pct": -0.2902,
+    "win": 0.325,
+    "t_daily": -17.44,
+    "months_pos": "0/18",
+    "by_year_pct": {
+     "2025": -0.2657,
+     "2026": -0.3179
+    },
+    "mean_pct_wo_top3_coins": -0.2966
+   },
+   "short_bot10": {
+    "n": 85553,
+    "mean_R": -0.2005,
+    "mean_pct": -0.2296,
+    "win": 0.351,
+    "t_daily": -11.52,
+    "months_pos": "0/18",
+    "by_year_pct": {
+     "2025": -0.1889,
+     "2026": -0.277
+    },
+    "mean_pct_wo_top3_coins": -0.2382
+   }
+  },
+  "mom_r24h": {
+   "long_top10": {
+    "n": 111643,
+    "mean_R": -0.2596,
+    "mean_pct": -0.2572,
+    "win": 0.325,
+    "t_daily": -12.9,
+    "months_pos": "0/18",
+    "by_year_pct": {
+     "2025": -0.2707,
+     "2026": -0.2421
+    },
+    "mean_pct_wo_top3_coins": -0.2777
+   },
+   "short_bot10": {
+    "n": 85549,
+    "mean_R": -0.2251,
+    "mean_pct": -0.1932,
+    "win": 0.349,
+    "t_daily": -9.16,
+    "months_pos": "1/18",
+    "by_year_pct": {
+     "2025": -0.207,
+     "2026": -0.1769
+    },
+    "mean_pct_wo_top3_coins": -0.2053
+   }
+  },
+  "rev_r24h": {
+   "long_top10": {
+    "n": 111803,
+    "mean_R": -0.2963,
+    "mean_pct": -0.2813,
+    "win": 0.324,
+    "t_daily": -16.25,
+    "months_pos": "0/18",
+    "by_year_pct": {
+     "2025": -0.2653,
+     "2026": -0.2993
+    },
+    "mean_pct_wo_top3_coins": -0.2865
+   },
+   "short_bot10": {
+    "n": 85367,
+    "mean_R": -0.1887,
+    "mean_pct": -0.2297,
+    "win": 0.353,
+    "t_daily": -9.92,
+    "months_pos": "1/18",
+    "by_year_pct": {
+     "2025": -0.1987,
+     "2026": -0.2659
+    },
+    "mean_pct_wo_top3_coins": -0.2433
+   }
+  },
+  "mom_r7d": {
+   "long_top10": {
+    "n": 111481,
+    "mean_R": -0.2404,
+    "mean_pct": -0.2134,
+    "win": 0.334,
+    "t_daily": -10.39,
+    "months_pos": "1/18",
+    "by_year_pct": {
+     "2025": -0.2395,
+     "2026": -0.1839
+    },
+    "mean_pct_wo_top3_coins": -0.2397
+   },
+   "short_bot10": {
+    "n": 85809,
+    "mean_R": -0.2342,
+    "mean_pct": -0.1606,
+    "win": 0.355,
+    "t_daily": -7.43,
+    "months_pos": "1/18",
+    "by_year_pct": {
+     "2025": -0.2089,
+     "2026": -0.1045
+    },
+    "mean_pct_wo_top3_coins": -0.1776
+   }
+  },
+  "rev_r7d": {
+   "long_top10": {
+    "n": 112039,
+    "mean_R": -0.3251,
+    "mean_pct": -0.2864,
+    "win": 0.322,
+    "t_daily": -16.36,
+    "months_pos": "0/18",
+    "by_year_pct": {
+     "2025": -0.258,
+     "2026": -0.3183
+    },
+    "mean_pct_wo_top3_coins": -0.2951
+   },
+   "short_bot10": {
+    "n": 85225,
+    "mean_R": -0.2313,
+    "mean_pct": -0.2858,
+    "win": 0.339,
+    "t_daily": -12.3,
+    "months_pos": "0/18",
+    "by_year_pct": {
+     "2025": -0.2373,
+     "2026": -0.3424
+    },
+    "mean_pct_wo_top3_coins": -0.2924
+   }
+  },
+  "no_selection": {
+   "all_long": {
+    "n": 976040,
+    "mean_pct": -0.2494,
+    "mean_R": -0.4135
+   },
+   "all_short": {
+    "n": 976040,
+    "mean_pct": -0.2096,
+    "mean_R": -0.3677
+   }
+  }
+ },
+ "extra": {
+  "mom_r7d|H72|k3|eq": {
+   "days": 638,
+   "pct_day": 0.4409,
+   "pct_year": 160.9,
+   "sharpe": 1.99,
+   "t": 2.63,
+   "max_dd_pct": -52.8,
+   "by_year_pct": {
+    "2025": 93.4,
+    "2026": 251.2
+   },
+   "months_pos": "14/21",
+   "pct_year_wo_best5days": 106.0,
+   "top3_coins": [
+    "RIVERUSDT",
+    "BEATUSDT",
+    "LABUSDT"
+   ],
+   "pct_year_wo_top3_coins": 96.6,
+   "by_month_pct": {
+    "2025-01": 12.3,
+    "2025-02": 0.4,
+    "2025-03": -11.4,
+    "2025-04": 22.0,
+    "2025-05": -0.9,
+    "2025-06": 0.1,
+    "2025-07": -1.8,
+    "2025-08": -6.6,
+    "2025-09": 17.6,
+    "2025-10": -3.6,
+    "2025-11": 18.0,
+    "2025-12": 47.3,
+    "2026-01": 70.9,
+    "2026-02": -3.1,
+    "2026-03": 31.9,
+    "2026-04": -20.3,
+    "2026-05": 2.2,
+    "2026-06": 11.1,
+    "2026-07": 35.4,
+    "2026-08": 37.8,
+    "2026-09": 22.1
+   },
+   "window": "2025-01..2026-09"
+  },
+  "mom_r7d|H72|k3|invvol": {
+   "days": 638,
+   "pct_day": 0.2959,
+   "pct_year": 108.0,
+   "sharpe": 1.82,
+   "t": 2.41,
+   "max_dd_pct": -45.5,
+   "by_year_pct": {
+    "2025": 56.3,
+    "2026": 177.1
+   },
+   "months_pos": "14/21",
+   "pct_year_wo_best5days": 73.3,
+   "top3_coins": [
+    "BEATUSDT",
+    "RIVERUSDT",
+    "SIRENUSDT"
+   ],
+   "pct_year_wo_top3_coins": 53.0,
+   "by_month_pct": {
+    "2025-01": 10.0,
+    "2025-02": 1.9,
+    "2025-03": -24.2,
+    "2025-04": 19.2,
+    "2025-05": -3.6,
+    "2025-06": -0.6,
+    "2025-07": 3.9,
+    "2025-08": -6.3,
+    "2025-09": 12.7,
+    "2025-10": 2.7,
+    "2025-11": 10.5,
+    "2025-12": 30.2,
+    "2026-01": 41.7,
+    "2026-02": -5.2,
+    "2026-03": 25.5,
+    "2026-04": -6.3,
+    "2026-05": -5.7,
+    "2026-06": 11.6,
+    "2026-07": 18.5,
+    "2026-08": 32.4,
+    "2026-09": 20.0
+   },
+   "window": "2025-01..2026-09"
+  },
+  "mom_r7d|H72|k5|eq": {
+   "days": 638,
+   "pct_day": 0.269,
+   "pct_year": 98.2,
+   "sharpe": 1.77,
+   "t": 2.34,
+   "max_dd_pct": -37.8,
+   "by_year_pct": {
+    "2025": 55.2,
+    "2026": 155.6
+   },
+   "months_pos": "14/21",
+   "pct_year_wo_best5days": 61.8,
+   "top3_coins": [
+    "RIVERUSDT",
+    "BEATUSDT",
+    "AIAUSDT"
+   ],
+   "pct_year_wo_top3_coins": 55.5,
+   "by_month_pct": {
+    "2025-01": 7.1,
+    "2025-02": 1.4,
+    "2025-03": -21.7,
+    "2025-04": 16.0,
+    "2025-05": -5.6,
+    "2025-06": -1.0,
+    "2025-07": -1.4,
+    "2025-08": -4.2,
+    "2025-09": 11.2,
+    "2025-10": 0.4,
+    "2025-11": 18.5,
+    "2025-12": 34.5,
+    "2026-01": 46.0,
+    "2026-02": -5.9,
+    "2026-03": 17.9,
+    "2026-04": -11.9,
+    "2026-05": 4.1,
+    "2026-06": 2.3,
+    "2026-07": 28.8,
+    "2026-08": 23.2,
+    "2026-09": 12.0
+   },
+   "window": "2025-01..2026-09"
+  },
+  "mom_r7d|H72|k5|invvol": {
+   "days": 638,
+   "pct_day": 0.1079,
+   "pct_year": 39.4,
+   "sharpe": 1.02,
+   "t": 1.35,
+   "max_dd_pct": -45.1,
+   "by_year_pct": {
+    "2025": 12.1,
+    "2026": 75.8
+   },
+   "months_pos": "13/21",
+   "pct_year_wo_best5days": 20.6,
+   "top3_coins": [
+    "BEATUSDT",
+    "SIRENUSDT",
+    "NEARUSDT"
+   ],
+   "pct_year_wo_top3_coins": 12.7,
+   "by_month_pct": {
+    "2025-01": 4.7,
+    "2025-02": 2.5,
+    "2025-03": -31.0,
+    "2025-04": 12.5,
+    "2025-05": -7.6,
+    "2025-06": -2.0,
+    "2025-07": 2.2,
+    "2025-08": -4.4,
+    "2025-09": 5.7,
+    "2025-10": 6.1,
+    "2025-11": 5.2,
+    "2025-12": 18.3,
+    "2026-01": 17.0,
+    "2026-02": -9.2,
+    "2026-03": 11.4,
+    "2026-04": -6.0,
+    "2026-05": -0.2,
+    "2026-06": -0.3,
+    "2026-07": 17.9,
+    "2026-08": 16.3,
+    "2026-09": 9.9
+   },
+   "window": "2025-01..2026-09"
+  },
+  "mom_r7d|H72|k8|eq": {
+   "days": 638,
+   "pct_day": 0.1764,
+   "pct_year": 64.4,
+   "sharpe": 1.63,
+   "t": 2.16,
+   "max_dd_pct": -30.4,
+   "by_year_pct": {
+    "2025": 39.4,
+    "2026": 97.7
+   },
+   "months_pos": "14/21",
+   "pct_year_wo_best5days": 39.2,
+   "top3_coins": [
+    "AIAUSDT",
+    "RIVERUSDT",
+    "BEATUSDT"
+   ],
+   "pct_year_wo_top3_coins": 34.0,
+   "by_month_pct": {
+    "2025-01": 4.8,
+    "2025-02": 5.9,
+    "2025-03": -21.9,
+    "2025-04": 12.1,
+    "2025-05": -5.7,
+    "2025-06": -1.9,
+    "2025-07": -1.6,
+    "2025-08": -2.7,
+    "2025-09": 9.2,
+    "2025-10": 0.2,
+    "2025-11": 16.5,
+    "2025-12": 24.7,
+    "2026-01": 29.8,
+    "2026-02": -4.1,
+    "2026-03": 8.6,
+    "2026-04": -8.6,
+    "2026-05": 2.9,
+    "2026-06": 0.9,
+    "2026-07": 21.2,
+    "2026-08": 15.8,
+    "2026-09": 6.6
+   },
+   "window": "2025-01..2026-09"
+  },
+  "mom_r7d|H72|k8|invvol": {
+   "days": 638,
+   "pct_day": 0.0474,
+   "pct_year": 17.3,
+   "sharpe": 0.63,
+   "t": 0.83,
+   "max_dd_pct": -37.7,
+   "by_year_pct": {
+    "2025": 6.1,
+    "2026": 32.2
+   },
+   "months_pos": "14/21",
+   "pct_year_wo_best5days": 4.4,
+   "top3_coins": [
+    "BEATUSDT",
+    "ZECUSDT",
+    "SIRENUSDT"
+   ],
+   "pct_year_wo_top3_coins": -0.1,
+   "by_month_pct": {
+    "2025-01": 2.1,
+    "2025-02": 6.3,
+    "2025-03": -27.3,
+    "2025-04": 9.2,
+    "2025-05": -6.2,
+    "2025-06": -3.2,
+    "2025-07": 1.1,
+    "2025-08": -2.9,
+    "2025-09": 5.0,
+    "2025-10": 4.2,
+    "2025-11": 4.6,
+    "2025-12": 13.1,
+    "2026-01": 8.3,
+    "2026-02": -6.7,
+    "2026-03": 3.3,
+    "2026-04": -4.7,
+    "2026-05": -1.3,
+    "2026-06": 0.6,
+    "2026-07": 10.8,
+    "2026-08": 9.1,
+    "2026-09": 4.8
+   },
+   "window": "2025-01..2026-09"
+  },
+  "mom_r7d|H168|k3|eq": {
+   "days": 638,
+   "pct_day": 0.2929,
+   "pct_year": 106.9,
+   "sharpe": 1.58,
+   "t": 2.1,
+   "max_dd_pct": -60.2,
+   "by_year_pct": {
+    "2025": 91.4,
+    "2026": 127.6
+   },
+   "months_pos": "12/21",
+   "pct_year_wo_best5days": 58.9,
+   "top3_coins": [
+    "LABUSDT",
+    "RIVERUSDT",
+    "PIPPINUSDT"
+   ],
+   "pct_year_wo_top3_coins": 58.1,
+   "by_month_pct": {
+    "2025-01": 10.7,
+    "2025-02": 5.6,
+    "2025-03": -2.8,
+    "2025-04": 16.0,
+    "2025-05": -4.9,
+    "2025-06": -0.5,
+    "2025-07": -5.7,
+    "2025-08": -0.7,
+    "2025-09": 11.5,
+    "2025-10": 4.7,
+    "2025-11": 4.8,
+    "2025-12": 52.8,
+    "2026-01": 47.1,
+    "2026-02": -31.0,
+    "2026-03": 38.3,
+    "2026-04": -7.2,
+    "2026-05": -18.8,
+    "2026-06": -7.1,
+    "2026-07": 45.1,
+    "2026-08": 11.3,
+    "2026-09": 17.7
+   },
+   "window": "2025-01..2026-09"
+  },
+  "mom_r7d|H168|k3|invvol": {
+   "days": 638,
+   "pct_day": 0.2507,
+   "pct_year": 91.5,
+   "sharpe": 1.8,
+   "t": 2.38,
+   "max_dd_pct": -54.9,
+   "by_year_pct": {
+    "2025": 79.2,
+    "2026": 108.0
+   },
+   "months_pos": "16/21",
+   "pct_year_wo_best5days": 60.9,
+   "top3_coins": [
+    "SIRENUSDT",
+    "LABUSDT",
+    "BEATUSDT"
+   ],
+   "pct_year_wo_top3_coins": 57.7,
+   "by_month_pct": {
+    "2025-01": 9.8,
+    "2025-02": 5.5,
+    "2025-03": -10.6,
+    "2025-04": 14.1,
+    "2025-05": -6.8,
+    "2025-06": 1.2,
+    "2025-07": -1.6,
+    "2025-08": 0.1,
+    "2025-09": 10.2,
+    "2025-10": 10.3,
+    "2025-11": 9.6,
+    "2025-12": 37.4,
+    "2026-01": 24.5,
+    "2026-02": -29.4,
+    "2026-03": 33.5,
+    "2026-04": 4.2,
+    "2026-05": -14.8,
+    "2026-06": 4.9,
+    "2026-07": 23.5,
+    "2026-08": 15.1,
+    "2026-09": 19.2
+   },
+   "window": "2025-01..2026-09"
+  },
+  "mom_r7d|H168|k5|eq": {
+   "days": 638,
+   "pct_day": 0.1851,
+   "pct_year": 67.6,
+   "sharpe": 1.46,
+   "t": 1.93,
+   "max_dd_pct": -41.8,
+   "by_year_pct": {
+    "2025": 61.8,
+    "2026": 75.3
+   },
+   "months_pos": "13/21",
+   "pct_year_wo_best5days": 35.1,
+   "top3_coins": [
+    "LABUSDT",
+    "RIVERUSDT",
+    "XPLUSDT"
+   ],
+   "pct_year_wo_top3_coins": 37.0,
+   "by_month_pct": {
+    "2025-01": 8.3,
+    "2025-02": 6.8,
+    "2025-03": -12.2,
+    "2025-04": 15.0,
+    "2025-05": -7.9,
+    "2025-06": -0.4,
+    "2025-07": -3.8,
+    "2025-08": 0.1,
+    "2025-09": 4.4,
+    "2025-10": 4.8,
+    "2025-11": 9.7,
+    "2025-12": 37.1,
+    "2026-01": 27.9,
+    "2026-02": -25.0,
+    "2026-03": 24.1,
+    "2026-04": -2.6,
+    "2026-05": -12.6,
+    "2026-06": -4.0,
+    "2026-07": 31.5,
+    "2026-08": 5.9,
+    "2026-09": 11.1
+   },
+   "window": "2025-01..2026-09"
+  },
+  "mom_r7d|H168|k5|invvol": {
+   "days": 638,
+   "pct_day": 0.121,
+   "pct_year": 44.2,
+   "sharpe": 1.32,
+   "t": 1.75,
+   "max_dd_pct": -35.1,
+   "by_year_pct": {
+    "2025": 41.5,
+    "2026": 47.8
+   },
+   "months_pos": "16/21",
+   "pct_year_wo_best5days": 26.4,
+   "top3_coins": [
+    "LABUSDT",
+    "SIRENUSDT",
+    "XPLUSDT"
+   ],
+   "pct_year_wo_top3_coins": 25.5,
+   "by_month_pct": {
+    "2025-01": 7.5,
+    "2025-02": 6.7,
+    "2025-03": -17.1,
+    "2025-04": 11.7,
+    "2025-05": -9.1,
+    "2025-06": 0.6,
+    "2025-07": -0.7,
+    "2025-08": 0.4,
+    "2025-09": 3.4,
+    "2025-10": 8.6,
+    "2025-11": 9.7,
+    "2025-12": 19.8,
+    "2026-01": 9.2,
+    "2026-02": -21.5,
+    "2026-03": 17.3,
+    "2026-04": 2.0,
+    "2026-05": -6.7,
+    "2026-06": 2.0,
+    "2026-07": 17.0,
+    "2026-08": 6.0,
+    "2026-09": 10.5
+   },
+   "window": "2025-01..2026-09"
+  },
+  "mom_r7d|H168|k8|eq": {
+   "days": 638,
+   "pct_day": 0.1318,
+   "pct_year": 48.1,
+   "sharpe": 1.45,
+   "t": 1.92,
+   "max_dd_pct": -28.3,
+   "by_year_pct": {
+    "2025": 47.4,
+    "2026": 49.0
+   },
+   "months_pos": "14/21",
+   "pct_year_wo_best5days": 25.6,
+   "top3_coins": [
+    "LABUSDT",
+    "RIVERUSDT",
+    "AIAUSDT"
+   ],
+   "pct_year_wo_top3_coins": 26.4,
+   "by_month_pct": {
+    "2025-01": 6.8,
+    "2025-02": 9.2,
+    "2025-03": -14.1,
+    "2025-04": 11.2,
+    "2025-05": -9.4,
+    "2025-06": 0.3,
+    "2025-07": -1.0,
+    "2025-08": 0.8,
+    "2025-09": 3.2,
+    "2025-10": 3.8,
+    "2025-11": 10.7,
+    "2025-12": 26.0,
+    "2026-01": 20.2,
+    "2026-02": -17.7,
+    "2026-03": 13.3,
+    "2026-04": -2.7,
+    "2026-05": -8.3,
+    "2026-06": -2.0,
+    "2026-07": 22.9,
+    "2026-08": 4.3,
+    "2026-09": 6.6
+   },
+   "window": "2025-01..2026-09"
+  },
+  "mom_r7d|H168|k8|invvol": {
+   "days": 638,
+   "pct_day": 0.0684,
+   "pct_year": 25.0,
+   "sharpe": 1.02,
+   "t": 1.35,
+   "max_dd_pct": -24.4,
+   "by_year_pct": {
+    "2025": 30.7,
+    "2026": 17.3
+   },
+   "months_pos": "16/21",
+   "pct_year_wo_best5days": 12.5,
+   "top3_coins": [
+    "BEATUSDT",
+    "SIRENUSDT",
+    "ZECUSDT"
+   ],
+   "pct_year_wo_top3_coins": 12.7,
+   "by_month_pct": {
+    "2025-01": 5.6,
+    "2025-02": 9.1,
+    "2025-03": -16.7,
+    "2025-04": 7.5,
+    "2025-05": -9.7,
+    "2025-06": 1.0,
+    "2025-07": 2.0,
+    "2025-08": 0.9,
+    "2025-09": 3.5,
+    "2025-10": 5.9,
+    "2025-11": 8.1,
+    "2025-12": 13.7,
+    "2026-01": 6.1,
+    "2026-02": -14.7,
+    "2026-03": 6.9,
+    "2026-04": -1.5,
+    "2026-05": -4.5,
+    "2026-06": 2.7,
+    "2026-07": 10.8,
+    "2026-08": 2.2,
+    "2026-09": 5.1
+   },
+   "window": "2025-01..2026-09"
+  },
+  "ML_y24h|H72|k3|eq": {
+   "days": 548,
+   "pct_day": 0.159,
+   "pct_year": 58.0,
+   "sharpe": 0.94,
+   "t": 1.15,
+   "max_dd_pct": -60.8,
+   "by_year_pct": {
+    "2025": -37.4,
+    "2026": 154.1
+   },
+   "months_pos": "10/18",
+   "pct_year_wo_best5days": 24.4,
+   "top3_coins": [
+    "LABUSDT",
+    "BEATUSDT",
+    "BTWUSDT"
+   ],
+   "pct_year_wo_top3_coins": 12.1,
+   "by_month_pct": {
+    "2025-04": -12.5,
+    "2025-05": -0.8,
+    "2025-06": 10.0,
+    "2025-07": -5.0,
+    "2025-08": 2.7,
+    "2025-09": 4.8,
+    "2025-10": 2.6,
+    "2025-11": -18.7,
+    "2025-12": -11.3,
+    "2026-01": 15.2,
+    "2026-02": -9.6,
+    "2026-03": 39.7,
+    "2026-04": -37.6,
+    "2026-05": 34.2,
+    "2026-06": -10.9,
+    "2026-07": 44.2,
+    "2026-08": 11.1,
+    "2026-09": 28.9
+   },
+   "window": "2025-04..2026-09"
+  },
+  "ML_y24h|H72|k5|eq": {
+   "days": 548,
+   "pct_day": 0.1018,
+   "pct_year": 37.2,
+   "sharpe": 0.83,
+   "t": 1.01,
+   "max_dd_pct": -43.4,
+   "by_year_pct": {
+    "2025": -29.1,
+    "2026": 103.9
+   },
+   "months_pos": "10/18",
+   "pct_year_wo_best5days": 14.1,
+   "top3_coins": [
+    "LABUSDT",
+    "BEATUSDT",
+    "SLXUSDT"
+   ],
+   "pct_year_wo_top3_coins": 7.4,
+   "by_month_pct": {
+    "2025-04": -9.5,
+    "2025-05": 1.3,
+    "2025-06": 7.8,
+    "2025-07": -4.2,
+    "2025-08": 1.9,
+    "2025-09": -2.7,
+    "2025-10": 5.1,
+    "2025-11": -13.2,
+    "2025-12": -8.5,
+    "2026-01": 10.1,
+    "2026-02": -11.9,
+    "2026-03": 27.7,
+    "2026-04": -20.9,
+    "2026-05": 23.4,
+    "2026-06": -14.3,
+    "2026-07": 38.9,
+    "2026-08": 8.7,
+    "2026-09": 16.2
+   },
+   "window": "2025-04..2026-09"
+  },
+  "ML_y24h|H72|k8|eq": {
+   "days": 548,
+   "pct_day": 0.0613,
+   "pct_year": 22.4,
+   "sharpe": 0.69,
+   "t": 0.85,
+   "max_dd_pct": -28.9,
+   "by_year_pct": {
+    "2025": -15.7,
+    "2026": 60.7
+   },
+   "months_pos": "10/18",
+   "pct_year_wo_best5days": 6.3,
+   "top3_coins": [
+    "LABUSDT",
+    "BEATUSDT",
+    "SLXUSDT"
+   ],
+   "pct_year_wo_top3_coins": 3.6,
+   "by_month_pct": {
+    "2025-04": -8.2,
+    "2025-05": 1.8,
+    "2025-06": 5.1,
+    "2025-07": -2.8,
+    "2025-08": 1.9,
+    "2025-09": -3.6,
+    "2025-10": 5.4,
+    "2025-11": -7.7,
+    "2025-12": -3.8,
+    "2026-01": 4.9,
+    "2026-02": -11.3,
+    "2026-03": 17.2,
+    "2026-04": -12.6,
+    "2026-05": 15.1,
+    "2026-06": -13.0,
+    "2026-07": 28.9,
+    "2026-08": 8.3,
+    "2026-09": 7.9
+   },
+   "window": "2025-04..2026-09"
+  },
+  "ML_y24h|H168|k3|eq": {
+   "days": 548,
+   "pct_day": 0.1121,
+   "pct_year": 40.9,
+   "sharpe": 0.77,
+   "t": 0.95,
+   "max_dd_pct": -52.6,
+   "by_year_pct": {
+    "2025": 4.3,
+    "2026": 77.8
+   },
+   "months_pos": "11/18",
+   "pct_year_wo_best5days": 3.1,
+   "top3_coins": [
+    "LABUSDT",
+    "ZECUSDT",
+    "POWERUSDT"
+   ],
+   "pct_year_wo_top3_coins": 1.5,
+   "by_month_pct": {
+    "2025-04": -6.0,
+    "2025-05": 5.0,
+    "2025-06": 8.9,
+    "2025-07": -2.5,
+    "2025-08": 2.3,
+    "2025-09": -1.8,
+    "2025-10": 4.0,
+    "2025-11": 0.7,
+    "2025-12": -7.4,
+    "2026-01": 5.7,
+    "2026-02": -15.6,
+    "2026-03": 32.4,
+    "2026-04": -33.2,
+    "2026-05": 19.5,
+    "2026-06": -17.4,
+    "2026-07": 38.9,
+    "2026-08": 14.3,
+    "2026-09": 13.5
+   },
+   "window": "2025-04..2026-09"
+  },
+  "ML_y24h|H168|k5|eq": {
+   "days": 548,
+   "pct_day": 0.0753,
+   "pct_year": 27.5,
+   "sharpe": 0.71,
+   "t": 0.88,
+   "max_dd_pct": -32.2,
+   "by_year_pct": {
+    "2025": 5.7,
+    "2026": 49.4
+   },
+   "months_pos": "11/18",
+   "pct_year_wo_best5days": 2.7,
+   "top3_coins": [
+    "LABUSDT",
+    "ZECUSDT",
+    "SLXUSDT"
+   ],
+   "pct_year_wo_top3_coins": -0.3,
+   "by_month_pct": {
+    "2025-04": -5.9,
+    "2025-05": 5.2,
+    "2025-06": 7.5,
+    "2025-07": -1.4,
+    "2025-08": 3.5,
+    "2025-09": -5.0,
+    "2025-10": 5.7,
+    "2025-11": 0.2,
+    "2025-12": -5.4,
+    "2026-01": 3.7,
+    "2026-02": -16.0,
+    "2026-03": 22.4,
+    "2026-04": -18.8,
+    "2026-05": 12.4,
+    "2026-06": -16.0,
+    "2026-07": 33.0,
+    "2026-08": 10.4,
+    "2026-09": 6.0
+   },
+   "window": "2025-04..2026-09"
+  },
+  "ML_y24h|H168|k8|eq": {
+   "days": 548,
+   "pct_day": 0.0453,
+   "pct_year": 16.5,
+   "sharpe": 0.59,
+   "t": 0.73,
+   "max_dd_pct": -21.1,
+   "by_year_pct": {
+    "2025": 8.2,
+    "2026": 24.9
+   },
+   "months_pos": "11/18",
+   "pct_year_wo_best5days": 0.4,
+   "top3_coins": [
+    "LABUSDT",
+    "SLXUSDT",
+    "ZECUSDT"
+   ],
+   "pct_year_wo_top3_coins": -1.9,
+   "by_month_pct": {
+    "2025-04": -6.5,
+    "2025-05": 5.1,
+    "2025-06": 5.3,
+    "2025-07": -0.6,
+    "2025-08": 3.7,
+    "2025-09": -5.0,
+    "2025-10": 6.3,
+    "2025-11": 0.6,
+    "2025-12": -2.7,
+    "2026-01": 1.0,
+    "2026-02": -13.9,
+    "2026-03": 13.7,
+    "2026-04": -11.1,
+    "2026-05": 7.6,
+    "2026-06": -13.6,
+    "2026-07": 24.2,
+    "2026-08": 8.8,
+    "2026-09": 1.9
+   },
+   "window": "2025-04..2026-09"
+  }
+ }
+}
