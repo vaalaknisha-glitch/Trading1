@@ -16,7 +16,7 @@ def test_successor_uses_activated_teacher_and_ignores_stale_unused_caches(tmp_pa
         activation=dict(experiment=str(old),version=version),control=dict(enabled=True,pending_root=str(old)),
         policy=lambda v:SimpleNamespace(bundle=dict(meta=dict(observed_until=100.))))
     folder=tmp_path/'candles';folder.mkdir()
-    for name,end in [('A',400000),('B',400000),('STALE',1000)]:
+    for name,end in [('A',700000),('B',700000),('STALE',1000)]:
         np.save(folder/(name+'.npy'),np.array([[end-60.,1,1,1,1]]))
     out=m.prepare_next(router)
     assert out is not None
@@ -29,10 +29,10 @@ def test_successor_uses_activated_teacher_and_ignores_stale_unused_caches(tmp_pa
     assert m.prepare_next(router) is None
     # A failed cycle no longer blocks retraining: it is recorded as rejected and the active model stays the teacher.
     rejected=json.loads((out/'rejected.json').read_text())
-    assert rejected['reason']=='TRAINING_ERROR' and rejected['error']=='MemoryError: boom' and rejected['data_end']==400000.
+    assert rejected['reason']=='TRAINING_ERROR' and rejected['error']=='MemoryError: boom' and rejected['data_end']==700000.
     assert router.control['pending_root']==str(old) and router.control['last_rejected']==rejected
     assert json.loads((root/'control.json').read_text())['pending_root']==str(old)
-    for name in ('A','B'):np.save(folder/(name+'.npy'),np.array([[400000.+86400,1,1,1,1]]))
+    for name in ('A','B'):np.save(folder/(name+'.npy'),np.array([[700000.+86400,1,1,1,1]]))
     again=m.prepare_next(router)
     assert again is not None and again!=out and router.control['pending_root']==str(again)
 
@@ -55,10 +55,27 @@ def test_rejected_successor_waits_a_day_of_new_data(tmp_path,monkeypatch):
     root=tmp_path/'paper_exit';(root/'versions').mkdir(parents=True);(root/'versions'/('a'*64+'.joblib')).write_bytes(b'm')
     router=SimpleNamespace(enabled=True,error=None,settings=Settings(),root=root,
         activation=dict(experiment=str(old),version='a'*64),
-        control=dict(pending_root=str(old),last_rejected=dict(data_end=400000.)),
+        control=dict(pending_root=str(old),last_rejected=dict(data_end=700000.)),
         policy=lambda v:SimpleNamespace(bundle=dict(meta=dict(observed_until=100.))))
     folder=tmp_path/'candles';folder.mkdir()
-    for name in ('A','B'):np.save(folder/(name+'.npy'),np.array([[400000.+3600,1,1,1,1]]))
+    for name in ('A','B'):np.save(folder/(name+'.npy'),np.array([[700000.+3600,1,1,1,1]]))
     assert m.prepare_next(router) is None
-    for name in ('A','B'):np.save(folder/(name+'.npy'),np.array([[400000.+86400,1,1,1,1]]))
+    for name in ('A','B'):np.save(folder/(name+'.npy'),np.array([[700000.+86400,1,1,1,1]]))
     assert m.prepare_next(router) is not None
+
+
+def test_rule_exit_keeps_last_model_as_training_teacher(tmp_path,monkeypatch):
+    monkeypatch.setattr(m,'HOME',tmp_path)
+    old=tmp_path/'old';write_json(old/'manifest.json',dict(sources=[dict(end=100000.)]))
+    root=tmp_path/'paper_exit';(root/'versions').mkdir(parents=True);(root/'versions'/('b'*64+'.joblib')).write_bytes(b'teacher')
+    used=[]
+    router=SimpleNamespace(enabled=True,error=None,settings=Settings(),root=root,
+        activation=dict(experiment=str(old),version='RULE',mode='RULE',teacher_version='b'*64),control=dict(pending_root=str(old)),
+        policy=lambda v:used.append(v) or SimpleNamespace(bundle=dict(meta=dict(observed_until=100.))))
+    folder=tmp_path/'candles';folder.mkdir()
+    # Two days of fresh data are not enough for the audit; three are.
+    for name in ('A','B'):np.save(folder/(name+'.npy'),np.array([[259300.+2*86400+21600,1,1,1,1]]))
+    assert m.prepare_next(router) is None
+    for name in ('A','B'):np.save(folder/(name+'.npy'),np.array([[259300.+m.AUDIT_DAYS*86400+21600,1,1,1,1]]))
+    out=m.prepare_next(router)
+    assert out.name.endswith('_'+'b'*12) and (out/'teacher.joblib').read_bytes()==b'teacher' and set(used)=={'b'*64}

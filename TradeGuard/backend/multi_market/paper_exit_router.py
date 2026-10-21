@@ -1,6 +1,7 @@
 """Versioned sequential exit models for experimental PAPER only.
 
-Activation is a structural/completeness check, NOT a profitability approval.
+A model drives exits only while its audit shows it clearly better than the rule exit without AI
+(always KEEP); otherwise new positions get the rule exit (version RULE, no AI decisions).
 Each position retains its original version across later model replacements.
 """
 import hashlib
@@ -15,6 +16,14 @@ from .config import HOME
 from .dynamic_exit import ACTIONS
 from .exit_learning import ExitPolicy
 from .store import dump
+
+RULE = 'RULE'
+# An AI exit must beat the rule exit by more than GATE_SE clustered standard errors on an audit of at least
+# MIN_AUDIT_DAYS days and MIN_AUDIT_GROUPS entry times. Until 21.10 a successor only had to beat the previous
+# model by any amount on one day, and no model was ever compared with the exit without AI.
+GATE_SE = 2.0
+MIN_AUDIT_DAYS = 3
+MIN_AUDIT_GROUPS = 30
 
 
 def digest(path):
@@ -90,7 +99,8 @@ class PaperExitRouter:
         if version is None:
             return False
         position['exit_policy_version'] = version
-        position['exit_policy_mode'] = 'LEGACY' if legacy or version==self.legacy_version else 'SEQUENTIAL_PAPER'
+        position['exit_policy_mode'] = ('LEGACY' if legacy or version==self.legacy_version else
+                                        RULE if version==RULE else 'SEQUENTIAL_PAPER')
         return True
 
     def load(self, positions):
@@ -111,6 +121,21 @@ class PaperExitRouter:
             self.error = type(exc).__name__+': '+str(exc)
         return changed
 
+    def _reject(self, root, report, reason):
+        try:data_end = float(root.name.split('_')[0])
+        except ValueError:data_end = time.time()
+        rejected = dict(root=str(root), data_end=data_end, rejected_at=time.time(), audit=report.get('audit'), reason=reason)
+        write_json(root/'rejected.json', rejected)
+        self.control = {**self.control, 'last_rejected': rejected}
+        if self.activation:
+            self.control['pending_root'] = self.activation['experiment']
+        write_json(self.root/'control.json', self.control)
+
+    @staticmethod
+    def beats_rule(audit, prefix):
+        diff, se = audit.get(prefix+'_minus_rule_r'), audit.get(prefix+'_minus_rule_se')
+        return diff is not None and se is not None and diff > GATE_SE*se
+
     def _activate(self):
         pending = self.control.get('pending_root')
         if not pending:
@@ -119,23 +144,39 @@ class PaperExitRouter:
         if (root/'validation_rejection.json').exists():
             raise ValueError('Experiment invalidated by correctness review')
         summary = root/'summary.json'
-        if not summary.exists() or self.activation.get('experiment') == str(root):
+        if not summary.exists() or self.activation.get('experiment') == str(root) or (root/'rejected.json').exists():
             return
         report = json.loads(summary.read_text(encoding='utf8'))
         if report.get('state') != 'EVALUATED_NOT_DEPLOYED' or report.get('audit',{}).get('pairs',0) <= 0:
             raise ValueError('Sequential candidate has no completed audit')
-        diff = report['audit'].get('difference_r')
-        if self.activation and diff is not None and not diff > 0:
-            # REAL exits follow this model too: a successor replaces the active model only if it did better
-            # on the same audit entries. Otherwise the active model stays and the next cycle waits for new data.
-            try:data_end = float(root.name.split('_')[0])
-            except ValueError:data_end = time.time()
-            rejected = dict(root=str(root), data_end=data_end, rejected_at=time.time(), audit=report['audit'],
-                            reason='NOT_BETTER_THAN_ACTIVE')
-            write_json(root/'rejected.json', rejected)
-            self.control = {**self.control, 'pending_root': self.activation['experiment'], 'last_rejected': rejected}
-            write_json(self.root/'control.json', self.control)
-            return
+        audit = report['audit']
+        if 'candidate_minus_rule_r' not in audit:
+            # Audited before the rule comparison existed: nothing proves the candidate, the current exit stays.
+            return self._reject(root, report, 'NO_RULE_COMPARISON')
+        if audit.get('utc_days',0) < MIN_AUDIT_DAYS or audit.get('time_groups',0) < MIN_AUDIT_GROUPS:
+            return self._reject(root, report, 'AUDIT_TOO_SHORT')
+        rule_active = self.activation.get('mode') == RULE
+        candidate_ok = self.beats_rule(audit, 'candidate')
+        teacher_ok = self.beats_rule(audit, 'teacher')
+        if candidate_ok and (rule_active or not teacher_ok or audit['difference_r'] > 0):
+            return self._activate_candidate(root, report)
+        if teacher_ok and self.activation and not rule_active:
+            # REAL exits follow this model too: the active model keeps driving exits while it beats the rule.
+            return self._reject(root, report, 'NOT_BETTER_THAN_ACTIVE')
+        if not self.activation:
+            return self._reject(root, report, 'NOT_BETTER_THAN_RULE')
+        if rule_active:
+            return self._reject(root, report, 'NOT_BETTER_THAN_RULE')
+        # The active model did not prove itself against the rule on fresh data: new positions get the rule exit.
+        # It stays the training teacher, so later candidates keep learning and may still earn activation.
+        self.activation = dict(version=RULE, mode=RULE, activated_at=time.time(), experiment=str(root),
+                               teacher_version=self.activation.get('teacher_version', self.activation['version']),
+                               audit=audit, reason='AI_NOT_BETTER_THAN_RULE', experimental=True, profitability_approved=False)
+        write_json(self.root/'activation.json', self.activation)
+        self.control = {**self.control, 'pending_root': str(root)}
+        write_json(self.root/'control.json', self.control)
+
+    def _activate_candidate(self, root, report):
         manifest = json.loads((root/'manifest.json').read_text(encoding='utf8'))
         info = json.loads((root/'candidate.json').read_text(encoding='utf8'))
         path = root/'candidate.joblib'
@@ -164,7 +205,7 @@ class PaperExitRouter:
                 raise ValueError('Invalid sequential prediction')
         version = self.archive(bundle,path)
         self.activation = dict(version=version, activated_at=time.time(), created=bundle['meta']['created'],
-                               experiment=str(root), audit=report['audit'], mode='SEQUENTIAL_PAPER',
+                               experiment=str(root), audit=report['audit'], mode='SEQUENTIAL_PAPER', gate='BETTER_THAN_RULE',
                                experimental=True, profitability_approved=False)
         write_json(self.root/'activation.json',self.activation)
 
@@ -175,6 +216,8 @@ class PaperExitRouter:
         if not version:
             self.error = 'Position has no pinned exit version'
             return None
+        if version == RULE:
+            return None  # rule exit: stop, target, default trail and time limit only
         # A sequential version is always used as pinned. A legacy pin (no activation yet) keeps the caller's research flag:
         # PAPER passes True, REAL passes False so the legacy model that failed its audit does not drive real exits.
         legacy = p.get('exit_policy_mode') == 'LEGACY' or version == self.legacy_version
@@ -193,7 +236,7 @@ class PaperExitRouter:
                 progress = json.loads(path.read_text(encoding='utf8'))
         path=self.root/'next_training.json'
         next_training=json.loads(path.read_text(encoding='utf8')) if path.exists() else None
-        return dict(enabled=self.enabled,state='ERROR' if self.error else 'SEQUENTIAL_PAPER' if self.activation and self.enabled else 'WAITING' if self.enabled else 'LEGACY',
+        return dict(enabled=self.enabled,state='ERROR' if self.error else self.activation.get('mode','SEQUENTIAL_PAPER') if self.activation and self.enabled else 'WAITING' if self.enabled else 'LEGACY',
                     error=self.error,activation=self.activation,progress=progress,automatic_retraining=self.enabled,
                     next_training=next_training,last_rejected=self.control.get('last_rejected'),
                     note='Experimental PAPER; immutable version per position; REAL exits use the same pinned version')

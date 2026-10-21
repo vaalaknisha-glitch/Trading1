@@ -140,3 +140,23 @@ def test_protocol_detects_dependency_settings_and_data_changes(tmp_path, monkeyp
     (tmp_path/'sources/X.npy').write_bytes(b'changed')
     with pytest.raises(ValueError, match='source'):
         m.verify(tmp_path, meta)
+
+
+def test_audit_compares_with_rule_exit_clips_outliers_and_counts_time_groups():
+    db = sqlite3.connect(':memory:')
+    db.execute('CREATE TABLE jobs(stage TEXT,symbol TEXT,opened REAL,side TEXT,status TEXT,body TEXT)')
+    rows = []
+    for g in range(4):
+        for side, (t, c, r) in zip(('LONG', 'SHORT'), ((.1, .3, 0.), (-.1, .1, 0.))):
+            if g == 3 and side == 'LONG':
+                t = -77896.  # near-zero ATR episode
+            rows.append(('AUDIT', 'X', g * 7200., side, 'COMPLETE',
+                         json.dumps(dict(teacher=dict(reward=t), candidate=dict(reward=c + g * .01), rule=dict(reward=r)))))
+    db.executemany('INSERT INTO jobs VALUES (?,?,?,?,?,?)', rows)
+    info = dict(protocol_sha256='p', sha256='s')
+    a = m.summarize(db, dict(limitations=[], fidelity=''), info)['audit']
+    assert a['time_groups'] == 4 and a['utc_days'] == 1 and a['teacher_mean_r'] >= -m.CLIP_R
+    assert a['rule_mean_r'] == 0. and a['candidate_minus_rule_r'] == pytest.approx(.2 + .015)
+    # Clustered over the 4 entry times: candidate group means .2,.21,.22,.23.
+    assert a['candidate_minus_rule_se'] == pytest.approx(np.std([.2, .21, .22, .23], ddof=1) / 2)
+    assert m.RulePolicy().decide_many({}, [{}, {}], 1, 0, 1) == [dict(action='KEEP')] * 2

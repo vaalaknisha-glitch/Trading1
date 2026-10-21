@@ -184,7 +184,7 @@ class Service:
                         # GAPPED marks the trade record only (as for real trades since 19.10): the quote checked above is fresh,
                         # so the exit model decides on the present state. One gap used to switch AI exits off for the rest of the trade.
                         state={**position,'quality':'OBSERVED_QUOTES','d':d,'risk':abs(position['entry']-position['initial_stop']),'config':self.settings.model_dump()}
-                        sequential=position.get('exit_policy_mode')=='SEQUENTIAL_PAPER'
+                        sequential=position.get('exit_policy_mode') in ('SEQUENTIAL_PAPER','RULE')  # RULE: no hold-classifier closes either
                         advantage=None if sequential else self.policy.predict('hold',s['features'],state,price,now,s['atr'])
                         if hasattr(self,'exit_policy') and now-position['opened']>=300:
                             exit_decision=self.paper_exit_decide(symbol,s,state,price,now)

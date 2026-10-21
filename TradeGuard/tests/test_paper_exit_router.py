@@ -40,7 +40,12 @@ def candidate(experiment,b=None):
     sha=digest(experiment/'candidate.joblib')
     write_json(experiment/'candidate.json',dict(sha256=sha,protocol_sha256=protocol))
     write_json(experiment/'summary.json',dict(state='EVALUATED_NOT_DEPLOYED',candidate_sha256=sha,
-        protocol_sha256=protocol,audit=dict(pairs=184,candidate_mean_r=-.1)))
+        protocol_sha256=protocol,audit=dict(pairs=184,candidate_mean_r=-.1,time_groups=36,utc_days=3,difference_r=0.,
+        candidate_minus_rule_r=.1,candidate_minus_rule_se=.02,teacher_minus_rule_r=0.,teacher_minus_rule_se=.02)))
+
+
+def audit(path,**values):
+    value=json.loads((path/'summary.json').read_text());value['audit'].update(values);write_json(path/'summary.json',value)
 
 
 def position():
@@ -119,7 +124,7 @@ def test_successor_replaces_active_model_only_if_better(tmp_path,difference,acti
     first=r.activation['version']
     successor=tmp_path/'cycles'/'5000_abc';successor.mkdir(parents=True)
     candidate(successor,bundle('RIDE'))
-    path=successor/'summary.json';value=json.loads(path.read_text());value['audit']['difference_r']=difference;write_json(path,value)
+    audit(successor,difference_r=difference,teacher_minus_rule_r=.1)  # the active model beats the rule
     write_json(root/'control.json',dict(enabled=True,pending_root=str(successor)))
     r.load({});p=position();r.pin(p)
     assert (r.activation['version']!=first)==activates and r.error is None
@@ -128,3 +133,49 @@ def test_successor_replaces_active_model_only_if_better(tmp_path,difference,acti
         control=json.loads((root/'control.json').read_text())
         assert control['pending_root']==str(experiment) and control['last_rejected']['data_end']==5000.
         assert r.status()['last_rejected']['reason']=='NOT_BETTER_THAN_ACTIVE'
+
+
+def successor(tmp_path,root,name='5000_abc',action='RIDE',**values):
+    path=tmp_path/'cycles'/name;path.mkdir(parents=True)
+    candidate(path,bundle(action));audit(path,**values)
+    write_json(root/'control.json',dict(enabled=True,pending_root=str(path)))
+    return path
+
+
+def test_rule_exit_replaces_model_that_does_not_beat_it(tmp_path):
+    root,experiment,legacy=setup(tmp_path);candidate(experiment)
+    r=PaperExitRouter(legacy,Settings(),root);r.load({})
+    first=r.activation['version'];old=position();r.pin(old)
+    cycle=successor(tmp_path,root,candidate_minus_rule_r=.03,teacher_minus_rule_r=.01)  # both within 2 errors of the rule
+    r.load({});new=position();r.pin(new)
+    assert r.status()['state']=='RULE' and r.activation['teacher_version']==first
+    assert new['exit_policy_version']=='RULE' and new['exit_policy_mode']=='RULE'
+    assert r.decide({},new,100,300,1) is None and r.decide({},new,100,300,1,research=False) is None and r.error is None
+    assert r.decide({},old,100,300,1)['action']=='PROTECT'  # open positions keep their model
+    assert json.loads((root/'control.json').read_text())['pending_root']==str(cycle)
+    # A later candidate that beats the rule takes over again.
+    successor(tmp_path,root,'9000_abc','EXTEND',candidate_minus_rule_r=.1,teacher_minus_rule_r=-.2)
+    r.load({});p=position();r.pin(p)
+    assert r.activation['mode']=='SEQUENTIAL_PAPER' and r.decide({},p,100,300,1)['action']=='EXTEND'
+
+
+def test_rule_stays_when_candidate_does_not_beat_it(tmp_path):
+    root,experiment,legacy=setup(tmp_path);candidate(experiment)
+    r=PaperExitRouter(legacy,Settings(),root);r.load({})
+    successor(tmp_path,root,candidate_minus_rule_r=0.,teacher_minus_rule_r=0.);r.load({})
+    successor(tmp_path,root,'9000_abc',candidate_minus_rule_r=.03,teacher_minus_rule_r=.5)
+    r.load({});p=position();r.pin(p)
+    assert r.activation['version']=='RULE' and r.status()['last_rejected']['reason']=='NOT_BETTER_THAN_RULE'
+
+
+@pytest.mark.parametrize('values,reason',[(dict(utc_days=1,time_groups=13),'AUDIT_TOO_SHORT'),(None,'NO_RULE_COMPARISON')])
+def test_unproven_audits_change_nothing(tmp_path,values,reason):
+    root,experiment,legacy=setup(tmp_path);candidate(experiment)
+    r=PaperExitRouter(legacy,Settings(),root);r.load({});first=r.activation['version']
+    path=successor(tmp_path,root,**(values or {}))
+    if values is None:
+        value=json.loads((path/'summary.json').read_text())
+        for k in ('candidate_minus_rule_r','candidate_minus_rule_se','teacher_minus_rule_r','teacher_minus_rule_se'):value['audit'].pop(k)
+        write_json(path/'summary.json',value)
+    r.load({})
+    assert r.activation['version']==first and r.status()['last_rejected']['reason']==reason and r.error is None

@@ -1,7 +1,8 @@
 """Resumable offline policy-improvement experiment. No production writes/deploy.
 
 Labels: force action now, then re-decide with frozen incumbent every closed 5m.
-Audit: execute the candidate itself recursively, against incumbent on same entries.
+Audit: execute the candidate itself recursively, against incumbent on same entries
+and against the rule exit without AI (always KEEP: 2 ATR stop, 2R target, trail after +1R, 6 h).
 """
 import os
 os.environ['OMP_NUM_THREADS'] = '2'
@@ -28,6 +29,15 @@ from .store import dump
 ROOT = HOME / 'sequential_exit_v2'
 VERSION = 'FORCE_ACTION_THEN_REDECIDE_5M_V2'
 PROJECT = Path(__file__).resolve().parents[2]
+# Near-zero ATR (a coin standing still) turned single episodes into -77 896 R and the audit means into -700 R.
+# Audit statistics cap each episode; the decision compares clipped means.
+CLIP_R = 10.0
+
+
+class RulePolicy:
+    """Exit without AI: never acts, so only the stop, target, default trail and time limit close the trade."""
+    def decide_many(self, features, positions, price, now, atr):
+        return [dict(action='KEEP') for _ in positions]
 
 
 def dependencies():
@@ -183,13 +193,26 @@ def summarize(db, meta, info):
     def statistics(rows):
         if not rows:
             return dict(pairs=0, time_groups=0, teacher_mean_r=None, candidate_mean_r=None, difference_r=None)
-        old = np.asarray([r[2]['teacher']['reward'] for r in rows])
-        new = np.asarray([r[2]['candidate']['reward'] for r in rows])
-        return dict(pairs=len(rows), time_groups=len({r[0] for r in rows}),
-                    first_entry=min(r[0] for r in rows), last_entry=max(r[0] for r in rows),
-                    teacher_mean_r=float(old.mean()), candidate_mean_r=float(new.mean()),
-                    difference_r=float((new-old).mean()), candidate_win_rate=float((new>0).mean()),
-                    teacher_win_rate=float((old>0).mean()))
+        old = np.clip([r[2]['teacher']['reward'] for r in rows], -CLIP_R, CLIP_R)
+        new = np.clip([r[2]['candidate']['reward'] for r in rows], -CLIP_R, CLIP_R)
+        groups = np.asarray([r[0] for r in rows])
+
+        def clustered(diff):
+            # Pairs of one entry time share the market path: the error is counted over time groups, not pairs.
+            means = np.asarray([diff[groups == g].mean() for g in np.unique(groups)])
+            return float(means.std(ddof=1) / np.sqrt(len(means))) if len(means) > 1 else None
+
+        result = dict(pairs=len(rows), time_groups=len({r[0] for r in rows}), utc_days=len({int(r[0] // 86400) for r in rows}),
+                      first_entry=min(r[0] for r in rows), last_entry=max(r[0] for r in rows), clip_r=CLIP_R,
+                      teacher_mean_r=float(old.mean()), candidate_mean_r=float(new.mean()),
+                      difference_r=float((new-old).mean()), difference_se=clustered(new-old),
+                      candidate_win_rate=float((new>0).mean()), teacher_win_rate=float((old>0).mean()))
+        if all('rule' in r[2] for r in rows):
+            rule = np.clip([r[2]['rule']['reward'] for r in rows], -CLIP_R, CLIP_R)
+            result.update(rule_mean_r=float(rule.mean()), rule_win_rate=float((rule>0).mean()),
+                          candidate_minus_rule_r=float((new-rule).mean()), candidate_minus_rule_se=clustered(new-rule),
+                          teacher_minus_rule_r=float((old-rule).mean()), teacher_minus_rule_se=clustered(old-rule))
+        return result
 
     counts = [dict(stage=stage, status=status, count=count) for stage, status, count in db.execute(
         'SELECT stage,status,count(*) FROM jobs GROUP BY stage,status')]
@@ -253,7 +276,8 @@ def run(root=ROOT, max_jobs=None):
                                 body = episode_labels(market, i, side, c, teacher, symbol=symbol)
                             else:
                                 body = dict(teacher=episode(market, i, side, c, teacher, symbol=symbol),
-                                            candidate=episode(market, i, side, c, challenger, symbol=symbol))
+                                            candidate=episode(market, i, side, c, challenger, symbol=symbol),
+                                            rule=episode(market, i, side, c, RulePolicy(), symbol=symbol))
                             status = 'COMPLETE'
                         except (IncompletePath, UnsupportedDecision) as exc:
                             status, body = 'UNAVAILABLE', dict(reason=str(exc))
