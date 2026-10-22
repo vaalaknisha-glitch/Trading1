@@ -1,6 +1,6 @@
 import time
 from .config import Settings
-from .dynamic_exit import apply_action,trail,target_hit
+from .dynamic_exit import apply_action,trail,target_hit,protect_profit
 
 class Paper:
     def __init__(self,store,config:Settings):
@@ -73,9 +73,7 @@ class Paper:
             p['exit_decision']=exit_decision
             self.store.event('PAPER_DYNAMIC_EXIT',dict(symbol=symbol,t=now,before=prior,stop=p['stop'],target=p.get('target'),decision=exit_decision))
         trail(p,price,a)
-        if p.get('dynamic_trail_atr') is None and d*(price-p['entry'])>=abs(p['entry']-p['initial_stop']):
-            candidate=p['best']-d*c.trail_atr*a
-            p['stop']=max(p['stop'],candidate) if d==1 else min(p['stop'],candidate)
+        protect_profit(p,price,a,abs(p['entry']-p['initial_stop']),c.trail_atr,c.fee)
         p['unrealized']=d*(price-p['entry'])*p['qty']-(price+p['entry'])*p['qty']*c.fee
         # Saving every quote rewrote all positions into the 9 GB database each loop (most of the 3 s stalls).
         # Stop/target changes are saved at once; price-only updates at most every 10 s.
@@ -109,9 +107,7 @@ class Paper:
             if end-p['opened']>=c.max_hold_hours*3600:
                 p['gap_fill']='KLINES_1M';return self.close(symbol,cl,'TIME',end)
             trail(p,favour,a)
-            if p.get('dynamic_trail_atr') is None and d*(favour-p['entry'])>=abs(p['entry']-p['initial_stop']):
-                candidate=p['best']-d*c.trail_atr*a
-                p['stop']=max(p['stop'],candidate) if d==1 else min(p['stop'],candidate)
+            protect_profit(p,favour,a,abs(p['entry']-p['initial_stop']),c.trail_atr,c.fee)
         p['last_quote']=now;p.pop('restart_gap',None);p['gaps_replayed']=p.get('gaps_replayed',0)+1;self.save();return {}
     def status(self,now):
         trades=self.cached('last100',self.store.trades);total=self.cached('count',lambda:self.store.db.execute('SELECT count(*) FROM trades').fetchone()[0])

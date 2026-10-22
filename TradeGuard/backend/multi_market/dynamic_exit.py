@@ -31,3 +31,11 @@ def trail(p,price,atr):
 def target_hit(p,price):
     d=p.get('d',1 if p['side']=='LONG' else -1)
     return p.get('target') is not None and d*(price-p['target'])>=0
+
+def protect_profit(p,price,atr,risk,trail_atr,fee):
+    """From +1R: without an AI trail, trail trail_atr behind the best price; with an AI trail, never below breakeven."""
+    d=p.get('d',1 if p['side']=='LONG' else -1)
+    if d*(price-p['entry'])<risk:return
+    # Breakeven covers both fees; the AI trail may only be tighter than it.
+    candidate=p['best']-d*trail_atr*atr if p.get('dynamic_trail_atr') is None else p['entry']*(1+d*2*fee)
+    p['stop']=max(p['stop'],candidate) if d==1 else min(p['stop'],candidate)
