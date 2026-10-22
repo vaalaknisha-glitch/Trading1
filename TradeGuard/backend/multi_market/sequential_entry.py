@@ -16,7 +16,7 @@ from . import entry_gate
 from .aligned_entry import atomic_json, feature_cache, sha, teacher_cutoff
 from .config import Settings
 from .experience import STATE_NAMES, new_episode, vector
-from .sequential_exit import MarketPath, BatchedPolicy, IncompletePath, UnsupportedDecision, rollouts
+from .sequential_exit import MarketPath, BatchedPolicy, IncompletePath, UnsupportedDecision, check_tradable, rollouts
 from .store import dump
 
 TARGET = 'SEQUENTIAL_EXIT_NET_R_V1'
@@ -72,6 +72,7 @@ def entry_pair(market, index, config, policy, symbol):
     if feature_t != t:
         raise IncompletePath('Entry feature not closed at scheduled time')
     price = float(market.minutes[start,1])
+    check_tradable(price,atr,config)
     positions = [new_episode(symbol,s,price,price,atr,t,config,features) for s in ('LONG','SHORT')]
     xs = [vector(features,market.names,p,price,t,atr) for p in positions]
     outcomes = rollouts(market,positions,start,policy)
