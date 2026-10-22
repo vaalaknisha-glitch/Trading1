@@ -190,3 +190,32 @@ async def test_bad_book_requests_resubscription(tmp_path):
     assert r.coverage['orderbook.50.BTCUSDT'][0] == 'GAP'
     await r.message(first)
     assert r.books['BTCUSDT'].valid
+
+
+@pytest.mark.asyncio
+async def test_scanner_coins_are_added_to_the_day_universe(tmp_path, monkeypatch):
+    import asyncio, os, time as t
+    flow = tmp_path / 'flow'; candles = tmp_path / 'multi_market' / 'candles'; candles.mkdir(parents=True)
+    for name in ('BTCUSDT', 'MAGMAUSDT', 'OLDUSDT', 'NOPEUSDT'):
+        (candles / f'{name}.npy').write_bytes(b'')
+    os.utime(candles / 'OLDUSDT.npy', (t.time() - 2 * 86400,) * 2)  # no longer watched by the scanner
+    (flow / 'universe').mkdir(parents=True)
+    from backend.flow_recorder.storage import day_of
+    path = flow / 'universe' / f'{day_of(int(t.time() * 1000))}.json'
+    path.write_text(json.dumps(dict(schema_version=2, symbols=['BTCUSDT', 'ETHUSDT'])), 'utf-8')
+    r = Recorder(flow)
+    raw = [dict(symbol=s, baseCoin=s[:-4], quoteCoin='USDT', settleCoin='USDT', status='Trading', contractType='LinearPerpetual')
+           for s in ('BTCUSDT', 'ETHUSDT', 'MAGMAUSDT', 'OLDUSDT')]
+    async def instruments(client): return raw
+    r.instruments = instruments
+    r.workers = []
+    import backend.flow_recorder.recorder as module
+    monkeypatch.setattr(module.RecorderSubscriptions, 'run', lambda self: asyncio.sleep(0))
+    await r.universe(None)
+    saved = json.loads(path.read_text('utf-8'))
+    assert r.symbols == ['BTCUSDT', 'ETHUSDT', 'MAGMAUSDT']
+    assert saved['scanner_added'] == ['MAGMAUSDT'] and saved['scanner_unavailable'] == ['NOPEUSDT']
+    async def forbidden(client): raise AssertionError('nothing new: no network')
+    r.instruments = forbidden
+    await r.universe(None)
+    for w in r.workers: w.cancel()

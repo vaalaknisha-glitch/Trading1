@@ -14,6 +14,7 @@
 | `Scanner-Faster.bat` | 40 монет, до 8 позиций + перезапуск сканера |
 | `Capitulation-Bot.bat` | запустить «Капитуляцию» и открыть отчёт |
 | `Restart-Capitulation.bat` | перезапустить «Капитуляцию» |
+| `Restart-Flow-Recorder.bat` | перезапустить запись потока сделок (Bybit) |
 | `Capitulation-Check.bat` | один проход «Капитуляции» без запуска бота |
 | `Rotation-Paper.bat` | пересчитать ротацию и открыть отчёты |
 | `Rotation-Update.cmd` | ночной пересчёт ротации (задача Windows, 03:20) |
