@@ -173,6 +173,15 @@ def call(token: str, method: str, fields: dict | None = None, photo: bytes | Non
     except urllib.error.URLError as e:
         raise OSError(f"нет связи с Telegram ({e.reason})") from None
     if not body.get("ok"):
+        new = (body.get("parameters") or {}).get("migrate_to_chat_id")
+        if new and fields and "chat_id" in fields:
+            # Telegram turns a small group into a supergroup (new id) e.g. when admins are set: follow it once
+            s = _read("settings.json")
+            if s.get("chat_id") == str(fields["chat_id"]):
+                s["chat_id"] = str(new)
+                _write("settings.json", s)
+                log(f"group moved to supergroup {new}, settings updated")
+            return call(token, method, {**fields, "chat_id": str(new)}, photo, timeout)
         raise OSError(f"Telegram: {body.get('description') or 'ошибка'}")
     return body["result"]
 

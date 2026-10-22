@@ -6,6 +6,8 @@ import pytest
 
 from backend.panel import telegram_trades as tg
 
+REAL_CALL = tg.call
+
 
 def _trade(i, pnl=1.07, closed=1000.0):
     return {"symbol": "ALTUSDT", "side": "LONG", "qty": "7118", "entry": 0.013104, "opened": closed - 327, "closed": closed,
@@ -123,3 +125,34 @@ def test_decorate_keeps_going_and_pins_welcome_once(env, monkeypatch):
 
 def test_avatar_is_png():
     assert tg.avatar()[:4] == b"\x89PNG"
+
+
+
+def test_call_follows_group_upgraded_to_supergroup(env, monkeypatch):
+    tg.save(None, "-546", None, False, False)
+    seen = []
+
+    class R:
+        def __init__(self, body):
+            self.body = body
+
+        def read(self):
+            return json.dumps(self.body).encode()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def urlopen(req, timeout=30):
+        chat = dict(tg.urllib.parse.parse_qsl(req.data.decode()))["chat_id"]
+        seen.append(chat)
+        if chat == "-546":
+            return R({"ok": False, "description": "group chat was upgraded", "parameters": {"migrate_to_chat_id": -100777}})
+        return R({"ok": True, "result": {"message_id": 1}})
+
+    monkeypatch.setattr(tg.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(tg, "call", REAL_CALL)
+    assert tg.call("t", "sendMessage", {"chat_id": "-546", "text": "x"}) == {"message_id": 1}
+    assert seen == ["-546", "-100777"] and tg.status()["chat_id"] == "-100777"
