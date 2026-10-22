@@ -43,6 +43,18 @@ def finite(value):
         return None
 
 
+def linear_active(instruments):
+    return {i.symbol for i in instruments if i.quote_coin == 'USDT' and i.settle_coin == 'USDT'
+            and i.status.value == 'Trading' and i.contract_type == 'LinearPerpetual'}
+
+
+def scanner_symbols(root):
+    """Coins the scanner evaluated in the last 24 h (its candle files are rewritten while it watches them)."""
+    folder = Path(root).parent / 'multi_market' / 'candles'
+    now = time.time()
+    return sorted(p.stem for p in folder.glob('*.npy') if now - p.stat().st_mtime < 86400) if folder.exists() else []
+
+
 def select_universe(instruments, tickers, symbol_types=None):
     symbol_types = symbol_types or {}
     eligible = {i.symbol for i in instruments if i.base_coin.upper() not in EXCLUDED_BASES
@@ -184,29 +196,48 @@ class Recorder:
                 if topic in manager.desired:
                     manager.request_reconnect('Invalid market message')
 
+    async def instruments(self, client):
+        raw = []; cursor = None; seen = set()
+        while True:
+            params = {'category': 'linear', 'settleCoin': 'USDT', 'limit': 1000}
+            if cursor: params['cursor'] = cursor
+            page = await client.request('/v5/market/instruments-info', params)
+            raw.extend(page.get('list', []))
+            cursor = page.get('nextPageCursor')
+            if not cursor: break
+            if cursor in seen: raise RuntimeError('Repeated instruments cursor')
+            seen.add(cursor)
+        return raw
+
     async def universe(self, client, *, refresh=False):
         day = day_of(now_ms())
         path = self.root / 'universe' / f'{day}.json'
         saved = json.loads(path.read_text('utf-8')) if path.exists() else {}
+        # Scanner coins are recorded too, so its trades can be studied with flow data. Coins are only added during a day.
+        wanted = scanner_symbols(self.root)
         if saved.get('schema_version') == 2 and not refresh:
             symbols = saved['symbols']
+            missing = [s for s in wanted if s not in symbols and s not in saved.get('scanner_unavailable', [])]
+            if missing:
+                active = linear_active(normalize_instruments(await self.instruments(client)))
+                added = [s for s in missing if s in active]
+                symbols = symbols + added
+                atomic_json(path, {**saved, 'symbols': symbols,
+                                   'scanner_added': saved.get('scanner_added', []) + added,
+                                   'scanner_unavailable': saved.get('scanner_unavailable', []) + [s for s in missing if s not in active]})
         else:
-            raw = []; cursor = None; seen = set()
-            while True:
-                params = {'category': 'linear', 'settleCoin': 'USDT', 'limit': 1000}
-                if cursor: params['cursor'] = cursor
-                page = await client.request('/v5/market/instruments-info', params)
-                raw.extend(page.get('list', []))
-                cursor = page.get('nextPageCursor')
-                if not cursor: break
-                if cursor in seen: raise RuntimeError('Repeated instruments cursor')
-                seen.add(cursor)
+            raw = await self.instruments(client)
             instruments = normalize_instruments(raw)
             symbol_types = {r['symbol']: r.get('symbolType', '') for r in raw}
             tickers = await client.request('/v5/market/tickers', {'category': 'linear'})
             symbols = select_universe(instruments, tickers['list'], symbol_types)
-            atomic_json(path, dict(schema_version=2, timestamp=now_ms(), symbols=symbols, rule='top30_turnover24h_plus_BTC_ETH',
-                symbol_types={s: symbol_types[s] for s in symbols},
+            active = linear_active(instruments)
+            added = [s for s in wanted if s in active and s not in symbols]
+            symbols = symbols + added
+            atomic_json(path, dict(schema_version=2, timestamp=now_ms(), symbols=symbols,
+                rule='top30_turnover24h_plus_BTC_ETH_plus_scanner_coins', scanner_added=added,
+                scanner_unavailable=[s for s in wanted if s not in active],
+                symbol_types={s: symbol_types.get(s, '') for s in symbols},
                 turnover24h={r['symbol']: r.get('turnover24h') for r in tickers['list'] if r['symbol'] in symbols},
                 excluded_bases=sorted(EXCLUDED_BASES)))
         if symbols == self.symbols:
@@ -313,7 +344,7 @@ class Recorder:
         return value
 
     async def run(self, seconds=None):
-        last_flush = last_status = time.monotonic()
+        last_flush = last_status = last_scanner_check = time.monotonic()
         stop_at = time.monotonic() + seconds if seconds else float('inf')
         async with BybitRESTClient(rate_limit_interval=.2, max_retries=5) as client:
             try:
@@ -350,6 +381,12 @@ class Recorder:
                         last_flush = time.monotonic()
                     if time.monotonic() - last_status >= 30:
                         self.status(); last_status = time.monotonic()
+                    if time.monotonic() - last_scanner_check >= 3600:
+                        last_scanner_check = time.monotonic()
+                        try:
+                            await self.universe(client)
+                        except Exception:
+                            log.exception('Scanner coin check failed; retry in 1 h')
                     if time.time() >= next_day.timestamp():
                         try:
                             await self.universe(client, refresh=True)
