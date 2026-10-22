@@ -156,3 +156,23 @@ def test_call_follows_group_upgraded_to_supergroup(env, monkeypatch):
     monkeypatch.setattr(tg, "call", REAL_CALL)
     assert tg.call("t", "sendMessage", {"chat_id": "-546", "text": "x"}) == {"message_id": 1}
     assert seen == ["-546", "-100777"] and tg.status()["chat_id"] == "-100777"
+
+
+def test_clean_group_keeps_welcome_and_reposts_last_trade(env, monkeypatch):
+    env["add"](_trade(1))
+    tg.save("123:abc", "-1001", None, False, False)
+    tg._write("state.json", {"welcome_chat": "-1001", "welcome_id": 6})
+    deleted, posted = [], []
+
+    def call(token, method, fields=None, photo=None, timeout=30):
+        if method == "sendMessage":
+            return {"message_id": 250}
+        if method == "deleteMessages":
+            deleted.extend(json.loads(fields["message_ids"]))
+        return True
+
+    monkeypatch.setattr(tg, "call", call)
+    monkeypatch.setattr(tg, "send_trade", lambda token, chat, t, pct, test=False: posted.append((chat, test)))
+    msg = tg.clean_group()
+    assert 6 not in deleted and set(deleted) == set(range(1, 251)) - {6}
+    assert posted == [("-1001", False)] and "ALTUSDT" in msg
