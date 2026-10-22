@@ -461,12 +461,47 @@ def decorate() -> list[str]:
                     return
         m = call(token, "sendMessage", {"chat_id": chat, "text": WELCOME, "parse_mode": "HTML"})
         st = _read("state.json")
-        st.update(welcome_chat=chat, welcome_id=m["message_id"])
+        st.update(welcome_chat=_read("settings.json").get("chat_id"), welcome_id=m["message_id"])  # id may have moved
         _write("state.json", st)
         call(token, "pinChatMessage", {"chat_id": chat, "message_id": m["message_id"], "disable_notification": "true"})
 
     step("закреплённое приветствие", welcome)
     return out
+
+
+def _last_trade() -> dict | None:
+    db = _ro()
+    if db is None:
+        return None
+    try:
+        row = db.execute("SELECT body FROM trades WHERE closed IS NOT NULL ORDER BY id DESC LIMIT 1").fetchone()
+    finally:
+        db.close()
+    return json.loads(row[0]) if row else None
+
+
+def clean_group() -> str:
+    """Owner's button: delete everything in the group (tests, «X joined», old posts) except the pinned welcome,
+    then post the latest real trade again as a normal post. Message ids in a group go 1, 2, 3…, so the bot asks
+    to delete every id up to a fresh one; ids it can not delete are skipped by Telegram."""
+    s = _read("settings.json")
+    token = _token()
+    if not (token and s.get("chat_id")):
+        raise ValueError("Сначала сохраните токен бота и выберите группу")
+    probe = call(token, "sendMessage", {"chat_id": s["chat_id"], "text": "🧹 Чистим группу…"})
+    chat = _read("settings.json")["chat_id"]  # call() follows a group that became a supergroup
+    st = _read("state.json")
+    keep = {st.get("welcome_id")} if st.get("welcome_chat") == chat else set()
+    ids = [i for i in range(max(1, probe["message_id"] - 5000), probe["message_id"] + 1) if i not in keep]
+    for k in range(0, len(ids), 100):
+        call(token, "deleteMessages", {"chat_id": chat, "message_ids": json.dumps(ids[k:k + 100])})
+    log(f"group cleaned up to message {probe['message_id']}, kept {sorted(keep)}")
+    t = _last_trade()
+    if t is None:
+        return "Группа очищена. Реальных сделок пока нет"
+    send_trade(token, chat, t, bool(s.get("pct_only")))
+    log(f"latest trade reposted: {t.get('symbol')}")
+    return f"Группа очищена, оставлено приветствие и последняя сделка ({t.get('symbol')})"
 
 
 # ---------- background sender ----------

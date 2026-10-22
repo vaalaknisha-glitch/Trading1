@@ -249,6 +249,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"chats": telegram_trades.find_chats(body.get("token"))})
             if action == "test":
                 return self._json({"message": telegram_trades.send_test()})
+            if action == "clean":
+                return self._json({"message": telegram_trades.clean_group()})
             if action == "decorate":
                 return self._json({"steps": telegram_trades.decorate()})
             if action == "forget":
