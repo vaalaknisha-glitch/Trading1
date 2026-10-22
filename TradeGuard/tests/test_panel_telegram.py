@@ -176,3 +176,23 @@ def test_clean_group_keeps_welcome_and_reposts_last_trade(env, monkeypatch):
     msg = tg.clean_group()
     assert 6 not in deleted and set(deleted) == set(range(1, 251)) - {6}
     assert posted == [("-1001", False)] and "ALTUSDT" in msg
+
+
+def test_clean_group_skips_messages_telegram_refuses(env, monkeypatch):
+    tg.save("123:abc", "-1001", None, False, False)
+    deleted = []
+
+    def call(token, method, fields=None, photo=None, timeout=30):
+        if method == "sendMessage":
+            return {"message_id": 5}
+        if method == "deleteMessages":
+            raise OSError("Telegram: Bad Request: message can't be deleted")
+        if method == "deleteMessage":
+            if fields["message_id"] == 1:
+                raise OSError("Telegram: Bad Request: message can't be deleted")
+            deleted.append(fields["message_id"])
+        return True
+
+    monkeypatch.setattr(tg, "call", call)
+    assert "очищена" in tg.clean_group()
+    assert deleted == [2, 3, 4, 5]

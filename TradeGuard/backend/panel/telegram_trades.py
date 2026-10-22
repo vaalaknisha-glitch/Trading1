@@ -493,9 +493,25 @@ def clean_group() -> str:
     st = _read("state.json")
     keep = {st.get("welcome_id")} if st.get("welcome_chat") == chat else set()
     ids = [i for i in range(max(1, probe["message_id"] - 5000), probe["message_id"] + 1) if i not in keep]
+    gone = 0
     for k in range(0, len(ids), 100):
-        call(token, "deleteMessages", {"chat_id": chat, "message_ids": json.dumps(ids[k:k + 100])})
-    log(f"group cleaned up to message {probe['message_id']}, kept {sorted(keep)}")
+        part = ids[k:k + 100]
+        try:
+            call(token, "deleteMessages", {"chat_id": chat, "message_ids": json.dumps(part)})
+            gone += len(part)
+            continue
+        except OSError as e:
+            if "rights" in str(e):
+                raise OSError("у бота нет права «Удаление сообщений» в группе") from None
+        # Telegram refuses the whole batch when one message can not be deleted (e.g. the service message about
+        # the group becoming a supergroup): go one by one and skip those
+        for i in part:
+            try:
+                call(token, "deleteMessage", {"chat_id": chat, "message_id": i})
+                gone += 1
+            except OSError:
+                pass
+    log(f"group cleaned up to message {probe['message_id']}: {gone} deleted, kept {sorted(keep)}")
     t = _last_trade()
     if t is None:
         return "Группа очищена. Реальных сделок пока нет"
