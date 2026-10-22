@@ -252,3 +252,12 @@ def test_forced_action_cannot_be_applied_before_first_eligible_decision():
     parts = fixture()
     with pytest.raises(ValueError, match='Forced action'):
         m.rollout(market(parts), parts[4], 5, Teacher(), first_action='RIDE')
+
+
+@pytest.mark.parametrize('atr,reason', [(1e-9, 'ATR below modelled costs'), (5., 'Stop beyond max_stop_pct')])
+def test_entries_the_scanner_would_skip_give_no_labels(atr, reason):
+    # ATR near 0 put the stop on the entry price: one label reached -77896 R and broke model comparison.
+    config = Settings(max_hold_hours=.5)
+    m.check_tradable(100., 1., config)
+    with pytest.raises(m.IncompletePath, match=reason):
+        m.check_tradable(100., atr, config)

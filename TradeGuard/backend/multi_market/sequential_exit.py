@@ -22,6 +22,15 @@ class UnsupportedDecision(ValueError):
     pass
 
 
+def check_tradable(price, atr, config):
+    """Labels only from entries the scanner itself could open (service.py entry filters).
+    With ATR near 0 the stop sits at the entry price and one trade's result reached millions of R."""
+    if atr / price < 2 * (config.fee + config.slippage):
+        raise IncompletePath('ATR below modelled costs')
+    if config.initial_atr * atr / price > config.max_stop_pct:
+        raise IncompletePath('Stop beyond max_stop_pct')
+
+
 @dataclass
 class MarketPath:
     minutes: np.ndarray
@@ -184,6 +193,7 @@ def episode(market, index, side, config, policy, *, symbol='HISTORY', collect=Fa
     start = int(np.searchsorted(market.minutes[:, 0], now))
     f, atr, _ = market.context(start)
     price = float(market.minutes[start, 1])
+    check_tradable(price, atr, config)
     p = new_episode(symbol, side, price, price, atr, now, config, f)
     return rollout(market, p, start, policy, collect=collect)
 
