@@ -145,7 +145,8 @@ pre{background:var(--card);border:1px solid var(--line);border-radius:8px;paddin
         <label class="ck"><input type="checkbox" id="tgOn"> Отправлять закрытые реальные сделки</label>
         <label class="ck" title="Для видео: без сумм в USDT, маржи и объёма — только PNL % и плечо"><input type="checkbox" id="tgPct"> Только % (без сумм USDT)</label>
       </div>
-      <div class="btns" style="margin-top:0"><button class="btn" id="tgSave">Сохранить</button><button class="btn" id="tgTest">Отправить тест</button><button class="btn" id="tgForget">Забыть токен</button></div>
+      <div class="btns" style="margin-top:0"><button class="btn" id="tgSave">Сохранить</button><button class="btn" id="tgTest">Отправить тест</button><button class="btn" id="tgDecor">Оформить бота и группу</button><button class="btn" id="tgForget">Забыть токен</button></div>
+      <div class="fn">«Оформить» ставит имя и описание бота, название, описание и фото группы и закрепляет в группе приветствие. Для группы бот должен быть <b>администратором</b> (права: изменять профиль группы, закреплять сообщения). Фото самого бота Telegram даёт поставить только вручную: <a href="/api/telegram/avatar.png" download="vivaly-tbot.png">скачать картинку</a> → @BotFather → <code>/setuserpic</code>.</div>
       <div id="tgMsg" class="fn" style="font-size:13px"></div>
       <div id="tgState" class="fn"></div>
     </div>
@@ -246,6 +247,7 @@ $('#tgSave').onclick=async()=>{const id=$('#tgChatId').value.trim()||$('#tgChat'
     $('#tgToken').value='';tgMsg('Сохранено.'+($('#tgOn').checked?' Новые закрытые сделки будут уходить в группу.':''));}
   catch(e){tgMsg('Не сохранено: '+e.message,true);}};
 $('#tgTest').onclick=async()=>{tgMsg('Отправляем…');try{tgMsg((await tgPost('test')).message+'. Проверьте группу.');tgLoad(false);}catch(e){tgMsg('Не отправлено: '+e.message,true);}};
+$('#tgDecor').onclick=async()=>{tgMsg('Оформляем…');try{const j=await tgPost('decorate');$('#tgMsg').style.color='var(--text)';$('#tgMsg').innerHTML=j.steps.map(esc).join('<br>');}catch(e){tgMsg('Не получилось: '+e.message,true);}};
 $('#tgForget').onclick=async()=>{if(!confirm('Удалить токен бота с этого компьютера? Отправка в Telegram выключится.'))return;
   try{tgShow(await tgPost('forget'));tgMsg('Токен удалён, отправка выключена.');}catch(e){tgMsg('Ошибка: '+e.message,true);}};
 tgLoad();setInterval(()=>{if($('#svc').classList.contains('on'))tgLoad(false);},30000); // status only: do not undo unsaved ticks

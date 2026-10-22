@@ -194,6 +194,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, (Path(__file__).with_name("panel.html")).read_bytes(), "text/html; charset=utf-8")
         if path == "/api/summary":
             return self._json(summary())
+        if path == "/api/telegram/avatar.png":  # to save and set as the bot's photo in @BotFather
+            return self._send(200, telegram_trades.avatar(), "image/png")
         if path == "/api/telegram":
             return self._json(telegram_trades.status())
         if path == "/api/real-trades":
@@ -247,6 +249,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"chats": telegram_trades.find_chats(body.get("token"))})
             if action == "test":
                 return self._json({"message": telegram_trades.send_test()})
+            if action == "decorate":
+                return self._json({"steps": telegram_trades.decorate()})
             if action == "forget":
                 return self._json(telegram_trades.forget())
             return self._json({"error": "unknown"}, 404)

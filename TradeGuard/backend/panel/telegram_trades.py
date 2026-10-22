@@ -32,6 +32,7 @@ API = "https://api.telegram.org/bot{token}/{method}"
 KLINES = "https://fapi.binance.com/fapi/v1/klines"
 POLL_S = 20
 WAIT_PNL_S = 600   # the bot fills in fees a little later when they were paid in BNB; wait up to 10 min for the final PNL
+AFTER_EXIT_S = 180  # post 3 min after the close, so the picture also shows where the price went after the exit
 MAX_ATTEMPTS = 8   # retries 20 s, 40 s, 80 s ... (~1.5 h in all), then the trade is skipped (logged) so it can not block the next ones
 REASONS = {"STOP": "Стоп", "TRAIL_STOP": "Подтянутый стоп", "TARGET": "Цель", "LEARNED_EXIT": "Выход ИИ",
            "TIME": "По времени", "EXCHANGE_EXIT": "Стоп на бирже", "MANUAL_CLOSE": "Закрыта кнопкой",
@@ -172,6 +173,15 @@ def call(token: str, method: str, fields: dict | None = None, photo: bytes | Non
     except urllib.error.URLError as e:
         raise OSError(f"нет связи с Telegram ({e.reason})") from None
     if not body.get("ok"):
+        new = (body.get("parameters") or {}).get("migrate_to_chat_id")
+        if new and fields and "chat_id" in fields:
+            # Telegram turns a small group into a supergroup (new id) e.g. when admins are set: follow it once
+            s = _read("settings.json")
+            if s.get("chat_id") == str(fields["chat_id"]):
+                s["chat_id"] = str(new)
+                _write("settings.json", s)
+                log(f"group moved to supergroup {new}, settings updated")
+            return call(token, method, {**fields, "chat_id": str(new)}, photo, timeout)
         raise OSError(f"Telegram: {body.get('description') or 'ошибка'}")
     return body["result"]
 
@@ -256,9 +266,10 @@ def caption(t: dict, pct_only: bool, test: bool = False) -> str:
 
 
 def window(opened: float, closed: float) -> tuple[str, int, float, float]:
-    """Candle interval and time range: the whole trade plus context before it, at most ~600 candles."""
+    """Candle interval and time range: the whole trade, 30 min…2 h before it (3× the trade, so a 5-minute trade
+    is not lost in a long history) and the few minutes after the exit; at most ~600 candles."""
     dur = max(0.0, closed - opened)
-    start, end = opened - max(100 * 60, 0.6 * dur), closed
+    start, end = opened - max(30 * 60, min(3 * dur, 2 * 3600)), closed + AFTER_EXIT_S
     for name, sec in (("1m", 60), ("5m", 300), ("15m", 900), ("1h", 3600)):
         if (end - start) / sec <= 600:
             break
@@ -281,8 +292,8 @@ def picture(t: dict, rows: list[tuple], step: int, pct_only: bool) -> bytes:
     bg, grid, mute, ink, up, down, green, orange = ("#1e1f22", "#2c3a46", "#9aa4b1", "#f2f3f5",
                                                     "#61d2b9", "#f28b95", "#5ee0a8", "#f7b267")
     f = facts(t)
-    fig = Figure(figsize=(12, 6.75), dpi=100, facecolor=bg)
-    ax = fig.add_axes((0.035, 0.1, 0.875, 0.68), facecolor=bg)
+    fig = Figure(figsize=(10, 6.25), dpi=120, facecolor=bg)  # 1200×750, big fonts: Telegram shows it small
+    ax = fig.add_axes((0.035, 0.11, 0.85, 0.64), facecolor=bg)
     if rows:
         xs = [r[0] + step / 2 for r in rows]
         cols = [up if r[4] >= r[1] else down for r in rows]
@@ -295,13 +306,15 @@ def picture(t: dict, rows: list[tuple], step: int, pct_only: bool) -> bytes:
             continue
         ax.axvline(x, color=col, linestyle=(0, (4, 4)), linewidth=1, alpha=0.8)
         ax.axhline(y, color=col, linestyle=(0, (1, 3)), linewidth=1, alpha=0.6)
-        ax.scatter([x], [y], s=110, color=col, edgecolor=bg, linewidth=2, zorder=5)
+        ax.scatter([x], [y], s=160, color=col, edgecolor=bg, linewidth=2, zorder=5)
+        ax.annotate(lbl, (x, y), xytext=(0, 14 if lbl == "Вход" else -22), textcoords="offset points", ha="center",
+                    color=col, fontsize=13, fontweight="bold", zorder=6)
     ax.yaxis.tick_right()
     ax.yaxis.set_major_locator(MaxNLocator(5))
     ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: price(v)))
     ax.xaxis.set_major_locator(MaxNLocator(6))
     ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: datetime.fromtimestamp(v).strftime("%d.%m %H:%M")))
-    ax.tick_params(colors=mute, labelsize=11, length=0)
+    ax.tick_params(colors=mute, labelsize=12, length=0)
     ax.grid(axis="y", color=grid, linewidth=1)
     for s in ax.spines.values():
         s.set_visible(False)
@@ -311,16 +324,16 @@ def picture(t: dict, rows: list[tuple], step: int, pct_only: bool) -> bytes:
     pnl_col = green if win else down
     side = "LONG" if f["side"] == "LONG" else "SHORT"
     fig.text(0.035, 0.915, f"{f['symbol']} · {side}" + (f" · {f['lev']:g}x" if f["lev"] else ""),
-             color=ink, fontsize=22, fontweight="bold", va="center")
+             color=ink, fontsize=24, fontweight="bold", va="center")
     big = (num(f["roe"], 2, True) + " %") if f["roe"] is not None else "—"
-    fig.text(0.965, 0.915, big, color=pnl_col, fontsize=30, fontweight="bold", ha="right", va="center")
+    fig.text(0.965, 0.915, big, color=pnl_col, fontsize=34, fontweight="bold", ha="right", va="center")
     sub = (f"Итог {num(f['pnl'], 2, True)} USDT · " if not pct_only and f["pnl"] is not None else "") + "PNL от маржи"
-    fig.text(0.965, 0.845, sub, color=mute, fontsize=12, ha="right", va="center")
-    fig.text(0.035, 0.845, f"Вход {price(f['entry'])}  →  Выход {price(f['exit'])}   ·   держали "
-             f"{held(f['closed'] - f['opened'])}   ·   {f['reason']}", color=mute, fontsize=13, va="center")
-    fig.text(0.035, 0.03, "● вход", color=green, fontsize=11)
-    fig.text(0.09, 0.03, "● выход", color=orange, fontsize=11)
-    fig.text(0.965, 0.03, f"Binance USDT-M · {len(rows)} свечей · Vivaly T-BOT", color=mute, fontsize=11, ha="right")
+    fig.text(0.965, 0.835, sub, color=mute, fontsize=14, ha="right", va="center")
+    fig.text(0.035, 0.835, f"держали {held(f['closed'] - f['opened'])}  ·  {f['reason']}", color=mute, fontsize=15,
+             va="center")
+    fig.text(0.035, 0.035, f"Вход {price(f['entry'])}  →  Выход {price(f['exit'])}", color=ink, fontsize=13)
+    fig.text(0.965, 0.035, f"свечи 1 мин · Binance · Vivaly T-BOT" if step == 60 else
+             f"свечи {step // 60} мин · Binance · Vivaly T-BOT", color=mute, fontsize=12, ha="right")
     buf = io.BytesIO()
     fig.savefig(buf, format="png", facecolor=bg)
     return buf.getvalue()
@@ -361,6 +374,101 @@ def send_test() -> str:
     return f"Отправлена последняя сделка ({t.get('symbol')}) с пометкой «Тест»"
 
 
+# ---------- look of the bot and the group (button «Оформить бота и группу») ----------
+
+BOT_NAME = "Vivaly T-BOT"
+BOT_SHORT = "Реальные сделки торгового бота Vivaly T-BOT: график, PNL %, причина закрытия."
+BOT_ABOUT = ("Vivaly T-BOT — торговый бот на фьючерсах Binance USDT-M.\n\n"
+             "Сюда приходит каждая закрытая реальная сделка: график с точками входа и выхода, PNL % от маржи, "
+             "плечо, время в сделке и причина закрытия.\n\n"
+             "Это дневник бота, а не торговые сигналы и не финансовый совет.")
+GROUP_TITLE = "Vivaly T-BOT · сделки"
+GROUP_ABOUT = ("Дневник реальной торговли бота Vivaly T-BOT (Binance USDT-M). Каждая закрытая сделка: график, "
+               "PNL % от маржи, плечо, причина закрытия. Не сигналы и не финансовый совет.")
+WELCOME = ("<b>📈 Vivaly T-BOT · дневник сделок</b>\n\n"
+           "Здесь бот сам публикует каждую закрытую <b>реальную</b> сделку:\n"
+           "• график свечей 1 мин с точками входа 🟢 и выхода 🟠\n"
+           "• PNL % от маржи (как ROE на Binance) и плечо\n"
+           "• сколько держали и почему закрыл: стоп, цель, выход ИИ или вручную\n\n"
+           "🟢 — сделка в плюс, 🔴 — в минус. Поиск по монете: #BTC, #ETH и т. д.\n\n"
+           "<i>Это дневник бота, а не сигналы и не финансовый совет.</i>")
+
+
+def avatar() -> bytes:
+    """640×640 picture for the bot and the group: three candles going up on the panel's dark background."""
+    import matplotlib
+    matplotlib.use("Agg")
+    from matplotlib.figure import Figure
+    from matplotlib.patches import Circle, FancyBboxPatch
+
+    fig = Figure(figsize=(6.4, 6.4), dpi=100, facecolor="#1e1f22")
+    ax = fig.add_axes((0, 0, 1, 1))
+    ax.set_xlim(0, 100)
+    ax.set_ylim(0, 100)
+    ax.axis("off")
+    ax.add_patch(Circle((50, 50), 47, color="#262a30"))  # Telegram shows it as a circle
+    for x, lo, b0, b1, hi, col in ((31, 30, 36, 50, 56, "#61d2b9"), (50, 40, 58, 47, 63, "#f28b95"),
+                                   (69, 46, 52, 74, 80, "#61d2b9")):
+        ax.plot([x, x], [lo, hi], color=col, linewidth=5, solid_capstyle="round")
+        ax.add_patch(FancyBboxPatch((x - 6, min(b0, b1)), 12, abs(b1 - b0), boxstyle="round,pad=0,rounding_size=1.5",
+                                    color=col))
+    ax.text(50, 17, "T-BOT", color="#f2f3f5", fontsize=40, fontweight="bold", ha="center", va="center")
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", facecolor="#1e1f22")
+    return buf.getvalue()
+
+
+def decorate() -> list[str]:
+    """Name/description of the bot, description + photo of the group, pinned welcome post. Each step on its own:
+    a step the bot has no right for (not an admin) is reported and the rest still runs."""
+    s = _read("settings.json")
+    token = _token()
+    if not (token and s.get("chat_id")):
+        raise ValueError("Сначала сохраните токен бота и выберите группу")
+    chat = s["chat_id"]
+    out = []
+
+    def step(title, fn):
+        try:
+            fn()
+            out.append(f"✓ {title}")
+        except Exception as e:
+            out.append(f"✗ {title}: {e}")
+        log(f"decorate: {out[-1]}")
+
+    step("имя бота", lambda: call(token, "setMyName", {"name": BOT_NAME}))
+    step("описание бота", lambda: (call(token, "setMyShortDescription", {"short_description": BOT_SHORT}),
+                                   call(token, "setMyDescription", {"description": BOT_ABOUT})))
+    def title():
+        call(token, "setChatTitle", {"chat_id": chat, "title": GROUP_TITLE})
+        st = _read("settings.json")
+        st["chat_title"] = GROUP_TITLE
+        _write("settings.json", st)
+
+    step("название группы", title)
+    step("описание группы", lambda: call(token, "setChatDescription", {"chat_id": chat, "description": GROUP_ABOUT}))
+    step("фото группы", lambda: call(token, "setChatPhoto", {"chat_id": chat}, photo=avatar(), timeout=60))
+
+    def welcome():
+        st = _read("state.json")
+        if st.get("welcome_chat") == chat and st.get("welcome_id"):
+            try:  # already posted: just refresh the text
+                call(token, "editMessageText", {"chat_id": chat, "message_id": st["welcome_id"], "text": WELCOME,
+                                                "parse_mode": "HTML"})
+                return
+            except OSError as e:
+                if "not modified" in str(e):
+                    return
+        m = call(token, "sendMessage", {"chat_id": chat, "text": WELCOME, "parse_mode": "HTML"})
+        st = _read("state.json")
+        st.update(welcome_chat=chat, welcome_id=m["message_id"])
+        _write("state.json", st)
+        call(token, "pinChatMessage", {"chat_id": chat, "message_id": m["message_id"], "disable_notification": "true"})
+
+    step("закреплённое приветствие", welcome)
+    return out
+
+
 # ---------- background sender ----------
 
 def tick() -> None:
@@ -384,8 +492,9 @@ def tick() -> None:
     attempts = st.setdefault("attempts", {})
     for id, body in rows:
         t = json.loads(body)
-        if t.get("pnl") is None and time.time() - float(t.get("closed") or 0) < WAIT_PNL_S:
-            break  # final PNL not known yet; keep the order of trades
+        age = time.time() - float(t.get("closed") or 0)
+        if age < AFTER_EXIT_S or (t.get("pnl") is None and age < WAIT_PNL_S):
+            break  # candles after the exit / final PNL not there yet; keep the order of trades
         try:
             send_trade(token, s["chat_id"], t, bool(s.get("pct_only")))
             st.update(last_id=id, last_sent_at=time.time(), sent=st.get("sent", 0) + 1, last_error=None)
