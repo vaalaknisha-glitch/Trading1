@@ -36,7 +36,10 @@ class SkipSignal(LiveError):
 
 SKIP_TEXT={'SYMBOL_UNAVAILABLE':'монета не торгуется на Binance Futures к USDT','SPREAD_TOO_WIDE':'слишком широкий спред',
     'BELOW_EXCHANGE_MINIMUM':'объём меньше биржевого минимума','LEVERAGE_NOT_CONFIRMED':'биржа не подтвердила плечо',
-    'LEVERAGE_ABOVE_SYMBOL_MAX':'плечо выше допустимого для монеты','EXCHANGE_NOTIONAL_LIMIT':'объём выше биржевого предела для этого плеча'}
+    'LEVERAGE_ABOVE_SYMBOL_MAX':'плечо выше допустимого для монеты','EXCHANGE_NOTIONAL_LIMIT':'объём выше биржевого предела для этого плеча',
+    'COIN_PAUSED_AFTER_LOSS':'пауза 6 ч по монете после убыточной сделки'}
+# Owner's rule (22.10): after a losing REAL trade a coin gets no new REAL entries for 6 h. PAPER is unaffected.
+LOSS_PAUSE_SECONDS=6*3600
 
 class Client:
     def __init__(self,key,secret,transport=None):
@@ -425,7 +428,7 @@ class Live:
             except SkipSignal as exc:
                 # Checks before any order: this signal is skipped, real mode stays on (until 19.10 each of these stopped it).
                 self.store.event('REAL_SIGNAL_SKIPPED',dict(symbol=signal['symbol'],side=signal['side'],reason=exc.code,detail=exc.detail))
-                self.note=f'Реальная торговля включена. Сигнал {signal["symbol"]} пропущен: {SKIP_TEXT.get(exc.code,exc.code)}'
+                self.note=f'Реальная торговля включена. Сигнал {signal["symbol"]} пропущен: {SKIP_TEXT.get(exc.code,exc.code)}'+(f' (до {exc.detail})' if exc.code=='COIN_PAUSED_AFTER_LOSS' else '')
     async def refresh_exchange(self,symbol):
         # Symbol list is refreshed every 6 h and once when a signal names an unknown symbol (new listings after a
         # saved key reconnects). A failed refresh keeps the list already loaded.
@@ -450,8 +453,16 @@ class Live:
                     self.store.event('REAL_BRACKET_UNAVAILABLE',dict(symbol=symbol,mmr=FALLBACK_MMR));return FALLBACK_MMR,125
         cap,mmr,lev=next((t for t in cached[1] if t[0]>=notional),cached[1][-1])
         return mmr,lev
+    def paused_until(self,symbol,now):
+        # Unknown result (late fills, fees not readable) counts as a loss, as stop_after_loss does.
+        rows=self.store.db.execute("SELECT closed FROM trades WHERE symbol=? AND closed>=? AND "
+            "(json_extract(body,'$.pnl') IS NULL OR json_extract(body,'$.pnl')<0)",(symbol,now-LOSS_PAUSE_SECONDS)).fetchall()
+        return max(r[0] for r in rows)+LOSS_PAUSE_SECONDS if rows else None
     async def open_position(self,signal):
-        symbol=signal['symbol'];await self.refresh_exchange(symbol);info=self.exchange.get(symbol,{})
+        symbol=signal['symbol']
+        until=self.paused_until(symbol,time.time())
+        if until:raise SkipSignal('COIN_PAUSED_AFTER_LOSS',time.strftime('%H:%M UTC',time.gmtime(until)))
+        await self.refresh_exchange(symbol);info=self.exchange.get(symbol,{})
         if info.get('status')!='TRADING' or info.get('quoteAsset')!='USDT':raise SkipSignal('SYMBOL_UNAVAILABLE')
         fees=await self.client.call('GET','/fapi/v1/commissionRate',{'symbol':symbol})
         quote=await self.client.call('GET','/fapi/v1/ticker/bookTicker',{'symbol':symbol},signed=False)

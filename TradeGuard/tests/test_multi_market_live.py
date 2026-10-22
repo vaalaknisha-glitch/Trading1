@@ -693,3 +693,22 @@ def test_position_management_runs_when_reconcile_keeps_failing(monkeypatch):
         return s
     s=asyncio.run(run())
     assert len(ticks)==1 and not entered and not s.live.armed and events==['REAL_STOPPED']
+
+
+def test_losing_trade_pauses_coin_for_six_hours(tmp_path):
+    async def run():
+        l,e,s=setup(tmp_path);now=time.time()
+        add=lambda symbol,closed,pnl:l.store.db.execute('INSERT INTO trades(symbol,opened,closed,body) VALUES (?,?,?,?)',
+            (symbol,closed-600,closed,json.dumps(dict(symbol=symbol,pnl=pnl,entry_order_id=closed))))
+        add(s['symbol'],now-5*3600,-.5);add('OTHERUSDT',now-60,-.5);add(s['symbol'],now-60,1.2);l.store.db.commit()
+        await l.enter({**s,'created':time.time()})
+        assert l.armed and not l.state.get('position') and not [c for c in e.calls if c[0]=='POST']
+        assert 'пауза 6 ч' in l.note and 'COIN_PAUSED_AFTER_LOSS' in l.store.db.execute(
+            "SELECT body FROM events WHERE kind='REAL_SIGNAL_SKIPPED'").fetchone()[0]
+        assert l.paused_until('OTHERUSDT',now) and l.paused_until(s['symbol'],now+3600+1) is None  # 6 h after the loss
+        l.store.db.execute('DELETE FROM trades');l.store.db.commit()
+        add(s['symbol'],now-7*3600,-.5);add(s['symbol'],now-60,1.2);l.store.db.commit()  # old loss, recent win: trades
+        await l.enter({**s,'created':time.time()})
+        assert l.state.get('position')
+        await l.shutdown()
+    asyncio.run(run())
