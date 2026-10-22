@@ -17,7 +17,7 @@ import httpx
 from pydantic import BaseModel,Field,ConfigDict
 from .config import HOME
 from .store import Store
-from .dynamic_exit import apply_action,trail,target_hit
+from .dynamic_exit import apply_action,trail,target_hit,protect_profit
 from . import keystore
 
 # Binance: HTTP 5xx and these codes mean the request may still have been executed ("execution status unknown").
@@ -499,9 +499,7 @@ class Live:
                     if choice['action']=='CLOSE':await self.close_position('LEARNED_EXIT');return
                     apply_action(p,choice['action'],price,a)
             trail(p,price,a)
-            if p.get('dynamic_trail_atr') is None and d*(price-p['entry'])>=abs(p['entry']-p['initial_stop']):
-                candidate=p['best']-d*self.config.trail_atr*a
-                p['stop']=max(p['stop'],candidate) if d==1 else min(p['stop'],candidate)
+            protect_profit(p,price,a,abs(p['entry']-p['initial_stop']),self.config.trail_atr,self.config.fee)
             self.save()
             if d*(price-p['stop'])<=0:await self.stop_hit(p,'TRAIL_STOP',now);return
             await self.protect()

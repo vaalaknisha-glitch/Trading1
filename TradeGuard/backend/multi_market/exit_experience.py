@@ -7,7 +7,7 @@ import json
 import math
 from .store import dump,SlowCount
 from .experience import close_r
-from .dynamic_exit import ACTIONS,apply_action,trail,target_hit
+from .dynamic_exit import ACTIONS,apply_action,trail,target_hit,protect_profit
 from .exit_learning import state_vector
 
 
@@ -62,9 +62,7 @@ class ExitExperience:
                     r['outcomes'][action]=close_r(p,price)-r['immediate'];del r['branches'][action]
                     continue
                 trail(p,price,atr)
-                if p.get('dynamic_trail_atr') is None and p['d']*(price-p['entry'])>=p['risk']:
-                    candidate=p['best']-p['d']*p['config']['trail_atr']*atr
-                    p['stop']=max(p['stop'],candidate) if p['d']==1 else min(p['stop'],candidate)
+                protect_profit(p,price,atr,p['risk'],p['config']['trail_atr'],p['config']['fee'])
             if not r['branches']:
                 with self.store.db:self.store.db.execute('UPDATE exit_observations SET closed=?,body=? WHERE id=?',(now,dump(r),key))
                 del self.pending[key]

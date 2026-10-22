@@ -16,7 +16,7 @@ from threadpoolctl import threadpool_limits
 from .config import HOME,Settings
 from .store import dump,Store
 from .experience import new_episode,vector,close_r,STATE_NAMES
-from .dynamic_exit import ACTIONS,apply_action,trail,target_hit
+from .dynamic_exit import ACTIONS,apply_action,trail,target_hit,protect_profit
 from .action_learning import fit_head
 
 DIRECTORY=HOME/'dynamic_exit'
@@ -103,9 +103,7 @@ def minute_step(p,row,atr):
     if hit_target:return close_r(p,p['target']),'TARGET'
     if now-p['opened']>=p['config']['max_hold_hours']*3600:return close_r(p,price),'TIME'
     trail(p,price,atr)
-    if p.get('dynamic_trail_atr') is None and d*(price-p['entry'])>=p['risk']:
-        candidate=p['best']-d*p['config']['trail_atr']*atr
-        p['stop']=max(p['stop'],candidate) if d==1 else min(p['stop'],candidate)
+    protect_profit(p,price,atr,p['risk'],p['config']['trail_atr'],p['config']['fee'])
     return None
 
 def branch(p,action,price,atr,path,atrs):
