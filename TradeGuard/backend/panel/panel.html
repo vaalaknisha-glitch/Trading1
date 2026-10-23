@@ -90,6 +90,7 @@ pre{background:var(--card);border:1px solid var(--line);border-radius:8px;paddin
   <button data-tab="svc">Служебное</button>
   <button data-tab="real" style="color:#f59e0b">Реальная торговля</button>
   <span class="sub" id="upd"></span>
+  <button id="sndNav" title="Звук при входе и выходе из сделки — настройки во вкладке «Служебное»" style="padding:5px 9px">🔔</button>
 </nav>
 <main>
   <section id="sum" class="on"><div class="pad">
@@ -132,6 +133,18 @@ pre{background:var(--card);border:1px solid var(--line);border-radius:8px;paddin
       <div class="card"><h3>Ярлыки в C:\Trading\TradeGuard</h3>
         <div class="lnk"><code>Trading-Panel.bat</code><span>открыть этот пульт</span><code>Restart-Panel.bat</code><span>перезапустить пульт</span><code>Start-Multi-Market.bat</code><span>запустить сканер</span>
         <code>Capitulation-Bot.bat</code><span>запустить «Капитуляцию»</span><code>Rotation-Update.cmd</code><span>обновить ротацию вручную</span><code>Install-Restart-Helper.bat</code><span>установить помощник</span></div></div>
+    </div>
+    <div class="card" id="snd" style="margin-top:12px"><h3><span><span class="dot" id="sndDot"></span>Звук при сделках</span></h3>
+      <div class="fn" style="margin:0 0 10px;font-size:13px">Звук играет прямо на компьютере (через колонки Windows), когда бот открывает или закрывает сделку. Работает, даже если окно пульта свёрнуто или закрыто — нужен только запущенный пульт (сторож его поднимает сам). Проверка новых сделок каждые 3 секунды. Торговлю это не затрагивает. Настройки сохраняются сразу.</div>
+      <div class="set">
+        <label class="ck"><input type="checkbox" id="sndOn"> Звук включён</label>
+        <label>Громкость: <b id="sndVolV" style="color:var(--text)"></b><input type="range" id="sndVol" min="0" max="100" step="5" style="width:200px;padding:0"></label>
+        <label title="Сколько раз проиграть звук подряд, чтобы точно услышать">Повтор<select id="sndRep"><option value="1">1 раз</option><option value="2">2 раза</option><option value="3">3 раза</option></select></label>
+      </div>
+      <table class="tt" style="max-width:640px"><tbody id="sndEv"></tbody></table>
+      <div class="fn">Если не слышно: проверьте громкость Windows и что колонки/наушники включены. Громкость здесь — доля от громкости Windows.</div>
+      <div id="sndMsg" class="fn" style="font-size:13px"></div>
+      <div id="sndRecent" class="fn"></div>
     </div>
     <div class="card" id="tg" style="margin-top:12px"><h3><span><span class="dot" id="tgDot"></span>Реальные сделки в Telegram</span></h3>
       <div class="fn" style="margin:0 0 10px;font-size:13px">Когда реальная сделка закрывается, пульт отправляет в вашу группу картинку с графиком (свечи 1 мин, вход и выход) и текст: PNL %, итог, маржа, плечо, причина закрытия. Торговлю это не затрагивает: если Telegram не ответит, сделка просто запишется в журнал ниже и отправится позже. Работает, пока открыт пульт (сторож его поднимает сам).</div>
@@ -255,6 +268,35 @@ $('#tgClean').onclick=async()=>{if(!confirm('Удалить из группы в
 $('#tgForget').onclick=async()=>{if(!confirm('Удалить токен бота с этого компьютера? Отправка в Telegram выключится.'))return;
   try{tgShow(await tgPost('forget'));tgMsg('Токен удалён, отправка выключена.');}catch(e){tgMsg('Ошибка: '+e.message,true);}};
 tgLoad();setInterval(()=>{if($('#svc').classList.contains('on'))tgLoad(false);},30000); // status only: do not undo unsaved ticks
+
+// ---- Служебное: звук при сделках ----
+let snd=null;
+const sndMsg=(t,bad)=>{$('#sndMsg').textContent=t;$('#sndMsg').style.color=bad?'var(--bad)':'var(--text)';};
+async function sndPost(action,body){const r=await fetch('/api/sound/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});
+  const j=await r.json();if(!r.ok||j.error)throw new Error(j.error||('HTTP '+r.status));return j;}
+function sndShow(s,full=true){if(!s)return;snd=s;
+  if(full){$('#sndOn').checked=s.enabled;$('#sndVol').value=s.volume;$('#sndRep').value=s.repeat;
+    const opts=Object.entries(s.sounds).map(([k,v])=>`<option value="${k}">${esc(v)}</option>`).join('');
+    $('#sndEv').innerHTML=Object.entries(s.names).map(([k,v])=>`<tr><td><label style="display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" data-snd-on="${k}">${esc(v)}</label></td>`
+      +`<td><select data-snd="${k}" style="padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--text);font:inherit">${opts}</select></td>`
+      +`<td><button class="btn" data-snd-play="${k}" style="padding:3px 10px" title="Проиграть сейчас">▶ Проверить</button></td></tr>`).join('');
+    Object.entries(s.events).forEach(([k,e])=>{$(`[data-snd-on="${k}"]`).checked=e.on;$(`[data-snd="${k}"]`).value=e.sound;});}
+  $('#sndVolV').textContent=$('#sndVol').value+' %';
+  const any=s.enabled&&Object.values(s.events).some(e=>e.on);
+  $('#sndDot').className='dot '+(any?(s.play_error?'bad':'ok'):'');
+  $('#sndNav').textContent=any?'🔔':'🔕';$('#sndNav').style.color=any?'':'var(--muted)';
+  $('#sndRecent').innerHTML=(s.play_error?`<div class="err">Ошибка звука: ${esc(s.play_error)}</div>`:'')
+    +(s.recent.length?'Последние сигналы (с запуска пульта):<br>'+s.recent.map(r=>`${esc(r.at)} — ${esc(r.text)}`).join('<br>'):'Сигналов с запуска пульта ещё не было.');}
+function sndForm(){const ev={};Object.keys(snd.names).forEach(k=>ev[k]={on:$(`[data-snd-on="${k}"]`).checked,sound:$(`[data-snd="${k}"]`).value});
+  return {enabled:$('#sndOn').checked,volume:+$('#sndVol').value,repeat:+$('#sndRep').value,events:ev};}
+async function sndSave(){try{sndShow(await sndPost('save',sndForm()),false);sndMsg('Сохранено.');}catch(e){sndMsg('Не сохранено: '+e.message,true);}}
+async function sndLoad(full=true){try{const r=await fetch('/api/sound',{cache:'no-store'});sndShow(await r.json(),full);}catch(e){}}
+$('#snd').addEventListener('change',e=>{if(e.target.matches('input,select'))sndSave();});
+$('#sndVol').oninput=()=>{$('#sndVolV').textContent=$('#sndVol').value+' %';};
+$('#snd').addEventListener('click',async e=>{const b=e.target.closest('[data-snd-play]');if(!b)return;const k=b.dataset.sndPlay;
+  try{await sndPost('test',{sound:$(`[data-snd="${k}"]`).value,volume:+$('#sndVol').value,repeat:1});sndMsg('Играет на компьютере…');}catch(e){sndMsg('Не получилось: '+e.message,true);}});
+$('#sndNav').onclick=()=>{show('svc');$('#snd').scrollIntoView({behavior:'smooth',block:'start'});};
+sndLoad();setInterval(()=>sndLoad(false),20000);
 
 // ---- Сделки сканера ----
 const TK=['mode','deposit','margin','leverage','fee','fee_maker','since'];
