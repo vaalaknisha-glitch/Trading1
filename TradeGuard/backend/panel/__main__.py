@@ -233,6 +233,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": "same origin required"}, 403)
         if self.path.startswith("/api/telegram/"):
             return self._telegram(self.path.removeprefix("/api/telegram/"))
+        if self.path.startswith("/api/sound/upload"):
+            return self._sound_upload()
         if self.path.startswith("/api/sound/"):
             return self._sound(self.path.removeprefix("/api/sound/"))
         name = self.path.removeprefix("/api/restart/")
@@ -277,10 +279,23 @@ class Handler(BaseHTTPRequestHandler):
             if action == "save":
                 return self._json(sound_alerts.save(body))
             if action == "test":
-                sound_alerts.play(body.get("sound") if body.get("sound") in sound_alerts.SOUNDS else "bell",
+                sound_alerts.play(body.get("sound") if body.get("sound") in sound_alerts.sounds() else "bell",
                                   float(body.get("volume", 70)), int(body.get("repeat", 1)))
                 return self._json({"ok": True})
+            if action == "delete":
+                return self._json(sound_alerts.delete(str(body.get("sound") or "")))
             return self._json({"error": "unknown"}, 404)
+        except Exception as e:
+            return self._json({"error": str(e) or type(e).__name__}, 400)
+
+    def _sound_upload(self) -> None:
+        """Own sound file: raw bytes in the body, file name in ?name=."""
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if not 0 < n <= sound_alerts.MAX_UPLOAD:
+                raise ValueError("файл пустой или больше 5 МБ")
+            name = dict(urllib.parse.parse_qsl(self.path.partition("?")[2])).get("name", "")
+            return self._json(sound_alerts.upload(name, self.rfile.read(n)))
         except Exception as e:
             return self._json({"error": str(e) or type(e).__name__}, 400)
 
