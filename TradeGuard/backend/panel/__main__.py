@@ -1,10 +1,11 @@
 """python -m backend.panel {open|serve}
 
 One local page for all PAPER bots: summary, scanner, capitulation, rotation, service.
-Also posts closed real trades to the owner's Telegram group when that is switched on (telegram_trades.py).
+Also posts closed real trades to the owner's Telegram group when that is switched on (telegram_trades.py)
+and plays a sound on the PC when a trade opens or closes (sound_alerts.py).
 It only READS the bots' reports and databases (SQLite in read-only mode) and the scanner API.
 The only things it can change: drop a restart flag for scripts/restart_helper.py (button + confirmation)
-and its own Telegram settings.
+and its own Telegram and sound settings.
 
 open  — start the panel in the background if it is not running and open it as a separate window (Edge app mode).
 serve — run the panel server in the foreground on http://127.0.0.1:8790.
@@ -28,7 +29,7 @@ import urllib.request
 import webbrowser
 
 from backend.capitulation.config import BotConfig
-from backend.panel import scanner_trades, telegram_trades
+from backend.panel import scanner_trades, sound_alerts, telegram_trades
 
 PORT = 8790
 URL = f"http://127.0.0.1:{PORT}/"
@@ -198,6 +199,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, telegram_trades.avatar(), "image/png")
         if path == "/api/telegram":
             return self._json(telegram_trades.status())
+        if path == "/api/sound":
+            return self._json(sound_alerts.status())
         if path == "/api/real-trades":
             try:
                 return self._json(real_trades())
@@ -230,6 +233,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": "same origin required"}, 403)
         if self.path.startswith("/api/telegram/"):
             return self._telegram(self.path.removeprefix("/api/telegram/"))
+        if self.path.startswith("/api/sound/"):
+            return self._sound(self.path.removeprefix("/api/sound/"))
         name = self.path.removeprefix("/api/restart/")
         if name not in RESTART:
             return self._json({"error": "unknown"}, 404)
@@ -261,6 +266,22 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": "unknown"}, 404)
         except Exception as e:
             telegram_trades.log(f"panel {action}: {type(e).__name__}: {e}")
+            return self._json({"error": str(e) or type(e).__name__}, 400)
+
+
+    def _sound(self, action: str) -> None:
+        """Sound settings from the Служебное tab: save, or play a sound now to try it."""
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            body = json.loads(self.rfile.read(n) or b"{}") if 0 < n < 10000 else {}
+            if action == "save":
+                return self._json(sound_alerts.save(body))
+            if action == "test":
+                sound_alerts.play(body.get("sound") if body.get("sound") in sound_alerts.SOUNDS else "bell",
+                                  float(body.get("volume", 70)), int(body.get("repeat", 1)))
+                return self._json({"ok": True})
+            return self._json({"error": "unknown"}, 404)
+        except Exception as e:
             return self._json({"error": str(e) or type(e).__name__}, 400)
 
 
@@ -299,6 +320,7 @@ def main() -> None:
     if a.cmd == "serve":
         server = Server(("127.0.0.1", PORT), Handler)  # binds first: a second panel fails here, before the sender starts
         telegram_trades.start()
+        sound_alerts.start()
         server.serve_forever()
     else:
         open_window()
