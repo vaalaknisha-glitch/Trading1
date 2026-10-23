@@ -1,7 +1,8 @@
 """Versioned sequential exit models for experimental PAPER only.
 
 A model drives exits only while its audit shows it clearly better than the rule exit without AI
-(always KEEP); otherwise new positions get the rule exit (version RULE, no AI decisions).
+(always KEEP); otherwise new PAPER positions get the rule exit (version RULE, no AI decisions) and new REAL
+positions keep the last active model (the training teacher), which keeps training either way.
 Each position retains its original version across later model replacements.
 """
 import hashlib
@@ -92,10 +93,13 @@ class PaperExitRouter:
             self.policies[version] = p
         return self.policies[version]
 
-    def pin(self, position, *, legacy=False):
+    def pin(self, position, *, legacy=False, real=False):
         if not self.enabled or position.get('exit_policy_version'):
             return False
         version = self.legacy_version if legacy else self.activation.get('version', self.legacy_version)
+        if real and version == RULE and self.activation.get('teacher_version'):
+            # Owner's choice 23.10: REAL exits keep the last active AI model (the training teacher) while PAPER uses the rule.
+            version = self.activation['teacher_version']
         if version is None:
             return False
         position['exit_policy_version'] = version
@@ -239,7 +243,7 @@ class PaperExitRouter:
         return dict(enabled=self.enabled,state='ERROR' if self.error else self.activation.get('mode','SEQUENTIAL_PAPER') if self.activation and self.enabled else 'WAITING' if self.enabled else 'LEGACY',
                     error=self.error,activation=self.activation,progress=progress,automatic_retraining=self.enabled,
                     next_training=next_training,last_rejected=self.control.get('last_rejected'),
-                    note='Experimental PAPER; immutable version per position; REAL exits use the same pinned version')
+                    note='Experimental PAPER; immutable version per position; REAL exits use the same version, or the last AI model while PAPER uses the rule')
 
 
 if __name__=='__main__':

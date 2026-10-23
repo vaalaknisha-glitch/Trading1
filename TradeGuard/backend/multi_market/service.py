@@ -326,7 +326,8 @@ class Service:
                         if s and q:
                             # Real exits follow the same pinned exit model as the virtual trades (owner's choice 17.10),
                             # not the legacy model that failed its audit; without the sequential router this falls back as before.
-                            if self.paper_exit_policy.pin(p):self.live.save()
+                            # While PAPER uses the rule exit, REAL keeps the last AI model (owner's choice 23.10).
+                            if self.paper_exit_policy.pin(p,real=True):self.live.save()
                             await self.live.tick(s,q,self.feed.now(),self.paper_exit_policy)
                     # New entries only after a successful reconcile in this cycle.
                     while not errors and not self.real_signals.empty():await self.live.enter(self.real_signals.get_nowait())

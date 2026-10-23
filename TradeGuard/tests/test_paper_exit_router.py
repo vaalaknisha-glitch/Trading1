@@ -179,3 +179,19 @@ def test_unproven_audits_change_nothing(tmp_path,values,reason):
         write_json(path/'summary.json',value)
     r.load({})
     assert r.activation['version']==first and r.status()['last_rejected']['reason']==reason and r.error is None
+
+
+def test_real_positions_keep_last_ai_model_while_paper_uses_rule(tmp_path):
+    root,experiment,legacy=setup(tmp_path);candidate(experiment)
+    r=PaperExitRouter(legacy,Settings(),root);r.load({});first=r.activation['version']
+    real=position();r.pin(real,real=True)
+    assert real['exit_policy_version']==first  # AI active: REAL and PAPER share the model
+    successor(tmp_path,root,candidate_minus_rule_r=.03,teacher_minus_rule_r=.01);r.load({})
+    paper,real=position(),position();r.pin(paper);r.pin(real,real=True)
+    assert paper['exit_policy_version']=='RULE' and r.decide({},paper,100,300,1) is None
+    assert real['exit_policy_version']==first and real['exit_policy_mode']=='SEQUENTIAL_PAPER'
+    assert r.decide({},real,100,300,1,research=False)['action']=='PROTECT'
+    # A candidate that beats the rule drives both again.
+    successor(tmp_path,root,'9000_abc','EXTEND',candidate_minus_rule_r=.1,teacher_minus_rule_r=-.2);r.load({})
+    paper,real=position(),position();r.pin(paper);r.pin(real,real=True)
+    assert paper['exit_policy_version']==real['exit_policy_version']==r.activation['version']
