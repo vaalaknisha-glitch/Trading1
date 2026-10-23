@@ -93,13 +93,30 @@ class PaperExitRouter:
             self.policies[version] = p
         return self.policies[version]
 
-    def pin(self, position, *, legacy=False, real=False):
-        if not self.enabled or position.get('exit_policy_version'):
-            return False
-        version = self.legacy_version if legacy else self.activation.get('version', self.legacy_version)
+    def version_for(self, *, real=False):
+        version = self.activation.get('version', self.legacy_version)
         if real and version == RULE and self.activation.get('teacher_version'):
             # Owner's choice 23.10: REAL exits keep the last active AI model (the training teacher) while PAPER uses the rule.
             version = self.activation['teacher_version']
+        return version
+
+    def describe(self, *, real=False):
+        """Short label for the panel: which exit new PAPER/REAL positions get and since when."""
+        if not self.enabled or not self.activation:
+            return None
+        version = self.version_for(real=real)
+        if version == RULE:
+            return dict(mode=RULE, version=RULE, since=self.activation.get('activated_at'))
+        try:
+            created = self.policy(version).bundle['meta'].get('created')
+        except (ValueError, OSError, KeyError):
+            created = None
+        return dict(mode='SEQUENTIAL_PAPER', version=version[:7], created=created)
+
+    def pin(self, position, *, legacy=False, real=False):
+        if not self.enabled or position.get('exit_policy_version'):
+            return False
+        version = self.legacy_version if legacy else self.version_for(real=real)
         if version is None:
             return False
         position['exit_policy_version'] = version
@@ -243,6 +260,7 @@ class PaperExitRouter:
         return dict(enabled=self.enabled,state='ERROR' if self.error else self.activation.get('mode','SEQUENTIAL_PAPER') if self.activation and self.enabled else 'WAITING' if self.enabled else 'LEGACY',
                     error=self.error,activation=self.activation,progress=progress,automatic_retraining=self.enabled,
                     next_training=next_training,last_rejected=self.control.get('last_rejected'),
+                    models=dict(paper=self.describe(), real=self.describe(real=True)),
                     note='Experimental PAPER; immutable version per position; REAL exits use the same version, or the last AI model while PAPER uses the rule')
 
 

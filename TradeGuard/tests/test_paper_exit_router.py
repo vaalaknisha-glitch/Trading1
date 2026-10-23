@@ -191,6 +191,8 @@ def test_real_positions_keep_last_ai_model_while_paper_uses_rule(tmp_path):
     assert paper['exit_policy_version']=='RULE' and r.decide({},paper,100,300,1) is None
     assert real['exit_policy_version']==first and real['exit_policy_mode']=='SEQUENTIAL_PAPER'
     assert r.decide({},real,100,300,1,research=False)['action']=='PROTECT'
+    models=r.status()['models']  # panel labels
+    assert models['paper']['mode']=='RULE' and models['real']=={'mode':'SEQUENTIAL_PAPER','version':first[:7],'created':100.}
     # A candidate that beats the rule drives both again.
     successor(tmp_path,root,'9000_abc','EXTEND',candidate_minus_rule_r=.1,teacher_minus_rule_r=-.2);r.load({})
     paper,real=position(),position();r.pin(paper);r.pin(real,real=True)
