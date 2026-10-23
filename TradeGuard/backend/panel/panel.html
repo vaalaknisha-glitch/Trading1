@@ -144,8 +144,9 @@ pre{background:var(--card);border:1px solid var(--line);border-radius:8px;paddin
       <div class="set">
         <label class="ck"><input type="checkbox" id="tgOn"> Отправлять закрытые реальные сделки</label>
         <label class="ck" title="Для видео: без сумм в USDT, маржи и объёма — только PNL % и плечо"><input type="checkbox" id="tgPct"> Только % (без сумм USDT)</label>
+        <label class="ck" title="Каждую ночь в 00:15 по МСК: сколько сделок за прошедшие сутки (00:00–24:00 МСК), в плюс/минус, итог, PNL %, лучшая и худшая"><input type="checkbox" id="tgDaily"> Сводка за сутки (в 00:15 МСК)</label>
       </div>
-      <div class="btns" style="margin-top:0"><button class="btn" id="tgSave">Сохранить</button><button class="btn" id="tgTest">Отправить тест</button><button class="btn" id="tgDecor">Оформить бота и группу</button><button class="btn" id="tgClean">Очистить группу</button><button class="btn" id="tgForget">Забыть токен</button></div>
+      <div class="btns" style="margin-top:0"><button class="btn" id="tgSave">Сохранить</button><button class="btn" id="tgTest">Отправить тест</button><button class="btn" id="tgDaily1">Сводка за вчера</button><button class="btn" id="tgDecor">Оформить бота и группу</button><button class="btn" id="tgClean">Очистить группу</button><button class="btn" id="tgForget">Забыть токен</button></div>
       <div class="fn">«Оформить» ставит имя и описание бота, название, описание и фото группы и закрепляет в группе приветствие. Для группы бот должен быть <b>администратором</b> (права: изменять профиль группы, закреплять сообщения). Фото самого бота Telegram даёт поставить только вручную: <a href="/api/telegram/avatar.png" download="vivaly-tbot.png">скачать картинку</a> → @BotFather → <code>/setuserpic</code>.</div>
       <div id="tgMsg" class="fn" style="font-size:13px"></div>
       <div id="tgState" class="fn"></div>
@@ -226,7 +227,7 @@ const tgMsg=(t,bad)=>{$('#tgMsg').textContent=t;$('#tgMsg').style.color=bad?'var
 async function tgPost(action,body){const r=await fetch('/api/telegram/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});
   const j=await r.json();if(!r.ok||j.error)throw new Error(j.error||('HTTP '+r.status));return j;}
 function tgShow(s,full=true){if(!s)return;
-  if(full){$('#tgOn').checked=s.enabled;$('#tgPct').checked=s.pct_only;
+  if(full){$('#tgOn').checked=s.enabled;$('#tgPct').checked=s.pct_only;$('#tgDaily').checked=s.daily!==false;
   $('#tgToken').placeholder=s.token_saved?'сохранён (введите новый, чтобы заменить)':'123456:ABC…';
   if(s.chat_id&&![...$('#tgChat').options].some(o=>o.value===s.chat_id))$('#tgChat').append(new Option(s.chat_title||s.chat_id,s.chat_id));
   if(s.chat_id){$('#tgChat').value=s.chat_id;$('#tgChatId').value='';}}
@@ -243,10 +244,11 @@ $('#tgFind').onclick=async()=>{tgMsg('Ищем группы, которые ви
   catch(e){tgMsg('Не получилось: '+e.message,true);}};
 $('#tgSave').onclick=async()=>{const id=$('#tgChatId').value.trim()||$('#tgChat').value,o=$('#tgChat').selectedOptions[0];
   tgMsg('Сохраняем…');
-  try{tgShow(await tgPost('save',{token:$('#tgToken').value,chat_id:id,chat_title:$('#tgChatId').value.trim()?null:(o&&o.value?o.text:null),enabled:$('#tgOn').checked,pct_only:$('#tgPct').checked}));
+  try{tgShow(await tgPost('save',{token:$('#tgToken').value,chat_id:id,chat_title:$('#tgChatId').value.trim()?null:(o&&o.value?o.text:null),enabled:$('#tgOn').checked,pct_only:$('#tgPct').checked,daily:$('#tgDaily').checked}));
     $('#tgToken').value='';tgMsg('Сохранено.'+($('#tgOn').checked?' Новые закрытые сделки будут уходить в группу.':''));}
   catch(e){tgMsg('Не сохранено: '+e.message,true);}};
 $('#tgTest').onclick=async()=>{tgMsg('Отправляем…');try{tgMsg((await tgPost('test')).message+'. Проверьте группу.');tgLoad(false);}catch(e){tgMsg('Не отправлено: '+e.message,true);}};
+$('#tgDaily1').onclick=async()=>{tgMsg('Отправляем…');try{tgMsg((await tgPost('daily')).message+'. Проверьте группу.');}catch(e){tgMsg('Не отправлено: '+e.message,true);}};
 $('#tgDecor').onclick=async()=>{tgMsg('Оформляем…');try{const j=await tgPost('decorate');$('#tgMsg').style.color='var(--text)';$('#tgMsg').innerHTML=j.steps.map(esc).join('<br>');}catch(e){tgMsg('Не получилось: '+e.message,true);}};
 $('#tgClean').onclick=async()=>{if(!confirm('Удалить из группы все сообщения (тесты, «вступил в группу» и старые посты), кроме закреплённого приветствия, и заново выложить последнюю реальную сделку?\n\nБоту нужно право администратора «Удаление сообщений».'))return;
   tgMsg('Чистим…');try{tgMsg((await tgPost('clean')).message+'.');tgLoad(false);}catch(e){tgMsg('Не получилось: '+e.message,true);}};

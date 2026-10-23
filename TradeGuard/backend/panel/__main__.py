@@ -244,11 +244,14 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(n) or b"{}") if 0 < n < 10000 else {}
             if action == "save":
                 return self._json(telegram_trades.save(body.get("token"), body.get("chat_id"), body.get("chat_title"),
-                                                      bool(body.get("enabled")), bool(body.get("pct_only"))))
+                                                      bool(body.get("enabled")), bool(body.get("pct_only")),
+                                                      bool(body.get("daily", True))))
             if action == "chats":
                 return self._json({"chats": telegram_trades.find_chats(body.get("token"))})
             if action == "test":
                 return self._json({"message": telegram_trades.send_test()})
+            if action == "daily":
+                return self._json({"message": telegram_trades.send_daily()})
             if action == "clean":
                 return self._json({"message": telegram_trades.clean_group()})
             if action == "decorate":

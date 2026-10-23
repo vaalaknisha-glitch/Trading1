@@ -196,3 +196,30 @@ def test_clean_group_skips_messages_telegram_refuses(env, monkeypatch):
     monkeypatch.setattr(tg, "call", call)
     assert "очищена" in tg.clean_group()
     assert deleted == [2, 3, 4, 5]
+
+
+def test_daily_summary_counts_msk_day_and_posts_once(env, monkeypatch):
+    day = tg.datetime(2026, 10, 22, tzinfo=tg.MSK).timestamp()
+    env["add"](_trade(1, pnl=1.07, closed=day + 3600))
+    env["add"](_trade(2, pnl=-2.0, closed=day + 7200))
+    env["add"](_trade(3, pnl=5.0, closed=day - 60))  # 21.10 23:59 MSK: not this day
+    text = tg.daily_text("2026-10-22", False)
+    assert "Итоги дня 22.10" in text and "Сделок: <b>2</b>" in text and "🟢 1 / 🔴 1" in text
+    assert "-0,93 USDT" in text and "Лучшая: ALT +5,74 %" in text
+    assert "USDT" not in tg.daily_text("2026-10-22", True)
+    assert "Сделок не было" in tg.daily_text("2026-10-20", False)
+
+    tg.save("123:abc", "-1001", None, True, False)
+    now = day + 86400 + 60  # 23.10 00:01 MSK: the 22.10 summary is not due yet
+    monkeypatch.setattr(tg.time, "time", lambda: now)
+    st = tg._read("state.json")
+    st["daily_done"] = "2026-10-21"
+    tg._write("state.json", st)
+    tg.tick()
+    assert not [f for m, f in env["sent"] if m == "sendMessage"]
+    now = day + 86400 + tg.DAILY_AFTER_S + 1
+    tg.tick()
+    tg.tick()
+    daily = [f for m, f in env["sent"] if m == "sendMessage"]
+    assert len(daily) == 1 and "Итоги дня 22.10" in daily[0]["text"]
+    assert tg._read("state.json")["daily_done"] == "2026-10-22"

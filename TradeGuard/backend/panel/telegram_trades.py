@@ -5,13 +5,13 @@ the live trading code, so a slow or failing Telegram can not touch real trading:
 
 Where things live (all outside git):
   .secrets/telegram_token.dpapi  bot token, encrypted with Windows DPAPI for the current user (like the Binance key)
-  data/telegram/settings.json    chat id/title, on/off, «only %» mode
-  data/telegram/state.json       id of the last trade already handled, last error
+  data/telegram/settings.json    chat id/title, on/off, «only %» mode, daily summary on/off
+  data/telegram/state.json       id of the last trade already handled, last error, last daily summary day
   data/telegram/telegram.log     what was sent or why not
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import html
 import io
 import json
@@ -33,6 +33,8 @@ KLINES = "https://fapi.binance.com/fapi/v1/klines"
 POLL_S = 20
 WAIT_PNL_S = 600   # the bot fills in fees a little later when they were paid in BNB; wait up to 10 min for the final PNL
 AFTER_EXIT_S = 180  # post 3 min after the close, so the picture also shows where the price went after the exit
+DAILY_AFTER_S = 900  # daily summary 15 min after midnight MSK: trades closed at 23:59 have their final PNL by then
+MSK = timezone(timedelta(hours=3))
 MAX_ATTEMPTS = 8   # retries 20 s, 40 s, 80 s ... (~1.5 h in all), then the trade is skipped (logged) so it can not block the next ones
 REASONS = {"STOP": "Стоп", "TRAIL_STOP": "Подтянутый стоп", "TARGET": "Цель", "LEARNED_EXIT": "Выход ИИ",
            "TIME": "По времени", "EXCHANGE_EXIT": "Стоп на бирже", "MANUAL_CLOSE": "Закрыта кнопкой",
@@ -105,11 +107,11 @@ def status() -> dict:
     """For the panel. The token itself is never returned."""
     s, st = _read("settings.json"), _read("state.json")
     return {"token_saved": TOKEN_FILE.exists(), "chat_id": s.get("chat_id"), "chat_title": s.get("chat_title"),
-            "enabled": bool(s.get("enabled")), "pct_only": bool(s.get("pct_only")),
+            "enabled": bool(s.get("enabled")), "pct_only": bool(s.get("pct_only")), "daily": s.get("daily", True),
             "sent": st.get("sent", 0), "last_sent_at": st.get("last_sent_at"), "last_error": st.get("last_error")}
 
 
-def save(token: str | None, chat_id, chat_title: str | None, enabled: bool, pct_only: bool) -> dict:
+def save(token: str | None, chat_id, chat_title: str | None, enabled: bool, pct_only: bool, daily: bool = True) -> dict:
     with _lock:
         token = (token or "").strip()
         if token:
@@ -124,11 +126,11 @@ def save(token: str | None, chat_id, chat_title: str | None, enabled: bool, pct_
             raise ValueError("Сначала нужен токен бота и группа")
         old = _read("settings.json")
         _write("settings.json", {"chat_id": chat_id, "chat_title": chat_title if chat_id else None,
-                                 "enabled": bool(enabled), "pct_only": bool(pct_only)})
+                                 "enabled": bool(enabled), "pct_only": bool(pct_only), "daily": bool(daily)})
         if enabled and not old.get("enabled"):
             # switching on starts from now: old trades are not posted (the test button shows the latest one)
             st = _read("state.json")
-            st.update(last_id=_max_id(), attempts={}, last_error=None)
+            st.update(last_id=_max_id(), attempts={}, last_error=None, daily_done=_day_done())
             st.pop("retry_at", None)
             _write("state.json", st)
             log(f"enabled for chat {chat_id}, starting after trade id {st['last_id']}")
@@ -520,6 +522,87 @@ def clean_group() -> str:
     return f"Группа очищена, оставлено приветствие и последняя сделка ({t.get('symbol')})"
 
 
+# ---------- daily summary ----------
+
+def _day_done(now: float | None = None) -> str:
+    """The last MSK day whose summary is due by now (yesterday after 00:15 MSK, else the day before)."""
+    return (datetime.fromtimestamp((now or time.time()) - DAILY_AFTER_S, MSK) - timedelta(days=1)).strftime("%Y-%m-%d")
+
+
+def daily_text(day: str, pct_only: bool) -> str:
+    """Short summary of real trades closed from 00:00 to 24:00 MSK of `day` (YYYY-MM-DD)."""
+    start = datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=MSK).timestamp()
+    db = _ro()
+    rows = []
+    if db is not None:
+        try:
+            rows = db.execute("SELECT body FROM trades WHERE closed >= ? AND closed < ? ORDER BY closed",
+                              (start, start + 86400)).fetchall()
+        finally:
+            db.close()
+    fs = [facts(json.loads(b)) for (b,) in rows]
+    head = f"📊 <b>Итоги дня {datetime.fromtimestamp(start, MSK):%d.%m}</b> (00:00–24:00 МСК)"
+    if not fs:
+        return head + "\nСделок не было"
+    done = [f for f in fs if f["pnl"] is not None]
+    win = [f for f in done if f["pnl"] >= 0]
+    pnl = sum(f["pnl"] for f in done)
+    margin = sum(f["margin"] for f in done if f["margin"])
+    longs = sum(f["side"] == "LONG" for f in fs)
+    lines = [head,
+             f"Сделок: <b>{len(fs)}</b> · 🟢 {len(win)} / 🔴 {len(done) - len(win)}"
+             + (f" · в плюс {round(len(win) / len(done) * 100)} %" if done else ""),
+             f"Лонг / шорт: {longs} / {len(fs) - longs}"]
+    if not pct_only:
+        lines.append(f"Итог: <b>{num(pnl, 2, True)} USDT</b> после комиссий")
+    with_roe = [f for f in done if f["roe"] is not None]
+    if with_roe:
+        lines.append(f"PNL: <b>{num(sum(f['roe'] for f in with_roe), 2, True)} %</b> от маржи (сумма по сделкам)")
+        if margin:
+            lines.append(f"В среднем на сделку: {num(pnl / margin * 100, 2, True)} % от маржи")
+        best = max(with_roe, key=lambda f: f["roe"])
+        worst = min(with_roe, key=lambda f: f["roe"])
+        lines.append(f"Лучшая: {html.escape(best['coin'])} {num(best['roe'], 2, True)} %")
+        if len(with_roe) > 1:
+            lines.append(f"Худшая: {html.escape(worst['coin'])} {num(worst['roe'], 2, True)} %")
+    if len(done) < len(fs):
+        lines.append(f"Без итога (комиссии ещё не пришли): {len(fs) - len(done)}")
+    return "\n".join(lines)
+
+
+def send_daily(day: str | None = None) -> str:
+    """Panel button «Сводка за вчера», and the nightly post. Posts the summary of `day` (default: yesterday MSK)."""
+    s = _read("settings.json")
+    token = _token()
+    if not (token and s.get("chat_id")):
+        raise ValueError("Сначала сохраните токен бота и выберите группу")
+    day = day or (datetime.now(MSK) - timedelta(days=1)).strftime("%Y-%m-%d")
+    call(token, "sendMessage", {"chat_id": s["chat_id"], "text": daily_text(day, bool(s.get("pct_only"))),
+                                "parse_mode": "HTML"})
+    log(f"daily summary sent for {day}")
+    return f"Сводка за {day[8:10]}.{day[5:7]} отправлена"
+
+
+def _daily_tick(s: dict, st: dict) -> None:
+    if not s.get("daily", True):
+        return
+    due = _day_done()
+    if st.get("daily_done") is None:  # first run after the update: start with the next midnight
+        st["daily_done"] = due
+        _write("state.json", st)
+        return
+    if st["daily_done"] >= due or time.time() < st.get("daily_retry_at", 0):
+        return
+    try:
+        send_daily(due)
+        st["daily_done"] = due
+        st.pop("daily_retry_at", None)
+    except Exception as e:
+        log(f"daily summary {due} failed: {type(e).__name__}: {e}")
+        st["daily_retry_at"] = time.time() + 600
+    _write("state.json", st)
+
+
 # ---------- background sender ----------
 
 def tick() -> None:
@@ -530,6 +613,7 @@ def tick() -> None:
         st["last_id"] = _max_id()
         _write("state.json", st)
         return
+    _daily_tick(s, st)
     db = _ro()
     if db is None:
         return
