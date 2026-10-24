@@ -685,7 +685,7 @@ def test_position_management_runs_when_reconcile_keeps_failing(monkeypatch):
     async def stop(seconds):raise Stop
     async def run():
         s=module.Service.__new__(module.Service);s.live=FakeLive();s.markets={'XUSDT':{'symbol':'XUSDT'}}
-        s.feed=SimpleNamespace(quotes={'XUSDT':{'bid':1}},now=lambda:1.);s.paper_exit_policy=SimpleNamespace(pin=lambda p:False)
+        s.feed=SimpleNamespace(quotes={'XUSDT':{'bid':1}},now=lambda:1.);s.paper_exit_policy=SimpleNamespace(pin=lambda p,**kw:False)
         s.store=SimpleNamespace(event=lambda kind,body:events.append(kind));s.real_signals=asyncio.Queue();s.real_signals.put_nowait({'symbol':'XUSDT'})
         monkeypatch.setattr(module.asyncio,'sleep',stop)
         try:await s.real_execution()
