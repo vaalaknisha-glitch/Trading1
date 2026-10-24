@@ -6,7 +6,8 @@
 1. Таблица лидеров (все кошельки с их PnL/объёмом) → raw/leaderboard.json.
 2. Пул кошельков: 250 лучших по PnL за всё время + 100 случайных (чтобы отбор «лучших» делать честно,
    по первой половине их истории, а проверять на второй) — только с объёмом ≥ 1 млн USD и счётом ≥ 10 тыс.
-3. По каждому: история счёта (portfolio) и до 10 000 последних сделок (fills; больше API не отдаёт).
+3. По каждому: история счёта (portfolio) и до 10 000 последних сделок (fills2; больше API не отдаёт).
+   Папка fills/ — первая версия 24.10 с ошибкой листания (только первые 2000 сделок), не используется.
 """
 from __future__ import annotations
 
@@ -25,7 +26,7 @@ LB = 'https://stats-data.hyperliquid.xyz/Mainnet/leaderboard'
 OUT = Path(__file__).resolve().parent / 'raw'
 TOP, RANDOM_N, MIN_VLM, MIN_ACC = 250, 100, 1e6, 1e4
 FIELDS = ['time', 'coin', 'side', 'px', 'sz', 'dir', 'startPosition', 'closedPnl', 'fee', 'feeToken', 'crossed', 'oid', 'tid', 'hash']
-PAUSE = 3.0
+PAUSE = 5.0
 
 
 def post(body, tries=8):
@@ -88,28 +89,28 @@ def pick(lb):
 
 
 def fills(addr):
-    out, end = {}, int(time.time() * 1000)
+    # API отдаёт не больше 2000 сделок за ответ, по возрастанию времени начиная со startTime,
+    # и только из 10 000 последних — листаем вперёд от самой ранней доступной.
+    out, start = {}, 0
     while True:
-        batch = post({'type': 'userFillsByTime', 'user': addr, 'startTime': 0, 'endTime': end, 'aggregateByTime': True})
+        batch = post({'type': 'userFillsByTime', 'user': addr, 'startTime': start, 'aggregateByTime': True})
         time.sleep(PAUSE)
-        if not batch:
-            break
-        for f in batch:
+        n0 = len(out)
+        for f in batch or []:
             out[(f.get('tid'), f.get('oid'), f.get('time'))] = f
-        first = min(f['time'] for f in batch)
-        if len(batch) < 2000 or first >= end or len(out) >= 10000:
+        if not batch or len(out) == n0 or len(batch) < 2000 or len(out) >= 10000:
             break
-        end = first - 1
+        start = max(f['time'] for f in batch)
     return sorted(out.values(), key=lambda f: f['time'])
 
 
 def main():
-    (OUT / 'fills').mkdir(parents=True, exist_ok=True)
+    (OUT / 'fills2').mkdir(parents=True, exist_ok=True)
     (OUT / 'portfolio').mkdir(parents=True, exist_ok=True)
     wallets = pick(leaderboard())
     t0 = time.time()
     for i, a in enumerate(wallets, 1):
-        fp = OUT / 'fills' / f'{a}.csv.gz'
+        fp = OUT / 'fills2' / f'{a}.csv.gz'
         pp = OUT / 'portfolio' / f'{a}.json'
         if fp.exists() and pp.exists():
             continue
@@ -124,7 +125,7 @@ def main():
                 wr.writeheader()
                 wr.writerows(fl)
             tmp.replace(fp)
-        done = sum(1 for _ in (OUT / 'fills').glob('*.csv.gz'))
+        done = sum(1 for _ in (OUT / 'fills2').glob('*.csv.gz'))
         print(f'{done}/{len(wallets)} {a[:10]}…  {(time.time() - t0) / 60:.0f} мин', flush=True)
     print('\nГОТОВО. Можно закрыть окно и написать Claude «скачалось».', flush=True)
 
