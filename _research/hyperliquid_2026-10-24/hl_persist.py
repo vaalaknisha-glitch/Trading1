@@ -20,7 +20,12 @@ MIN_CLOSES, MIN_VOL, TOP_K, LOOK = 50, 1e5, 20, 3
 def main(daily, wallets, out):
     d = pd.read_csv(daily)
     d = d[d.is_perp & (d.close_notional > 0)]
-    w = pd.read_csv(wallets).set_index('address')
+    w = pd.read_csv(wallets)
+    more = Path(wallets).with_name('wallets_more.csv')   # доп. 500 случайных (Fetch-Hyperliquid-More.bat)
+    if more.exists():
+        w = pd.concat([w, pd.read_csv(more)], ignore_index=True)
+    w = w.drop_duplicates('address').set_index('address')
+    w['group'] = w.group.replace({'random2': 'random'})
     d['cost_rt'] = np.where(d.coin.isin(MAJ), 0.0014, 0.0024)
     d['net'] = d.closed_pnl - d.close_notional * d.cost_rt
     d['mo'] = pd.to_datetime(d.day, unit='D').dt.to_period('M')
