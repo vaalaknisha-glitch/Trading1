@@ -9,6 +9,7 @@ Safety, as in the old real module (multi_market/binance_live.py, whose Binance c
 - the key lives in memory (optionally DPAPI-saved on this PC by the old module's keystore); it is never logged or returned;
 - connecting never enables entries: only the owner's «Запустить» does;
 - entries need an account without foreign positions/orders (the API key belongs to the bot only);
+- one-way and hedge position mode both work (hedge: orders carry positionSide instead of reduceOnly);
 - every market order is written down (intent) before it is sent; an unknown result is resolved by its client ID, never resent;
 - settings change only with entries stopped and no open position.
 """
@@ -62,6 +63,10 @@ class Real:
         self.last_sync = 0.0
         self.skipped = []
         self.be_tasks = {}
+        self.hedge = False
+
+    def pside(self, side):
+        return side if self.hedge else 'BOTH'
 
     def save(self):
         self.store.set('state', self.state)
@@ -69,6 +74,7 @@ class Real:
     # ------------------------------------------------------------------ owner's controls
     def status(self):
         return dict(connected=self.client is not None, armed=self.armed, note=self.note, key_saved=keystore.saved(),
+                    position_mode='HEDGE' if self.hedge else 'ONE_WAY',
                     settings=self.limits.model_dump(), available_usdt=self.available, last_sync=self.last_sync,
                     positions=list(self.state['positions'].values()), pending=len(self.state['intents']),
                     pauses={s: u for s, u in self.state['pauses'].items() if u > time.time()},
@@ -90,11 +96,11 @@ class Real:
                 config = await c.call('GET', '/fapi/v1/accountConfig')
                 if config.get('canTrade') is False:
                     raise LiveError('TRADING_PERMISSION_REQUIRED')
-                if (await c.call('GET', '/fapi/v1/positionSide/dual')).get('dualSidePosition'):
-                    raise LiveError('ONE_WAY_MODE_REQUIRED')
+                # Hedge mode is the owner's account setting: orders then carry positionSide and no reduceOnly.
+                hedge = bool((await c.call('GET', '/fapi/v1/positionSide/dual')).get('dualSidePosition'))
                 if (await c.call('GET', '/fapi/v1/multiAssetsMargin')).get('multiAssetsMargin') is True:
                     raise LiveError('SINGLE_ASSET_MODE_REQUIRED')
-                self.client = c
+                self.client, self.hedge = c, hedge
                 await self.refresh_exchange(force=True)
                 await self.reconcile()
             except Exception:
@@ -155,9 +161,9 @@ class Real:
 
     # ------------------------------------------------------------------ exchange helpers
     async def ensure_exclusive(self):
-        mine = set(self.state['positions'])
+        mine = {(s, p['position_side']) for s, p in self.state['positions'].items()}
         for r in await self.client.call('GET', '/fapi/v3/positionRisk'):
-            if float(r['positionAmt']) and r['symbol'] not in mine:
+            if float(r['positionAmt']) and (r['symbol'], r.get('positionSide', 'BOTH')) not in mine:
                 raise LiveError('OTHER_ACCOUNT_POSITIONS', r['symbol'])
         if await self.client.call('GET', '/fapi/v1/openOrders'):
             raise LiveError('OTHER_ACCOUNT_ORDERS')
@@ -258,16 +264,17 @@ class Real:
         if float(qty) * price > float(confirmed.get('maxNotionalValue', 'inf')):
             raise Skip('EXCHANGE_NOTIONAL_LIMIT')
         ctx = dict(side=side, stop_pct=stop_pct, decision=decision, tick=f['PRICE_FILTER']['tickSize'],
-                   step=lot['stepSize'], margin=margin, leverage=lev)
-        r = await self.market('entry', symbol, 'BUY' if side == 'LONG' else 'SELL', qty, ctx)
+                   step=lot['stepSize'], margin=margin, leverage=lev, position_side=self.pside(side))
+        r = await self.market('entry', symbol, 'BUY' if side == 'LONG' else 'SELL', qty, ctx['position_side'], ctx)
         if r:
             await self.book_entry(symbol, r, ctx)
 
-    async def market(self, kind, symbol, side, qty, ctx=None):
+    async def market(self, kind, symbol, side, qty, position_side, ctx=None):
         """Market order with a durable intent. Returns the final order, or None when nothing was executed."""
         cid = 'vv-' + kind[:2] + '-' + uuid.uuid4().hex[:24]
-        params = dict(symbol=symbol, side=side, type='MARKET', quantity=qty, newClientOrderId=cid, newOrderRespType='RESULT')
-        if kind != 'entry':
+        params = dict(symbol=symbol, side=side, type='MARKET', quantity=qty, positionSide=position_side, newClientOrderId=cid,
+                      newOrderRespType='RESULT')
+        if kind != 'entry' and position_side == 'BOTH':
             params['reduceOnly'] = 'true'
         self.state['intents'][cid] = dict(kind=kind, symbol=symbol, created=time.time(), ctx=ctx)
         self.save()
@@ -322,6 +329,7 @@ class Real:
         p = dict(account='REAL', symbol=symbol, side=ctx['side'], qty=r['executedQty'], entry=price,
                  opened=float(r.get('updateTime', time.time() * 1000)) / 1000, entry_order_id=r['orderId'],
                  margin=ctx['margin'], leverage=ctx['leverage'], stop_pct=ctx['stop_pct'],
+                 position_side=ctx.get('position_side', 'BOTH'),
                  stop=price * (1 - d * dist), initial_stop=price * (1 - d * dist),
                  be_trigger=price * (1 + d * dist * s.be_at_r), be_stop=price * (1 + d * s.round_trip_cost()), be_on=False,
                  tick=ctx['tick'], step=ctx['step'], best=price, worst=price, decision=ctx['decision'], unrealized=0.0)
@@ -346,7 +354,9 @@ class Real:
         cid = 'vv-s-' + uuid.uuid4().hex[:24]
         params = dict(symbol=p['symbol'], side='SELL' if p['side'] == 'LONG' else 'BUY', algoType='CONDITIONAL',
                       type='STOP_MARKET', quantity=p['qty'], triggerPrice=level, workingType='CONTRACT_PRICE',
-                      reduceOnly='true', clientAlgoId=cid)
+                      positionSide=p['position_side'], clientAlgoId=cid)
+        if p['position_side'] == 'BOTH':
+            params['reduceOnly'] = 'true'
         try:
             created = await self.client.call('POST', '/fapi/v1/algoOrder', params)
         except LiveError as exc:
@@ -426,7 +436,7 @@ class Real:
         p['close_reason'] = reason
         p['closing'] = True
         self.save()
-        r = await self.market('exit', symbol, 'SELL' if p['side'] == 'LONG' else 'BUY', p['qty'])
+        r = await self.market('exit', symbol, 'SELL' if p['side'] == 'LONG' else 'BUY', p['qty'], p['position_side'])
         if r is None:                       # refused / nothing filled: the exchange stop may have closed it already
             p['closing'] = False
             self.save()
@@ -443,11 +453,12 @@ class Real:
         if not self.state['positions']:
             self.last_sync = time.time()
             return
-        rows = {r['symbol']: r for r in await self.client.call('GET', '/fapi/v3/positionRisk')}
+        rows = {(r['symbol'], r.get('positionSide', 'BOTH')): r for r in await self.client.call('GET', '/fapi/v3/positionRisk')}
         algos = {r.get('clientAlgoId') for r in await self.client.call('GET', '/fapi/v1/openAlgoOrders')}
         now = time.time()
         for sym, p in list(self.state['positions'].items()):
-            amount = float(rows.get(sym, {}).get('positionAmt', 0))
+            row = rows.get((sym, p['position_side']), {})
+            amount = float(row.get('positionAmt', 0))
             if amount == 0:
                 await self.book_close(p, now)
                 continue
@@ -456,7 +467,7 @@ class Real:
                 self.armed = False
                 p['uncertain'] = True
                 self.note = f'Позиция {sym} изменена не ботом; новые входы остановлены'
-            p['unrealized'] = float(rows[sym].get('unRealizedProfit', 0))
+            p['unrealized'] = float(row.get('unRealizedProfit', 0))
             if p.get('guard') not in algos:
                 p.pop('exchange_stop', None)
                 p.pop('guard', None)
@@ -467,6 +478,7 @@ class Real:
     async def book_close(self, p, now):
         fills = await self.client.call('GET', '/fapi/v1/userTrades',
                                        dict(symbol=p['symbol'], startTime=int(p['opened'] * 1000) - 5000, limit=1000))
+        fills = [r for r in fills if r.get('positionSide', 'BOTH') == p['position_side']]
         net = sum(float(r['qty']) * (1 if r['side'] == 'BUY' else -1) for r in fills)
         if not any(r['orderId'] == p['entry_order_id'] for r in fills) or abs(net) > 1e-9:
             first = p.setdefault('flat_seen', now)

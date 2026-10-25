@@ -13,7 +13,9 @@ class Fake:
         self.price = 100.0
         self.amt = 0.0
         self.orders, self.algos, self.fills, self.calls = {}, {}, [], []
+        self.side = None
         self.foreign_position = False
+        self.hedge = False
 
     async def clock(self):
         pass
@@ -27,7 +29,7 @@ class Fake:
         if path == '/fapi/v1/accountConfig':
             return {'canTrade': True}
         if path == '/fapi/v1/positionSide/dual':
-            return {'dualSidePosition': False}
+            return {'dualSidePosition': self.hedge}
         if path == '/fapi/v1/multiAssetsMargin':
             return {'multiAssetsMargin': False}
         if path == '/fapi/v1/exchangeInfo':
@@ -44,17 +46,25 @@ class Fake:
             raise LiveError(-4046)
         if path == '/fapi/v1/leverage':
             return {'leverage': params['leverage'], 'maxNotionalValue': '1000000'}
+        if path in ('/fapi/v1/order', '/fapi/v1/algoOrder') and method == 'POST':
+            assert params['positionSide'] == ('BOTH' if not self.hedge else ('LONG' if self.side == 'LONG' or path.endswith('order') and not self.amt and params['side'] == 'BUY' else 'SHORT'))
+            if self.hedge and 'reduceOnly' in params:
+                raise LiveError(-1106)
         if path == '/fapi/v1/order' and method == 'POST':
             q = float(params['quantity']) * (1 if params['side'] == 'BUY' else -1)
+            closing = self.amt != 0
+            if not closing:
+                self.side = 'LONG' if q > 0 else 'SHORT'
             self.amt += q
             oid = len(self.orders) + 1
-            pnl = 0.0 if not params.get('reduceOnly') else (self.price - self.entry) * -q
-            if not params.get('reduceOnly'):
+            pnl = 0.0 if not closing else (self.price - self.entry) * -q
+            if not closing:
                 self.entry = self.price
             self.orders[params['newClientOrderId']] = dict(orderId=oid, status='FILLED', executedQty=params['quantity'],
                                                            avgPrice=str(self.price), updateTime=1_790_000_000_000)
             self.fills.append(dict(orderId=oid, side=params['side'], qty=params['quantity'], price=str(self.price),
-                                   commission=str(abs(q) * self.price * 0.0005), commissionAsset='USDT', realizedPnl=str(pnl), time=0))
+                                   commission=str(abs(q) * self.price * 0.0005), commissionAsset='USDT', realizedPnl=str(pnl), time=0,
+                                   positionSide=params['positionSide']))
             return self.orders[params['newClientOrderId']]
         if path == '/fapi/v1/order' and method == 'GET':
             return self.orders[params['origClientOrderId']]
@@ -65,7 +75,10 @@ class Fake:
             self.algos.pop(params['clientAlgoId'], None)
             return {}
         if path == '/fapi/v3/positionRisk':
-            rows = [{'symbol': 'ABCUSDT', 'positionAmt': str(self.amt), 'unRealizedProfit': '0'}]
+            ps = 'BOTH' if not self.hedge else self.side
+            rows = [{'symbol': 'ABCUSDT', 'positionSide': ps, 'positionAmt': str(self.amt), 'unRealizedProfit': '0'}]
+            if self.hedge:
+                rows.append({'symbol': 'ABCUSDT', 'positionSide': 'SHORT' if ps == 'LONG' else 'LONG', 'positionAmt': '0'})
             if self.foreign_position:
                 rows.append({'symbol': 'XYZUSDT', 'positionAmt': '1', 'unRealizedProfit': '0'})
             return rows
@@ -94,8 +107,10 @@ def run(coro):
     return asyncio.run(coro)
 
 
-def test_entry_has_exchange_stop_then_breakeven_then_close_books_trade(setup):
+@pytest.mark.parametrize('hedge', [False, True])
+def test_entry_has_exchange_stop_then_breakeven_then_close_books_trade(setup, hedge):
     r, fake = setup
+    fake.hedge = hedge
 
     async def go():
         await r.connect('k', 's')
@@ -105,7 +120,8 @@ def test_entry_has_exchange_stop_then_breakeven_then_close_books_trade(setup):
         p = r.state['positions']['ABCUSDT']
         assert float(p['qty']) == 0.1 and len(fake.algos) == 1
         (stop,) = fake.algos.values()
-        assert float(stop['triggerPrice']) == 98.0 and stop['reduceOnly'] == 'true' and stop['side'] == 'SELL'
+        assert float(stop['triggerPrice']) == 98.0 and stop['side'] == 'SELL'
+        assert stop.get('reduceOnly') == (None if hedge else 'true') and stop['positionSide'] == ('LONG' if hedge else 'BOTH')
         assert not await r.enter('ABCUSDT', 'LONG', 2.0, {})     # one trade per coin / 1 active bot
         r.on_quote('ABCUSDT', 102.1, 102.1, 1.0)               # +1R
         await asyncio.gather(*list(r.be_tasks.values()))
