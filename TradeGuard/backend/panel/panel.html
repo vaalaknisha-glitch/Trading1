@@ -82,6 +82,16 @@ pre{background:var(--card);border:1px solid var(--line);border-radius:8px;paddin
 .svcs>div{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
 .svcs b{display:block;font-size:14px;font-weight:600}.svcs small{display:block;color:var(--muted);font-size:12px;margin-top:2px}
 .big{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums;margin:2px 0 6px}
+.rc{border-width:2px;margin-bottom:12px}.rc.on{border-color:var(--ok);background:rgba(26,127,75,.07)}
+.rc-top{display:flex;flex-wrap:wrap;align-items:center;gap:10px 12px}.rc-st{flex:1;min-width:220px}.rc-st b{font-size:17px;display:block}.rc-st small{color:var(--muted);font-size:13px}
+.rc-go{padding:10px 22px;font-size:15px;background:var(--ok);border-color:var(--ok);color:#fff}.rc-go.stop{background:var(--bad);border-color:var(--bad)}.rc-close{padding:10px 16px}
+.btn:disabled{opacity:.45;cursor:default}
+.rc-set{display:flex;flex-wrap:wrap;align-items:end;gap:10px 14px;margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
+.rc-set label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}.rc-set input{width:130px;padding:7px 9px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--text);font:inherit}
+.rc-calc{flex:1;min-width:200px;font-size:13px;color:var(--muted);padding-bottom:8px}.rc-msg{font-size:13px;margin-top:8px;min-height:1px}.rc-msg.bad{color:var(--bad)}.rc-msg.ok{color:var(--ok)}
+.rc-kv{margin-bottom:4px}.rc-det{margin-top:16px}.rc-det summary{cursor:pointer;color:var(--muted);font-size:14px;margin-bottom:8px}
+.rc-key{display:flex;flex-wrap:wrap;gap:10px;align-items:end}.rc-key label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}.rc-key input[type=password]{width:300px;max-width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--text);font:inherit}
+.rc-key label.ck{flex-direction:row;align-items:center;gap:6px;font-size:13px;color:var(--text);padding-bottom:8px}
 </style>
 </head>
 <body>
@@ -101,13 +111,31 @@ pre{background:var(--card);border:1px solid var(--line);border-radius:8px;paddin
     <h3 class="rowh">ИИ и обучение</h3><div class="cards two" id="sumAi"></div>
     <h3 class="rowh">Настройки сканера</h3><div class="card"><div class="kv" id="sumSet"></div></div></div></section>
   <section id="ai" class="frame"><iframe data-src="http://127.0.0.1:8800/"></iframe></section>
-  <section id="real" class="frame"><iframe data-src="http://127.0.0.1:8780/?view=real"></iframe></section>
+  <section id="real"><div class="pad">
+    <div class="card rc" id="rcCard">
+      <div class="rc-top"><div class="rc-st"><b id="rcState">Реальная торговля: проверяем…</b><small id="rcNote"></small></div>
+        <button class="btn rc-go" id="rcArm" disabled>Запустить</button><button class="btn rc-close" id="rcClose" disabled>Закрыть все сделки</button></div>
+      <div class="rc-set">
+        <label>Маржа на сделку, USDT<input type="number" id="rcMargin" min="1" step="1"></label>
+        <label>Плечо<input type="number" id="rcLev" min="1" max="125" step="1"></label>
+        <label>Сделок одновременно<input type="number" id="rcBots" min="1" max="10" step="1"></label>
+        <div class="rc-calc" id="rcCalc"></div>
+        <button class="btn" id="rcSave" disabled>Сохранить</button>
+      </div>
+      <div class="rc-msg" id="rcMsg"></div>
+    </div>
+    <div class="kv rc-kv card" id="rcStats"></div>
+    <h2 class="t">Открытые сделки</h2><div class="pnl" id="rcPos"></div>
+    <h2 class="t">Закрытые сделки</h2><div class="pnl" id="rcTrades"></div>
+    <details class="rc-det"><summary>Пропущенные входы</summary><div class="pnl" id="rcSkip"></div></details>
+    <div class="card" style="margin-top:16px"><h3>Ключ API Binance</h3><div id="rcKey"></div></div>
+  </div></section>
   <section id="svc"><div class="pad">
     <h1 class="t">Служебное</h1><p class="sub">Перезапуск, звук, Telegram и журнал сторожа.</p>
     <div class="cards two">
       <div class="card"><h3>Перезапуск</h3>
-        <div class="fn" style="margin:0">Через «помощник перезапуска» (задача Windows), выполняется за 15–30 секунд. Модуль реальной торговли не перезапустится, пока реальная торговля включена или открыта реальная позиция.</div>
-        <div class="btns"><button class="btn" data-restart="vivaly">Перезапустить сканер</button><button class="btn" data-restart="scanner">Перезапустить модуль реальной торговли</button></div>
+        <div class="fn" style="margin:0">Через «помощник перезапуска» (задача Windows), выполняется за 15–30 секунд. Реальная торговля теперь внутри сканера: перезапуск не снимает стопы на бирже, но лучше делать его без открытых сделок.</div>
+        <div class="btns"><button class="btn" data-restart="vivaly">Перезапустить сканер</button><button class="btn" data-restart="scanner">Перезапустить прежний модуль (порт 8780)</button></div>
         <div id="rmsg" class="fn"></div></div>
       <div class="card"><h3>Запуск</h3>
         <div class="lnk"><code>C:\Trading\Vivaly BOT.bat</code><span>включает всё сразу и открывает этот пульт</span><code>Restart-Panel.bat</code><span>перезапустить пульт (после обновления)</span><code>Install-Restart-Helper.bat</code><span>заново установить помощник и сторожа</span></div>
@@ -195,7 +223,7 @@ function trainText(r){
   return r.result||'—';
 }
 function renderSum(){
-  const d=lastSum, h=d.health||{}, R=d.real||{}, st=d.real_stats||{}, v=viv;
+  const d=lastSum, h=d.health||{}, R=rv, v=viv;
   const ok=x=>x==='ok';
   // what works
   const bf=v&&v.backfill||{}, m=v&&v.model;
@@ -205,7 +233,7 @@ function renderSum(){
   const checked=h.checked?new Date(h.checked):null, dogAge=checked?(Date.now()-checked)/1000:null;
   $('#sumSvc').innerHTML=[
     tile(!!v,'Сканер',scanState),
-    tile(R.ok?(R.armed?true:null):false,'Реальная торговля',!R.ok?'модуль не отвечает':R.armed?'включена: бот открывает реальные сделки':R.connected?'выключена (ключ подключён, новых сделок нет)':'выключена, ключ не подключён'),
+    tile(R?(R.armed?true:null):false,'Реальная торговля',!R?'не отвечает':R.armed?'включена: ИИ открывает реальные сделки':R.connected?'выключена, ключ подключён':'выключена, ключ не подключён'),
     tile(h.flow==null?null:ok(h.flow)||h.flow==='started by watchdog','Запись рыночных данных',h.flow==null?'нет данных от сторожа':ok(h.flow)?'пишет стакан и сделки Bybit':'перезапущена сторожем'),
     tile(dogAge!=null&&dogAge<600,'Сторож',dogAge==null?'не установлен или не запущен':dogAge<600?`проверяет всё каждые 2 минуты, бекап ${h.last_backup_date?new Date(h.last_backup_date).toLocaleDateString('ru-RU'):'ещё не делался'}`:'давно не отвечал — запустите «Vivaly BOT.bat»'),
     tile(tg.enabled?!tg.last_error:null,'Telegram',tg.enabled?(tg.last_error?'ошибка отправки':'реальные сделки уходят в группу'):'выключен'),
@@ -223,20 +251,21 @@ function renderSum(){
       row('Открыто сейчас',`${a.positions.length} из ${s.max_positions}`+(a.positions.length?` · ${sgn(a.unrealized)}`:''))+
       row('Комиссии / funding',`${num(all.fees)} / ${num(all.funding,3)} USDT`));}).join('')
     :card('Стратегии сканера','ai',false,'<div class="fn">Сканер не отвечает, данных нет.</div>');
-  // real trading (old entry AI on Binance until the new AI is moved there)
-  const rs=R.settings||{}, p=R.position;
-  $('#sumReal').innerHTML=card('Реальный счёт Binance','real',R.ok?(R.armed?true:null):false,
-    `<div class="big">${st.trades?sgn(st.pnl):'<span style="color:var(--muted)">сделок пока нет</span>'}</div>`+
-    row('Статистика',`с ${st.since?new Date(st.since*1000).toLocaleDateString('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit'}):'—'}: ${st.trades||0} сделок${st.trades?`, в плюс ${Math.round(st.wins/st.trades*100)} %`:''}`)+
-    row('В среднем на сделку',st.roe==null?'—':sgp(st.roe)+' от маржи')+
-    row('Сейчас',p?`открыта ${esc(String(p.symbol).replace(/USDT$/,''))} ${p.side==='LONG'?'лонг':'шорт'} · ${sgn(p.unrealized)}`:'позиции нет')+
-    row('На счёте',usd(R.available))+(R.today==null?'':row('Сегодня весь счёт',sgn(R.today))),R.ok?null:R.error)
+  // real trading: the new AI on Binance (port 8800, /api/real)
+  const rs=R&&R.settings||{}, P=R&&R.positions||[], A=R&&(R.summary||{}).all||{}, T=R&&(R.summary||{}).today||{};
+  const roe=(R&&R.trades||[]).filter(t=>t.pnl_pct_margin!=null), avg=roe.length?roe.reduce((x,t)=>x+t.pnl_pct_margin,0)/roe.length:null;
+  $('#sumReal').innerHTML=card('Реальный счёт Binance','real',R?(R.armed?true:null):false,
+    `<div class="big">${A.trades?sgn(A.pnl):'<span style="color:var(--muted)">сделок пока нет</span>'}</div>`+
+    row('Сделок',A.trades?`${A.trades}, в плюс ${Math.round(A.wins/A.trades*100)} %`:'0')+
+    row('В среднем на сделку',avg==null?'—':sgp(avg)+' от маржи')+
+    row('Сегодня',T.trades?`${sgn(T.pnl)} · ${T.trades} сд.`:'—')+
+    row('Открыто сейчас',P.length?`${P.length} · ${sgn(P.reduce((x,p)=>x+(p.unrealized||0),0))}`:'нет')+
+    row('Свободно на счёте',usd(R&&R.available_usdt)),R?null:'Сканер не отвечает')
    +card('Параметры реала',null,null,
-    row('Депозит',rs.budget_usdt==null?'—':num(rs.budget_usdt,2)+' USDT')+
-    row('Плечо',rs.leverage==null?'—':rs.leverage+'x, '+(rs.margin_mode==='CROSSED'?'кросс-маржа':'изолированная'))+
-    row('Макс. убыток на стопе',rs.risk_percent==null?'—':num(rs.risk_percent,1)+' % депозита')+
-    row('После убыточной сделки',rs.stop_after_loss?'стоп новых входов':'продолжает')+
-    row('Сделок одновременно','1'));
+    row('Маржа на сделку',rs.margin_usdt==null?'—':num(rs.margin_usdt,2)+' USDT')+
+    row('Плечо',rs.leverage==null?'—':rs.leverage+'x, изолированная')+
+    row('Сделок одновременно',rs.active_bots??'—')+
+    row('Вход и выход','ИИ сканера, стоп на бирже, безубыток после +1R'));
   // AI and training
   const tr=v&&v.training||{}, rep=tr.last_report, set=v&&v.settings||{};
   const every=Math.round((set.train_every_s||3600)/60);
@@ -362,6 +391,95 @@ sndLoad();setInterval(()=>sndLoad(false),20000);
 
 try{const t=localStorage.getItem('tab'); if(t&&$('#'+t)) show(t);}catch(e){}
 load(); setInterval(load,15000);
+
+// ---- Реальная торговля (новый ИИ, порт 8800) ----
+const RAPI='http://127.0.0.1:8800/api/real';
+const RERR={ALREADY_CONNECTED:'Ключ уже подключён.',CONNECT_KEY_FIRST:'Сначала подключите ключ API (внизу страницы).',NO_SAVED_KEY:'Сохранённого ключа нет — введите ключ.',
+  STOP_AND_CLOSE_BEFORE_SETTINGS:'Параметры меняются, только когда торговля остановлена и открытых сделок нет.',TRADING_PERMISSION_REQUIRED:'У ключа нет права торговли фьючерсами.',
+  SINGLE_ASSET_MODE_REQUIRED:'На Binance включён режим мультиактивной маржи (Multi-Assets) — выключите его.',UNRESOLVED_ORDER:'Есть ордер с неясным результатом, бот его проверяет. Попробуйте через минуту.',
+  OTHER_ACCOUNT_POSITIONS:'На счёте есть позиции, открытые не ботом. Закройте их на Binance.',OTHER_ACCOUNT_ORDERS:'На счёте есть ордера не бота. Отмените их на Binance.',OTHER_ACCOUNT_ALGO_ORDERS:'На счёте есть стоп-ордера не бота. Отмените их на Binance.',
+  INVALID_SETTINGS:'Неверное значение параметра.',KEY_AND_SECRET_TOGETHER:'Введите и API Key, и Secret.',FORBIDDEN:'Запрос отклонён: откройте пульт через «Vivaly BOT».',
+  NETWORK:'Нет связи с Binance.',INVALID_KEY:'Binance не принял ключ.',IP_NOT_ALLOWED:'Ключ привязан к другому IP.'};
+const rErr=e=>{const k=Object.keys(RERR).find(k=>String(e).includes(k));return k?RERR[k]:String(e||'Ошибка');};
+const RREASON={STOP:'стоп',BREAKEVEN:'безубыток',AI_EXIT:'ИИ выхода',MANUAL_CLOSE:'вашей кнопкой',PROTECTION_FAILURE:'биржа не подтвердила стоп'};
+const coin=s=>esc(String(s||'').replace(/USDT$/,''));
+const sideTag=s=>`<span class="tag ${s==='LONG'?'long':'short'}">${s==='LONG'?'лонг':'шорт'}</span>`;
+const px=v=>v==null?'—':(+v).toLocaleString('ru-RU',{maximumSignificantDigits:6});
+let rv=null, rBusy=false, rFilled=false;
+function rMsg(t,cls){const m=$('#rcMsg');m.textContent=t||'';m.className='rc-msg '+(cls||'');}
+async function rPost(path,body,okText){
+  if(rBusy) return; rBusy=true; rMsg('Выполняю…');
+  try{const r=await fetch(RAPI+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});
+    const j=await r.json().catch(()=>({}));
+    if(j.real) {rv=j.real; renderReal();}
+    if(r.ok&&j.ok!==false) rMsg(okText||'Готово.','ok'); else rMsg(rErr(j.error||j.detail||('код '+r.status)),'bad');
+    return r.ok&&j.ok!==false;
+  }catch(e){rMsg('Сканер не отвечает — запустите «Vivaly BOT».','bad');}
+  finally{rBusy=false;}
+}
+async function loadReal(){
+  try{rv=await (await fetch(RAPI,{cache:'no-store'})).json();}catch(e){rv=null;}
+  renderReal(); if(lastSum) try{renderSum();}catch(e){}
+}
+function rCalc(){const m=+$('#rcMargin').value,l=+$('#rcLev').value,b=+$('#rcBots').value;
+  $('#rcCalc').textContent=m>0&&l>0&&b>0?`Позиция ${num(m*l,0)} USDT на сделку · всего в работе до ${num(m*b,0)} USDT маржи`:'';}
+['#rcMargin','#rcLev','#rcBots'].forEach(id=>$(id).oninput=rCalc);
+function renderReal(){
+  const R=rv, card=$('#rcCard');
+  if(!R){$('#rcState').textContent='Сканер не отвечает';$('#rcNote').textContent='Запустите «Vivaly BOT» на рабочем столе.';
+    ['#rcArm','#rcClose','#rcSave'].forEach(b=>$(b).disabled=true);card.classList.remove('on');return;}
+  const S=R.settings||{}, P=R.positions||[], busy=R.armed||P.length||R.pending;
+  card.classList.toggle('on',!!R.armed);
+  $('#rcState').innerHTML=`<span class="dot ${R.armed?'ok':''}"></span>`+(R.armed?'Реальная торговля включена':'Реальная торговля выключена');
+  $('#rcNote').textContent=(R.connected?'':'Ключ не подключён. ')+(/^(Реальная торговля включена|Ключ не подключён)$/.test(R.note||'')?'':R.note||'');
+  const arm=$('#rcArm'); arm.disabled=!R.connected&&!R.armed; arm.textContent=R.armed?'Остановить':'Запустить'; arm.classList.toggle('stop',!!R.armed);
+  $('#rcClose').disabled=!P.length;
+  if(!rFilled||document.activeElement?.closest?.('.rc-set')==null&&!R.armed&&!P.length&&!rDirty()){
+    $('#rcMargin').value=S.margin_usdt??10; $('#rcLev').value=S.leverage??1; $('#rcBots').value=S.active_bots??1; rFilled=true;}
+  ['#rcMargin','#rcLev','#rcBots'].forEach(i=>$(i).disabled=!!busy); $('#rcSave').disabled=!!busy||!rDirty(); rCalc();
+  $('#rcSave').title=busy?'Параметры меняются, когда торговля остановлена и открытых сделок нет':'';
+  // stats
+  const A=(R.summary||{}).all||{}, T=(R.summary||{}).today||{}, tr=R.trades||[];
+  const roe=tr.filter(t=>t.pnl_pct_margin!=null), avg=roe.length?roe.reduce((a,t)=>a+t.pnl_pct_margin,0)/roe.length:null;
+  const unr=P.reduce((a,p)=>a+(p.unrealized||0),0);
+  const it=(k,v)=>`<div><span>${k}</span><b>${v}</b></div>`;
+  $('#rcStats').innerHTML=[it('Свободно на счёте',R.available_usdt==null?'—':num(R.available_usdt)+' USDT'),
+    it('Итог бота',A.trades?sgn(A.pnl):'0 USDT'),it('Сегодня',T.trades?sgn(T.pnl):'0 USDT'),
+    it('Сделок',A.trades?`${A.trades} · в плюс ${Math.round(A.wins/A.trades*100)} %`:'0'),
+    it('В среднем на сделку',avg==null?'—':sgp(avg)),it('Открыто сейчас',`${P.length} из ${S.active_bots??'—'}`+(P.length?` · ${sgn(unr)}`:'')),
+    it('Комиссии / funding',A.trades?`${num(A.fees)} / ${num(A.funding,3)}`:'—')].join('');
+  // open positions
+  $('#rcPos').innerHTML=P.length?`<table class="tt"><thead><tr><th>Монета</th><th>Открыта</th><th>Вход</th><th>Цена</th><th>Стоп</th><th>Маржа</th><th>Сейчас</th><th>% маржи</th></tr></thead><tbody>${P.map(p=>
+    `<tr><td>${coin(p.symbol)} ${sideTag(p.side)}</td><td>${dtm(p.opened)}</td><td>${px(p.entry)}</td><td>${px(p.price)}</td><td>${px(p.stop)}${p.be_on?' <span class="tag">безубыток</span>':` <small>${num(p.stop_pct,2)} %</small>`}</td><td>${num(p.margin)} × ${p.leverage}x</td><td>${sgn(p.unrealized,'')}</td><td>${p.margin?sgp(p.unrealized/p.margin*100):'—'}</td></tr>`).join('')}</tbody></table>`
+    :'<div class="note" style="margin:0">Открытых сделок нет.</div>';
+  // closed trades
+  $('#rcTrades').innerHTML=tr.length?`<table class="tt"><thead><tr><th>Монета</th><th>Открыта</th><th>Закрыта</th><th>Вход → выход</th><th>Маржа</th><th>Итог, USDT</th><th>% маржи</th><th>Комиссии</th><th>Причина</th></tr></thead><tbody>${tr.slice(0,100).map(t=>
+    `<tr><td>${coin(t.symbol)} ${sideTag(t.side)}</td><td>${dtm(t.opened)}</td><td>${dtm(t.closed)}</td><td>${px(t.entry)} → ${px(t.exit)}</td><td>${num(t.margin)} × ${t.leverage}x</td><td>${sgn(t.pnl,'')}</td><td>${sgp(t.pnl_pct_margin)}</td><td>${num(t.fees,3)}</td><td>${RREASON[t.reason]||esc(t.reason)}</td></tr>`).join('')}</tbody></table>`
+    :'<div class="note" style="margin:0">Сделок пока нет. Итог считается после комиссий и funding.</div>';
+  const sk=(R.skipped||[]).slice().reverse();
+  $('#rcSkip').innerHTML=sk.length?`<table class="tt"><thead><tr><th>Время</th><th>Монета</th><th>Почему не вошли</th></tr></thead><tbody>${sk.map(x=>`<tr><td>${dtm(x.t)}</td><td>${coin(x.symbol)} ${sideTag(x.side)}</td><td class="l">${esc(x.reason)}</td></tr>`).join('')}</tbody></table>`:'<div class="note" style="margin:0">Пропусков нет.</div>';
+  // key
+  const k=$('#rcKey');
+  if(R.connected){ if(k.dataset.s!=='on'){k.dataset.s='on';k.innerHTML=`<div class="rc-key"><span style="flex:1">Ключ подключён${R.key_saved?' и сохранён на этом ПК':''}. Режим позиций на Binance: ${R.position_mode==='HEDGE'?'хедж':'односторонний'}.</span><label class="ck"><input type="checkbox" id="rcForget">удалить с ПК</label><button class="btn" id="rcDisc">Отключить ключ</button></div>`;
+      $('#rcDisc').onclick=()=>{if(confirm('Отключить ключ? Бот перестанет видеть счёт.'))rPost('/disconnect',{forget:$('#rcForget').checked},'Ключ отключён.');};}}
+  else if(k.dataset.s!=='off'+R.key_saved){k.dataset.s='off'+R.key_saved;
+    k.innerHTML=(R.key_saved?`<div class="rc-key" style="margin-bottom:12px"><span style="flex:1">На этом ПК есть сохранённый ключ.</span><button class="btn" id="rcSaved">Подключить сохранённый ключ</button></div>`:'')+
+      `<div class="rc-key"><label>API Key<input type="password" id="rcK" autocomplete="off"></label><label>Secret<input type="password" id="rcS" autocomplete="off"></label><label class="ck"><input type="checkbox" id="rcRem" checked>Запомнить на этом ПК</label><button class="btn" id="rcConn">Подключить</button></div>
+      <div class="fn">Ключу нужно только право торговли фьючерсами, без вывода средств, с привязкой к IP. Подключение не включает торговлю — для этого кнопка «Запустить».</div>`;
+    if(R.key_saved) $('#rcSaved').onclick=()=>rPost('/connect',{},'Ключ подключён. Торговля выключена до кнопки «Запустить».');
+    $('#rcConn').onclick=async()=>{const key=$('#rcK').value.trim(),secret=$('#rcS').value.trim();if(!key||!secret)return rMsg(RERR.KEY_AND_SECRET_TOGETHER,'bad');
+      if(await rPost('/connect',{key,secret,remember:$('#rcRem').checked},'Ключ подключён. Торговля выключена до кнопки «Запустить».')){$('#rcK').value='';$('#rcS').value='';}};}
+}
+function rDirty(){const S=(rv||{}).settings||{};return rFilled&&(+$('#rcMargin').value!==S.margin_usdt||+$('#rcLev').value!==S.leverage||+$('#rcBots').value!==S.active_bots);}
+$('#rcArm').onclick=()=>{if(!rv)return;
+  if(rv.armed) return rPost('/arm',{on:false},'Новые входы остановлены. Открытые сделки ведутся до закрытия, стопы стоят на бирже.');
+  const S=rv.settings||{};
+  if(confirm(`Запустить РЕАЛЬНУЮ торговлю на настоящие деньги?\n\nМаржа ${S.margin_usdt} USDT × плечо ${S.leverage}x, до ${S.active_bots} сделок одновременно.`)) rPost('/arm',{on:true},'Реальная торговля включена.');};
+$('#rcClose').onclick=()=>{if(confirm('Закрыть ВСЕ сделки бота по рынку и остановить новые входы?'))rPost('/close_all',{},'Сделки закрыты, новые входы остановлены.');};
+$('#rcSave').onclick=()=>{const v={margin_usdt:+$('#rcMargin').value,leverage:Math.round(+$('#rcLev').value),active_bots:Math.round(+$('#rcBots').value)};
+  if(!(v.margin_usdt>0&&v.leverage>=1&&v.leverage<=125&&v.active_bots>=1&&v.active_bots<=10))return rMsg('Проверьте значения: маржа больше 0, плечо 1–125, сделок 1–10.','bad');
+  rPost('/settings',v,'Параметры сохранены.').then(ok=>{if(ok){rFilled=false;renderReal();}});};
+loadReal(); setInterval(()=>{if(!document.hidden)loadReal();},5000);
 </script>
 </body>
 </html>
