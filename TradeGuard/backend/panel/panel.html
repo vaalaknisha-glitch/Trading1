@@ -83,6 +83,7 @@ pre{background:var(--card);border:1px solid var(--line);border-radius:8px;paddin
 <body>
 <nav>
   <button data-tab="sum" class="on">Сводка</button>
+  <button data-tab="ai" style="color:#5aa2ff">Новый ИИ</button>
   <button data-tab="scan">Сканер</button>
   <button data-tab="trd">Сделки сканера</button>
   <button data-tab="cap">Капитуляция</button>
@@ -98,6 +99,7 @@ pre{background:var(--card);border:1px solid var(--line);border-radius:8px;paddin
     <h3 class="rowh">Капитуляция</h3><div class="cards two" id="row2"></div>
     <h3 class="rowh">Ротация</h3><div class="cards two" id="row3"></div>
     <p class="note">Все боты торгуют виртуальными деньгами (реальных ордеров нет). Сводка обновляется каждые 15 секунд, статистика сделок — раз в минуту.</p></div></section>
+  <section id="ai" class="frame"><iframe data-src="http://127.0.0.1:8800/"></iframe></section>
   <section id="scan" class="frame"><iframe data-src="http://127.0.0.1:8780/"></iframe></section>
   <section id="trd"><div class="pad" style="max-width:1250px">
     <h1 class="t">Сделки сканера</h1><p class="sub" id="t_sub">Каждая закрытая сделка сканера, пересчитанная на ваш депозит и плечо (виртуально).</p>

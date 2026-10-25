@@ -1,0 +1,197 @@
+"""Paper accounts of the new AI (owner 25.10): no deposit limit, fixed margin x leverage per trade, up to 10 trades,
+one trade per coin, 1 h pause on a coin after a losing stop, no entry when the AI stop is beyond liquidation.
+Costs: taker fee both sides, slippage, funding at 00/08/16 UTC."""
+import json
+import sqlite3
+import threading
+import time
+from .config import HOME, Settings, liquidation_distance
+
+
+class Store:
+    def __init__(self, path=None):
+        HOME.mkdir(parents=True, exist_ok=True)
+        self.path = path or HOME / 'vivaly.sqlite'
+        self.db = sqlite3.connect(self.path, check_same_thread=False)
+        self.lock = threading.RLock()
+        self.db.execute('PRAGMA journal_mode=WAL')
+        self.db.execute('PRAGMA synchronous=NORMAL')
+        self.db.executescript('''
+        CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS trades(id INTEGER PRIMARY KEY AUTOINCREMENT, account TEXT, symbol TEXT,
+            opened REAL, closed REAL, pnl REAL, body TEXT);
+        CREATE INDEX IF NOT EXISTS trades_account ON trades(account, closed);
+        CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT, t REAL, kind TEXT, body TEXT);
+        ''')
+        self.db.commit()
+
+    def get(self, key, default=None):
+        with self.lock:
+            row = self.db.execute('SELECT v FROM kv WHERE k=?', (key,)).fetchone()
+        return json.loads(row[0]) if row else default
+
+    def set(self, key, value):
+        with self.lock, self.db:
+            self.db.execute('INSERT OR REPLACE INTO kv VALUES (?,?)', (key, json.dumps(value, default=float)))
+
+    def event(self, kind, body):
+        with self.lock, self.db:
+            self.db.execute('INSERT INTO events(t,kind,body) VALUES (?,?,?)', (time.time(), kind, json.dumps(body, default=float)))
+
+    def add_trade(self, trade):
+        with self.lock, self.db:
+            self.db.execute('INSERT INTO trades(account,symbol,opened,closed,pnl,body) VALUES (?,?,?,?,?,?)',
+                            (trade['account'], trade['symbol'], trade['opened'], trade['closed'], trade['pnl'],
+                             json.dumps(trade, default=float)))
+
+    def trades(self, account=None, limit=200, since=None):
+        sql = 'SELECT body FROM trades WHERE 1=1'
+        args = []
+        if account:
+            sql += ' AND account=?'
+            args.append(account)
+        if since:
+            sql += ' AND closed>=?'
+            args.append(since)
+        sql += ' ORDER BY id DESC LIMIT ?'
+        args.append(limit)
+        with self.lock:
+            return [json.loads(r[0]) for r in self.db.execute(sql, args)]
+
+    def summary(self, account, since=0):
+        with self.lock:
+            n, pnl, wins, fees, funding = self.db.execute(
+                "SELECT count(*), COALESCE(sum(pnl),0), COALESCE(sum(pnl>0),0), COALESCE(sum(json_extract(body,'$.fees')),0),"
+                " COALESCE(sum(json_extract(body,'$.funding')),0) FROM trades WHERE account=? AND closed>=?",
+                (account, since)).fetchone()
+        return dict(trades=n, pnl=round(pnl, 4), wins=wins, fees=round(fees, 4), funding=round(funding, 4))
+
+
+class Paper:
+    def __init__(self, store: Store, settings: Settings):
+        self.store, self.settings = store, settings
+        self.accounts = {a.name: a for a in settings.accounts}
+        self.positions = store.get('positions', {name: {} for name in self.accounts})
+        for name in self.accounts:
+            self.positions.setdefault(name, {})
+        self.pauses = store.get('pauses', {})
+        self.saved = 0.0
+
+    def save(self, force=True):
+        if force or time.time() - self.saved > 10:
+            self.store.set('positions', self.positions)
+            self.store.set('pauses', self.pauses)
+            self.saved = time.time()
+
+    def paused(self, account, symbol, now):
+        return self.pauses.get(f'{account}:{symbol}', 0) > now
+
+    def can_open(self, account, symbol, stop_pct, now):
+        a = self.accounts[account]
+        book = self.positions[account]
+        if symbol in book:
+            return 'already open'
+        if len(book) >= a.max_positions:
+            return 'max positions'
+        if self.paused(account, symbol, now):
+            return 'coin pause after stop'
+        liq = liquidation_distance(a.leverage, self.settings.maintenance_margin) if a.leverage > 1 else 1.0
+        if stop_pct / 100 + self.settings.round_trip_cost() >= liq:
+            return 'stop beyond liquidation'
+        return None
+
+    def open(self, account, symbol, side, bid, ask, stop_pct, now, decision):
+        if self.can_open(account, symbol, stop_pct, now) or not 0 < bid <= ask:
+            return None
+        s, a = self.settings, self.accounts[account]
+        d = 1 if side == 'LONG' else -1
+        entry = (ask if d == 1 else bid) * (1 + d * s.slippage)
+        qty = a.margin * a.leverage / entry
+        dist = stop_pct / 100
+        p = dict(account=account, symbol=symbol, side=side, entry=entry, qty=qty, margin=a.margin, leverage=a.leverage,
+                 opened=now, stop=entry * (1 - d * dist), initial_stop=entry * (1 - d * dist), stop_pct=stop_pct,
+                 be_trigger=entry * (1 + d * dist * s.be_at_r), be_stop=entry * (1 + d * s.round_trip_cost()), be_on=False,
+                 liquidation=entry * (1 - d * liquidation_distance(a.leverage, s.maintenance_margin)) if a.leverage > 1 else None,
+                 best=entry, worst=entry, entry_fee=entry * qty * s.taker_fee, funding=0.0, last_quote=now,
+                 decision=decision, unrealized=-entry * qty * s.taker_fee)
+        self.positions[account][symbol] = p
+        self.save()
+        self.store.event('OPEN', p)
+        return p
+
+    def tick(self, symbol, bid, ask, now):
+        """Quote update: stop, break-even, marks. Returns closed trades."""
+        closed = []
+        for account, book in self.positions.items():
+            p = book.get(symbol)
+            if not p or not 0 < bid <= ask:
+                continue
+            d = 1 if p['side'] == 'LONG' else -1
+            price = bid if d == 1 else ask
+            p['last_quote'] = now
+            if d * (price - p['stop']) <= 0:
+                closed.append(self.close(account, symbol, price, 'BREAKEVEN' if p['be_on'] else 'STOP', now))
+                continue
+            self.mark(p, price)
+            if not p['be_on'] and d * (price - p['be_trigger']) >= 0:
+                p['stop'], p['be_on'] = p['be_stop'], True
+                self.store.event('BREAKEVEN', dict(account=account, symbol=symbol, t=now, stop=p['stop']))
+                self.save()
+        self.save(force=False)
+        return closed
+
+    def mark(self, p, price):
+        d = 1 if p['side'] == 'LONG' else -1
+        p['best'] = max(p['best'], price) if d == 1 else min(p['best'], price)
+        p['worst'] = min(p['worst'], price) if d == 1 else max(p['worst'], price)
+        p['price'] = price
+        p['unrealized'] = d * (price - p['entry']) * p['qty'] - (price + p['entry']) * p['qty'] * self.settings.taker_fee + p['funding']
+
+    def bar(self, symbol, t, o, h, l, now):
+        """Closed minute candle: catches a stop or liquidation crossed while quotes were missing (> 15 s)."""
+        closed = []
+        for account, book in self.positions.items():
+            p = book.get(symbol)
+            if not p or t + 60 <= p['opened'] or now - p['last_quote'] <= 15:
+                continue
+            d = 1 if p['side'] == 'LONG' else -1
+            adverse = l if d == 1 else h
+            if p['liquidation'] is not None and d * (adverse - p['liquidation']) <= 0 and d * (o - p['stop']) <= 0 \
+                    and d * (p['liquidation'] - p['stop']) <= 0:
+                closed.append(self.close(account, symbol, p['liquidation'], 'LIQUIDATION', now, slip=False))
+            elif d * (adverse - p['stop']) <= 0:
+                fill = o if d * (o - p['stop']) <= 0 else p['stop']
+                closed.append(self.close(account, symbol, fill, 'BREAKEVEN' if p['be_on'] else 'STOP', now))
+        return closed
+
+    def funding(self, symbol, rate, mark, now):
+        """Funding settlement: longs pay a positive rate, shorts receive it."""
+        for account, book in self.positions.items():
+            p = book.get(symbol)
+            if p and p['opened'] < now:
+                d = 1 if p['side'] == 'LONG' else -1
+                pay = d * rate * p['qty'] * mark
+                p['funding'] -= pay
+                self.store.event('FUNDING', dict(account=account, symbol=symbol, t=now, rate=rate, paid=pay))
+        self.save()
+
+    def close(self, account, symbol, price, reason, now, slip=True):
+        p = self.positions[account].pop(symbol)
+        s = self.settings
+        d = 1 if p['side'] == 'LONG' else -1
+        exit_price = price * (1 - d * s.slippage) if slip else price
+        fees = (p['entry'] + exit_price) * p['qty'] * s.taker_fee
+        gross = d * (exit_price - p['entry']) * p['qty']
+        pnl = gross - fees + p['funding']
+        if reason == 'LIQUIDATION':
+            pnl = max(pnl, -p['margin'] - fees)
+        trade = dict(p, closed=now, exit=exit_price, reason=reason, gross=gross, fees=fees, pnl=pnl,
+                     pnl_pct_margin=100 * pnl / p['margin'], move_pct=100 * d * (exit_price / p['entry'] - 1))
+        self.store.add_trade(trade)
+        if reason in ('STOP', 'LIQUIDATION') and pnl < 0:
+            self.pauses[f'{account}:{symbol}'] = now + s.pause_after_stop_s
+        self.save()
+        return trade
+
+    def open_symbols(self):
+        return {sym for book in self.positions.values() for sym in book}

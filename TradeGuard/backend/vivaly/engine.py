@@ -1,0 +1,400 @@
+"""The running bot: data -> features -> entry AI (side + stop) -> paper accounts -> exit AI, hourly training."""
+import asyncio
+import json
+import os
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+import numpy as np
+from .bars import BarStore, C, COLS, fill
+from .config import HOME, ROOT, STOP_GRID_PCT, Settings, liquidation_distance
+from .feed import Feed
+from .paper import Paper, Store
+from . import features, train
+
+MINUTE = 60
+
+
+class Ring:
+    """Last `size` minutes of one coin, contiguous minute grid (NaN rows fill holes)."""
+
+    def __init__(self, size, times, rows):
+        self.size = size
+        self.cap = size + 1440
+        self.t = np.zeros(self.cap, dtype=np.int64)
+        self.x = np.full((self.cap, len(COLS)), np.nan)
+        n = min(len(times), size)
+        self.t[:n], self.x[:n] = times[-n:], rows[-n:]
+        self.n = n
+
+    @property
+    def last(self):
+        return int(self.t[self.n - 1]) if self.n else None
+
+    def append(self, t, row):
+        if self.n and t <= self.last:
+            i = self.n - 1 - (self.last - t) // MINUTE
+            if i >= 0:
+                self.x[i] = np.where(np.isnan(row), self.x[i], row)
+            return
+        if self.n:
+            for gap in range(self.last + MINUTE, t, MINUTE):   # unknown minutes stay NaN
+                self._push(gap, np.full(len(COLS), np.nan))
+        self._push(t, row)
+
+    def _push(self, t, row):
+        if self.n == self.cap:
+            keep = self.size
+            self.t[:keep], self.x[:keep] = self.t[self.n - keep:self.n].copy(), self.x[self.n - keep:self.n].copy()
+            self.n = keep
+        self.t[self.n], self.x[self.n] = t, row
+        self.n += 1
+
+    def view(self):
+        a = max(0, self.n - self.size)
+        return self.t[a:self.n].copy(), self.x[a:self.n].copy()
+
+
+class Engine:
+    def __init__(self):
+        HOME.mkdir(parents=True, exist_ok=True)
+        self.store = Store()
+        self.settings = Settings(**self.store.get('settings', {}))
+        self.paper = Paper(self.store, self.settings)
+        self.bars = BarStore()
+        self.feed = Feed(self.bars)
+        self.feed.on_quote = self.on_quote
+        self.feed.on_minute = self.on_minute
+        self.feed.on_funding = self.on_funding
+        self.universe: list[str] = []
+        self.rings: dict[str, Ring] = {}
+        self.ready: set[str] = set()
+        self.buffer: dict[str, list] = {}
+        self.backfill = dict(state='WAITING', done=0, total=0, current=None)
+        self.model = None
+        self.model_stamp = None
+        self.last_round = dict(t=None, candidates=[], opened=[], note='ИИ ещё не обучен')
+        self.last_exit = dict(t=None, decisions=[])
+        self.training = dict(running=False, last_start=None, last_report=None)
+        self.pool = ThreadPoolExecutor(max_workers=max(2, min(4, (os.cpu_count() or 2))))
+        self.errors: dict[str, str] = {}
+        self.started = time.time()
+        self.trainer = None
+
+    # ------------------------------------------------------------------ callbacks from the feed
+    def on_quote(self, s, bid, ask, now):
+        for trade in self.paper.tick(s, bid, ask, now):
+            self.store.event('CLOSE', trade)
+
+    def on_minute(self, s, t, row):
+        self.buffer.setdefault(s, []).append((t, row))
+        ring = self.rings.get(s)
+        if ring is not None:
+            ring.append(t, row)
+        now = self.feed.now()
+        for trade in self.paper.bar(s, t, row[C['open']], row[C['high']], row[C['low']], now):
+            self.store.event('CLOSE', trade)
+
+    def on_funding(self, s, rate, mark, when):
+        self.paper.funding(s, rate, mark, when)
+
+    # ------------------------------------------------------------------ universe and history
+    async def tradfi(self, symbol):
+        """Stocks / commodities trade on weekdays: weekend turnover collapses (same test as the old rotation bot)."""
+        try:
+            d = await self.feed.daily_turnover(symbol)
+        except Exception:
+            return False
+        if len(d) < 14:
+            return False
+        weekend = ((d[:, 0].astype(int) + 3) % 7) >= 5
+        we, wd = d[weekend, 1], d[~weekend, 1]
+        return len(we) >= 2 and len(wd) >= 5 and np.median(we) < 0.55 * np.median(wd)
+
+    async def refresh_universe(self):
+        cache = HOME / 'universe.json'
+        old = json.loads(cache.read_text(encoding='utf8')) if cache.exists() else {}
+        known = old.get('tradfi', {})
+
+        async def check(sym):
+            if sym not in known:
+                known[sym] = bool(await self.tradfi(sym))
+            return known[sym]
+
+        picked = await self.feed.universe(self.settings.universe_size, self.settings.min_listing_days, check)
+        for need in ('BTCUSDT', 'ETHUSDT'):
+            if need not in picked:
+                picked.append(need)
+        self.universe = picked
+        cache.write_text(json.dumps(dict(symbols=picked, tradfi=known, t=time.time())), encoding='utf8')
+        await self.feed.subscribe(list(dict.fromkeys(picked + sorted(self.paper.open_symbols()))))
+
+    async def fill_history(self):
+        s = self.settings
+        days = s.train_days + s.history_days + 2
+        while True:
+            if not self.universe:
+                await asyncio.sleep(5)
+                continue
+            todo = [x for x in self.universe if x not in self.ready] + sorted(self.paper.open_symbols() - self.ready)
+            self.backfill.update(total=len(self.universe), done=len(self.ready & set(self.universe)))
+            if not todo:
+                self.backfill['state'] = 'READY'
+                await asyncio.sleep(60)
+                continue
+            self.backfill['state'] = 'LOADING'
+            for sym in todo:
+                self.backfill['current'] = sym
+                try:
+                    await self.load_symbol(sym, days)
+                    self.ready.add(sym)
+                except Exception as exc:
+                    self.errors['history ' + sym] = type(exc).__name__ + ': ' + str(exc)[:120]
+                self.backfill['done'] = len(self.ready & set(self.universe))
+            self.backfill['current'] = None
+
+    async def load_symbol(self, sym, days):
+        now = int(self.feed.now()) // MINUTE * MINUTE
+        start = now - days * 86400
+        last = self.bars.last_minute(sym, lookback_days=days)
+        await self.feed.backfill(sym, (last + MINUTE) if last and last > start else start, now)
+        await self.feed.backfill_funding(sym, start)
+        today = now // 86400
+        t, x = self.bars.load(sym, start, now)
+        for day in range(start // 86400, today):
+            a, b = (day * 86400 - start) // MINUTE, ((day + 1) * 86400 - start) // MINUTE
+            if a >= 0 and np.isfinite(x[a:b, C['oi_value']]).sum() < 100:
+                await self.feed.backfill_metrics(sym, day)
+        self.flush(sym)
+        t, x = self.bars.load(sym, now - self.settings.history_days * 86400, now + MINUTE)
+        self.rings[sym] = Ring(self.settings.history_days * 1440, t, x)
+        for bt, row in self.buffer.get(sym, [])[-30:]:
+            self.rings[sym].append(bt, row)
+
+    def flush(self, sym=None):
+        for s in ([sym] if sym else list(self.buffer)):
+            rows = self.buffer.pop(s, [])
+            if rows:
+                self.bars.write(s, np.array([r[0] for r in rows]), np.vstack([r[1] for r in rows]))
+
+    async def flusher(self):
+        while True:
+            await asyncio.sleep(600)
+            try:
+                await asyncio.get_running_loop().run_in_executor(self.pool, self.flush)
+            except Exception as exc:
+                self.errors['flush'] = str(exc)[:160]
+
+    # ------------------------------------------------------------------ AI
+    def load_model(self):
+        p = train.MODELS / 'champion.json'
+        if not p.exists():
+            return
+        stamp = p.stat().st_mtime
+        if stamp == self.model_stamp:
+            return
+        try:
+            cid = json.loads(p.read_text(encoding='utf8'))['id']
+            entry, exit_, meta = train.load(cid)
+            self.model = dict(id=cid, entry=entry, exit=exit_, meta=meta)
+            self.model_stamp = stamp
+            self.store.event('MODEL', dict(id=cid, exit_mode=meta.get('exit_mode')))
+        except Exception as exc:
+            self.errors['model'] = type(exc).__name__ + ': ' + str(exc)[:160]
+
+    def ref(self, sym, times):
+        """Close of BTC / ETH on the coin's minute grid (carried forward over holes)."""
+        ring = self.rings.get(sym)
+        if ring is None:
+            return None
+        t, x = ring.view()
+        out = np.full(len(times), np.nan)
+        pos = (times - t[0]) // MINUTE
+        ok = (pos >= 0) & (pos < len(t))
+        out[ok] = x[pos[ok], C['close']]
+        known = np.isfinite(out)
+        idx = np.where(known, np.arange(len(out)), 0)
+        np.maximum.accumulate(idx, out=idx)
+        return out[idx]
+
+    def market_row(self, sym):
+        ring = self.rings[sym]
+        t, x = ring.view()
+        if len(t) < 1440 or not np.isfinite(x[-1, C['close']]):
+            return None
+        names, m = features.compute(t, x, [len(t) - 1], self.ref('BTCUSDT', t), self.ref('ETHUSDT', t))
+        return names, m[0], float(x[-1, C['close']]), int(t[-1])
+
+    async def decide(self, boundary):
+        """Entry round on a closed 5-minute boundary."""
+        self.load_model()
+        if not self.model:
+            self.last_round = dict(t=boundary, candidates=[], opened=[], note='ИИ ещё не обучен: копим историю')
+            return
+        coins = [s for s in self.universe if s in self.ready and self.rings[s].last == boundary - MINUTE]
+        loop = asyncio.get_running_loop()
+        rows = await asyncio.gather(*(loop.run_in_executor(self.pool, self.market_row, s) for s in coins))
+        got = [(s, r) for s, r in zip(coins, rows) if r is not None]
+        if not got:
+            return
+        names = got[0][1][0]
+        matrix = np.vstack([r[1] for _, r in got])
+        names, matrix = features.cross_section(names, matrix, np.full(len(matrix), boundary))
+        meta = self.model['meta']
+        if names + train.EXTRA_ENTRY != meta['names']:
+            self.last_round = dict(t=boundary, candidates=[], opened=[], note='модель обучена на других признаках: ждём переобучения')
+            return
+        X = train.candidates(names, matrix)
+        pred = self.model['entry'].predict(X).reshape(len(matrix), -1)
+        now = self.feed.now()
+        table, opened = [], []
+        order = np.argsort(-pred.max(1))
+        for i in order:
+            sym = got[i][0]
+            q = self.feed.quotes.get(sym)
+            best = int(pred[i].argmax())
+            side = 'LONG' if best < len(STOP_GRID_PCT) else 'SHORT'
+            row = dict(symbol=sym, side=side, stop_pct=STOP_GRID_PCT[best % len(STOP_GRID_PCT)],
+                       expected_pct=round(float(pred[i, best]), 3),
+                       long_best=round(float(pred[i, :len(STOP_GRID_PCT)].max()), 3),
+                       short_best=round(float(pred[i, len(STOP_GRID_PCT):].max()), 3))
+            table.append(row)
+            if not q or now - q['t'] > 10:
+                continue
+            for name, acc in self.paper.accounts.items():
+                liq = liquidation_distance(acc.leverage, self.settings.maintenance_margin) if acc.leverage > 1 else 1.0
+                allowed = np.array([p / 100 + self.settings.round_trip_cost() < liq for p in STOP_GRID_PCT])
+                side_i, level, value, take = train.choose(pred[i:i + 1], self.settings, allowed)
+                if not take[0]:
+                    continue
+                s_name = 'LONG' if side_i[0] == 1 else 'SHORT'
+                decision = dict(model=self.model['id'], expected_pct=float(value[0]), stop_pct=STOP_GRID_PCT[level[0]],
+                                long=row['long_best'], short=row['short_best'], t=boundary)
+                p = self.paper.open(name, sym, s_name, q['bid'], q['ask'], STOP_GRID_PCT[level[0]], now, decision)
+                if p:
+                    opened.append(dict(account=name, symbol=sym, side=s_name, stop_pct=p['stop_pct'],
+                                       expected_pct=round(float(value[0]), 3)))
+        self.last_round = dict(t=boundary, candidates=table[:30], opened=opened, coins=len(got),
+                               above_edge=int((pred.max(1) >= self.settings.min_edge_pct).sum()), note=None)
+
+    def position_state(self, p, price):
+        d = 1 if p['side'] == 'LONG' else -1
+        best = d * (p['best'] / p['entry'] - 1)
+        return [d * (price / p['entry'] - 1) * 100, best * 100, (self.feed.now() - p['opened']) / 3600, p['stop_pct'],
+                d * (price / p['stop'] - 1) * 100, float(p['be_on']), d]
+
+    async def exits(self):
+        self.load_model()
+        if not self.model or self.model['exit'] is None:
+            self.last_exit = dict(t=self.feed.now(), decisions=[], note='выход по стопу и безубытку (ИИ выхода не лучше правила)')
+            return
+        symbols = sorted(self.paper.open_symbols() & set(self.rings))
+        loop = asyncio.get_running_loop()
+        rows = await asyncio.gather(*(loop.run_in_executor(self.pool, self.market_row, s) for s in symbols))
+        decisions = []
+        now = self.feed.now()
+        for sym, r in zip(symbols, rows):
+            if r is None:
+                continue
+            names, vec, _, _ = r
+            if names + ['pos_unrealized', 'pos_best', 'pos_hours', 'pos_stop_pct', 'pos_to_stop', 'pos_be_on', 'pos_side'] \
+                    != self.model['meta'].get('exit_names'):
+                continue
+            q = self.feed.quotes.get(sym)
+            if not q or now - q['t'] > 10:
+                continue
+            for account, book in self.paper.positions.items():
+                p = book.get(sym)
+                if not p:
+                    continue
+                price = q['bid'] if p['side'] == 'LONG' else q['ask']
+                x = np.concatenate([vec, np.array(self.position_state(p, price), dtype=np.float32)])[None, :]
+                hold = float(self.model['exit'].predict(x)[0])
+                p['exit_ai_pct'] = round(hold, 3)
+                close = hold < -self.settings.exit_margin_pct and now - p['opened'] >= 300
+                decisions.append(dict(account=account, symbol=sym, hold_value_pct=round(hold, 3), action='CLOSE' if close else 'HOLD'))
+                if close:
+                    trade = self.paper.close(account, sym, price, 'AI_EXIT', now)
+                    self.store.event('CLOSE', trade)
+        self.last_exit = dict(t=now, decisions=decisions, note=None)
+
+    # ------------------------------------------------------------------ schedule
+    async def clockwork(self):
+        """Exit AI every minute, entry round every 5 minutes, a few seconds after the minute closes."""
+        while True:
+            now = self.feed.now()
+            nxt = (int(now) // MINUTE + 1) * MINUTE
+            await asyncio.sleep(max(0.5, nxt + 4 - now))
+            boundary = nxt
+            try:
+                await self.exits()
+            except Exception as exc:
+                self.errors['exit'] = type(exc).__name__ + ': ' + str(exc)[:160]
+            if boundary % self.settings.decision_every_s == 0:
+                try:
+                    await self.decide(boundary)
+                except Exception as exc:
+                    self.errors['decide'] = type(exc).__name__ + ': ' + str(exc)[:160]
+
+    async def trainer_loop(self):
+        while True:
+            try:
+                running = self.trainer is not None and self.trainer.poll() is None
+                self.training['running'] = running
+                due = not self.training['last_start'] or time.time() - self.training['last_start'] >= self.settings.train_every_s
+                if not running and due and self.backfill['state'] == 'READY':
+                    self.flush()
+                    log = open(HOME / 'train.log', 'a', encoding='utf8')
+                    flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0) | getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0)
+                    self.trainer = subprocess.Popen([sys.executable, '-m', 'backend.vivaly.train'], cwd=str(ROOT),
+                                                    stdout=log, stderr=log, creationflags=flags)
+                    self.training['last_start'] = time.time()
+                if train.REPORT.exists():
+                    self.training['last_report'] = json.loads(train.REPORT.read_text(encoding='utf8'))
+            except Exception as exc:
+                self.errors['train'] = type(exc).__name__ + ': ' + str(exc)[:160]
+            await asyncio.sleep(30)
+
+    async def universe_loop(self):
+        while True:
+            try:
+                await self.feed.clock()
+                await self.refresh_universe()
+            except Exception as exc:
+                self.errors['universe'] = type(exc).__name__ + ': ' + str(exc)[:160]
+                await asyncio.sleep(60)
+                continue
+            await asyncio.sleep(24 * 3600)
+
+    async def status_loop(self):
+        while True:
+            try:
+                (HOME / 'status.tmp').write_text(json.dumps(self.status(), ensure_ascii=False, default=float), encoding='utf8')
+                (HOME / 'status.tmp').replace(HOME / 'status.json')
+            except Exception as exc:
+                self.errors['status'] = str(exc)[:160]
+            await asyncio.sleep(30)
+
+    async def run(self):
+        tasks = [self.universe_loop(), self.fill_history(), self.clockwork(), self.trainer_loop(), self.flusher(),
+                 self.status_loop()]
+        await asyncio.gather(*tasks)
+
+    # ------------------------------------------------------------------ status
+    def status(self):
+        now = self.feed.now()
+        accounts = {}
+        for name, acc in self.paper.accounts.items():
+            day = int(now) // 86400 * 86400
+            accounts[name] = dict(settings=acc.model_dump(), all=self.store.summary(name), today=self.store.summary(name, day),
+                                  positions=list(self.paper.positions[name].values()),
+                                  unrealized=sum(p.get('unrealized', 0) for p in self.paper.positions[name].values()))
+        m = self.model
+        return dict(now=now, started=self.started, universe=len(self.universe), ready=len(self.ready),
+                    backfill=self.backfill, ws=self.feed.ws_state, ws_messages=dict(self.feed.counts),
+                    ws_errors=self.feed.last_error, ws_url=self.feed.ws_url, feed_errors=dict(self.feed.errors), errors=self.errors,
+                    model=dict(id=m['id'], exit_mode=m['meta'].get('exit_mode'), entry_variant=m['meta'].get('entry_variant'),
+                               trained=m['meta'].get('trained'), features=len(m['meta']['names'])) if m else None,
+                    training=self.training, accounts=accounts, last_round=self.last_round, last_exit=self.last_exit,
+                    settings=self.settings.model_dump(), trades=self.store.trades(limit=100))
