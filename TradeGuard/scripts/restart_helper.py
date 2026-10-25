@@ -5,8 +5,7 @@ Runs hidden (pythonw) at Windows logon. Every 15 s it looks into data/control/:
                            real trading is armed / a real position or order is open)
   multi_market.stop     -> scripts/stop_multi_market.ps1          (same safety checks, nothing started afterwards)
   multi_market.start    -> starts the scanner unless port 8780 is already taken
-  capitulation.restart  -> stops the capitulation bot process and starts it again
-  rotation.update       -> Rotation-Update.cmd (the same daily PAPER recalculation as the 03:20 task)
+  vivaly.restart        -> stops the new AI bot (PAPER, port 8800) and starts it again
 The flag is deleted before acting; the outcome is appended to data/control/restart.log (over 5 MB -> restart.log.1).
 Nothing else can be triggered: unknown files are ignored.
 
@@ -16,8 +15,8 @@ Watchdog (owner's decision 15.10.2026), every 2 minutes; writes data/control/hea
     A started scanner reconnects with the saved API key, but new real entries stay off until the owner
     presses «Запустить». A running scanner is never stopped or restarted here.
   - panel server (port 8790) down -> started (read-only viewer).
-  - capitulation bot / flow recorder: their lock file is free (process gone) -> started via their
-    Windows task (direct start as a fallback).
+  - new AI bot (port 8800, PAPER) down on two checks in a row -> started.
+  - flow recorder: its lock file is free (process gone) -> started via its Windows task (direct start as a fallback).
   - at most 3 automatic starts per service per hour.
   - free disk space < 30 GB -> log line.
   - once a day after 04:00 -> scripts/backup_project.py (zip without large databases, last 5 kept).
@@ -46,13 +45,9 @@ PYW = str(ROOT / ".venv" / "Scripts" / "pythonw.exe")
 PY = str(ROOT / ".venv" / "Scripts" / "python.exe")
 SCANNER_OFF = CTRL / "scanner.disabled"  # the owner stopped the scanner on purpose: the watchdog leaves it off
 
-CAPIT = ("$p = Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'python*' -and "
-         "$_.CommandLine -like '*backend.capitulation run*' }; $p | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }; "
-         "Start-Sleep 5; schtasks /Query /TN 'TradeGuard Capitulation PAPER' *> $null; "
-         "if ($LASTEXITCODE -eq 0) { schtasks /Run /TN 'TradeGuard Capitulation PAPER' | Out-Null } "
-         "else { Start-Process -FilePath '" + PYW +
-         "' -ArgumentList '-m','backend.capitulation','run' -WorkingDirectory '" + str(ROOT) + "' -WindowStyle Hidden }; "
-         "Write-Output ('stopped ' + @($p).Count + ', started')")
+VIVALY = ("$p = Get-NetTCPConnection -LocalPort 8800 -State Listen -ErrorAction SilentlyContinue | "
+          "Select-Object -ExpandProperty OwningProcess -Unique; $p | ForEach-Object { Stop-Process -Id $_ -Force }; "
+          "Write-Output ('stopped ' + @($p).Count)")
 
 
 def port_open(port: int) -> bool:
@@ -69,6 +64,13 @@ def spawn(args: list[str]) -> subprocess.Popen:
         return subprocess.Popen(args, cwd=ROOT, creationflags=DETACHED | NOWIN, close_fds=True)
 
 
+def start_vivaly() -> str:
+    if port_open(8800):
+        return "already running (port 8800 busy), nothing started"
+    p = spawn([PYW, "-m", "backend.vivaly"])
+    return f"started pid {p.pid}"
+
+
 def start_scanner() -> str:
     SCANNER_OFF.unlink(missing_ok=True)
     if port_open(8780):
@@ -81,8 +83,7 @@ JOBS = {
     "multi_market.restart": (PS + ["-File", str(ROOT / "scripts" / "restart_multi_market.ps1"), "-Yes"], 180),
     "multi_market.stop": (PS + ["-File", str(ROOT / "scripts" / "stop_multi_market.ps1")], 180),
     "multi_market.start": (start_scanner, 0),
-    "capitulation.restart": (PS + ["-Command", CAPIT], 180),
-    "rotation.update": (["cmd.exe", "/c", str(ROOT / "Rotation-Update.cmd")], 1800),
+    "vivaly.restart": (PS + ["-Command", VIVALY], 60),
 }
 
 
@@ -108,6 +109,9 @@ def run(name: str) -> None:
     log(f"{name}: exit {r.returncode} {out}")
     if name == "multi_market.restart" and r.returncode == 0:
         SCANNER_OFF.unlink(missing_ok=True)
+    if name == "vivaly.restart":
+        time.sleep(3)
+        log(f"{name}: {start_vivaly()}")
 
 
 # ---------------- watchdog ----------------
@@ -116,7 +120,6 @@ DISK_MIN_GB = 30
 BACKUP_AFTER_HOUR = 4
 HEALTH = CTRL / "health.json"
 SERVICES = {  # name: (lock file held by the running bot, Windows task, module)
-    "capitulation": (ROOT / "data" / "capitulation" / "bot.lock", "TradeGuard Capitulation PAPER", "backend.capitulation"),
     "flow": (ROOT / "data" / "flow" / "recorder.lock", "TradeGuard-Flow-Recorder", "backend.flow_recorder"),
 }
 
@@ -144,6 +147,7 @@ class Watchdog:
     def __init__(self) -> None:
         self.state: dict = {}
         self.down = 0
+        self.vivaly_down = 0
         self.starts: dict[str, list[float]] = {}
         try:
             self.last_backup = json.loads(HEALTH.read_text(encoding="utf-8")).get("last_backup_date")
@@ -194,6 +198,19 @@ class Watchdog:
             log(f"watchdog: panel server was down, started pid {p.pid}")
             self.state["panel"] = "started by watchdog"
 
+    def vivaly(self) -> None:
+        if port_open(8800):
+            self.vivaly_down = 0
+            self.note("vivaly", "ok")
+            return
+        self.vivaly_down += 1
+        if self.vivaly_down < 2:  # it may be restarting right now
+            return
+        if self.may_start("vivaly"):
+            self.vivaly_down = 0
+            log(f"watchdog: vivaly was down, {start_vivaly()}")
+            self.state["vivaly"] = "started by watchdog"
+
     def service(self, name: str) -> None:
         lock, task, module = SERVICES[name]
         if not lock_free(lock):
@@ -232,7 +249,7 @@ class Watchdog:
     def check(self) -> None:
         extra = {}
         steps = [("scanner", self.scanner), ("panel", self.panel),
-                 ("capitulation", lambda: self.service("capitulation")), ("flow", lambda: self.service("flow")),
+                 ("vivaly", self.vivaly), ("flow", lambda: self.service("flow")),
                  ("backup", self.backup)]
         for name, step in steps:
             try:

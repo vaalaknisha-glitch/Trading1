@@ -3,8 +3,8 @@
 Запуск: Health-Check.bat (или python scripts\\health_check.py).
 Пишет data\\control\\health_check.json (health.json — файл сторожа, его не трогаем) и печатает короткий отчёт:
   - сканер (порт 8780, ответ /api/status, жив ли цикл сделок), пульт (порт 8790);
-  - бот «Капитуляция» и запись потока: держат ли они свой файл блокировки (значит, процесс жив);
-  - свежесть данных: отчёт капитуляции, запись потока, пересчёт ротации;
+  - новый ИИ (порт 8800); запись потока: держит ли она свой файл блокировки (значит, процесс жив);
+  - свежесть данных: запись потока;
   - свободное место на диске и размер базы сканера;
   - дата последнего бекапа в _backups.
 """
@@ -83,18 +83,17 @@ def check() -> dict:
     else:
         h["problems"].append("сканер: " + h["scanner"])
     h["panel"] = "ok" if port_open(8790) else "не запущен"
-    for name, lock in (("capitulation", DATA / "capitulation" / "bot.lock"), ("flow", DATA / "flow" / "recorder.lock")):
+    h["vivaly"] = "ok" if port_open(8800) else "не запущен"
+    if h["vivaly"] != "ok":
+        h["problems"].append("новый ИИ: не запущен")
+    for name, lock in (("flow", DATA / "flow" / "recorder.lock"),):
         held = lock_held(lock)
         h[name] = "ok" if held else ("не запущен" if held is False else "неизвестно")
         if held is False:
             h["problems"].append(f"{name}: не запущен")
-    h["capitulation_report_age_min"] = age_min(DATA / "capitulation" / "report.html")
     h["flow_status_age_min"] = age_min(DATA / "flow" / "status.json")
-    h["rotation_log_age_h"] = (lambda m: None if m is None else round(m / 60, 1))(age_min(DATA / "rotation" / "update.log"))
     if (h["flow_status_age_min"] or 0) > 10:
         h["problems"].append(f"запись потока не обновлялась {h['flow_status_age_min']} мин")
-    if (h["rotation_log_age_h"] or 0) > 30:
-        h["problems"].append(f"ротация не пересчитывалась {h['rotation_log_age_h']} ч")
     free = shutil.disk_usage(ROOT).free / 1e9
     db = DATA / "multi_market" / "state.sqlite"
     h["disk_free_gb"] = round(free, 1)

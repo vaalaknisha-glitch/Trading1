@@ -1,6 +1,6 @@
 """python -m backend.panel {open|serve}
 
-One local page for all PAPER bots: summary, scanner, capitulation, rotation, service.
+One local page for all PAPER bots: summary, new AI, scanner, service, real trading.
 Also posts closed real trades to the owner's Telegram group when that is switched on (telegram_trades.py)
 and plays a sound on the PC when a trade opens or closes (sound_alerts.py).
 It only READS the bots' reports and databases (SQLite in read-only mode) and the scanner API.
@@ -13,7 +13,7 @@ serve — run the panel server in the foreground on http://127.0.0.1:8790.
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -28,7 +28,6 @@ import urllib.parse
 import urllib.request
 import webbrowser
 
-from backend.capitulation.config import BotConfig
 from backend.panel import scanner_trades, sound_alerts, telegram_trades
 
 PORT = 8790
@@ -38,14 +37,8 @@ SCANNER_ORIGINS = (SCANNER, "http://localhost:8780")
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data"
 CTRL = DATA / "control"
-REPORTS = {  # whitelist: url -> file
-    "/report/capitulation": DATA / "capitulation" / "report.html",
-    "/report/rotation/paper": DATA / "rotation" / "paper_report.html",
-    "/report/rotation/compact30": DATA / "rotation" / "compact30_report.html",
-}
-REPORT_SORT = Path(__file__).with_name("report_sort.js")
 LIVE_DB = DATA / "multi_market" / "live.sqlite"
-RESTART = {"capitulation": "capitulation.restart", "scanner": "multi_market.restart"}
+RESTART = {"vivaly": "vivaly.restart", "scanner": "multi_market.restart"}
 
 
 def _ro(path: Path) -> sqlite3.Connection | None:
@@ -76,48 +69,6 @@ def scanner() -> dict:
             "realized": p.get("realized_pnl"), "today": p.get("daily_pnl"), "closed": p.get("closed_count"),
             "open": len(p.get("positions") or []), "paper_on": p.get("enabled"),
             "markets": len(markets), "live": sum(m.get("quote_quality") == "LIVE" for m in markets)}
-
-
-def capitulation() -> dict:
-    try:
-        db = _ro(DATA / "capitulation" / "bot.sqlite")
-        if db is None:
-            return {"ok": False, "error": "нет базы бота"}
-        with db:
-            brains = {}
-            cfg = BotConfig()
-            for key, brain, cap in (("rule", "RULE", cfg.rule_capital), ("ai", "AI", cfg.ai_capital)):
-                r = db.execute("SELECT COUNT(*) n, COALESCE(SUM(pnl),0) pnl, COALESCE(SUM(pnl>0),0) win, "
-                               "AVG(ret) avg FROM trades WHERE brain=? AND closed_ms IS NOT NULL", (brain,)).fetchone()
-                o = db.execute("SELECT COUNT(*) FROM trades WHERE brain=? AND closed_ms IS NULL", (brain,)).fetchone()[0]
-                brains[key] = {"closed": r["n"], "pnl": r["pnl"], "win": r["win"], "avg_ret": r["avg"],
-                                 "open": o, "equity": cap + r["pnl"], "capital": cap}
-            c = db.execute("SELECT ms, error FROM cycles ORDER BY ms DESC LIMIT 1").fetchone()
-        age = _age(c["ms"]) if c else None
-        err = (c["error"] or (f"бот молчит {age // 60} мин — похоже, остановлен" if age >= 900 else None)) if c \
-            else "ещё не было ни одного цикла"
-        return {"ok": err is None, "last_cycle_age": age, "error": err, **brains}
-    except Exception as e:
-        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
-
-
-def rotation(name: str) -> dict:
-    try:
-        db = _ro(DATA / "rotation" / f"{name}.sqlite")
-        if db is None:
-            return {"ok": False, "error": "портфель ещё не создан"}
-        with db:
-            cap = float((db.execute("SELECT v FROM meta WHERE k='initial_capital'").fetchone() or ["1000"])[0])
-            d = db.execute("SELECT date, equity, processed_at FROM days ORDER BY day DESC LIMIT 1").fetchone()
-            n = db.execute("SELECT COUNT(*) FROM days").fetchone()[0]
-        if not d:
-            return {"ok": True, "capital": cap, "equity": cap, "days": 0, "date": None}
-        done = datetime.fromisoformat(d["processed_at"])
-        age_h = (datetime.now(timezone.utc) - done).total_seconds() / 3600
-        return {"ok": age_h < 36, "capital": cap, "equity": d["equity"], "days": n, "date": d["date"],
-                "error": None if age_h < 36 else f"не обновлялся {age_h:.0f} ч"}
-    except Exception as e:
-        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
 
 def real_trades() -> dict:
@@ -159,8 +110,7 @@ def restart_log(lines: int = 200, tail: int = 64 * 1024) -> list[str]:
 
 
 def summary() -> dict:
-    return {"now": datetime.now().strftime("%d.%m %H:%M:%S"), "scanner": scanner(), "capitulation": capitulation(),
-            "rotation": {n: rotation(n) for n in ("paper", "compact30")},
+    return {"now": datetime.now().strftime("%d.%m %H:%M:%S"), "scanner": scanner(),
             "restart_log": restart_log(), "helper": (CTRL / "restart.log").exists()}
 
 
@@ -219,14 +169,6 @@ class Handler(BaseHTTPRequestHandler):
                     since=num("since", 0, 0, 1e10), clean_only=q.get("clean") == "1"))
             except Exception as e:
                 return self._json({"error": f"{type(e).__name__}: {e}"}, 500)
-        if path in REPORTS:
-            f = REPORTS[path]
-            if f.exists():  # + click-to-sort on every table of the report (display only)
-                body, js = f.read_bytes(), b"<script>" + REPORT_SORT.read_bytes() + b"</script>"
-                body = body.replace(b"</body>", js + b"</body>", 1) if b"</body>" in body else body + js
-                return self._send(200, body, "text/html; charset=utf-8")
-            return self._send(200, "<p style='font:16px sans-serif;padding:24px'>Отчёт ещё не создан.</p>".encode(),
-                              "text/html; charset=utf-8")
         self._json({"error": "not found"}, 404)
 
     def do_POST(self):

@@ -20,7 +20,6 @@ from backend.market.rest import BybitRESTClient
 from backend.market.normalizer import normalize_instruments
 from backend.market.subscriptions import SubscriptionManager
 from backend.market.websocket import BybitPublicWebSocket
-from backend.rotation.config import EXCLUDED_BASES
 from .aggregation import RecorderBook, TradeSeconds
 from .storage import Store, atomic_json, day_of
 
@@ -29,6 +28,13 @@ ROOT = Path(__file__).resolve().parents[2] / 'data' / 'flow'
 TOPICS = ('publicTrade', 'allLiquidation', 'orderbook.50', 'tickers')
 TICKER_FIELDS = ('openInterest', 'openInterestValue', 'fundingRate', 'nextFundingTime',
                  'markPrice', 'indexPrice', 'lastPrice', 'bid1Price', 'ask1Price', 'turnover24h')
+
+# stocks, metals, stablecoins and fiat (kept from the removed rotation bot)
+EXCLUDED_BASES = frozenset({
+    'NVDA', 'SOXL', 'TSLA', 'AAPL', 'MSFT', 'AMZN', 'GOOGL', 'GOOG', 'META', 'NFLX', 'COIN', 'MSTR',
+    'HOOD', 'CRCL', 'SPY', 'QQQ', 'TQQQ', 'AMD', 'INTC', 'PLTR', 'BABA', 'XAU', 'XAUT', 'PAXG', 'XAG',
+    'USDC', 'USDE', 'FDUSD', 'DAI', 'TUSD', 'USDD', 'PYUSD', 'USD1', 'RLUSD', 'EUR', 'GBP',
+})
 
 
 def now_ms():

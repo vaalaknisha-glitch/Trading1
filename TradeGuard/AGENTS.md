@@ -9,14 +9,13 @@
 
 ## Текущее состояние (кратко)
 - Все боты работают в режиме PAPER (виртуальные сделки, данные Binance, без ключей и ордеров):
-  - `backend/capitulation` — правило «Капитуляция» (31 монета) + ИИ в тени;
-  - `backend/rotation` — недельная ротация, портфели `paper` (40 монет, 1x) и `compact30` (30 монет, 1x, вход частями);
-    TradFi-контракты (акции, нефть) исключаются автоматически;
+  - `backend/vivaly` — новый ИИ-бот (порт 8800): 100 монет, ИИ входа и выхода, обучение каждый час;
   - `backend/multi_market` — сканер 5m (порт 8780), обучаемые входы/выходы; доказанного преимущества пока нет,
     работает в PAPER ради сбора сделок;
   - `backend/flow_recorder` — запись потока сделок Bybit;
   - `backend/panel` — панель «Vivaly T-BOT» (`Trading-Panel.bat`).
-- Перезапуск ботов: `Restart-Capitulation.bat`, `Restart-Multi-Market.cmd`, `Stop-Scanner.bat` или флажок в `data\control\`
+- «Капитуляция» и «Ротация» удалены 26.10.2026, код на GitHub (ветка `archive/capitulation-rotation`).
+- Перезапуск ботов: `Restart-Vivaly.bat`, `Restart-Multi-Market.cmd`, `Stop-Scanner.bat` или флажок в `data\control\`
   (помощник `scripts\restart_helper.py`, только разрешённые действия). Панель перезапускается вручную: `Restart-Panel.bat`.
 
 ## Где что лежит
