@@ -142,6 +142,8 @@ pre{background:var(--card);border:1px solid var(--line);border-radius:8px;paddin
         <label title="Сколько раз проиграть звук подряд, чтобы точно услышать">Повтор<select id="sndRep"><option value="1">1 раз</option><option value="2">2 раза</option><option value="3">3 раза</option></select></label>
       </div>
       <table class="tt" style="max-width:640px"><tbody id="sndEv"></tbody></table>
+      <div class="btns" style="margin-top:10px;align-items:center"><button class="btn" id="sndUp">Загрузить свой звук…</button><input type="file" id="sndFile" accept=".wav,.mp3,audio/wav,audio/mpeg" style="display:none"><span class="fn" style="margin:0">WAV или MP3 до 5 МБ, играет до 10 секунд. После загрузки он появится в списках выше как «Свой: …».</span></div>
+      <div id="sndOwn" class="fn"></div>
       <div class="fn">Если не слышно: проверьте громкость Windows и что колонки/наушники включены. Громкость здесь — доля от громкости Windows.</div>
       <div id="sndMsg" class="fn" style="font-size:13px"></div>
       <div id="sndRecent" class="fn"></div>
@@ -282,6 +284,8 @@ function sndShow(s,full=true){if(!s)return;snd=s;
       +`<td><button class="btn" data-snd-play="${k}" style="padding:3px 10px" title="Проиграть сейчас">▶ Проверить</button></td></tr>`).join('');
     Object.entries(s.events).forEach(([k,e])=>{$(`[data-snd-on="${k}"]`).checked=e.on;$(`[data-snd="${k}"]`).value=e.sound;});}
   $('#sndVolV').textContent=$('#sndVol').value+' %';
+  const own=Object.entries(s.sounds).filter(([k])=>k.startsWith('file:'));
+  $('#sndOwn').innerHTML=own.length?'Свои звуки: '+own.map(([k,v])=>`${esc(v.replace(/^Свой: /,''))} <a href="#" data-snd-del="${esc(k)}" title="Удалить" style="color:var(--bad);text-decoration:none">✕</a>`).join(' · '):'';
   const any=s.enabled&&Object.values(s.events).some(e=>e.on);
   $('#sndDot').className='dot '+(any?(s.play_error?'bad':'ok'):'');
   $('#sndNav').textContent=any?'🔔':'🔕';$('#sndNav').style.color=any?'':'var(--muted)';
@@ -295,6 +299,16 @@ $('#snd').addEventListener('change',e=>{if(e.target.matches('input,select'))sndS
 $('#sndVol').oninput=()=>{$('#sndVolV').textContent=$('#sndVol').value+' %';};
 $('#snd').addEventListener('click',async e=>{const b=e.target.closest('[data-snd-play]');if(!b)return;const k=b.dataset.sndPlay;
   try{await sndPost('test',{sound:$(`[data-snd="${k}"]`).value,volume:+$('#sndVol').value,repeat:1});sndMsg('Играет на компьютере…');}catch(e){sndMsg('Не получилось: '+e.message,true);}});
+$('#sndUp').onclick=()=>$('#sndFile').click();
+$('#sndFile').onchange=async()=>{const f=$('#sndFile').files[0];$('#sndFile').value='';if(!f)return;
+  if(f.size>5*1024*1024)return sndMsg('Файл больше 5 МБ',true);sndMsg('Загружаем…');
+  try{const r=await fetch('/api/sound/upload?name='+encodeURIComponent(f.name),{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:f});
+    const j=await r.json();if(!r.ok||j.error)throw new Error(j.error||('HTTP '+r.status));
+    sndShow(j);sndMsg('Загружено: '+j.sounds[j.added]+'. Выберите его в списке у нужного события и нажмите «▶ Проверить».');}
+  catch(e){sndMsg('Не загружено: '+e.message,true);}};
+$('#snd').addEventListener('click',async e=>{const a=e.target.closest('[data-snd-del]');if(!a)return;e.preventDefault();
+  if(!confirm('Удалить звук «'+snd.sounds[a.dataset.sndDel]+'»?'))return;
+  try{sndShow(await sndPost('delete',{sound:a.dataset.sndDel}));sndMsg('Удалено.');}catch(e){sndMsg('Не удалено: '+e.message,true);}});
 $('#sndNav').onclick=()=>{show('svc');$('#snd').scrollIntoView({behavior:'smooth',block:'start'});};
 sndLoad();setInterval(()=>sndLoad(false),20000);
 

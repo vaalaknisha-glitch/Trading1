@@ -12,6 +12,7 @@ What it watches (new rows only, by id):
 
 Where things live (outside git):
   data/sound/settings.json  on/off, volume, repeats, sound per event
+  data/sound/custom/        own sounds uploaded from the panel (.wav/.mp3; WAV plays via winsound, MP3 via Windows MCI)
   data/sound/state.json     last ids already handled (so a panel restart neither repeats old sounds nor loses new ones)
 """
 from __future__ import annotations
@@ -99,30 +100,153 @@ def _samples(name: str) -> list[float]:
     raise ValueError(f"нет такого звука: {name}")
 
 
+def _wav_bytes(frames: bytes, channels: int, width: int, rate: int) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(channels)
+        w.setsampwidth(width)
+        w.setframerate(rate)
+        w.writeframes(frames)
+    return buf.getvalue()
+
+
+def _gain(volume: float) -> float:
+    return (max(0.0, min(100.0, volume)) / 100) ** 1.6  # perceptual: 50 sounds about half as loud
+
+
 def wav(name: str, volume: float, repeat: int = 1) -> bytes:
+    """A built-in sound as WAV bytes."""
     x = _samples(name)
     peak = max(abs(v) for v in x) or 1.0
-    gain = 0.9 * (max(0.0, min(100.0, volume)) / 100) ** 1.6 * 32767 / peak  # perceptual: 50 sounds about half as loud
+    gain = 0.9 * _gain(volume) * 32767 / peak
     fade = int(RATE * 0.01)
     one = [x[i] * gain * min(1.0, (len(x) - i) / fade) for i in range(len(x))]  # no click at the end
     gap = [0.0] * int(RATE * 0.35)
     allx = (one + gap) * (max(1, min(3, repeat)) - 1) + one
-    buf = io.BytesIO()
-    with wave.open(buf, "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(RATE)
-        w.writeframes(struct.pack(f"<{len(allx)}h", *(int(v) for v in allx)))
-    return buf.getvalue()
+    return _wav_bytes(struct.pack(f"<{len(allx)}h", *(int(v) for v in allx)), 1, 2, RATE)
+
+
+# ---------- own sounds (files the owner uploaded) ----------
+
+CUSTOM = DIR / "custom"
+MAX_UPLOAD = 5 * 1024 * 1024
+MAX_PLAY_S = 10  # a long song is cut, so one signal can not block the next ones
+
+
+def sounds() -> dict:
+    """Built-in sounds + uploaded files ("file:<name>")."""
+    own = {}
+    if CUSTOM.is_dir():
+        for f in sorted(CUSTOM.iterdir()):
+            if f.suffix.lower() in (".wav", ".mp3"):
+                own["file:" + f.name] = "Свой: " + f.stem
+    return {**SOUNDS, **own}
+
+
+def _custom(name: str) -> Path | None:
+    if not name.startswith("file:"):
+        return None
+    f = CUSTOM / Path(name[5:]).name  # name only: no way out of the folder
+    return f if f.is_file() else None
+
+
+def upload(filename: str, data: bytes) -> dict:
+    stem = "".join(c for c in Path(filename or "").stem if c.isalnum() or c in " -_.").strip(" .")[:40] or "звук"
+    ext = Path(filename or "").suffix.lower()
+    if ext not in (".wav", ".mp3"):
+        raise ValueError("нужен файл .wav или .mp3")
+    if not data or len(data) > MAX_UPLOAD:
+        raise ValueError("файл пустой или больше 5 МБ")
+    if ext == ".wav" and not (data[:4] == b"RIFF" and data[8:12] == b"WAVE"):
+        raise ValueError("это не WAV-файл")
+    if ext == ".mp3" and not (data[:3] == b"ID3" or (data[0] == 0xFF and data[1] & 0xE0 == 0xE0)):
+        raise ValueError("это не MP3-файл")
+    CUSTOM.mkdir(parents=True, exist_ok=True)
+    tmp = CUSTOM / (stem + ext + ".tmp")
+    tmp.write_bytes(data)
+    tmp.replace(CUSTOM / (stem + ext))
+    return {**status(), "added": "file:" + stem + ext}
+
+
+def delete(name: str) -> dict:
+    f = _custom(name)
+    if f is None:
+        raise ValueError("такого своего звука нет")
+    f.unlink()
+    with _lock:  # events that used it go back to their default sound
+        st = settings()
+        for k, e in st["events"].items():
+            if e["sound"] == name:
+                e["sound"] = DEFAULTS["events"][k]["sound"]
+        _write("settings.json", st)
+    return status()
+
+
+def _scaled_wav(f: Path, volume: float, repeat: int) -> bytes | None:
+    """An uploaded WAV at the chosen volume, or None when it is not plain 8/16-bit PCM (then MCI plays it)."""
+    try:
+        with wave.open(str(f), "rb") as w:
+            ch, width, rate = w.getnchannels(), w.getsampwidth(), w.getframerate()
+            frames = w.readframes(min(w.getnframes(), rate * MAX_PLAY_S))
+    except (wave.Error, EOFError, OSError):
+        return None
+    g = _gain(volume)
+    if width == 2:
+        n = len(frames) // 2
+        frames = struct.pack(f"<{n}h", *(int(v * g) for v in struct.unpack(f"<{n}h", frames[:n * 2])))
+    elif width == 1:
+        frames = bytes(int((b - 128) * g) + 128 for b in frames)
+    else:
+        return None
+    gap = bytes(width * ch * int(rate * 0.35)) if width == 2 else bytes([128]) * (ch * int(rate * 0.35))
+    reps = max(1, min(3, repeat))
+    return _wav_bytes((frames + gap) * (reps - 1) + frames, ch, width, rate)
+
+
+def _mci(f: Path, volume: float, repeat: int) -> None:
+    """MP3 (or an unusual WAV) through the Windows media player API, with volume."""
+    import ctypes
+    winmm = ctypes.windll.winmm
+
+    def cmd(c: str) -> None:
+        err = winmm.mciSendStringW(c, None, 0, None)
+        if err:
+            buf = ctypes.create_unicode_buffer(256)
+            winmm.mciGetErrorStringW(err, buf, 256)
+            raise OSError(f"MCI: {buf.value or err}")
+
+    alias = "vivalysnd"
+    winmm.mciSendStringW(f"close {alias}", None, 0, None)  # in case an earlier play was cut off
+    cmd(f'open "{f}" type mpegvideo alias {alias}')
+    try:
+        cmd(f"set {alias} time format milliseconds")
+        cmd(f"setaudio {alias} volume to {int(_gain(volume) * 1000)}")
+        for i in range(max(1, min(3, repeat))):
+            if i:
+                time.sleep(0.35)
+            cmd(f"play {alias} from 0 to {MAX_PLAY_S * 1000} wait")
+    finally:
+        winmm.mciSendStringW(f"close {alias}", None, 0, None)
+
+
+def _render_and_play(name: str, volume: float, repeat: int) -> None:
+    import winsound
+    f = _custom(name)
+    if f is None:
+        data = wav(name if name in SOUNDS else "bell", volume, repeat)  # a deleted own sound falls back to the bell
+    else:
+        data = _scaled_wav(f, volume, repeat) if f.suffix.lower() == ".wav" else None
+        if data is None:
+            return _mci(f, volume, repeat)
+    winsound.PlaySound(data, winsound.SND_MEMORY)  # SND_MEMORY can not be async, hence the player thread
 
 
 def _player() -> None:
     global _error
     while True:
-        data = _play.get()
+        job = _play.get()
         try:
-            import winsound
-            winsound.PlaySound(data, winsound.SND_MEMORY)  # SND_MEMORY can not be async, hence this thread
+            _render_and_play(*job)
             _error = None
         except ImportError:
             _error = "звук работает только на Windows"
@@ -132,7 +256,7 @@ def _player() -> None:
 
 def play(name: str, volume: float, repeat: int = 1) -> None:
     try:
-        _play.put_nowait(wav(name, volume, repeat))
+        _play.put_nowait((name, volume, repeat))
     except queue.Full:  # many events at once: the ones already queued are enough
         pass
 
@@ -161,11 +285,11 @@ def settings() -> dict:
 
 
 def save(body: dict) -> dict:
-    ev = body.get("events") or {}
+    ev, own = body.get("events") or {}, sounds()
     s = {"enabled": bool(body.get("enabled")), "volume": max(0, min(100, int(float(body.get("volume", 70))))),
          "repeat": max(1, min(3, int(body.get("repeat", 1)))),
          "events": {k: {"on": bool((ev.get(k) or {}).get("on")),
-                        "sound": (ev.get(k) or {}).get("sound") if (ev.get(k) or {}).get("sound") in SOUNDS else d["sound"]}
+                        "sound": (ev.get(k) or {}).get("sound") if (ev.get(k) or {}).get("sound") in own else d["sound"]}
                     for k, d in DEFAULTS["events"].items()}}
     with _lock:
         _write("settings.json", s)
@@ -173,7 +297,7 @@ def save(body: dict) -> dict:
 
 
 def status() -> dict:
-    return {**settings(), "sounds": SOUNDS, "names": EVENTS, "recent": _recent[:10], "play_error": _error}
+    return {**settings(), "sounds": sounds(), "names": EVENTS, "recent": _recent[:10], "play_error": _error}
 
 
 # ---------- watcher ----------
