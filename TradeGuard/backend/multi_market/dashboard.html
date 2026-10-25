@@ -286,6 +286,9 @@ function tradeChartButton(p,table){
 // entry model's expectation at the entry, R after costs (1R = initial stop distance)
 function entryAiR(p){const v=p.entry_values_r||p.decision?.entry_values_r,f=x=>x==null||!Number.isFinite(Number(x))?'—':(x>0?'+':x<0?'−':'')+Math.abs(x).toFixed(2)+'R';
  return v?'лонг '+f(v.LONG)+' · шорт '+f(v.SHORT):'Оценки нет';}
+function entryAiSmall(p){const v=p.entry_values_r||p.decision?.entry_values_r;if(!v)return '';const f=x=>x==null||!Number.isFinite(Number(x))?'—':(x>0?'+':x<0?'−':'')+Math.abs(x).toFixed(2)+'R',
+ one=(k,n)=>p.side===k?'<b style="color:var(--ink)">'+n+' '+f(v[k])+'</b>':n+' '+f(v[k]);
+ return '<small title="ИИ входа ожидал при входе, после затрат (1R = расстояние до начального стопа)">ИИ: '+one('LONG','Л')+' · '+one('SHORT','Ш')+'</small>';}
 function renderTradeChartFacts(p){
  $('tradeChartTitle').textContent=p.symbol+' · '+(p.side==='SHORT'?'SHORT':p.side==='LONG'?'LONG':'Сторона неизвестна')+' · '+p.tradeKind+' сделка';
  const closed=p.closed!=null;
@@ -563,7 +566,7 @@ function buildReal(sec){
   const note=!allTrades&&rows.length>=100?'<p class="rv-hint">Показаны последние 100 сделок. Вся история появится после перезапуска пульта (Restart-Panel.bat).</p>':'';
   return note+'<div class="scroll"><table class="rv-tt"><thead><tr>'+head+'</tr></thead><tbody>'+
    list.map(p=>{const x=exitPx(p),mv=val(p,'move');return `<tr><td>${tradeChartButton({...p,exit:x},id)}<b>${sym(p)}</b>${side(p)}</td><td>${tms(p.opened)}</td><td>${dur((p.closed||0)-p.opened)}</td><td class="rv-usd">${marginOf(p)==null?'—':fx(marginOf(p))} / ${fx(notional(p))}<small>плечо ${p.limits?.leverage??'—'}x</small></td>`+
-    `<td>${number(p.entry,6)} → ${x?number(x,6):'—'}${mv==null?'':`<small>цена ${mv>=0?'+':''}${fx(mv)} %</small>`}</td><td class="rv-usd">${p.fees_usdt==null?'—':fx(p.fees_usdt)}</td><td class="rv-usd">${sgn(p.pnl)}</td><td>${pct(roe(p,p.pnl))}</td><td class="l">${esc(RS[p.reason]||p.reason||'—')}</td><td class="rv-pctlev">${p.limits?.leverage??'—'}x</td></tr>`;}).join('')+'</tbody></table></div>';};
+    `<td>${number(p.entry,6)} → ${x?number(x,6):'—'}${mv==null?'':`<small>цена ${mv>=0?'+':''}${fx(mv)} %</small>`}${entryAiSmall(p)}</td><td class="rv-usd">${p.fees_usdt==null?'—':fx(p.fees_usdt)}</td><td class="rv-usd">${sgn(p.pnl)}</td><td>${pct(roe(p,p.pnl))}</td><td class="l">${esc(RS[p.reason]||p.reason||'—')}</td><td class="rv-pctlev">${p.limits?.leverage??'—'}x</td></tr>`;}).join('')+'</tbody></table></div>';};
  // chart dialog of a real trade: PNL % first, USDT only when shown
  const baseFacts=window.renderTradeChartFacts;
  window.renderTradeChartFacts=function(p){baseFacts(p);if(p.tradeKind!=='Реальная')return;const closed=p.closed!=null,v=closed?p.pnl:p.unrealized,m=marginOf(p);
@@ -690,7 +693,7 @@ const baseHistory=window.renderPaperHistory;
 window.renderPaperHistory=function(history){baseHistory(history);const rows=sortedTrades(history.trades||[],true,'trades');if(!rows.length)return;const id='trades';
  $('trades').innerHTML='<div class="scroll"><table class="ov-tt"><thead><tr>'+sortTh(id,'symbol','Монета')+sortTh(id,'opened','Открыта')+sortTh(id,'entry','Вход → выход','r')+sortTh(id,'result','Итог, USDT','r')+sortTh(id,'fees','Комиссии','r')+sortTh(id,'decision','Причина закрытия')+'</tr></thead><tbody>'+
   rows.map(p=>{const m=move(p,p.exit);return `<tr><td>${tradeChartButton(p,id)}<b>${esc(String(p.symbol).replace(/USDT$/,''))}</b>${sideTag(p)}${gapTag(p)}</td>`+
-   `<td>${tShort(p.opened)}<small>${p.closed?'держали '+tDur(p.closed-p.opened):''}</small></td><td class="r">${number(p.entry,6)} → ${number(p.exit,6)}<small>${m==null?'':'цена '+num(Math.abs(m),2)+(m>=0?' % в нашу сторону':' % против нас')}</small></td>`+
+   `<td>${tShort(p.opened)}<small>${p.closed?'держали '+tDur(p.closed-p.opened):''}</small></td><td class="r">${number(p.entry,6)} → ${number(p.exit,6)}<small>${m==null?'':'цена '+num(Math.abs(m),2)+(m>=0?' % в нашу сторону':' % против нас')}</small>${entryAiSmall(p)}</td>`+
    `<td class="r">${sg(p.pnl)}</td><td class="r">${num(p.fees)}</td><td>${esc(labels[p.reason]||p.reason||'—')}</td></tr>`;}).join('')+'</tbody></table></div>';};
 if(paperResults.history)window.renderPaperHistory(paperResults.history);
 {const h=$('ovHistory');if(h)h.open=true;}
