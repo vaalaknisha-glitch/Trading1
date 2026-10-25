@@ -82,7 +82,6 @@ pre{background:var(--card);border:1px solid var(--line);border-radius:8px;paddin
 .svcs>div{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
 .svcs b{display:block;font-size:14px;font-weight:600}.svcs small{display:block;color:var(--muted);font-size:12px;margin-top:2px}
 .big{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums;margin:2px 0 6px}
-.params{display:grid;grid-template-columns:repeat(auto-fill,minmax(440px,1fr));gap:0 28px}.params .row{gap:16px}.params .row>span:first-child{flex:none}.params .row>span:last-child{text-align:right}
 </style>
 </head>
 <body>
@@ -96,15 +95,13 @@ pre{background:var(--card);border:1px solid var(--line);border-radius:8px;paddin
 </nav>
 <main>
   <section id="sum" class="on"><div class="pad">
-    <h1 class="t">Сводка</h1><p class="sub">Что сейчас работает, какие стратегии торгуют, сколько принесли и с какими настройками.</p>
-    <h3 class="rowh">Что работает</h3><div class="svcs" id="sumSvc"></div>
+    <h1 class="t" style="margin-bottom:14px">Сводка</h1><div class="svcs" id="sumSvc"></div>
     <h3 class="rowh">Стратегии сканера (виртуальные деньги)</h3><div class="cards two" id="sumAcc"></div>
     <h3 class="rowh">Реальная торговля</h3><div class="cards two" id="sumReal"></div>
     <h3 class="rowh">ИИ и обучение</h3><div class="cards two" id="sumAi"></div>
-    <h3 class="rowh">Настройки сканера</h3><div class="card"><div class="params" id="sumSet"></div></div>
-    <p class="note">Сводка обновляется каждые 15 секунд. Статистика стратегий и реальной торговли считается заново с 26.10.2026 (запуск нового ИИ); старые сделки не удалены.</p></div></section>
+    <h3 class="rowh">Настройки сканера</h3><div class="card"><div class="kv" id="sumSet"></div></div></div></section>
   <section id="ai" class="frame"><iframe data-src="http://127.0.0.1:8800/"></iframe></section>
-  <section id="real" class="frame"><div class="bar" id="realBar" style="background:var(--card);color:var(--text)"><b id="realBarState">Реальная торговля: проверяем состояние…</b>&nbsp;Binance, настоящие деньги. Сканер торгует виртуально.</div><iframe data-src="http://127.0.0.1:8780/?view=real"></iframe></section>
+  <section id="real" class="frame"><iframe data-src="http://127.0.0.1:8780/?view=real"></iframe></section>
   <section id="svc"><div class="pad">
     <h1 class="t">Служебное</h1><p class="sub">Перезапуск, звук, Telegram и журнал сторожа.</p>
     <div class="cards two">
@@ -207,7 +204,7 @@ function renderSum(){
   const tg=d.telegram||{}, snd=d.sound||{}, sndOn=snd.enabled&&Object.values(snd.events||{}).some(e=>e.on);
   const checked=h.checked?new Date(h.checked):null, dogAge=checked?(Date.now()-checked)/1000:null;
   $('#sumSvc').innerHTML=[
-    tile(!!v,'Сканер (новый ИИ)',scanState),
+    tile(!!v,'Сканер',scanState),
     tile(R.ok?(R.armed?true:null):false,'Реальная торговля',!R.ok?'модуль не отвечает':R.armed?'включена: бот открывает реальные сделки':R.connected?'выключена (ключ подключён, новых сделок нет)':'выключена, ключ не подключён'),
     tile(h.flow==null?null:ok(h.flow)||h.flow==='started by watchdog','Запись рыночных данных',h.flow==null?'нет данных от сторожа':ok(h.flow)?'пишет стакан и сделки Bybit':'перезапущена сторожем'),
     tile(dogAge!=null&&dogAge<600,'Сторож',dogAge==null?'не установлен или не запущен':dogAge<600?`проверяет всё каждые 2 минуты, бекап ${h.last_backup_date?new Date(h.last_backup_date).toLocaleDateString('ru-RU'):'ещё не делался'}`:'давно не отвечал — запустите «Vivaly BOT.bat»'),
@@ -224,8 +221,7 @@ function renderSum(){
       row('Закрыто сделок',all.trades?`${all.trades}, в плюс ${Math.round(all.wins/all.trades*100)} %`:'пока нет')+
       row('Сегодня',`${sgn(t.pnl)}${t.trades?` · ${t.trades} сд.`:''}`)+
       row('Открыто сейчас',`${a.positions.length} из ${s.max_positions}`+(a.positions.length?` · ${sgn(a.unrealized)}`:''))+
-      row('Комиссии / funding',`${num(all.fees)} / ${num(all.funding,3)} USDT`)+
-      `<div class="fn">Каждая сделка: маржа ${num(s.margin,0)} USDT, плечо ${num(s.leverage,0)}x (позиция ${num(s.margin*s.leverage,0)} USDT), до ${s.max_positions} сделок сразу, по одной на монету. ${s.leverage>1?'Изолированная маржа: если стоп ИИ дальше ликвидации, сделка пропускается.':'Без плеча — ликвидации нет.'}</div>`);}).join('')
+      row('Комиссии / funding',`${num(all.fees)} / ${num(all.funding,3)} USDT`));}).join('')
     :card('Стратегии сканера','ai',false,'<div class="fn">Сканер не отвечает, данных нет.</div>');
   // real trading (old entry AI on Binance until the new AI is moved there)
   const rs=R.settings||{}, p=R.position;
@@ -240,8 +236,7 @@ function renderSum(){
     row('Плечо',rs.leverage==null?'—':rs.leverage+'x, '+(rs.margin_mode==='CROSSED'?'кросс-маржа':'изолированная'))+
     row('Макс. убыток на стопе',rs.risk_percent==null?'—':num(rs.risk_percent,1)+' % депозита')+
     row('После убыточной сделки',rs.stop_after_loss?'стоп новых входов':'продолжает')+
-    row('Сделок одновременно','1')+
-    `<div class="fn">Реальные сделки пока открывает прежний ИИ входа. На новый ИИ реал переключится после его обучения и проверки. Параметры меняются только во вкладке «Реальная торговля» при выключенной торговле.</div>`);
+    row('Сделок одновременно','1'));
   // AI and training
   const tr=v&&v.training||{}, rep=tr.last_report, set=v&&v.settings||{};
   const every=Math.round((set.train_every_s||3600)/60);
@@ -253,19 +248,19 @@ function renderSum(){
    +card('Обучение по расписанию','ai',v?!(rep&&rep.error&&rep.error!=='too little data'):false,
     row('Расписание',`каждые ${every===60?'60 минут':every+' мин'}, на данных за ${set.train_days||30} дней`)+
     row('Последнее',rep?`${dtm(rep.started)}${rep.seconds?` (${Math.round(rep.seconds/60)} мин)`:''}`:'ещё не было')+
-    row('Результат',trainText(rep))+row('Следующее',next)+
-    `<div class="fn">Каждый час обучаются новые версии (на 7, 14 и 30 днях) и сравниваются с текущей на последних ${set.test_hours||6} часах, которых они не видели. Включается та, что заработала больше.</div>`);
+    row('Результат',trainText(rep))+row('Следующее',next));
   // settings of the scanner
   const S=set, f=x=>num(x*100,3).replace(/0+$/,'').replace(/,$/,'');
+  const it=(k,v)=>`<div><span>${k}</span><b style="font-size:14px;font-weight:500">${v}</b></div>`;
   $('#sumSet').innerHTML=v?[
-    row('Монеты',`${S.universe_size} самых ликвидных фьючерсов Binance (USDT), без акций и монет младше 7 дней`),
-    row('Стоп',`выбирает ИИ для каждой сделки: от 0,4 до 7 %`),
-    row('Безубыток',`после +${num(S.be_at_r,0)}R стоп переносится в безубыток`),
-    row('Выход','ИИ выхода решает каждую минуту, держать или закрыть'),
-    row('Вход','ИИ выбирает монету и сторону каждые 5 минут'),
-    row('Порог входа',`ожидание не меньше +${num(S.min_edge_pct,2)} % после комиссий`),
-    row('Пауза монеты',`${Math.round(S.pause_after_stop_s/60)} мин после убыточного стопа`),
-    row('Комиссии',`${f(S.taker_fee)} % рыночные, ${f(S.maker_fee)} % лимитные, проскальзывание ${f(S.slippage)} %`),
+    it('Монеты',`топ-${S.universe_size} Binance по обороту`),
+    it('Вход','ИИ, каждые 5 минут'),
+    it('Порог входа',`от +${num(S.min_edge_pct,2)} % после комиссий`),
+    it('Стоп','выбирает ИИ: 0,4–7 %'),
+    it('Безубыток',`после +${num(S.be_at_r,0)}R`),
+    it('Выход','ИИ, каждую минуту'),
+    it('Пауза монеты',`${Math.round(S.pause_after_stop_s/60)} мин после стопа`),
+    it('Комиссии',`${f(S.taker_fee)} % / ${f(S.maker_fee)} %`),
   ].join(''):'<div class="fn">Сканер не отвечает.</div>';
 }
 
@@ -367,12 +362,6 @@ sndLoad();setInterval(()=>sndLoad(false),20000);
 
 try{const t=localStorage.getItem('tab'); if(t&&$('#'+t)) show(t);}catch(e){}
 load(); setInterval(load,15000);
-</script>
-<script>
-// the real-trading page reports its on/off state; green = live entries on, red = off
-addEventListener('message',e=>{const r=e.data&&e.data.vivalyReal;if(!r||!/^http:\/\/(127\.0\.0\.1|localhost):8780$/.test(e.origin))return;
-  const bar=document.getElementById('realBar');bar.style.background=r.armed?'#166534':'var(--card)';bar.style.color=r.armed?'#fff':'var(--text)';
-  document.getElementById('realBarState').textContent=r.armed?'● Реальная торговля включена.':'○ Реальная торговля выключена.';});
 </script>
 </body>
 </html>
