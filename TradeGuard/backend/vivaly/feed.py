@@ -188,10 +188,11 @@ class Feed:
             p = line.split(',')
             try:
                 ts = calendar.timegm(time.strptime(p[0], '%Y-%m-%d %H:%M:%S'))
-                t.append(ts // 60 * 60)
-                vals.append([float(p[3]), float(p[5]), float(p[6])])
+                row = [float(p[3]), float(p[5]), float(p[6])]  # parse first: a row with an empty field is skipped whole
             except (ValueError, IndexError):
                 continue
+            t.append(ts // 60 * 60)
+            vals.append(row)
         if t:
             self.store.write(symbol, np.array(t), np.array(vals), ('oi_value', 'top_pos_ratio', 'global_acc_ratio'))
         return True

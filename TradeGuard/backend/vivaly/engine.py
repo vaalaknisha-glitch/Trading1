@@ -149,6 +149,7 @@ class Engine:
                 try:
                     await self.load_symbol(sym, days)
                     self.ready.add(sym)
+                    self.errors.pop('history ' + sym, None)
                 except Exception as exc:
                     self.errors['history ' + sym] = type(exc).__name__ + ': ' + str(exc)[:120]
                 self.backfill['done'] = len(self.ready & set(self.universe))
