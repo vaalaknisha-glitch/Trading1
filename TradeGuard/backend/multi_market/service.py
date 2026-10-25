@@ -362,16 +362,8 @@ class Service:
                             self.action_process=subprocess.Popen([sys.executable,'-m','backend.multi_market.action_learning'],stdout=out,stderr=err,
                                 creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
                         self.last_action_attempt=time.time()
-                count=self.store.db.execute('SELECT count(*) FROM samples WHERE outcome IN (0,1,2)').fetchone()[0]
-                # The informational retrain reloads the whole samples table; when it crashed, last_training_rows was never written
-                # and it was relaunched every 300 s. The attempt is recorded before the launch, and relaunches are at most every 6 h.
-                attempt=self.store.get('last_training_attempt',{})
-                if MODEL.exists() and count-max(self.store.get('last_training_rows',0),attempt.get('rows',0))>=1000 and time.time()-attempt.get('t',0)>=6*3600:
-                    if self.training_process is None or self.training_process.poll() is not None:
-                        self.store.set('last_training_attempt',dict(rows=count,t=time.time()))
-                        with (HOME/'retrain.log').open('a') as out,(HOME/'retrain.err').open('a') as err:
-                            self.training_process=subprocess.Popen([sys.executable,'-m','backend.multi_market.learning','--update'],
-                                stdout=out,stderr=err,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+                # 25.10: the informational «±1 ATR in 30m» classifier is no longer retrained (owner's decision): it does not
+                # take part in entries or exits and its retrain only loaded the PC. The saved model is still shown on the page.
                 exit_count=self.exit_experience.status()['usable']
                 busy=any(p is not None and p.poll() is None for p in (self.action_process,self.training_process,self.exit_process))
                 if not self.paper_exit_policy.enabled and exit_count>=400 and exit_count-self.store.get('exit_last_scheduled_count',0)>=100 and not busy and time.time()-self.last_exit_attempt>=900:
