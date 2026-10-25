@@ -148,3 +148,33 @@ def test_bar_store_merge(tmp_path):
     st.write('AUSDT', t[2:], np.c_[np.full(3, np.nan), np.full(3, 7.0)], ('close', 'oi_value'))
     tt, x = st.load('AUSDT', int(t[0]), int(t[-1]) + 60)
     assert list(x[:, C['close']]) == [0, 1, 2, 3, 4] and np.isnan(x[0, C['oi_value']]) and x[3, C['oi_value']] == 7
+
+
+def test_metrics_row_with_empty_field_is_skipped(tmp_path, monkeypatch):
+    import asyncio, io, zipfile
+    from backend.vivaly import feed as feed_mod
+    import time
+    day = 1790000000 // 86400
+    date = time.strftime('%Y-%m-%d', time.gmtime(day * 86400))
+    rows = ['create_time,symbol,sum_open_interest,sum_open_interest_value,a,top,glob']
+    for i in range(288):
+        rows.append(f'{date} {i // 12:02d}:{i % 12 * 5:02d}:00,X,1,{100 + i},1,1.5,2.0')
+    rows[10] = rows[10].replace(',1.5,', ',,')  # Binance sometimes leaves a field empty
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w') as z:
+        z.writestr('m.csv', '\n'.join(rows))
+
+    class Client:
+        def __init__(self, *a, **k): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): pass
+        async def get(self, url):
+            return type('R', (), {'status_code': 200, 'content': buf.getvalue()})()
+
+    monkeypatch.setattr(feed_mod.httpx, 'AsyncClient', Client)
+    store = BarStore(tmp_path)
+    f = feed_mod.Feed.__new__(feed_mod.Feed)
+    f.store = store
+    assert asyncio.run(f.backfill_metrics('XUSDT', day))
+    _, x = store.load('XUSDT', day * 86400, (day + 1) * 86400)
+    assert np.isfinite(x[:, C['oi_value']]).sum() == 287
