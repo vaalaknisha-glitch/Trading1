@@ -11,6 +11,7 @@ from .bars import BarStore, C, COLS, fill
 from .config import HOME, ROOT, STOP_GRID_PCT, Settings, liquidation_distance
 from .feed import Feed
 from .paper import Paper, Store
+from .real import Real
 from . import features, train
 
 MINUTE = 60
@@ -62,6 +63,7 @@ class Engine:
         self.store = Store()
         self.settings = Settings(**self.store.get('settings', {}))
         self.paper = Paper(self.store, self.settings)
+        self.real = Real(self.settings)
         self.bars = BarStore()
         self.feed = Feed(self.bars)
         self.feed.on_quote = self.on_quote
@@ -86,6 +88,7 @@ class Engine:
     def on_quote(self, s, bid, ask, now):
         for trade in self.paper.tick(s, bid, ask, now):
             self.store.event('CLOSE', trade)
+        self.real.on_quote(s, bid, ask, now)
 
     def on_minute(self, s, t, row):
         self.buffer.setdefault(s, []).append((t, row))
@@ -128,7 +131,7 @@ class Engine:
                 picked.append(need)
         self.universe = picked
         cache.write_text(json.dumps(dict(symbols=picked, tradfi=known, t=time.time())), encoding='utf8')
-        await self.feed.subscribe(list(dict.fromkeys(picked + sorted(self.paper.open_symbols()))))
+        await self.feed.subscribe(list(dict.fromkeys(picked + sorted(self.paper.open_symbols() | set(self.real.state['positions'])))))
 
     async def fill_history(self):
         s = self.settings
@@ -249,7 +252,10 @@ class Engine:
         X = train.candidates(names, matrix)
         pred = self.model['entry'].predict(X).reshape(len(matrix), -1)
         now = self.feed.now()
-        table, opened = [], []
+        table, opened, real_wanted = [], [], []
+        real_lev = self.real.limits.leverage
+        real_liq = 1 / real_lev - self.settings.maintenance_margin - 0.002 if real_lev > 1 else 1.0
+        real_allowed = np.array([p / 100 + self.settings.round_trip_cost() < real_liq for p in STOP_GRID_PCT])
         order = np.argsort(-pred.max(1))
         for i in order:
             sym = got[i][0]
@@ -263,6 +269,12 @@ class Engine:
             table.append(row)
             if not q or now - q['t'] > 10:
                 continue
+            if self.real.armed:
+                side_i, level, value, take = train.choose(pred[i:i + 1], self.settings, real_allowed)
+                if take[0]:
+                    real_wanted.append((float(value[0]), sym, 'LONG' if side_i[0] == 1 else 'SHORT', STOP_GRID_PCT[level[0]],
+                                        dict(model=self.model['id'], expected_pct=float(value[0]), stop_pct=STOP_GRID_PCT[level[0]],
+                                             long=row['long_best'], short=row['short_best'], t=boundary)))
             for name, acc in self.paper.accounts.items():
                 liq = liquidation_distance(acc.leverage, self.settings.maintenance_margin) if acc.leverage > 1 else 1.0
                 allowed = np.array([p / 100 + self.settings.round_trip_cost() < liq for p in STOP_GRID_PCT])
@@ -276,6 +288,15 @@ class Engine:
                 if p:
                     opened.append(dict(account=name, symbol=sym, side=s_name, stop_pct=p['stop_pct'],
                                        expected_pct=round(float(value[0]), 3)))
+        for value, sym, side, stop_pct, decision in sorted(real_wanted, key=lambda r: -r[0]):
+            if not self.real.armed or self.real.free_slots() <= 0:
+                break
+            try:
+                if await self.real.enter(sym, side, stop_pct, decision):
+                    opened.append(dict(account='REAL', symbol=sym, side=side, stop_pct=stop_pct, expected_pct=round(value, 3)))
+            except Exception as exc:
+                self.real.error(exc)
+                break
         self.last_round = dict(t=boundary, candidates=table[:30], opened=opened, coins=len(got),
                                above_edge=int((pred.max(1) >= self.settings.min_edge_pct).sum()), note=None)
 
@@ -290,7 +311,7 @@ class Engine:
         if not self.model or self.model['exit'] is None:
             self.last_exit = dict(t=self.feed.now(), decisions=[], note='выход по стопу и безубытку (ИИ выхода не лучше правила)')
             return
-        symbols = sorted(self.paper.open_symbols() & set(self.rings))
+        symbols = sorted((self.paper.open_symbols() | set(self.real.state['positions'])) & set(self.rings))
         loop = asyncio.get_running_loop()
         rows = await asyncio.gather(*(loop.run_in_executor(self.pool, self.market_row, s) for s in symbols))
         decisions = []
@@ -305,9 +326,10 @@ class Engine:
             q = self.feed.quotes.get(sym)
             if not q or now - q['t'] > 10:
                 continue
-            for account, book in self.paper.positions.items():
+            books = list(self.paper.positions.items()) + [('REAL', self.real.state['positions'])]
+            for account, book in books:
                 p = book.get(sym)
-                if not p:
+                if not p or p.get('closing'):
                     continue
                 price = q['bid'] if p['side'] == 'LONG' else q['ask']
                 x = np.concatenate([vec, np.array(self.position_state(p, price), dtype=np.float32)])[None, :]
@@ -315,7 +337,12 @@ class Engine:
                 p['exit_ai_pct'] = round(hold, 3)
                 close = hold < -self.settings.exit_margin_pct and now - p['opened'] >= 300
                 decisions.append(dict(account=account, symbol=sym, hold_value_pct=round(hold, 3), action='CLOSE' if close else 'HOLD'))
-                if close:
+                if close and account == 'REAL':
+                    try:
+                        await self.real.ai_close(sym)
+                    except Exception as exc:
+                        self.real.error(exc)
+                elif close:
                     trade = self.paper.close(account, sym, price, 'AI_EXIT', now)
                     self.store.event('CLOSE', trade)
         self.last_exit = dict(t=now, decisions=decisions, note=None)
@@ -379,7 +406,7 @@ class Engine:
 
     async def run(self):
         tasks = [self.universe_loop(), self.fill_history(), self.clockwork(), self.trainer_loop(), self.flusher(),
-                 self.status_loop()]
+                 self.status_loop(), self.real.loop()]
         await asyncio.gather(*tasks)
 
     # ------------------------------------------------------------------ status
@@ -397,5 +424,7 @@ class Engine:
                     ws_errors=self.feed.last_error, ws_url=self.feed.ws_url, feed_errors=dict(self.feed.errors), errors=self.errors,
                     model=dict(id=m['id'], exit_mode=m['meta'].get('exit_mode'), entry_variant=m['meta'].get('entry_variant'),
                                trained=m['meta'].get('trained'), features=len(m['meta']['names'])) if m else None,
-                    training=self.training, accounts=accounts, last_round=self.last_round, last_exit=self.last_exit,
+                    training=self.training, accounts=accounts,
+                    real=dict(connected=self.real.client is not None, armed=self.real.armed, note=self.real.note,
+                              positions=len(self.real.state['positions']), settings=self.real.limits.model_dump()), last_round=self.last_round, last_exit=self.last_exit,
                     settings=self.settings.model_dump(), trades=self.store.trades(limit=100))
