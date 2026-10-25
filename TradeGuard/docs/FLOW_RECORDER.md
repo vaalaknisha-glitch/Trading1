@@ -2,8 +2,8 @@
 
 Отдельный пакет `backend/flow_recorder`, отдельный процесс и каталог `data/flow`.
 Он не использует ключи, не отправляет ордера, не импортирует торговые сервисы и не пишет в
-`backend/multi_market`, `backend/rotation`, их базы или настройки. Из rotation импортируется
-только существующий список `EXCLUDED_BASES`.
+`backend/multi_market`, его базы или настройки. Список `EXCLUDED_BASES` (из удалённого бота
+ротации) теперь лежит в самом `recorder.py`.
 
 ## Запуск
 
@@ -39,8 +39,8 @@ powershell -ExecutionPolicy Bypass -File scripts\install_flow_task.ps1
 плюс BTCUSDT и ETHUSDT, если они не вошли в тридцатку. Итого 30–32 символа.
 Снимок списка сохраняется в `data/flow/universe/YYYY-MM-DD.json`.
 Обновление ежедневно в 00:05 UTC; после отсутствия сети повтор через минуту.
-На перезапуске используется уже сохранённый список дня. Список исключённых баз берётся из
-`backend.rotation.config.EXCLUDED_BASES` без его изменения. Дополнительно исключаются официальные
+На перезапуске используется уже сохранённый список дня. Список исключённых баз —
+`EXCLUDED_BASES` в `recorder.py` (тот же, что был у ротации). Дополнительно исключаются официальные
 типы Bybit `stock`, `commodity`, `ETF`, `forex`, `xstocks`, `mstocks`: это закрывает пропуски
 статического списка (например, MU/Micron). Используются [официальные symbolType](https://bybit-exchange.github.io/docs/v5/enum#symboltype).
 

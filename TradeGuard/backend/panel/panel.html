@@ -86,8 +86,6 @@ pre{background:var(--card);border:1px solid var(--line);border-radius:8px;paddin
   <button data-tab="ai" style="color:#5aa2ff">Новый ИИ</button>
   <button data-tab="scan">Сканер</button>
   <button data-tab="trd">Сделки сканера</button>
-  <button data-tab="cap">Капитуляция</button>
-  <button data-tab="rot">Ротация</button>
   <button data-tab="svc">Служебное</button>
   <button data-tab="real" style="color:#f59e0b">Реальная торговля</button>
   <span class="sub" id="upd"></span>
@@ -96,8 +94,7 @@ pre{background:var(--card);border:1px solid var(--line);border-radius:8px;paddin
 <main>
   <section id="sum" class="on"><div class="pad">
     <h3 class="rowh">Виртуальный счёт</h3><div class="cards two" id="row1"></div>
-    <h3 class="rowh">Капитуляция</h3><div class="cards two" id="row2"></div>
-    <h3 class="rowh">Ротация</h3><div class="cards two" id="row3"></div>
+    <h3 class="rowh">Новый ИИ</h3><div class="cards two" id="row2"></div>
     <p class="note">Все боты торгуют виртуальными деньгами (реальных ордеров нет). Сводка обновляется каждые 15 секунд, статистика сделок — раз в минуту.</p></div></section>
   <section id="ai" class="frame"><iframe data-src="http://127.0.0.1:8800/"></iframe></section>
   <section id="scan" class="frame"><iframe data-src="http://127.0.0.1:8780/"></iframe></section>
@@ -119,22 +116,17 @@ pre{background:var(--card);border:1px solid var(--line);border-radius:8px;paddin
     <button class="btn" id="t_more2" style="display:none;margin-top:10px">Показать ещё</button>
     <div class="info" id="t_info"><b>i</b><ul id="t_note"></ul></div>
   </div></section>
-  <section id="cap" class="frame"><iframe data-src="/report/capitulation"></iframe></section>
-  <section id="rot" class="frame">
-    <div class="bar"><button data-rot="paper" class="on">Основной (1x)</button><button data-rot="compact30">30 монет (1x)</button></div>
-    <iframe id="rotframe" data-src="/report/rotation/paper"></iframe>
-  </section>
   <section id="real" class="frame"><div class="bar" id="realBar" style="background:var(--card);color:var(--text)"><b id="realBarState">Реальная торговля: проверяем состояние…</b>&nbsp;Binance. Все остальные вкладки — виртуальные деньги.</div><iframe data-src="http://127.0.0.1:8780/?view=real"></iframe></section>
   <section id="svc"><div class="pad">
     <h1 class="t">Служебное</h1><p class="sub">Перезапуск ботов и журнал помощника перезапуска.</p>
     <div class="cards two">
       <div class="card"><h3>Перезапуск</h3>
         <div class="fn" style="margin:0">Через «помощник перезапуска» (задача Windows), выполняется за 15–30 секунд. Сканер не перезапустится, пока включена реальная торговля или открыта реальная позиция.</div>
-        <div class="btns"><button class="btn" data-restart="capitulation">Перезапустить «Капитуляцию»</button><button class="btn" data-restart="scanner">Перезапустить сканер</button></div>
+        <div class="btns"><button class="btn" data-restart="vivaly">Перезапустить новый ИИ</button><button class="btn" data-restart="scanner">Перезапустить сканер</button></div>
         <div id="rmsg" class="fn"></div></div>
       <div class="card"><h3>Ярлыки в C:\Trading\TradeGuard</h3>
         <div class="lnk"><code>Trading-Panel.bat</code><span>открыть этот пульт</span><code>Restart-Panel.bat</code><span>перезапустить пульт</span><code>Start-Multi-Market.bat</code><span>запустить сканер</span>
-        <code>Capitulation-Bot.bat</code><span>запустить «Капитуляцию»</span><code>Rotation-Update.cmd</code><span>обновить ротацию вручную</span><code>Install-Restart-Helper.bat</code><span>установить помощник</span></div></div>
+        <code>Start-Vivaly.bat</code><span>запустить новый ИИ</span><code>Restart-Vivaly.bat</code><span>перезапустить новый ИИ</span><code>Install-Restart-Helper.bat</code><span>установить помощник</span></div></div>
     </div>
     <div class="card" id="snd" style="margin-top:12px"><h3><span><span class="dot" id="sndDot"></span>Звук при сделках</span></h3>
       <div class="fn" style="margin:0 0 10px;font-size:13px">Звук играет прямо на компьютере (через колонки Windows), когда бот открывает или закрывает сделку. Работает, даже если окно пульта свёрнуто или закрыто — нужен только запущенный пульт (сторож его поднимает сам). Проверка новых сделок каждые 3 секунды. Торговлю это не затрагивает. Настройки сохраняются сразу.</div>
@@ -190,9 +182,7 @@ function show(tab){
   try{localStorage.setItem('tab',tab)}catch(e){}
 }
 $$('nav button').forEach(b=>b.onclick=()=>show(b.dataset.tab));
-document.addEventListener('click',e=>{const g=e.target.closest('[data-go]'); if(g){show(g.dataset.go.split(':')[0]); const r=g.dataset.go.split(':')[1]; if(r) setRot(r);}});
-function setRot(n){$$('[data-rot]').forEach(b=>b.classList.toggle('on',b.dataset.rot===n)); const f=$('#rotframe'); f.dataset.src='/report/rotation/'+n; f.src=f.dataset.src;}
-$$('[data-rot]').forEach(b=>b.onclick=()=>setRot(b.dataset.rot));
+document.addEventListener('click',e=>{const g=e.target.closest('[data-go]'); if(g) show(g.dataset.go);});
 $$('[data-restart]').forEach(b=>b.onclick=async()=>{
   if(!confirm(b.textContent+'?')) return;
   try{const r=await fetch('/api/restart/'+b.dataset.restart,{method:'POST'}); $('#rmsg').textContent=(await r.json()).message||'Ошибка';}
@@ -202,26 +192,27 @@ $$('[data-restart]').forEach(b=>b.onclick=async()=>{
 async function load(){
   let d; try{d=await (await fetch('/api/summary')).json();}catch(e){$('#upd').textContent='пульт не отвечает'; return;}
   $('#upd').textContent='обновлено '+d.now;
-  const s=d.scanner, c=d.capitulation, rp=d.rotation.paper, rc=d.rotation.compact30;
-  const rot=(r,name,key)=>card(name,'rot:'+key,r.ok,[
-    row('Баланс',usd(r.equity)+pct(r.equity,r.capital)),
-    row('Дней в работе',r.days??'—'),
-    row('Последний день',r.date?r.date.split('-').reverse().join('.'):'—')],r.error);
-  lastSum=d; renderScan();
-  const capCard=(b,name)=>card(name,'cap',c.ok,[
-      row('Закрыто сделок',b?`${b.closed}${b.closed?` / ${Math.round(b.win/b.closed*100)} % в плюс`:''}`:'—'),
-      row('Результат',b?sgn(b.pnl):'—'),
-      row('Открыто позиций',b?b.open||0:'—'),
-      row('Последний цикл',ago(c.last_cycle_age))],c.ok?null:c.error);
-  $('#row2').innerHTML=capCard(c.rule,'Правило (торгует)')+capCard(c.ai,'ИИ (тень, только тест)');
-  $('#row3').innerHTML=[rot(rp,'Ротация — основная (1x)','paper'),rot(rc,'Ротация — 30 монет (1x)','compact30')].join('');
+  lastSum=d; renderScan(); loadAi();
   logLines=d.restart_log; logRender(d.helper);
+}
+
+// ---- Сводка: новый ИИ (его сервер на порту 8800 сам разрешает чтение статуса) ----
+async function loadAi(){
+  let v; try{v=await (await fetch('http://127.0.0.1:8800/api/status')).json();}
+  catch(e){$('#row2').innerHTML=card('Новый ИИ','ai',false,[],'новый ИИ не отвечает — запустите Start-Vivaly.bat'); return;}
+  const err=Object.values(v.errors||{})[0]||null, ok=Object.values(v.ws||{}).every(x=>x==='LIVE')&&!err;
+  $('#row2').innerHTML=Object.entries(v.accounts||{}).map(([n,a])=>card(`Счёт ${n}: ${a.settings.margin} USDT, ${a.settings.leverage}x`,'ai',ok,[
+    row('Закрыто сделок',`${a.all.trades}${a.all.trades?` / ${Math.round(a.all.wins/a.all.trades*100)} % в плюс`:''}`),
+    row('Результат',sgn(a.all.pnl)),
+    row('Сегодня',sgn(a.today.pnl)),
+    row('Открыто позиций',`${a.positions.length} из ${a.settings.max_positions}`+(a.positions.length?`, сейчас ${sgn(a.unrealized)}`:''))],err)).join('')
+    ||card('Новый ИИ','ai',ok,[row('Состояние',v.model?'модель готова':'загружает историю, модели ещё нет')],err);
 }
 
 // ---- Служебное: журнал помощника ----
 let logLines=[];
-const SVC={scanner:'сканер',panel:'пульт',capitulation:'«Капитуляция»',flow:'запись потока',disk:'диск'};
-const ACT={'multi_market.restart':'Перезапуск сканера','multi_market.stop':'Остановка сканера','multi_market.start':'Запуск сканера','capitulation.restart':'Перезапуск «Капитуляции»','rotation.update':'Обновление ротации'};
+const SVC={scanner:'сканер',panel:'пульт',vivaly:'новый ИИ',capitulation:'«Капитуляция»',flow:'запись потока',disk:'диск'};
+const ACT={'vivaly.restart':'Перезапуск нового ИИ','multi_market.restart':'Перезапуск сканера','multi_market.stop':'Остановка сканера','multi_market.start':'Запуск сканера','capitulation.restart':'Перезапуск «Капитуляции»','rotation.update':'Обновление ротации'};
 function logParse(l){const m=/^(\d{4})-(\d\d)-(\d\d) (\d\d:\d\d:\d\d) (.*)$/.exec(l);if(!m)return {t:'',ev:'',st:'',det:l,ok:false};
   const t=`${m[3]}.${m[2]}.${m[1]} ${m[4]}`,x=m[5];let r;
   if(r=/^watchdog: (\w+) ok$/.exec(x))return {t,ev:`Сторож: ${SVC[r[1]]||r[1]} в норме`,st:'ok',det:'',ok:true};
