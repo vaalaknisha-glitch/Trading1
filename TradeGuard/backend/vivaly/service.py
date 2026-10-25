@@ -2,12 +2,18 @@
 import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
-from fastapi import FastAPI
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse, JSONResponse, Response
+from pydantic import BaseModel, ConfigDict, Field
+from backend.multi_market.binance_live import LiveError
+from .config import PORT
 from .engine import Engine
 from .store_json import safe
 
 engine: Engine | None = None
+# Real-trading buttons may come only from this PC: the bot's own page or the panel (port 8790).
+ORIGINS = {f'http://{h}:{p}' for h in ('127.0.0.1', 'localhost') for p in (8790, PORT)}
+HOSTS = {f'{h}:{PORT}' for h in ('127.0.0.1', 'localhost')}
 
 
 @asynccontextmanager
@@ -19,6 +25,7 @@ async def lifespan(app):
     task.cancel()
     engine.flush()
     engine.paper.save()
+    await engine.real.shutdown()
 
 
 app = FastAPI(lifespan=lifespan)
@@ -26,14 +33,103 @@ app = FastAPI(lifespan=lifespan)
 
 @app.middleware('http')
 async def cors(request, call_next):
+    origin = request.headers.get('origin')
+    if request.url.path.startswith('/api/real'):
+        if request.headers.get('host') not in HOSTS or (origin is not None and origin not in ORIGINS):
+            return JSONResponse({'error': 'FORBIDDEN'}, status_code=403)
+        if request.method == 'OPTIONS':
+            response = Response(status_code=204)
+            response.headers['Access-Control-Allow-Methods'] = 'GET, POST'
+            response.headers['Access-Control-Allow-Headers'] = 'Content-Type'
+        else:
+            response = await call_next(request)
+        if origin:
+            response.headers['Access-Control-Allow-Origin'] = origin
+            response.headers['Vary'] = 'Origin'
+        return response
     response = await call_next(request)
     response.headers['Access-Control-Allow-Origin'] = '*'  # the panel (port 8790) reads the status
     return response
 
 
+class Body(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+
+class ConnectBody(Body):
+    key: str | None = Field(None, max_length=200)
+    secret: str | None = Field(None, max_length=200)
+    remember: bool = False
+
+
+class ArmBody(Body):
+    on: bool
+
+
+class DisconnectBody(Body):
+    forget: bool = False
+
+
+def need_json(request: Request):
+    # A JSON body forces the browser's preflight check for other sites: a plain form post cannot press the buttons.
+    if not request.headers.get('content-type', '').startswith('application/json'):
+        raise LiveError('JSON_REQUIRED')
+
+
+async def act(request, action):
+    try:
+        need_json(request)
+        await action()
+    except LiveError as exc:
+        return JSONResponse(safe(dict(ok=False, error=str(exc), real=engine.real.status())), status_code=409)
+    return JSONResponse(safe(dict(ok=True, real=engine.real.status())))
+
+
 @app.get('/api/status')
 async def status():
     return JSONResponse(safe(engine.status()))
+
+
+@app.get('/api/real')
+async def real_status():
+    return JSONResponse(safe(engine.real.status()))
+
+
+@app.post('/api/real/connect')
+async def real_connect(body: ConnectBody, request: Request):
+    if (body.key is None) != (body.secret is None):
+        return JSONResponse(dict(ok=False, error='KEY_AND_SECRET_TOGETHER'), status_code=422)
+    return await act(request, lambda: engine.real.connect(body.key, body.secret, body.remember))
+
+
+@app.post('/api/real/arm')
+async def real_arm(body: ArmBody, request: Request):
+    return await act(request, lambda: engine.real.arm(body.on))
+
+
+@app.post('/api/real/settings')
+async def real_settings(request: Request):
+    async def apply():
+        need_json(request)
+        try:
+            values = await request.json()
+        except ValueError:
+            raise LiveError('JSON_REQUIRED') from None
+        try:
+            await engine.real.configure(values)
+        except ValueError as exc:      # pydantic validation: wrong number
+            raise LiveError('INVALID_SETTINGS', str(exc).splitlines()[0][:80]) from None
+    return await act(request, apply)
+
+
+@app.post('/api/real/close_all')
+async def real_close_all(request: Request):
+    return await act(request, engine.real.close_all)
+
+
+@app.post('/api/real/disconnect')
+async def real_disconnect(body: DisconnectBody, request: Request):
+    return await act(request, lambda: engine.real.disconnect(body.forget))
 
 
 @app.get('/', response_class=HTMLResponse)
