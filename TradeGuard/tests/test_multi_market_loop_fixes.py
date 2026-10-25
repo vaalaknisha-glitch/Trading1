@@ -133,7 +133,7 @@ def test_background_count_never_counts_on_caller(tmp_path):
         time.sleep(.02)
     assert c.get()==(1,);s.db.close()
 
-def test_classifier_retrain_attempt_recorded_and_throttled(store,monkeypatch,tmp_path):
+def test_classifier_is_not_retrained(store,monkeypatch,tmp_path):
     import subprocess
     monkeypatch.setattr(asyncio,'sleep',end_loop);monkeypatch.setattr(module,'HOME',tmp_path)
     (tmp_path/'m').write_text('x');monkeypatch.setattr(module,'MODEL',tmp_path/'m');monkeypatch.setattr(module,'ACTION_MODEL',tmp_path/'m')
@@ -147,10 +147,7 @@ def test_classifier_retrain_attempt_recorded_and_throttled(store,monkeypatch,tmp
     s.exit_experience=SimpleNamespace(status=lambda:{'usable':0});s.action_process=s.training_process=s.exit_process=None
     s.last_action_attempt=s.last_exit_attempt=time.time()
     with pytest.raises(StopLoop):asyncio.run(s.learning())
-    assert len(launched)==1 and store.get('last_training_attempt')['rows']==1000 and store.get('last_training_rows') is None
-    with store.db:store.db.executemany('INSERT INTO samples VALUES (?,?,1,1,?,1)',[('Y',i,'{}') for i in range(1000)])
-    with pytest.raises(StopLoop):asyncio.run(s.learning())
-    assert len(launched)==1 and s.loops['learning']['state']=='RUNNING'  # 1000 new rows, but under 6 h since the attempt
+    assert launched==[] and store.get('last_training_attempt') is None and s.loops['learning']['state']=='RUNNING'
 
 def test_health_check_flags_stuck_or_degraded_scanner(monkeypatch):
     import importlib.util
