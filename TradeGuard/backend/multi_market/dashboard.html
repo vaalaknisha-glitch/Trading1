@@ -388,7 +388,7 @@ function buildReal(sec){
  .rv-sum{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));padding:12px 4px}.rv-sum>div{padding:2px 14px;border-left:1px solid var(--line);min-width:0}.rv-sum>div:first-child{border-left:0}
  .rv-sum>div>span{display:block;font-size:12px;color:var(--mute)}.rv-sum b{font-size:17px;font-weight:600;white-space:nowrap}.rv-sum small{display:block;font-size:11px;color:var(--mute)}
  @media(max-width:800px){.rv-sum{grid-template-columns:repeat(3,minmax(0,1fr))}.rv-sum>div:nth-child(4){border-left:0}}
- #status{background:none!important;border:0!important;padding:0 4px!important;margin:0 0 -4px!important;color:var(--mute);font-size:13px}
+ #status{display:none!important}
  .rv-pos{color:var(--pos)}.rv-neg{color:var(--neg)}
  #rvSaveMsg{margin:10px 0 0;font-size:14px}#rvSaveMsg.ok{color:var(--pos)}#rvSaveMsg.bad{color:var(--neg)}#rvSaveMsg:empty{display:none}
  .rv-tt{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}.rv-tt th,.rv-tt td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}.rv-tt th:first-child,.rv-tt td:first-child{text-align:left}.rv-tt th{color:var(--mute);font-weight:500}.rv-tt td.l,.rv-tt th.l{text-align:left}
@@ -410,16 +410,21 @@ function buildReal(sec){
  const top=$('status');
  // 1. state + start/stop
  const st=mk('','rv-state');st.append($('realStatus'),$('realToggle'),$('realClose'),$('realMessage'));
- const hint=document.createElement('p');hint.className='rv-hint';hint.style.width='100%';
- hint.textContent='Binance USDT-M, настоящие деньги. Одна позиция за раз, стоп стоит на бирже. «Остановить» запрещает новые входы, открытая позиция доводится до закрытия. Закрытие окна пульта торговлю не останавливает.';
- st.append(hint);top.after(st);
+ top.after(st);
  // 2. key
  const key=mk('Ключ API Binance');key.append($('realConnect'));
  const kh=document.createElement('p');kh.className='rv-hint';kh.textContent='С галочкой «Запомнить» ключ хранится на этом ПК в зашифрованном виде и после перезапуска подключается сам; торговля при этом остаётся выключенной до кнопки «Запустить». Ключу нужно только право торговли фьючерсами, без вывода средств.';
  key.append(kh);
- const sum=mk('','rv-sum');sum.id='rvSum';st.after(sum);
+ const sum=mk('','rv-sum');sum.id='rvSum';
  // 3. settings: one column, description on the right. Position size = deposit x leverage (computed, not typed).
- const set=mk('Параметры торговли');const form=$('realSettings');form.noValidate=true;set.append(form);sum.after(set);
+ const set=mk('','rv-in rv-min');const form=$('realSettings');form.noValidate=true;
+ const sh=document.createElement('div');sh.className='rv-inh';sh.innerHTML='<b>Параметры</b><button type="button" class="rv-more">пояснения</button>';
+ sh.querySelector('button').onclick=e=>{const m=set.classList.toggle('rv-min');e.target.textContent=m?'пояснения':'скрыть пояснения';};
+ set.append(sh,form);st.append(set);st.after(sum);
+ const css4=document.createElement('style');css4.textContent=`.rv-state>.rv-in{flex-basis:100%;margin:2px 0 0;padding:14px 0 0;border:0;border-top:1px solid var(--line);border-radius:0;background:none}
+ .rv-inh{display:flex;align-items:center;gap:12px;margin-bottom:10px;font-size:15px}.rv-more{margin-left:auto;border:0;background:none;color:var(--mute);text-decoration:underline;cursor:pointer;font-size:13px;padding:0}
+ .rv-min .rv-rows{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px 18px}.rv-min .rv-row{display:block;border:0;padding:0}
+ .rv-min .rv-d,.rv-min #realSettingsNote,.rv-min #realPreview{display:none}.rv-min .rv-row label,.rv-min .rv-row>div>div:first-child{font-size:13px!important;color:var(--mute)}.rv-min .rv-auto{font-size:17px;padding:8px 0}`;document.head.append(css4);
  const css2=document.createElement('style');css2.textContent=`.rv-rows{display:flex;flex-direction:column;gap:0}
  .rv-row{display:grid;grid-template-columns:minmax(220px,300px) 1fr;gap:18px;padding:14px 0;border-bottom:1px solid var(--line);align-items:start}
  .rv-row:last-child{border:0}.rv-row label{display:flex;flex-direction:column;gap:6px;font-size:14px;color:var(--ink)}
@@ -489,7 +494,7 @@ function buildReal(sec){
  const th=document.createElement('h3');th.style.cssText='font-size:14px;margin:18px 0 6px';th.textContent='Закрытые сделки';
  pos.append(ph,$('realPositions'),th,$('realTrades'));const tp=document.createElement('p');tp.className='rv-hint';
  tp.textContent='Итог сделки — после комиссий (комиссия в BNB пересчитана в USDT). Funding входит только в результат счёта за сегодня.';pos.append(tp);
- set.after(pos);pos.after(key);
+ sum.after(pos);pos.after(key);
  sec.remove();
  // save: a confirmation under the button, checked against what the bot itself reports back
  const saveBtn=form.querySelector('button[type=submit]');const sm=document.createElement('p');sm.id='rvSaveMsg';saveBtn.after(sm);
