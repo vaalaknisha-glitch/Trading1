@@ -64,7 +64,14 @@ def _trade(db: sqlite3.Connection, tid: int, t: dict) -> dict:
     return dict(id=tid, symbol=t["symbol"], side=t["side"], entry=t["entry"], exit=t["exit"], qty=t["qty"],
                 opened=t["opened"], closed=t["closed"], reason=t.get("reason"), gapped=t.get("quality") == "GAPPED",
                 pnl=t.get("pnl", 0.0), fees=t.get("fees", 0.0),
-                adverse=adverse, ret=ret, stop_dist=stop_dist)
+                adverse=adverse, ret=ret, stop_dist=stop_dist, entry_values_r=_entry_values(t))
+
+
+def _entry_values(t: dict) -> dict | None:
+    """What the entry model expected for LONG and SHORT at this entry, in R after costs (None: not stored or no model)."""
+    v = (t.get("decision") or {}).get("entry_values_r") or {}
+    out = {k: float(v[k]) for k in ("LONG", "SHORT") if isinstance(v.get(k), (int, float))}
+    return out or None
 
 
 def _load() -> list[dict]:

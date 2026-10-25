@@ -410,7 +410,10 @@ async function miniChart(t,box){
   const mark=(tm,v,lab,col)=>`<path d="M${L} ${y(v)}H${W-R}" stroke="${col}" stroke-dasharray="4 4" opacity=".55"/><circle cx="${x(tm)}" cy="${y(v)}" r="5" fill="${col}" stroke="${CARD}" stroke-width="2"/><text x="${W-R+4}" y="${y(v)+4}" font-size="11" fill="${col}">${lab} ${px(v)}</text>`;
   out.push(mark(t.opened,t.entry,'Вход',ACC),mark(t.closed,t.exit,'Выход',zone));
   [t0,(t0+t1)/2,t1].forEach((v,i)=>out.push(`<text x="${x(v)}" y="${H-8}" font-size="11" fill="${MUT}" text-anchor="${['start','middle','end'][i]}">${dt(v)}</text>`));
-  box.innerHTML=out.join('')+'</svg>'+`<p class="cap">${esc(t.symbol)} · ${iv[1]} свечи · вход ${dt(t.opened)} → выход ${dt(t.closed)} (держали ${dur(t.closed-t.opened)}) · ${t.side==='LONG'?'лонг':'шорт'}, ${REASON[t.reason]||t.reason||''}. Зелёная/красная зона — время в сделке.</p>`;}
+  box.innerHTML=out.join('')+'</svg>'+`<p class="cap">${esc(t.symbol)} · ${iv[1]} свечи · вход ${dt(t.opened)} → выход ${dt(t.closed)} (держали ${dur(t.closed-t.opened)}) · ${t.side==='LONG'?'лонг':'шорт'}, ${REASON[t.reason]||t.reason||''}. ${aiR(t)}Зелёная/красная зона — время в сделке.</p>`;}
+// entry model's expectation at the entry, R after costs (1R = initial stop distance); a trade without it was exploratory or older
+function aiR(t){const v=t.entry_values_r,f=x=>x==null?'—':(x>0?'+':x<0?'−':'')+Math.abs(x).toFixed(2)+'R';
+  return v?`ИИ входа ожидал: лонг ${f(v.LONG)}, шорт ${f(v.SHORT)}. `:'ИИ входа: оценки нет. ';}
 $('#t_go').onclick=tLoad; $('#t_mode').onchange=tLoad; $('#t_more2').onclick=()=>tRender(true);
 
 // ---- Сводка, ряд 1: сканер как есть и мой расчёт ----

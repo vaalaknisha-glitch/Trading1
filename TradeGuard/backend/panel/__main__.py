@@ -133,6 +133,7 @@ def real_trades() -> dict:
             ex = [f for f in fills if f.get("orderId") != t.get("entry_order_id")]
             qty = sum(float(f["qty"]) for f in ex)
             t["exit"] = sum(float(f["price"]) * float(f["qty"]) for f in ex) / qty if qty else None
+            t["entry_values_r"] = scanner_trades._entry_values(t)
             for k in ("decision", "exit_decision"):
                 t.pop(k, None)
             out.append(t)
