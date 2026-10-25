@@ -803,5 +803,24 @@ loadCmp();setInterval(loadCmp,60000);
  // fed by the existing 3 s status poll of the real view (no extra /api/status requests)
 })();
 </script>
+<script>
+/* 23.10: short reference line — which entry and exit new trades use and from which date (scanner and real view) */
+(()=>{const REAL=new URLSearchParams(location.search).get('view')==='real';
+ const d=t=>t?new Date(t*1000).toLocaleDateString('ru-RU',{day:'2-digit',month:'2-digit'}):'?';
+ const RULE='правило: стоп 2 ATR, цель 2R, на +1R б/у и трейлинг';
+ const exit=m=>!m?null:m.mode==='RULE'?RULE+' (с '+d(m.since)+')':'ИИ выхода, версия '+m.version+' от '+d(m.created);
+ const box=document.createElement('section');box.className='card';box.id='mlInfo';box.style.cssText='font-size:14px;padding:10px 14px';
+ const place=()=>{if(box.isConnected)return;const a=REAL?document.querySelector('.rv-state'):document.getElementById('ovStrip')||document.querySelector('header');if(a)a.after(box);};
+ const draw=s=>{place();const al=s.action_learning||{},pp=s.dynamic_exit?.paper_policy||{},m=pp.models;
+  const entry='ИИ входа, модель от '+d(al.created)+(REAL?' (те же сигналы, что у сканера, плюс фильтры реала)':'');
+  let ex=exit(REAL?m?.real:m?.paper);
+  if(!ex)ex=pp.state==='RULE'?RULE+(REAL?' — ИИ-выход для реала включится после перезапуска сканера':''):pp.state==='SEQUENTIAL_PAPER'?'ИИ выхода':'—';
+  const pos=REAL?s.real?.position:null,pm=pos?.exit_policy_mode;
+  box.innerHTML='<b>Вход:</b> '+entry+'<br><b>Выход новых сделок:</b> '+ex+
+   (pm?'<br><small class="muted">Открытая сделка ведётся тем выходом, с которым открылась: '+(pm==='RULE'?'правило':'ИИ')+'.</small>':'');};
+ const poll=async()=>{try{draw(await (await fetch('/api/status',{cache:'no-store'})).json());}catch(e){}};
+ setTimeout(poll,300);setInterval(poll,30000);
+})();
+</script>
 <!-- UI_OVERLAY_END -->
 </html>
