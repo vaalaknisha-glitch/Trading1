@@ -283,10 +283,13 @@ function tradeChartButton(p,table){
  if(tradeChartTrades.size>1500)tradeChartTrades.delete(tradeChartTrades.keys().next().value);
  return '<button type="button" class="trade-chart-open" data-trade-chart="'+esc(key)+'" title="График сделки: вход и выход" aria-label="График сделки '+esc(p.symbol)+' '+esc(fmt(p.opened))+'">+</button>';
 }
+// entry model's expectation at the entry, R after costs (1R = initial stop distance)
+function entryAiR(p){const v=p.entry_values_r||p.decision?.entry_values_r,f=x=>x==null||!Number.isFinite(Number(x))?'—':(x>0?'+':x<0?'−':'')+Math.abs(x).toFixed(2)+'R';
+ return v?'лонг '+f(v.LONG)+' · шорт '+f(v.SHORT):'Оценки нет';}
 function renderTradeChartFacts(p){
  $('tradeChartTitle').textContent=p.symbol+' · '+(p.side==='SHORT'?'SHORT':p.side==='LONG'?'LONG':'Сторона неизвестна')+' · '+p.tradeKind+' сделка';
  const closed=p.closed!=null;
- const rows=[['Вход',number(p.entry,8)+' · '+fmt(p.opened)],['Выход',closed?number(p.exit,8)+' · '+fmt(p.closed):'Позиция ещё открыта'],['Результат, USDT',number(closed?p.pnl:p.unrealized,4)+(closed?' после комиссий':' · текущая оценка')],['Причина выхода',closed?(labels[p.reason]||p.reason||'Не указана'):'—'],['Наблюдение',p.quality==='OBSERVED_QUOTES'?'Без разрывов':p.quality==='GAPPED'?'Был перерыв котировок — исход неполон':'Качество неизвестно']];
+ const rows=[['Вход',number(p.entry,8)+' · '+fmt(p.opened)],['Выход',closed?number(p.exit,8)+' · '+fmt(p.closed):'Позиция ещё открыта'],['Результат, USDT',number(closed?p.pnl:p.unrealized,4)+(closed?' после комиссий':' · текущая оценка')],['Причина выхода',closed?(labels[p.reason]||p.reason||'Не указана'):'—'],['Наблюдение',p.quality==='OBSERVED_QUOTES'?'Без разрывов':p.quality==='GAPPED'?'Был перерыв котировок — исход неполон':'Качество неизвестно'],['ИИ входа ожидал',entryAiR(p)]];
  $('tradeChartFacts').innerHTML=rows.map(([k,v])=>'<p><small>'+esc(k)+'</small><strong>'+esc(v)+'</strong></p>').join('');
 }
 function renderTradeChart(){
@@ -550,7 +553,7 @@ function buildReal(sec){
  window.tradeTable=function(rows,closed,id){if(id!=='realTrades'&&id!=='realPositions')return baseTT(rows,closed,id);
   if(!closed){if(!rows.length)return '<p class="muted" style="margin:0">Позиции нет.</p>';
    return '<div class="scroll"><table class="rv-tt"><thead><tr><th>Монета</th><th>Открыта</th><th class="rv-usd">Маржа, USDT</th><th class="rv-usd">Объём, USDT</th><th>Плечо</th><th>Вход</th><th>Стоп</th><th class="rv-usd">Сейчас, USDT</th><th>PNL %</th></tr></thead><tbody>'+
-   rows.map(p=>`<tr><td>${tradeChartButton(p,id)}<b>${sym(p)}</b>${side(p)}</td><td>${tm(p.opened)}</td><td class="rv-usd">${marginOf(p)==null?'—':fx(marginOf(p))}</td><td class="rv-usd">${fx(notional(p))}</td><td>${p.limits?.leverage??'—'}x</td><td>${number(p.entry,6)}</td><td>${number(p.stop,6)}</td><td class="rv-usd">${sgn(p.unrealized)}</td><td>${pct(roe(p,p.unrealized))}</td></tr>`).join('')+'</tbody></table></div>';}
+   rows.map(p=>`<tr><td>${tradeChartButton(p,id)}<b>${sym(p)}</b>${side(p)}<small title="Ожидание модели входа после затрат, в R (1R = расстояние до начального стопа)">ИИ: ${esc(entryAiR(p))}</small></td><td>${tm(p.opened)}</td><td class="rv-usd">${marginOf(p)==null?'—':fx(marginOf(p))}</td><td class="rv-usd">${fx(notional(p))}</td><td>${p.limits?.leverage??'—'}x</td><td>${number(p.entry,6)}</td><td>${number(p.stop,6)}</td><td class="rv-usd">${sgn(p.unrealized)}</td><td>${pct(roe(p,p.unrealized))}</td></tr>`).join('')+'</tbody></table></div>';}
   const list=sortRows(tradesOf(rows));if(!list.length)return '<p class="muted" style="margin:0">Сделок пока нет.</p>';
   const head=COLS.map(([k,t,c])=>`<th data-rv-sort="${k}" class="${c||''}" title="Сортировать, повторный клик меняет направление">${t}<i>${rvSort.key===k?(rvSort.dir>0?' ↑':' ↓'):''}</i></th>`).join('');
   const note=!allTrades&&rows.length>=100?'<p class="rv-hint">Показаны последние 100 сделок. Вся история появится после перезапуска пульта (Restart-Panel.bat).</p>':'';
@@ -563,7 +566,7 @@ function buildReal(sec){
   const r=roe(p,v),rows=[['Вход',number(p.entry,8)+' · '+fmt(p.opened)],['Выход',closed?(p.exit?number(p.exit,8)+' · ':'')+fmt(p.closed):'Позиция ещё открыта'],
    ['PNL %',r==null?'—':(r>0?'+':'')+fx(r)+' % от маржи'+(closed?'':' · сейчас')]];
   if(!pctOnly)rows.push(['Итог, USDT',(v==null?'—':(v>0?'+':'')+fx(v))+(closed?' после комиссий':' · текущая оценка')],['Маржа / объём',(m==null?'—':fx(m))+' / '+fx(notional(p))+' USDT']);
-  rows.push(['Плечо',(p.limits?.leverage??'—')+'x'],['Закрытие',closed?(RS[p.reason]||p.reason||'—'):'—']);
+  rows.push(['Плечо',(p.limits?.leverage??'—')+'x'],['Закрытие',closed?(RS[p.reason]||p.reason||'—'):'—'],['ИИ входа ожидал',entryAiR(p)]);
   $('tradeChartFacts').innerHTML=rows.map(([k,v])=>'<p><small>'+esc(k)+'</small><strong>'+esc(v)+'</strong></p>').join('');};
  // results strip at the top (real trades of this bot only); % = sum of results / sum of margins (= average PNL % weighted by margin)
  window.rvSummary=s=>{lastS=s;const r=s.real||{},tr=tradesOf(r.trades||[]).filter(t=>t.pnl!=null),pos=r.position;
