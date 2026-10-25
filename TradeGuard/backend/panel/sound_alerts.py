@@ -5,10 +5,11 @@ even when the panel window is minimized or closed and needs no click in a browse
 (SQLite read-only), never talks to the trading code and can not change anything in trading.
 
 What it watches (new rows only, by id):
-  real  entry  data/multi_market/live.sqlite   events kind REAL_ENTRY (the entry order filled)
-  real  close  data/multi_market/live.sqlite   trades (closed real trade written)
-  paper entry  data/multi_market/state.sqlite  events kind PAPER_OPEN
-  paper close  data/multi_market/state.sqlite  trades
+  real  entry  data/vivaly/real.sqlite    events kind REAL_ENTRY (the entry order filled)
+  real  close  data/vivaly/real.sqlite    trades (closed real trade written)
+  paper entry  data/vivaly/vivaly.sqlite  events kind OPEN (accounts A and B of the new AI)
+  paper close  data/vivaly/vivaly.sqlite  trades
+(new AI bot since 26.10.2026; the old scanner's live.sqlite / state.sqlite are no longer watched)
 
 Where things live (outside git):
   data/sound/settings.json  on/off, volume, repeats, sound per event
@@ -31,8 +32,8 @@ import wave
 
 ROOT = Path(__file__).resolve().parents[2]
 DIR = ROOT / "data" / "sound"
-LIVE_DB = ROOT / "data" / "multi_market" / "live.sqlite"
-PAPER_DB = ROOT / "data" / "multi_market" / "state.sqlite"
+LIVE_DB = ROOT / "data" / "vivaly" / "real.sqlite"
+PAPER_DB = ROOT / "data" / "vivaly" / "vivaly.sqlite"
 POLL_S = 3
 STALE_S = 600  # after a long panel downtime old events are skipped silently instead of beeping for them now
 RATE = 22050
@@ -323,16 +324,16 @@ def _new(path: Path, sql_max: str, sql_new: str, last: int | None) -> tuple[int 
 
 
 SOURCES = {  # state key -> (db, newest id, new rows, event, time field in the body)
-    "real_event": (LIVE_DB, "SELECT COALESCE(MAX(id),0) FROM events",
+    "v_real_event": (LIVE_DB, "SELECT COALESCE(MAX(id),0) FROM events",
                    "SELECT id, kind, body FROM events WHERE id > ? ORDER BY id LIMIT 200", "real_entry", "opened"),
-    "real_trade": (LIVE_DB, "SELECT COALESCE(MAX(id),0) FROM trades",
+    "v_real_trade": (LIVE_DB, "SELECT COALESCE(MAX(id),0) FROM trades",
                    "SELECT id, 'TRADE', body FROM trades WHERE id > ? ORDER BY id LIMIT 50", "real_exit", "closed"),
-    "paper_event": (PAPER_DB, "SELECT COALESCE(MAX(id),0) FROM events",
+    "v_paper_event": (PAPER_DB, "SELECT COALESCE(MAX(id),0) FROM events",
                     "SELECT id, kind, body FROM events WHERE id > ? ORDER BY id LIMIT 500", "paper_entry", "opened"),
-    "paper_trade": (PAPER_DB, "SELECT COALESCE(MAX(id),0) FROM trades",
+    "v_paper_trade": (PAPER_DB, "SELECT COALESCE(MAX(id),0) FROM trades",
                     "SELECT id, 'TRADE', body FROM trades WHERE id > ? ORDER BY id LIMIT 50", "paper_exit", "closed"),
 }
-KINDS = {"real_entry": "REAL_ENTRY", "paper_entry": "PAPER_OPEN", "real_exit": "TRADE", "paper_exit": "TRADE"}
+KINDS = {"real_entry": "REAL_ENTRY", "paper_entry": "OPEN", "real_exit": "TRADE", "paper_exit": "TRADE"}
 
 
 def _text(event: str, t: dict) -> str:

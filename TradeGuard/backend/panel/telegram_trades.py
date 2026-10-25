@@ -27,7 +27,8 @@ import uuid
 ROOT = Path(__file__).resolve().parents[2]
 TOKEN_FILE = ROOT / ".secrets" / "telegram_token.dpapi"
 DIR = ROOT / "data" / "telegram"
-LIVE_DB = ROOT / "data" / "multi_market" / "live.sqlite"
+LIVE_DB = ROOT / "data" / "vivaly" / "real.sqlite"   # real trades of the new AI bot (since 26.10.2026)
+SOURCE = "vivaly"
 API = "https://api.telegram.org/bot{token}/{method}"
 KLINES = "https://fapi.binance.com/fapi/v1/klines"
 POLL_S = 20
@@ -38,7 +39,7 @@ MSK = timezone(timedelta(hours=3))
 MAX_ATTEMPTS = 8   # retries 20 s, 40 s, 80 s ... (~1.5 h in all), then the trade is skipped (logged) so it can not block the next ones
 REASONS = {"STOP": "Стоп", "TRAIL_STOP": "Подтянутый стоп", "TARGET": "Цель", "LEARNED_EXIT": "Выход ИИ",
            "TIME": "По времени", "EXCHANGE_EXIT": "Стоп на бирже", "MANUAL_CLOSE": "Закрыта кнопкой",
-           "PROTECTION_FAILURE": "Стоп не подтверждён"}
+           "PROTECTION_FAILURE": "Стоп не подтверждён", "AI_EXIT": "Выход ИИ", "BREAKEVEN": "Безубыток"}
 _lock = threading.RLock()
 
 
@@ -130,7 +131,7 @@ def save(token: str | None, chat_id, chat_title: str | None, enabled: bool, pct_
         if enabled and not old.get("enabled"):
             # switching on starts from now: old trades are not posted (the test button shows the latest one)
             st = _read("state.json")
-            st.update(last_id=_max_id(), attempts={}, last_error=None, daily_done=_day_done())
+            st.update(last_id=_max_id(), source=SOURCE, attempts={}, last_error=None, daily_done=_day_done())
             st.pop("retry_at", None)
             _write("state.json", st)
             log(f"enabled for chat {chat_id}, starting after trade id {st['last_id']}")
@@ -231,9 +232,9 @@ def held(seconds: float) -> str:
 
 
 def facts(t: dict) -> dict:
-    lev = float((t.get("limits") or {}).get("leverage") or 0)
+    lev = float(t.get("leverage") or (t.get("limits") or {}).get("leverage") or 0)
     notional = float(t["qty"]) * float(t["entry"])
-    margin = notional / lev if lev > 0 else None
+    margin = float(t["margin"]) if t.get("margin") else notional / lev if lev > 0 else None
     pnl = t.get("pnl")
     x = exit_price(t)
     d = -1 if t.get("side") == "SHORT" else 1
@@ -609,8 +610,9 @@ def tick() -> None:
     s, st = _read("settings.json"), _read("state.json")
     if not s.get("enabled") or not s.get("chat_id") or not TOKEN_FILE.exists():
         return
-    if st.get("last_id") is None:
-        st["last_id"] = _max_id()
+    if st.get("last_id") is None or st.get("source") != SOURCE:
+        # first run, or the trades moved to another database: start after its newest trade
+        st.update(last_id=_max_id(), source=SOURCE, attempts={})
         _write("state.json", st)
         return
     _daily_tick(s, st)

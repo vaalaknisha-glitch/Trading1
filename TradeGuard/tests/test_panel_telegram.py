@@ -223,3 +223,19 @@ def test_daily_summary_counts_msk_day_and_posts_once(env, monkeypatch):
     daily = [f for m, f in env["sent"] if m == "sendMessage"]
     assert len(daily) == 1 and "Итоги дня 22.10" in daily[0]["text"]
     assert tg._read("state.json")["daily_done"] == "2026-10-22"
+
+
+def test_new_ai_trade_and_switch_of_database(env):
+    t = {"symbol": "ABCUSDT", "side": "SHORT", "qty": "2.0", "entry": 100.0, "opened": 500.0, "closed": 1000.0,
+         "entry_order_id": 7, "reason": "AI_EXIT", "pnl": 1.5, "margin": 10, "leverage": 20, "exit": 99.0,
+         "fills": [{"orderId": 7, "price": "100", "qty": "2.0"}, {"orderId": 8, "price": "99", "qty": "2.0"}]}
+    f = tg.facts(t)
+    assert f["lev"] == 20 and f["margin"] == 10 and math.isclose(f["roe"], 15) and math.isclose(f["move"], 1.0)
+    assert "Выход ИИ" in tg.caption(t, False)
+    env["add"](_trade(1))
+    tg.save("123:abc", "-1001", None, True, False)
+    st = tg._read("state.json")
+    st.update(last_id=999, source="live")  # state left by the old scanner database
+    tg._write("state.json", st)
+    tg.tick()
+    assert tg._read("state.json")["last_id"] == 1 and tg._read("state.json")["source"] == tg.SOURCE
