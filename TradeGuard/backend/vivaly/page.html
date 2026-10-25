@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vivaly T-BOT — новый ИИ</title>
+<style>
+:root{--bg:#0f1216;--card:#171b21;--line:#252b33;--text:#e6e9ee;--muted:#8b95a3;--up:#2fbf71;--down:#ef5350;--acc:#5aa2ff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:13px/1.45 system-ui,Segoe UI,Roboto,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
+h1{font-size:16px;margin:0 12px 0 0}.chip{background:var(--card);border:1px solid var(--line);border-radius:999px;padding:3px 10px;color:var(--muted)}
+.chip b{color:var(--text);font-weight:600}main{padding:12px 16px;display:grid;gap:12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px}
+.card h2{font-size:13px;margin:0 0 8px;color:var(--muted);font-weight:600}
+.big{font-size:22px;font-weight:700}.kv{display:grid;grid-template-columns:1fr auto;gap:2px 12px;color:var(--muted)}.kv b{color:var(--text);text-align:right}
+table{width:100%;border-collapse:collapse}th,td{padding:5px 6px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th{color:var(--muted);font-weight:500}td:first-child,th:first-child{text-align:left}.scroll{overflow-x:auto}
+.up{color:var(--up)}.down{color:var(--down)}.muted{color:var(--muted)}details summary{cursor:pointer;color:var(--muted)}
+</style>
+</head>
+<body>
+<header><h1>Vivaly T-BOT · новый ИИ <span class="muted">PAPER</span></h1><span id="chips"></span></header>
+<main>
+  <div class="grid" id="accounts"></div>
+  <div class="card"><h2>Открытые сделки</h2><div class="scroll"><table id="open"></table></div></div>
+  <div class="card"><h2>Последний выбор ИИ входа <span id="roundinfo" class="muted"></span></h2><div class="scroll"><table id="round"></table></div></div>
+  <div class="card"><h2>Закрытые сделки</h2><div class="scroll"><table id="trades"></table></div></div>
+  <div class="card"><h2>Обучение (каждый час)</h2><div id="training"></div></div>
+  <details class="card"><summary>Служебное</summary><pre id="debug" class="muted" style="white-space:pre-wrap"></pre></details>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const n=(v,d=2)=>v==null||isNaN(v)?'—':Number(v).toFixed(d);
+const cls=v=>v>0?'up':v<0?'down':'';
+const sgn=(v,d=2)=>v==null?'—':`<span class="${cls(v)}">${v>0?'+':''}${n(v,d)}</span>`;
+const time=t=>t?new Date(t*1000).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'—';
+const REASON={STOP:'стоп',BREAKEVEN:'безубыток',AI_EXIT:'ИИ выхода',LIQUIDATION:'ликвидация'};
+function chips(s){
+  const b=s.backfill||{};const m=s.model;
+  const items=[
+    ['Монет',`${s.ready}/${s.universe}`],
+    ['История',b.state==='READY'?'готова':`загрузка ${b.done||0}/${b.total||0}${b.current?' · '+b.current:''}`],
+    ['Поток',Object.values(s.ws||{}).every(v=>v==='LIVE')?'online':JSON.stringify(s.ws)],
+    ['ИИ',m?`${m.id} · выход: ${m.exit_mode==='AI'?'ИИ':'правило'}`:'ещё не обучен'],
+    ['Обучение',s.training&&s.training.running?'идёт':'по расписанию'],
+  ];
+  $('chips').innerHTML=items.map(([k,v])=>`<span class="chip">${k}: <b>${v}</b></span>`).join(' ');
+}
+function accounts(s){
+  $('accounts').innerHTML=Object.entries(s.accounts).map(([name,a])=>{
+    const st=a.settings,all=a.all,today=a.today;
+    const win=all.trades?100*all.wins/all.trades:null;
+    return `<div class="card"><h2>Счёт ${name}: ${st.margin} USDT × ${st.leverage} плечо, до ${st.max_positions} сделок</h2>
+      <div class="big ${cls(all.pnl)}">${all.pnl>0?'+':''}${n(all.pnl)} USDT</div>
+      <div class="kv"><span>Сегодня</span><b>${sgn(today.pnl)} · ${today.trades} сд.</b>
+      <span>Сделок / прибыльных</span><b>${all.trades} / ${win==null?'—':n(win,0)+' %'}</b>
+      <span>Комиссии</span><b>${n(all.fees)}</b><span>Funding</span><b>${sgn(all.funding,3)}</b>
+      <span>Открыто</span><b>${a.positions.length} · ${sgn(a.unrealized)} USDT</b></div></div>`}).join('');
+}
+function openTable(s){
+  const rows=Object.entries(s.accounts).flatMap(([name,a])=>a.positions.map(p=>({...p,name})));
+  $('open').innerHTML='<tr><th>Монета</th><th>Счёт</th><th>Сторона</th><th>Вход</th><th>Стоп %</th><th>БУ</th><th>P&L USDT</th><th>ИИ ожидал %</th><th>ИИ выхода %</th><th>Открыта</th></tr>'+
+    (rows.length?rows.map(p=>`<tr><td>${p.symbol}</td><td>${p.name}</td><td>${p.side==='LONG'?'лонг':'шорт'}</td><td>${n(p.entry,6)}</td><td>${n(p.stop_pct,1)}</td><td>${p.be_on?'да':'—'}</td><td>${sgn(p.unrealized)}</td><td>${sgn(p.decision&&p.decision.expected_pct,2)}</td><td>${sgn(p.exit_ai_pct,2)}</td><td>${time(p.opened)}</td></tr>`).join(''):'<tr><td colspan="10" class="muted">нет</td></tr>');
+}
+function roundTable(s){
+  const r=s.last_round||{};
+  $('roundinfo').textContent=r.t?`${time(r.t)} · монет ${r.coins||0} · выше порога ${r.above_edge||0} · открыто ${(r.opened||[]).length}`:(r.note||'');
+  $('round').innerHTML='<tr><th>Монета</th><th>Лучшее</th><th>Стоп %</th><th>Ожидание %</th><th>Лонг лучш.</th><th>Шорт лучш.</th></tr>'+
+    (r.candidates||[]).slice(0,15).map(c=>`<tr><td>${c.symbol}</td><td>${c.side==='LONG'?'лонг':'шорт'}</td><td>${n(c.stop_pct,1)}</td><td>${sgn(c.expected_pct,3)}</td><td>${sgn(c.long_best,3)}</td><td>${sgn(c.short_best,3)}</td></tr>`).join('')+
+    (r.note?`<tr><td colspan="6" class="muted">${r.note}</td></tr>`:'');
+}
+function tradesTable(s){
+  $('trades').innerHTML='<tr><th>Монета</th><th>Счёт</th><th>Сторона</th><th>Причина</th><th>Ход цены %</th><th>P&L USDT</th><th>% на маржу</th><th>Funding</th><th>Время</th></tr>'+
+    (s.trades.length?s.trades.map(t=>`<tr><td>${t.symbol}</td><td>${t.account}</td><td>${t.side==='LONG'?'лонг':'шорт'}</td><td>${REASON[t.reason]||t.reason}</td><td>${sgn(t.move_pct)}</td><td>${sgn(t.pnl,3)}</td><td>${sgn(t.pnl_pct_margin,1)}</td><td>${n(t.funding,4)}</td><td>${time(t.opened)} → ${time(t.closed)}</td></tr>`).join(''):'<tr><td colspan="9" class="muted">пока нет</td></tr>');
+}
+function training(s){
+  const r=s.training&&s.training.last_report;
+  if(!r){$('training').innerHTML='<span class="muted">Первое обучение начнётся, когда загрузится история всех монет.</span>';return}
+  const sc=r.scores||{};
+  $('training').innerHTML=`<div class="muted">${time(r.started)} · ${r.result||r.error||''} · ${r.seconds||'—'} с · строк ${r.rows}, признаков ${r.features}</div>
+   <div class="scroll"><table><tr><th>Вариант</th><th>Сделок в тесте (6 ч)</th><th>Сумма %</th><th>Средняя %</th><th>Прибыльных</th></tr>
+   ${Object.entries(sc).map(([k,v])=>`<tr><td>${k==='champion'?'текущая модель':k.replace('d','окно ')+' дн.'}</td><td>${v.trades}</td><td>${sgn(v.total)}</td><td>${sgn(v.mean,3)}</td><td>${v.win==null?'—':n(100*v.win,0)+' %'}</td></tr>`).join('')}</table></div>
+   ${r.exit_scores?`<div class="muted">ИИ выхода в тесте: правило ${sgn(r.exit_scores.rule&&r.exit_scores.rule.total)} · новый ${sgn(r.exit_scores.new&&r.exit_scores.new.total)}${r.exit_scores.champion?' · текущий '+sgn(r.exit_scores.champion.total):''}</div>`:''}`;
+}
+async function tick(){
+  try{const s=await (await fetch('/api/status')).json();chips(s);accounts(s);openTable(s);roundTable(s);tradesTable(s);training(s);
+    $('debug').textContent=JSON.stringify({errors:s.errors,feed_errors:s.feed_errors,ws_errors:s.ws_errors,ws_messages:s.ws_messages,settings:s.settings},null,1);
+  }catch(e){$('chips').innerHTML='<span class="chip down">нет связи с ботом</span>'}
+}
+tick();setInterval(tick,5000);
+</script>
+</body>
+</html>

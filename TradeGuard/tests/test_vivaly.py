@@ -1,0 +1,150 @@
+import numpy as np
+import pytest
+from backend.vivaly.bars import BarStore, COLS, C, fill
+from backend.vivaly.config import Settings, STOP_GRID_PCT
+from backend.vivaly import features, labels
+from backend.vivaly.paper import Paper, Store
+from backend.vivaly.engine import Ring
+
+
+def walk(n=12000, seed=1):
+    rng = np.random.default_rng(seed)
+    t = 1_790_000_000 // 86400 * 86400 + 60 * np.arange(n)
+    c = 100 * np.exp(np.cumsum(rng.normal(0, 0.001, n)))
+    x = np.full((n, len(COLS)), np.nan)
+    o = np.r_[c[0], c[:-1]]
+    x[:, C['open']], x[:, C['close']] = o, c
+    x[:, C['high']] = np.maximum(o, c) * (1 + rng.uniform(0, 0.0008, n))
+    x[:, C['low']] = np.minimum(o, c) * (1 - rng.uniform(0, 0.0008, n))
+    x[:, C['volume']] = rng.uniform(10, 100, n)
+    x[:, C['quote_volume']] = x[:, C['volume']] * c
+    x[:, C['trades']] = rng.integers(10, 200, n)
+    x[:, C['taker_buy_quote']] = x[:, C['quote_volume']] * rng.uniform(0.3, 0.7, n)
+    x[:, C['taker_buy_base']] = x[:, C['taker_buy_quote']] / c
+    return t, x
+
+
+def test_features_are_causal_and_many():
+    t, x = walk()
+    at = np.arange(3000, len(t), 97)
+    names, full = features.compute(t, x, at)
+    assert len(names) > 400
+    k = at[20]
+    _, cut = features.compute(t[:k + 1], x[:k + 1], [k])
+    both = np.isfinite(full[20]) | np.isfinite(cut[0])
+    assert np.allclose(full[20][both], cut[0][both], rtol=1e-4, atol=1e-6, equal_nan=True)
+    candle = [i for i, n in enumerate(names) if n.startswith('m5_')]
+    assert np.isfinite(full[-1, candle]).mean() > 0.95
+
+
+def test_future_does_not_leak_into_features():
+    t, x = walk()
+    at = [6000]
+    _, a = features.compute(t, x, at)
+    y = x.copy()
+    y[6001:, C['close']] *= 1.5
+    y[6001:, C['high']] *= 1.5
+    _, b = features.compute(t, y, at)
+    assert np.allclose(a, b, equal_nan=True)
+
+
+def flat_path(prices, highs=None, lows=None):
+    c = np.asarray(prices, dtype=float)
+    return (np.asarray(highs if highs is not None else c, dtype=float), np.asarray(lows if lows is not None else c, dtype=float), c)
+
+
+def test_simulate_stop_breakeven_horizon():
+    # long from 100, stop 99, BE trigger 101 -> stop to 100.2
+    h, l, c = flat_path([100, 100.5, 101.5, 100.1, 100.3], lows=[100, 100.4, 101, 100.0, 100.3])
+    m, price, reason = labels.simulate(h, l, c, np.array([0]), [100], [99], [101], [100.2], [1], 4)
+    assert reason[0] == 2 and price[0] == pytest.approx(100.2) and m[0] == 3
+    h, l, c = flat_path([100, 99.5, 98.9, 103], lows=[100, 99.5, 98.9, 103])
+    m, price, reason = labels.simulate(h, l, c, np.array([0]), [100], [99], [101], [100.2], [1], 3)
+    assert reason[0] == 1 and price[0] == 99
+    # same minute touches stop and trigger: stop first
+    h, l, c = flat_path([100, 100, 100], highs=[100, 101.5, 100], lows=[100, 98.5, 100])
+    _, _, reason = labels.simulate(h, l, c, np.array([0]), [100], [99], [101], [100.2], [1], 2)
+    assert reason[0] == 1
+    # short mirror
+    h, l, c = flat_path([100, 100.5, 101.2], highs=[100, 100.5, 101.2])
+    _, price, reason = labels.simulate(h, l, c, np.array([0]), [100], [101], [99], [99.8], [-1], 2)
+    assert reason[0] == 1 and price[0] == 101
+    # path too short
+    m, _, _ = labels.simulate(h, l, c, np.array([1]), [100], [99], [101], [100.2], [1], 5)
+    assert m[0] == -1
+
+
+def test_funding_sign():
+    t = np.arange(0, 600, 60) + 28800 - 120
+    rate = np.full(len(t), 0.001)
+    paid_long = labels.funding_paid(t, rate, np.array([0]), np.array([5]), 1.0)
+    assert paid_long[0] == pytest.approx(0.001)
+    assert labels.funding_paid(t, rate, np.array([0]), np.array([5]), -1.0)[0] == pytest.approx(-0.001)
+
+
+def test_entry_labels_costs():
+    t, x = walk(3000)
+    lab, held = labels.entry_labels(t, fill(x), np.array([100, 200]), STOP_GRID_PCT, Settings())
+    assert lab['LONG'].shape == (2, len(STOP_GRID_PCT))
+    # a stop exit loses at least the stop distance plus costs
+    s = Settings()
+    assert np.nanmin(lab['LONG']) >= -(max(STOP_GRID_PCT) + 100 * s.round_trip_cost() + 1)
+
+
+@pytest.fixture
+def paper(tmp_path):
+    return Paper(Store(tmp_path / 'p.sqlite'), Settings())
+
+
+def test_paper_open_close_and_pause(paper):
+    p = paper.open('A', 'XUSDT', 'LONG', 100, 100.01, 1.0, 1000, {})
+    assert p and p['qty'] == pytest.approx(100 / p['entry'])
+    assert paper.open('A', 'XUSDT', 'LONG', 100, 100.01, 1.0, 1001, {}) is None  # one trade per coin
+    closed = paper.tick('XUSDT', 98.9, 99.0, 1100)
+    assert closed[0]['reason'] == 'STOP' and closed[0]['pnl'] < -1
+    assert paper.paused('A', 'XUSDT', 1100 + 3500)
+    assert paper.open('A', 'XUSDT', 'LONG', 100, 100.01, 1.0, 1100 + 3500, {}) is None
+    assert paper.open('A', 'XUSDT', 'LONG', 100, 100.01, 1.0, 1100 + 3700, {}) is not None
+
+
+def test_paper_breakeven_is_zero_after_costs(paper):
+    p = paper.open('A', 'YUSDT', 'LONG', 100, 100, 1.0, 0, {})
+    paper.tick('YUSDT', p['be_trigger'] + 0.01, p['be_trigger'] + 0.02, 10)
+    assert paper.positions['A']['YUSDT']['be_on']
+    t = paper.tick('YUSDT', p['be_stop'] - 1e-9, p['be_stop'], 20)[0]
+    assert t['reason'] == 'BREAKEVEN' and abs(t['pnl']) < 0.03  # within 0.03 % of 100 USDT
+
+
+def test_paper_limits_and_liquidation(paper):
+    s = paper.settings
+    for i in range(10):
+        assert paper.open('B', f'C{i}USDT', 'SHORT', 10, 10.001, 2.0, 0, {})
+    assert paper.can_open('B', 'ZZUSDT', 2.0, 0) == 'max positions'
+    paper.accounts['B'].leverage = 20
+    paper.positions['B'].clear()
+    assert paper.can_open('B', 'ZZUSDT', 7.0, 0) == 'stop beyond liquidation'
+    assert paper.can_open('B', 'ZZUSDT', 2.0, 0) is None
+
+
+def test_paper_funding(paper):
+    paper.open('A', 'FUSDT', 'LONG', 100, 100, 2.0, 0, {})
+    paper.funding('FUSDT', 0.0001, 100, 10)
+    assert paper.positions['A']['FUSDT']['funding'] == pytest.approx(-0.0001 * paper.positions['A']['FUSDT']['qty'] * 100)
+
+
+def test_ring_keeps_grid():
+    t = 60 * np.arange(10)
+    ring = Ring(8, t, np.ones((10, len(COLS))))
+    ring.append(600, np.ones(len(COLS)))
+    ring.append(780, np.ones(len(COLS)))   # two minutes missing -> NaN rows
+    tt, xx = ring.view()
+    assert len(tt) == 8 and np.all(np.diff(tt) == 60) and np.isnan(xx[-2, 0]) and np.isnan(xx[-3, 0])
+
+
+def test_bar_store_merge(tmp_path):
+    st = BarStore(tmp_path)
+    t = 86400 * 100 + 60 * np.arange(5)
+    st.write('AUSDT', t, np.arange(5.0)[:, None], ('close',))
+    st.write('AUSDT', t[2:], np.c_[np.full(3, np.nan), np.full(3, 7.0)], ('close', 'oi_value'))
+    tt, x = st.load('AUSDT', int(t[0]), int(t[-1]) + 60)
+    assert list(x[:, C['close']]) == [0, 1, 2, 3, 4] and np.isnan(x[0, C['oi_value']]) and x[3, C['oi_value']] == 7
