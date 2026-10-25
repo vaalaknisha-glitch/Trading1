@@ -14,7 +14,7 @@
     работает в PAPER ради сбора сделок;
   - `backend/flow_recorder` — запись потока сделок Bybit;
   - `backend/panel` — панель «Vivaly T-BOT» (`Trading-Panel.bat`).
-- «Капитуляция» и «Ротация» удалены 26.10.2026, код на GitHub (тег `archive/capitulation-rotation`).
+- «Капитуляция» и «Ротация» удалены 26.10.2026, код на GitHub (ветка `archive/capitulation-rotation`).
 - Перезапуск ботов: `Restart-Vivaly.bat`, `Restart-Multi-Market.cmd`, `Stop-Scanner.bat` или флажок в `data\control\`
   (помощник `scripts\restart_helper.py`, только разрешённые действия). Панель перезапускается вручную: `Restart-Panel.bat`.
 

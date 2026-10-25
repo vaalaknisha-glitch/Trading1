@@ -1,6 +1,6 @@
 @echo off
 rem One-time: removes the Capitulation and Rotation PAPER bots from this PC (owner's decision 25.10.2026).
-rem Their code stays on GitHub (tag archive/capitulation-rotation). Then reinstalls the restart helper
+rem Their code stays on GitHub (branch archive/capitulation-rotation). Then reinstalls the restart helper
 rem so its watchdog stops starting Capitulation and starts watching the new AI bot instead.
 cd /d "%~dp0"
 echo Stopping the Capitulation bot...
