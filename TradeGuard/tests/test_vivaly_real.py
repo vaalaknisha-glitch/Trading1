@@ -1,0 +1,177 @@
+import asyncio
+import pytest
+from fastapi.testclient import TestClient
+from backend.multi_market.binance_live import LiveError
+from backend.vivaly import real as real_mod
+from backend.vivaly.config import Settings
+
+
+class Fake:
+    """Minimal Binance USDT-M: one coin, market orders fill at the book, algo stops are stored."""
+
+    def __init__(self):
+        self.price = 100.0
+        self.amt = 0.0
+        self.orders, self.algos, self.fills, self.calls = {}, {}, [], []
+        self.foreign_position = False
+
+    async def clock(self):
+        pass
+
+    async def close(self):
+        pass
+
+    async def call(self, method, path, params=None, signed=True):
+        params = params or {}
+        self.calls.append((method, path, dict(params)))
+        if path == '/fapi/v1/accountConfig':
+            return {'canTrade': True}
+        if path == '/fapi/v1/positionSide/dual':
+            return {'dualSidePosition': False}
+        if path == '/fapi/v1/multiAssetsMargin':
+            return {'multiAssetsMargin': False}
+        if path == '/fapi/v1/exchangeInfo':
+            return {'symbols': [{'symbol': 'ABCUSDT', 'status': 'TRADING', 'quoteAsset': 'USDT', 'filters': [
+                {'filterType': 'LOT_SIZE', 'stepSize': '0.001', 'minQty': '0.001', 'maxQty': '1000'},
+                {'filterType': 'PRICE_FILTER', 'tickSize': '0.01'}, {'filterType': 'MIN_NOTIONAL', 'notional': '5'}]}]}
+        if path == '/fapi/v1/ticker/bookTicker':
+            return {'bidPrice': str(self.price), 'askPrice': str(self.price)}
+        if path == '/fapi/v3/account':
+            return {'availableBalance': '50'}
+        if path == '/fapi/v1/leverageBracket':
+            return [{'symbol': params['symbol'], 'brackets': [{'notionalCap': 50000, 'maintMarginRatio': 0.01}]}]
+        if path == '/fapi/v1/marginType':
+            raise LiveError(-4046)
+        if path == '/fapi/v1/leverage':
+            return {'leverage': params['leverage'], 'maxNotionalValue': '1000000'}
+        if path == '/fapi/v1/order' and method == 'POST':
+            q = float(params['quantity']) * (1 if params['side'] == 'BUY' else -1)
+            self.amt += q
+            oid = len(self.orders) + 1
+            pnl = 0.0 if not params.get('reduceOnly') else (self.price - self.entry) * -q
+            if not params.get('reduceOnly'):
+                self.entry = self.price
+            self.orders[params['newClientOrderId']] = dict(orderId=oid, status='FILLED', executedQty=params['quantity'],
+                                                           avgPrice=str(self.price), updateTime=1_790_000_000_000)
+            self.fills.append(dict(orderId=oid, side=params['side'], qty=params['quantity'], price=str(self.price),
+                                   commission=str(abs(q) * self.price * 0.0005), commissionAsset='USDT', realizedPnl=str(pnl), time=0))
+            return self.orders[params['newClientOrderId']]
+        if path == '/fapi/v1/order' and method == 'GET':
+            return self.orders[params['origClientOrderId']]
+        if path == '/fapi/v1/algoOrder' and method == 'POST':
+            self.algos[params['clientAlgoId']] = params
+            return {'algoStatus': 'NEW'}
+        if path == '/fapi/v1/algoOrder' and method == 'DELETE':
+            self.algos.pop(params['clientAlgoId'], None)
+            return {}
+        if path == '/fapi/v3/positionRisk':
+            rows = [{'symbol': 'ABCUSDT', 'positionAmt': str(self.amt), 'unRealizedProfit': '0'}]
+            if self.foreign_position:
+                rows.append({'symbol': 'XYZUSDT', 'positionAmt': '1', 'unRealizedProfit': '0'})
+            return rows
+        if path == '/fapi/v1/openOrders':
+            return []
+        if path == '/fapi/v1/openAlgoOrders':
+            return [{'clientAlgoId': k, 'symbol': v['symbol']} for k, v in self.algos.items()]
+        if path == '/fapi/v1/userTrades':
+            return self.fills
+        if path == '/fapi/v1/income':
+            return [{'income': '-0.01', 'asset': 'USDT'}]
+        raise AssertionError(path)
+
+
+@pytest.fixture
+def setup(tmp_path, monkeypatch):
+    fake = Fake()
+    monkeypatch.setattr(real_mod, 'Client', lambda key, secret: fake)
+    monkeypatch.setattr(real_mod.keystore, 'saved', lambda: False)
+    monkeypatch.setattr(real_mod.keystore, 'available', lambda: False)
+    r = real_mod.Real(Settings(), path=tmp_path / 'real.sqlite')
+    return r, fake
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def test_entry_has_exchange_stop_then_breakeven_then_close_books_trade(setup):
+    r, fake = setup
+
+    async def go():
+        await r.connect('k', 's')
+        assert not r.armed                       # connecting never enables entries
+        await r.arm(True)
+        assert await r.enter('ABCUSDT', 'LONG', 2.0, {'model': 'm'})
+        p = r.state['positions']['ABCUSDT']
+        assert float(p['qty']) == 0.1 and len(fake.algos) == 1
+        (stop,) = fake.algos.values()
+        assert float(stop['triggerPrice']) == 98.0 and stop['reduceOnly'] == 'true' and stop['side'] == 'SELL'
+        assert not await r.enter('ABCUSDT', 'LONG', 2.0, {})     # one trade per coin / 1 active bot
+        r.on_quote('ABCUSDT', 102.1, 102.1, 1.0)               # +1R
+        await asyncio.gather(*list(r.be_tasks.values()))
+        assert p['be_on'] and len(fake.algos) == 1
+        (stop,) = fake.algos.values()
+        assert float(stop['triggerPrice']) > 100              # break-even: entry + fees
+        fake.price = 99.0
+        await r.ai_close('ABCUSDT')
+        assert fake.amt == 0
+        await r.reconcile()
+        assert not r.state['positions'] and not fake.algos
+        (t,) = r.store.trades('REAL')
+        assert t['reason'] == 'AI_EXIT' and t['pnl'] < 0 and t['funding'] == pytest.approx(-0.01)
+        assert r.state['pauses']['ABCUSDT'] > 0                 # 1 h pause after a loss
+        assert not await r.enter('ABCUSDT', 'LONG', 2.0, {})
+        assert r.skipped[-1]['reason'] == real_mod.TEXT['COIN_PAUSED']
+    run(go())
+
+
+def test_stop_beyond_liquidation_is_skipped_not_reduced(setup):
+    r, fake = setup
+
+    async def go():
+        await r.configure(dict(margin_usdt=10, leverage=20, active_bots=3))
+        await r.connect('k', 's')
+        await r.arm(True)
+        assert not await r.enter('ABCUSDT', 'SHORT', 4.5, {})
+        assert r.skipped[-1]['reason'] == real_mod.TEXT['STOP_BEYOND_LIQUIDATION']
+        assert not any(c[1] == '/fapi/v1/order' for c in fake.calls)
+        assert await r.enter('ABCUSDT', 'SHORT', 0.9, {})
+        assert float(r.state['positions']['ABCUSDT']['qty']) == 2.0   # 10 USDT x 20 at 100
+    run(go())
+
+
+def test_settings_only_when_stopped_and_flat(setup):
+    r, fake = setup
+
+    async def go():
+        await r.connect('k', 's')
+        await r.arm(True)
+        with pytest.raises(LiveError):
+            await r.configure(dict(margin_usdt=5, leverage=1, active_bots=1))
+        await r.arm(False)
+        with pytest.raises(ValueError):
+            await r.configure(dict(margin_usdt=5, leverage=1, active_bots=11))
+        await r.configure(dict(margin_usdt=5, leverage=2, active_bots=2))
+        assert r.limits.leverage == 2
+    run(go())
+
+
+def test_foreign_position_blocks_start(setup):
+    r, fake = setup
+    fake.foreign_position = True
+
+    async def go():
+        await r.connect('k', 's')
+        with pytest.raises(LiveError):
+            await r.arm(True)
+        assert not r.armed
+    run(go())
+
+
+def test_real_buttons_only_from_this_pc():
+    from backend.vivaly.service import app
+    c = TestClient(app, base_url='http://127.0.0.1:8800')
+    assert c.post('/api/real/arm', json={'on': True}, headers={'Origin': 'https://evil.example'}).status_code == 403
+    assert TestClient(app, base_url='http://evil.example:8800').post('/api/real/arm', json={'on': True}).status_code == 403
+    pre = c.options('/api/real/arm', headers={'Origin': 'http://127.0.0.1:8790', 'Access-Control-Request-Method': 'POST'})
+    assert pre.status_code == 204 and pre.headers['access-control-allow-origin'] == 'http://127.0.0.1:8790'

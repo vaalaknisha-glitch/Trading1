@@ -1,0 +1,536 @@
+"""Real trading of the new AI on Binance USDT-M (owner 25.10.2026: switch real to the new AI as soon as it is ready).
+
+Owner's parameters: margin per trade (USDT), leverage, «активные боты» = how many positions at once (max 10, always
+different coins). Default 10 USDT, 1x, 1. The AI never lowers leverage or margin: a trade whose AI stop is beyond
+liquidation is skipped. Every position has a stop on the exchange from the first second (the AI stop); at +1R it is
+moved to break-even (entry + both fees). The exit AI may close earlier. After a losing trade the coin is paused 1 h.
+
+Safety, as in the old real module (multi_market/binance_live.py, whose Binance client is reused):
+- the key lives in memory (optionally DPAPI-saved on this PC by the old module's keystore); it is never logged or returned;
+- connecting never enables entries: only the owner's «Запустить» does;
+- entries need an account without foreign positions/orders (the API key belongs to the bot only);
+- every market order is written down (intent) before it is sent; an unknown result is resolved by its client ID, never resent;
+- settings change only with entries stopped and no open position.
+"""
+import asyncio
+import time
+import uuid
+from pydantic import BaseModel, ConfigDict, Field
+from backend.multi_market.binance_live import Client, LiveError, quantize
+from backend.multi_market import keystore
+from .config import HOME, Settings
+from .paper import Store
+
+PAUSE_AFTER_LOSS_S = 3600
+FALLBACK_MMR = 0.025
+FINAL = ('FILLED', 'CANCELED', 'EXPIRED', 'REJECTED', 'EXPIRED_IN_MATCH')
+TEXT = {'BELOW_EXCHANGE_MINIMUM': 'объём меньше биржевого минимума', 'STOP_BEYOND_LIQUIDATION': 'стоп ИИ дальше ликвидации',
+        'LEVERAGE_NOT_CONFIRMED': 'биржа не подтвердила плечо', 'NOT_ENOUGH_BALANCE': 'не хватает свободного баланса',
+        'SYMBOL_UNAVAILABLE': 'монета не торгуется', 'COIN_PAUSED': 'пауза 1 ч после убытка',
+        'EXCHANGE_NOTIONAL_LIMIT': 'объём выше биржевого предела для этого плеча'}
+
+
+class Skip(Exception):
+    def __init__(self, code):
+        self.code = code
+        super().__init__(code)
+
+
+class RealSettings(BaseModel):
+    model_config = ConfigDict(extra='forbid', allow_inf_nan=False)
+    margin_usdt: float = Field(10, gt=0, le=100000)
+    leverage: int = Field(1, ge=1, le=125, strict=True)
+    active_bots: int = Field(1, ge=1, le=10, strict=True)
+
+
+class Real:
+    def __init__(self, settings: Settings, path=None):
+        self.settings = settings
+        self.store = Store(path or HOME / 'real.sqlite')
+        self.limits = RealSettings(**self.store.get('limits', {}))
+        self.state = self.store.get('state', {})
+        for k in ('positions', 'intents', 'pauses'):
+            self.state.setdefault(k, {})
+        self.client = None
+        self.armed = False
+        self.lock = asyncio.Lock()
+        self.note = 'Ключ не подключён'
+        self.available = None
+        self.exchange = {}
+        self.exchange_time = 0.0
+        self.brackets = {}
+        self.last_sync = 0.0
+        self.skipped = []
+        self.be_tasks = {}
+
+    def save(self):
+        self.store.set('state', self.state)
+
+    # ------------------------------------------------------------------ owner's controls
+    def status(self):
+        return dict(connected=self.client is not None, armed=self.armed, note=self.note, key_saved=keystore.saved(),
+                    settings=self.limits.model_dump(), available_usdt=self.available, last_sync=self.last_sync,
+                    positions=list(self.state['positions'].values()), pending=len(self.state['intents']),
+                    pauses={s: u for s, u in self.state['pauses'].items() if u > time.time()},
+                    skipped=self.skipped[-20:], trades=self.store.trades(limit=200),
+                    summary=dict(all=self.store.summary('REAL'), today=self.store.summary('REAL', int(time.time()) // 86400 * 86400)))
+
+    async def connect(self, key=None, secret=None, remember=False):
+        async with self.lock:
+            if self.client:
+                raise LiveError('ALREADY_CONNECTED')
+            if key is None:
+                saved = keystore.load()
+                if not saved:
+                    raise LiveError('NO_SAVED_KEY')
+                key, secret = saved
+            c = Client(key, secret)
+            try:
+                await c.clock()
+                config = await c.call('GET', '/fapi/v1/accountConfig')
+                if config.get('canTrade') is False:
+                    raise LiveError('TRADING_PERMISSION_REQUIRED')
+                if (await c.call('GET', '/fapi/v1/positionSide/dual')).get('dualSidePosition'):
+                    raise LiveError('ONE_WAY_MODE_REQUIRED')
+                if (await c.call('GET', '/fapi/v1/multiAssetsMargin')).get('multiAssetsMargin') is True:
+                    raise LiveError('SINGLE_ASSET_MODE_REQUIRED')
+                self.client = c
+                await self.refresh_exchange(force=True)
+                await self.reconcile()
+            except Exception:
+                self.client = None
+                await c.close()
+                raise
+            if remember and keystore.available():
+                keystore.save(key, secret)
+            self.note = 'Подключено. Реальные входы выключены, нажмите «Запустить»'
+
+    async def arm(self, on):
+        async with self.lock:
+            if not on:
+                self.armed = False
+                self.note = 'Новые реальные входы остановлены; открытые сделки ведутся до закрытия (стоп на бирже стоит)'
+                return
+            if not self.client:
+                raise LiveError('CONNECT_KEY_FIRST')
+            await self.reconcile()
+            if self.state['intents']:
+                raise LiveError('UNRESOLVED_ORDER')
+            await self.ensure_exclusive()
+            self.armed = True
+            self.note = 'Реальная торговля включена'
+
+    async def configure(self, values):
+        async with self.lock:
+            if self.armed or self.state['positions'] or self.state['intents']:
+                raise LiveError('STOP_AND_CLOSE_BEFORE_SETTINGS')
+            self.limits = RealSettings.model_validate(values)
+            self.store.set('limits', self.limits.model_dump())
+
+    async def close_all(self):
+        async with self.lock:
+            self.armed = False
+            if not self.client:
+                raise LiveError('CONNECT_KEY_FIRST')
+            for sym in list(self.state['positions']):
+                await self.close_position(sym, 'MANUAL_CLOSE')
+            self.last_sync = 0
+            self.note = 'Все сделки бота закрыты по рынку вашей кнопкой; новые входы остановлены'
+
+    async def disconnect(self, forget=False):
+        async with self.lock:
+            self.armed = False
+            if forget:
+                keystore.forget()
+            if self.client and not self.state['positions']:
+                await self.client.close()
+                self.client = None
+                self.note = 'Ключ отключён'
+
+    def error(self, exc):
+        self.armed = False
+        self.note = (str(exc) if isinstance(exc, LiveError) else 'Сбой реального режима') + \
+            '; новые входы остановлены, стопы открытых сделок стоят на бирже'
+        self.store.event('REAL_ERROR', dict(error=str(exc)[:200]))
+
+    # ------------------------------------------------------------------ exchange helpers
+    async def ensure_exclusive(self):
+        mine = set(self.state['positions'])
+        for r in await self.client.call('GET', '/fapi/v3/positionRisk'):
+            if float(r['positionAmt']) and r['symbol'] not in mine:
+                raise LiveError('OTHER_ACCOUNT_POSITIONS', r['symbol'])
+        if await self.client.call('GET', '/fapi/v1/openOrders'):
+            raise LiveError('OTHER_ACCOUNT_ORDERS')
+        guards = {p.get('guard') for p in self.state['positions'].values()}
+        for r in await self.client.call('GET', '/fapi/v1/openAlgoOrders'):
+            if r.get('clientAlgoId') not in guards:
+                raise LiveError('OTHER_ACCOUNT_ALGO_ORDERS', r.get('symbol', ''))
+
+    async def refresh_exchange(self, force=False):
+        if not force and time.time() - self.exchange_time < 6 * 3600:
+            return
+        try:
+            rows = (await self.client.call('GET', '/fapi/v1/exchangeInfo', signed=False))['symbols']
+        except (LiveError, KeyError, TypeError):
+            if force:
+                raise
+            return
+        self.exchange = {r['symbol']: r for r in rows}
+        self.exchange_time = time.time()
+
+    async def mmr(self, symbol, notional):
+        cached = self.brackets.get(symbol)
+        if not cached or time.time() - cached[0] > 6 * 3600:
+            try:
+                r = await self.client.call('GET', '/fapi/v1/leverageBracket', {'symbol': symbol})
+                row = next(x for x in (r if isinstance(r, list) else [r]) if x.get('symbol') == symbol)
+                tiers = sorted((float(b['notionalCap']), float(b['maintMarginRatio'])) for b in row['brackets'])
+                cached = self.brackets[symbol] = (time.time(), tiers)
+            except (LiveError, StopIteration, KeyError, ValueError, TypeError):
+                return FALLBACK_MMR
+        return next((m for cap, m in cached[1] if cap >= notional), cached[1][-1][1])
+
+    def stop_ok(self, stop_pct, mmr):
+        """Isolated liquidation must lie beyond the AI stop (with costs); at 1x a long cannot be liquidated."""
+        lev = self.limits.leverage
+        if lev == 1:
+            return True
+        return stop_pct / 100 + self.settings.round_trip_cost() + 0.002 < 1 / lev - mmr
+
+    def free_slots(self):
+        return self.limits.active_bots - len(self.state['positions']) - len(self.state['intents'])
+
+    # ------------------------------------------------------------------ entry
+    async def enter(self, symbol, side, stop_pct, decision):
+        """Called by the engine for an AI entry. Returns True when a position was opened."""
+        async with self.lock:
+            if not self.armed or not self.client or self.free_slots() <= 0 or symbol in self.state['positions']:
+                return False
+            try:
+                if self.state['pauses'].get(symbol, 0) > time.time():
+                    raise Skip('COIN_PAUSED')
+                await self.open(symbol, side, stop_pct, decision)
+                return symbol in self.state['positions']
+            except Skip as s:
+                self.skipped.append(dict(t=time.time(), symbol=symbol, side=side, reason=TEXT.get(s.code, s.code)))
+                self.skipped = self.skipped[-50:]
+                return False
+
+    async def open(self, symbol, side, stop_pct, decision):
+        await self.refresh_exchange()
+        info = self.exchange.get(symbol, {})
+        if info.get('status') != 'TRADING' or info.get('quoteAsset') != 'USDT':
+            raise Skip('SYMBOL_UNAVAILABLE')
+        q = await self.client.call('GET', '/fapi/v1/ticker/bookTicker', {'symbol': symbol}, signed=False)
+        bid, ask = float(q['bidPrice']), float(q['askPrice'])
+        if not 0 < bid <= ask:
+            raise Skip('SYMBOL_UNAVAILABLE')
+        price = ask if side == 'LONG' else bid
+        lev, margin = self.limits.leverage, self.limits.margin_usdt
+        notional = margin * lev
+        if not self.stop_ok(stop_pct, await self.mmr(symbol, notional)):
+            raise Skip('STOP_BEYOND_LIQUIDATION')
+        account = await self.client.call('GET', '/fapi/v3/account')
+        self.available = float(account['availableBalance'])
+        if self.available < margin * 1.02 + notional * 0.001:
+            raise Skip('NOT_ENOUGH_BALANCE')
+        f = {v['filterType']: v for v in info['filters']}
+        lot = f.get('MARKET_LOT_SIZE', f['LOT_SIZE'])
+        if float(lot['stepSize']) <= 0:
+            lot = f['LOT_SIZE']
+        qty = quantize(min(notional / price, float(lot['maxQty'])), lot['stepSize'])
+        minimum = float(f.get('MIN_NOTIONAL', {}).get('notional', f.get('NOTIONAL', {}).get('minNotional', 0)))
+        if float(qty) < float(lot['minQty']) or float(qty) * price < minimum:
+            raise Skip('BELOW_EXCHANGE_MINIMUM')
+        try:
+            await self.client.call('POST', '/fapi/v1/marginType', {'symbol': symbol, 'marginType': 'ISOLATED'})
+        except LiveError as exc:
+            if exc.code != -4046:          # already isolated
+                raise
+        try:
+            confirmed = await self.client.call('POST', '/fapi/v1/leverage', {'symbol': symbol, 'leverage': lev})
+        except LiveError as exc:
+            if exc.code == -4028:
+                raise Skip('LEVERAGE_NOT_CONFIRMED') from None
+            raise
+        if confirmed.get('leverage') != lev:
+            raise Skip('LEVERAGE_NOT_CONFIRMED')
+        if float(qty) * price > float(confirmed.get('maxNotionalValue', 'inf')):
+            raise Skip('EXCHANGE_NOTIONAL_LIMIT')
+        ctx = dict(side=side, stop_pct=stop_pct, decision=decision, tick=f['PRICE_FILTER']['tickSize'],
+                   step=lot['stepSize'], margin=margin, leverage=lev)
+        r = await self.market('entry', symbol, 'BUY' if side == 'LONG' else 'SELL', qty, ctx)
+        if r:
+            await self.book_entry(symbol, r, ctx)
+
+    async def market(self, kind, symbol, side, qty, ctx=None):
+        """Market order with a durable intent. Returns the final order, or None when nothing was executed."""
+        cid = 'vv-' + kind[:2] + '-' + uuid.uuid4().hex[:24]
+        params = dict(symbol=symbol, side=side, type='MARKET', quantity=qty, newClientOrderId=cid, newOrderRespType='RESULT')
+        if kind != 'entry':
+            params['reduceOnly'] = 'true'
+        self.state['intents'][cid] = dict(kind=kind, symbol=symbol, created=time.time(), ctx=ctx)
+        self.save()
+        try:
+            await self.client.call('POST', '/fapi/v1/order', params)
+        except LiveError as exc:
+            if isinstance(exc.code, int) and exc.code < 0 and not exc.unknown:
+                self.state['intents'].pop(cid)
+                self.save()
+                self.store.event('REAL_ORDER_REJECTED', dict(kind=kind, symbol=symbol, code=exc.code))
+                if kind == 'entry':
+                    raise
+                return None
+            self.armed = False
+            self.note = 'Проверяем неизвестный результат ордера; новые входы остановлены'
+        return await self.resolve(cid)
+
+    async def resolve(self, cid):
+        it = self.state['intents'][cid]
+        try:
+            r = await self.client.call('GET', '/fapi/v1/order', dict(symbol=it['symbol'], origClientOrderId=cid))
+        except LiveError as exc:
+            if exc.code == -2013 and time.time() - it['created'] > 30:
+                self.state['intents'].pop(cid)
+                self.save()
+                self.store.event('REAL_ORDER_NOT_FOUND', dict(kind=it['kind'], symbol=it['symbol']))
+                return None
+            self.armed = False
+            raise LiveError('ORDER_RESULT_UNKNOWN', str(exc.code)) from None
+        if r['status'] not in FINAL:
+            await self.client.call('DELETE', '/fapi/v1/order', dict(symbol=it['symbol'], origClientOrderId=cid))
+            r = await self.client.call('GET', '/fapi/v1/order', dict(symbol=it['symbol'], origClientOrderId=cid))
+            if r['status'] not in FINAL:
+                raise LiveError('ORDER_NOT_FINAL')
+        self.state['intents'].pop(cid)
+        self.save()
+        if float(r.get('executedQty', 0)) <= 0:
+            return None
+        if it['kind'] == 'entry' and it['symbol'] not in self.state['positions']:
+            await self.book_entry(it['symbol'], r, it['ctx'])
+        return r
+
+    async def book_entry(self, symbol, r, ctx):
+        if symbol in self.state['positions']:
+            return
+        price = float(r.get('avgPrice', 0))
+        if price <= 0:
+            raise LiveError('FILL_PRICE_UNKNOWN')
+        s = self.settings
+        d = 1 if ctx['side'] == 'LONG' else -1
+        dist = ctx['stop_pct'] / 100
+        p = dict(account='REAL', symbol=symbol, side=ctx['side'], qty=r['executedQty'], entry=price,
+                 opened=float(r.get('updateTime', time.time() * 1000)) / 1000, entry_order_id=r['orderId'],
+                 margin=ctx['margin'], leverage=ctx['leverage'], stop_pct=ctx['stop_pct'],
+                 stop=price * (1 - d * dist), initial_stop=price * (1 - d * dist),
+                 be_trigger=price * (1 + d * dist * s.be_at_r), be_stop=price * (1 + d * s.round_trip_cost()), be_on=False,
+                 tick=ctx['tick'], step=ctx['step'], best=price, worst=price, decision=ctx['decision'], unrealized=0.0)
+        self.state['positions'][symbol] = p
+        self.save()
+        self.store.event('REAL_ENTRY', p)
+        for attempt in (1, 2):
+            try:
+                await self.protect(p)
+                return
+            except LiveError as exc:
+                self.store.event('REAL_PROTECTION_FAILURE', dict(symbol=symbol, attempt=attempt, error=str(exc)))
+        self.armed = False
+        self.note = f'Биржа не подтвердила стоп по {symbol}: сделка закрыта, новые входы остановлены'
+        await self.close_position(symbol, 'PROTECTION_FAILURE')
+
+    async def protect(self, p):
+        """Stop on the exchange at p['stop']. The previous stop is cancelled only after the new one is confirmed."""
+        level = quantize(p['stop'], p['tick'], up=p['side'] == 'LONG')
+        if level == p.get('exchange_stop') and p.get('guard'):
+            return
+        cid = 'vv-s-' + uuid.uuid4().hex[:24]
+        params = dict(symbol=p['symbol'], side='SELL' if p['side'] == 'LONG' else 'BUY', algoType='CONDITIONAL',
+                      type='STOP_MARKET', quantity=p['qty'], triggerPrice=level, workingType='CONTRACT_PRICE',
+                      reduceOnly='true', clientAlgoId=cid)
+        try:
+            created = await self.client.call('POST', '/fapi/v1/algoOrder', params)
+        except LiveError as exc:
+            if exc.code == -2021:          # the stop would trigger at once: price is already there
+                if not p.get('guard'):
+                    await self.close_position(p['symbol'], 'BREAKEVEN' if p['be_on'] else 'STOP')
+                return
+            raise
+        status = created.get('algoStatus') if isinstance(created, dict) else None
+        for wait in (0, .3, .7, 1.5):
+            if status in ('NEW', 'WORKING'):
+                break
+            await asyncio.sleep(wait)
+            try:
+                status = (await self.client.call('GET', '/fapi/v1/algoOrder', {'clientAlgoId': cid})).get('algoStatus')
+            except LiveError as exc:
+                if exc.code not in (-2013, -2011):
+                    raise
+        else:
+            raise LiveError('STOP_NOT_CONFIRMED', f'algoStatus={status}')
+        old = p.get('guard')
+        p['guard'], p['exchange_stop'] = cid, level
+        self.save()
+        if old:
+            await self.cancel_algo(old)
+
+    async def cancel_algo(self, cid):
+        try:
+            await self.client.call('DELETE', '/fapi/v1/algoOrder', {'clientAlgoId': cid})
+        except LiveError as exc:
+            if exc.code not in (-2011, -2013):
+                raise
+
+    # ------------------------------------------------------------------ management
+    def on_quote(self, symbol, bid, ask, now):
+        """Marks on every quote; at +1R a task moves the exchange stop to break-even (entry + fees)."""
+        p = self.state['positions'].get(symbol)
+        if not p or not self.client or not 0 < bid <= ask:
+            return
+        d = 1 if p['side'] == 'LONG' else -1
+        price = bid if d == 1 else ask
+        p['price'] = price
+        p['best'] = max(p['best'], price) if d == 1 else min(p['best'], price)
+        p['worst'] = min(p['worst'], price) if d == 1 else max(p['worst'], price)
+        if p['be_on'] or p.get('closing') or d * (price - p['be_trigger']) < 0 or symbol in self.be_tasks \
+                or p.get('be_retry', 0) > now:
+            return
+        task = asyncio.get_running_loop().create_task(self.breakeven(symbol, now))
+        self.be_tasks[symbol] = task
+        task.add_done_callback(lambda _t: self.be_tasks.pop(symbol, None))
+
+    async def breakeven(self, symbol, now):
+        async with self.lock:
+            p = self.state['positions'].get(symbol)
+            if not p or p['be_on'] or p.get('closing') or not self.client:
+                return
+            p['stop'], p['be_on'] = p['be_stop'], True
+            self.store.event('REAL_BREAKEVEN', dict(symbol=symbol, t=now, stop=p['stop']))
+            try:
+                await self.protect(p)
+            except LiveError as exc:
+                self.store.event('REAL_PROTECTION_FAILURE', dict(symbol=symbol, error=str(exc)))
+                p['be_on'] = False        # the old stop stays on the exchange; retried in 10 s
+                p['stop'] = p['initial_stop']
+                p['be_retry'] = time.time() + 10
+            self.save()
+
+    async def ai_close(self, symbol, reason='AI_EXIT'):
+        async with self.lock:
+            if symbol in self.state['positions'] and self.client:
+                await self.close_position(symbol, reason)
+
+    async def close_position(self, symbol, reason):
+        p = self.state['positions'].get(symbol)
+        if not p or p.get('closing'):
+            return
+        p['close_reason'] = reason
+        p['closing'] = True
+        self.save()
+        r = await self.market('exit', symbol, 'SELL' if p['side'] == 'LONG' else 'BUY', p['qty'])
+        if r is None:                       # refused / nothing filled: the exchange stop may have closed it already
+            p['closing'] = False
+            self.save()
+        self.last_sync = 0
+
+    async def reconcile(self):
+        """Balance, open positions, fills of closed trades, missing stops. Every ~20 s and before entries."""
+        if not self.client:
+            return
+        for cid in list(self.state['intents']):
+            await self.resolve(cid)
+        account = await self.client.call('GET', '/fapi/v3/account')
+        self.available = float(account['availableBalance'])
+        if not self.state['positions']:
+            self.last_sync = time.time()
+            return
+        rows = {r['symbol']: r for r in await self.client.call('GET', '/fapi/v3/positionRisk')}
+        algos = {r.get('clientAlgoId') for r in await self.client.call('GET', '/fapi/v1/openAlgoOrders')}
+        now = time.time()
+        for sym, p in list(self.state['positions'].items()):
+            amount = float(rows.get(sym, {}).get('positionAmt', 0))
+            if amount == 0:
+                await self.book_close(p, now)
+                continue
+            expected = float(p['qty']) * (1 if p['side'] == 'LONG' else -1)
+            if abs(amount - expected) > abs(expected) * 1e-6:
+                self.armed = False
+                p['uncertain'] = True
+                self.note = f'Позиция {sym} изменена не ботом; новые входы остановлены'
+            p['unrealized'] = float(rows[sym].get('unRealizedProfit', 0))
+            if p.get('guard') not in algos:
+                p.pop('exchange_stop', None)
+                p.pop('guard', None)
+                await self.protect(p)
+        self.save()
+        self.last_sync = time.time()
+
+    async def book_close(self, p, now):
+        fills = await self.client.call('GET', '/fapi/v1/userTrades',
+                                       dict(symbol=p['symbol'], startTime=int(p['opened'] * 1000) - 5000, limit=1000))
+        net = sum(float(r['qty']) * (1 if r['side'] == 'BUY' else -1) for r in fills)
+        if not any(r['orderId'] == p['entry_order_id'] for r in fills) or abs(net) > 1e-9:
+            first = p.setdefault('flat_seen', now)
+            if now - first < 120:           # Binance shows the closing fill a few seconds after the position is flat
+                return
+            self.store.event('REAL_FILLS_INCOMPLETE', dict(symbol=p['symbol']))
+        if p.get('guard'):
+            await self.cancel_algo(p['guard'])
+        rates = {}
+        for r in fills:
+            a = r.get('commissionAsset')
+            if a and a != 'USDT' and a not in rates:
+                try:
+                    rates[a] = float((await self.client.call('GET', '/fapi/v1/ticker/price', {'symbol': a + 'USDT'}, signed=False))['price'])
+                except (LiveError, KeyError, ValueError):
+                    rates[a] = None
+        fees = sum(float(r['commission']) * (1 if r.get('commissionAsset') == 'USDT' else (rates.get(r['commissionAsset']) or 0)) for r in fills)
+        gross = sum(float(r['realizedPnl']) for r in fills)
+        funding = 0.0
+        try:
+            income = await self.client.call('GET', '/fapi/v1/income', dict(symbol=p['symbol'], incomeType='FUNDING_FEE',
+                                                                           startTime=int(p['opened'] * 1000), limit=1000))
+            funding = sum(float(r['income']) for r in income if r.get('asset') == 'USDT')
+        except LiveError:
+            pass
+        exits = [r for r in fills if r['orderId'] != p['entry_order_id']]
+        qty = sum(float(r['qty']) for r in exits)
+        exit_price = sum(float(r['price']) * float(r['qty']) for r in exits) / qty if qty else None
+        reason = p.get('close_reason') or ('BREAKEVEN' if p['be_on'] else 'STOP')
+        pnl = gross - fees + funding
+        d = 1 if p['side'] == 'LONG' else -1
+        trade = {k: v for k, v in p.items() if k not in ('closing', 'flat_seen')}
+        trade.update(closed=now, exit=exit_price, reason=reason, gross=gross, fees=fees, funding=funding, pnl=pnl,
+                     pnl_pct_margin=100 * pnl / p['margin'],
+                     move_pct=100 * d * (exit_price / p['entry'] - 1) if exit_price else None,
+                     fills=[{k: r.get(k) for k in ('orderId', 'price', 'qty', 'commission', 'commissionAsset', 'realizedPnl', 'time')} for r in fills])
+        self.store.add_trade(trade)
+        self.state['positions'].pop(p['symbol'])
+        if pnl < 0:
+            self.state['pauses'][p['symbol']] = now + PAUSE_AFTER_LOSS_S
+        self.state['pauses'] = {s: u for s, u in self.state['pauses'].items() if u > now}
+        self.save()
+        self.store.event('REAL_CLOSE', dict(symbol=p['symbol'], reason=reason, pnl=pnl))
+
+    async def loop(self):
+        """Reconnect a saved key at start (entries stay off) and keep the account in sync."""
+        if keystore.saved():
+            try:
+                await self.connect()
+            except Exception as exc:
+                self.note = f'Сохранённый ключ не подключился: {exc}'
+        while True:
+            await asyncio.sleep(20)
+            if not self.client:
+                continue
+            try:
+                async with self.lock:
+                    await self.reconcile()
+            except Exception as exc:
+                if self.armed or self.state['positions']:
+                    self.error(exc)
+
+    async def shutdown(self):
+        self.armed = False
+        self.save()
+        if self.client:
+            await self.client.close()
