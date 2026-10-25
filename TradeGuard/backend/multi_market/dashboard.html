@@ -286,6 +286,9 @@ function tradeChartButton(p,table){
 // entry model's expectation at the entry, R after costs (1R = initial stop distance)
 function entryAiR(p){const v=p.entry_values_r||p.decision?.entry_values_r,f=x=>x==null||!Number.isFinite(Number(x))?'—':(x>0?'+':x<0?'−':'')+Math.abs(x).toFixed(2)+'R';
  return v?'лонг '+f(v.LONG)+' · шорт '+f(v.SHORT):'Оценки нет';}
+function entryAiSmall(p){const v=p.entry_values_r||p.decision?.entry_values_r;if(!v)return '';const f=x=>x==null||!Number.isFinite(Number(x))?'—':(x>0?'+':x<0?'−':'')+Math.abs(x).toFixed(2)+'R',
+ one=(k,n)=>p.side===k?'<b style="color:var(--ink)">'+n+' '+f(v[k])+'</b>':n+' '+f(v[k]);
+ return '<small title="ИИ входа ожидал при входе, после затрат (1R = расстояние до начального стопа)">ИИ: '+one('LONG','Л')+' · '+one('SHORT','Ш')+'</small>';}
 function renderTradeChartFacts(p){
  $('tradeChartTitle').textContent=p.symbol+' · '+(p.side==='SHORT'?'SHORT':p.side==='LONG'?'LONG':'Сторона неизвестна')+' · '+p.tradeKind+' сделка';
  const closed=p.closed!=null;
@@ -523,10 +526,13 @@ function buildReal(sec){
  // full history comes from the bot panel (8790, reads live.sqlite read-only); the scanner status carries only the last 100
  const PANEL_REAL='http://127.0.0.1:8790/api/real-trades';let allTrades=null,lastS=null;
  const loadAll=async()=>{try{const r=await fetch(PANEL_REAL,{cache:'no-store'});const j=await r.json();if(Array.isArray(j.trades)){allTrades=j.trades;refresh();}}catch(e){}};
- const tradesOf=rows=>{if(!allTrades)return rows;const k=t=>t.symbol+'|'+t.opened,m=new Map(allTrades.map(t=>[k(t),t]));rows.forEach(t=>m.set(k(t),t));return [...m.values()];};
+ // statistics start anew from 26.10.2026 00:00 MSK (owner 25.10, new AI); older trades stay in live.sqlite, shown on request
+ const REAL_SINCE=1792962000;let showOld=false;try{showOld=localStorage.getItem('rv.old')==='1';}catch{}
+ const tradesOf=rows=>{let a=rows;if(allTrades){const k=t=>t.symbol+'|'+t.opened,m=new Map(allTrades.map(t=>[k(t),t]));rows.forEach(t=>m.set(k(t),t));a=[...m.values()];}
+  return showOld?a:a.filter(t=>(t.opened||0)>=REAL_SINCE);};
  // view switch: USDT + % or only % (for videos)
  const view=document.createElement('div');view.className='rv-view';
- view.innerHTML='<span>Показывать:</span><div class="rv-seg"><button type="button" data-pct="0">USDT и %</button><button type="button" data-pct="1">Только %</button></div><small>% — PNL от маржи сделки (как ROE на Binance): итог сделки ÷ (объём ÷ плечо) × 100.</small>';
+ view.innerHTML='<span>Показывать:</span><div class="rv-seg"><button type="button" data-pct="0">USDT и %</button><button type="button" data-pct="1">Только %</button></div><small>% — PNL от маржи сделки (как ROE на Binance): итог сделки ÷ (объём ÷ плечо) × 100.</small><label style="display:flex;gap:6px;align-items:center;margin-left:auto"><input type="checkbox" id="rvOld" style="width:auto">показать и старые сделки (до 26.10)</label>';
  sum.before(view);
  const hidden=document.createElement('p');hidden.className='rv-hint rv-pctnote';hidden.textContent='Режим «Только %»: суммы в USDT, параметры и ключ скрыты. Вернуть — «USDT и %» вверху.';pos.after(hidden);
  set.id='rvSet';key.id='rvKey';
@@ -539,6 +545,7 @@ function buildReal(sec){
  const setView=v=>{pctOnly=v;try{localStorage.setItem('rv.pctOnly',v?'1':'0');}catch{}document.body.classList.toggle('rv-pct',v);
   view.querySelectorAll('[data-pct]').forEach(b=>b.classList.toggle('on',(b.dataset.pct==='1')===v));refresh();};
  view.addEventListener('click',e=>{const b=e.target.closest('[data-pct]');if(b)setView(b.dataset.pct==='1');});
+ const oldBox=view.querySelector('#rvOld');oldBox.checked=showOld;oldBox.onchange=()=>{showOld=oldBox.checked;try{localStorage.setItem('rv.old',showOld?'1':'0');}catch{}refresh();};
  const refresh=()=>{const v=tradeViews.realTrades;if(v)renderTrades('realTrades',v.rows,true);const p=tradeViews.realPositions;if(p)renderTrades('realPositions',p.rows,false);if(lastS)window.rvSummary(lastS);};
  const COLS=[['symbol','Монета'],['opened','Открыта'],['held','Держали'],['margin','Маржа / объём','rv-usd'],
   ['move','Вход → выход'],['fees','Комиссии','rv-usd'],['pnl','Итог, USDT','rv-usd'],['roe','PNL %'],['reason','Закрытие','l'],['lev','Плечо','rv-pctlev']];
@@ -559,7 +566,7 @@ function buildReal(sec){
   const note=!allTrades&&rows.length>=100?'<p class="rv-hint">Показаны последние 100 сделок. Вся история появится после перезапуска пульта (Restart-Panel.bat).</p>':'';
   return note+'<div class="scroll"><table class="rv-tt"><thead><tr>'+head+'</tr></thead><tbody>'+
    list.map(p=>{const x=exitPx(p),mv=val(p,'move');return `<tr><td>${tradeChartButton({...p,exit:x},id)}<b>${sym(p)}</b>${side(p)}</td><td>${tms(p.opened)}</td><td>${dur((p.closed||0)-p.opened)}</td><td class="rv-usd">${marginOf(p)==null?'—':fx(marginOf(p))} / ${fx(notional(p))}<small>плечо ${p.limits?.leverage??'—'}x</small></td>`+
-    `<td>${number(p.entry,6)} → ${x?number(x,6):'—'}${mv==null?'':`<small>цена ${mv>=0?'+':''}${fx(mv)} %</small>`}</td><td class="rv-usd">${p.fees_usdt==null?'—':fx(p.fees_usdt)}</td><td class="rv-usd">${sgn(p.pnl)}</td><td>${pct(roe(p,p.pnl))}</td><td class="l">${esc(RS[p.reason]||p.reason||'—')}</td><td class="rv-pctlev">${p.limits?.leverage??'—'}x</td></tr>`;}).join('')+'</tbody></table></div>';};
+    `<td>${number(p.entry,6)} → ${x?number(x,6):'—'}${mv==null?'':`<small>цена ${mv>=0?'+':''}${fx(mv)} %</small>`}${entryAiSmall(p)}</td><td class="rv-usd">${p.fees_usdt==null?'—':fx(p.fees_usdt)}</td><td class="rv-usd">${sgn(p.pnl)}</td><td>${pct(roe(p,p.pnl))}</td><td class="l">${esc(RS[p.reason]||p.reason||'—')}</td><td class="rv-pctlev">${p.limits?.leverage??'—'}x</td></tr>`;}).join('')+'</tbody></table></div>';};
  // chart dialog of a real trade: PNL % first, USDT only when shown
  const baseFacts=window.renderTradeChartFacts;
  window.renderTradeChartFacts=function(p){baseFacts(p);if(p.tradeKind!=='Реальная')return;const closed=p.closed!=null,v=closed?p.pnl:p.unrealized,m=marginOf(p);
@@ -578,7 +585,7 @@ function buildReal(sec){
   const one=t=>{const v=t===pos?t.unrealized:t.pnl;return pctOnly?pct(roe(t,v)):`${sgn(v)} <small style="display:inline">${pct(roe(t,v))}</small>`;};
   sum.innerHTML=tile('На счёте, USDT',r.available_usdt==null?'—':fx(r.available_usdt),'','rv-usd')+
    tile('Сегодня, USDT',sgn(r.account_daily_net_usdt),'весь счёт, с funding','rv-usd')+
-   tile('Итог бота',...both(all,tr.length?`${tr.length} сделок`:''))+
+   tile(showOld?'Итог бота, всё время':'Итог бота с 26.10',...both(all,tr.length?`${tr.length} сделок`:'сделок пока нет'))+
    tile('Прибыльных',tr.length?Math.round(w/tr.length*100)+' %':'—',tr.length?`${w} из ${tr.length}`:'')+
    tile('За 24 ч',...both(dd,`${d.length} сделок`))+
    tile(pos?'Открыта сейчас':'Последняя сделка',pos?`${sym(pos)} ${one(pos)}`:last?`${sym(last)} ${one(last)}`:'—',pos?(pos.side==='LONG'?'лонг':'шорт'):last?tm(last.closed):'');};
@@ -686,7 +693,7 @@ const baseHistory=window.renderPaperHistory;
 window.renderPaperHistory=function(history){baseHistory(history);const rows=sortedTrades(history.trades||[],true,'trades');if(!rows.length)return;const id='trades';
  $('trades').innerHTML='<div class="scroll"><table class="ov-tt"><thead><tr>'+sortTh(id,'symbol','Монета')+sortTh(id,'opened','Открыта')+sortTh(id,'entry','Вход → выход','r')+sortTh(id,'result','Итог, USDT','r')+sortTh(id,'fees','Комиссии','r')+sortTh(id,'decision','Причина закрытия')+'</tr></thead><tbody>'+
   rows.map(p=>{const m=move(p,p.exit);return `<tr><td>${tradeChartButton(p,id)}<b>${esc(String(p.symbol).replace(/USDT$/,''))}</b>${sideTag(p)}${gapTag(p)}</td>`+
-   `<td>${tShort(p.opened)}<small>${p.closed?'держали '+tDur(p.closed-p.opened):''}</small></td><td class="r">${number(p.entry,6)} → ${number(p.exit,6)}<small>${m==null?'':'цена '+num(Math.abs(m),2)+(m>=0?' % в нашу сторону':' % против нас')}</small></td>`+
+   `<td>${tShort(p.opened)}<small>${p.closed?'держали '+tDur(p.closed-p.opened):''}</small></td><td class="r">${number(p.entry,6)} → ${number(p.exit,6)}<small>${m==null?'':'цена '+num(Math.abs(m),2)+(m>=0?' % в нашу сторону':' % против нас')}</small>${entryAiSmall(p)}</td>`+
    `<td class="r">${sg(p.pnl)}</td><td class="r">${num(p.fees)}</td><td>${esc(labels[p.reason]||p.reason||'—')}</td></tr>`;}).join('')+'</tbody></table></div>';};
 if(paperResults.history)window.renderPaperHistory(paperResults.history);
 {const h=$('ovHistory');if(h)h.open=true;}
@@ -796,7 +803,7 @@ loadCmp();setInterval(loadCmp,60000);
   const t=$('realToggle');t.classList.toggle('rv-stop',armed);t.classList.toggle('rv-start',!armed);
   const note=String(r.note||''),failed=!armed&&/^Binance: |Сбой|запрещён|Проверяем/.test(note),retrying=armed&&/^Нет связи/.test(note);
   $('rvStatus').innerHTML='<b><i class="rv-dot" style="background:'+(armed?'var(--pos)':'var(--mute)')+'"></i>'+(armed?'Реальная торговля включена':'Реальная торговля выключена')+'</b><span class="rv-sub">'+
-   (armed?'Бот сам открывает сделки по сигналам сканера.':connected?'Ключ подключён, новые сделки не открываются.':'Ключ не подключён.')+
+   (armed?'Бот сам открывает реальные сделки (пока по прежнему ИИ входа).':connected?'Ключ подключён, новые сделки не открываются.':'Ключ не подключён.')+
    '</span>'+
    (failed?'<span class="rv-err">Остановлено из-за ошибки: '+esc(realError(note))+'</span>':'')+
    (retrying?'<span class="rv-err">'+esc(note)+'</span>':'');
@@ -815,7 +822,7 @@ loadCmp();setInterval(loadCmp,60000);
  const box=document.createElement('section');box.className='card';box.id='mlInfo';box.style.cssText='font-size:14px;padding:10px 14px';
  const place=()=>{if(box.isConnected)return;const a=REAL?document.querySelector('.rv-state'):document.getElementById('ovStrip')||document.querySelector('header');if(a)a.after(box);};
  const draw=s=>{place();const al=s.action_learning||{},pp=s.dynamic_exit?.paper_policy||{},m=pp.models;
-  const entry='ИИ входа, модель от '+d(al.created)+(REAL?' (те же сигналы, что у сканера, плюс фильтры реала)':'');
+  const entry='ИИ входа, модель от '+d(al.created)+(REAL?' (прежний ИИ; на новый ИИ реал перейдёт после его обучения)':'');
   let ex=exit(REAL?m?.real:m?.paper);
   if(!ex)ex=pp.state==='RULE'?RULE+(REAL?' — ИИ-выход для реала включится после перезапуска сканера':''):pp.state==='SEQUENTIAL_PAPER'?'ИИ выхода':'—';
   const pos=REAL?s.real?.position:null,pm=pos?.exit_policy_mode;

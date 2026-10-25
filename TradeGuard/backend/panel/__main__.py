@@ -1,6 +1,6 @@
 """python -m backend.panel {open|serve}
 
-One local page for all PAPER bots: summary, new AI, scanner, service, real trading.
+One local page: summary, scanner (the new AI, PAPER), real trading, service.
 Also posts closed real trades to the owner's Telegram group when that is switched on (telegram_trades.py)
 and plays a sound on the PC when a trade opens or closes (sound_alerts.py).
 It only READS the bots' reports and databases (SQLite in read-only mode) and the scanner API.
@@ -39,6 +39,9 @@ DATA = ROOT / "data"
 CTRL = DATA / "control"
 LIVE_DB = DATA / "multi_market" / "live.sqlite"
 RESTART = {"vivaly": "vivaly.restart", "scanner": "multi_market.restart"}
+# Real trading statistics in the panel start from 26.10.2026 00:00 MSK (owner 25.10: new start with the new AI).
+# Older real trades stay in live.sqlite and in Telegram; the real tab can still show them on request.
+REAL_SINCE = 1792962000
 
 
 def _ro(path: Path) -> sqlite3.Connection | None:
@@ -53,22 +56,40 @@ def _age(ms: float | None) -> float | None:
     return None if not ms else round(time.time() - ms / 1000)
 
 
-def scanner() -> dict:
+def real_status() -> dict:
+    """Real trading state from the scanner process (port 8780): live module on/off, key, settings, open position."""
     try:
         with urllib.request.urlopen(SCANNER + "/api/status", timeout=4) as r:
             s = json.loads(r.read())
     except Exception as e:
-        return {"ok": False, "error": f"сканер не отвечает ({type(e).__name__})"}
-    p = s.get("paper") or {}
-    markets = s.get("markets") or []
-    cfg = s.get("settings") or {}
-    return {"ok": s.get("state") not in ("ERROR", "STOPPED"), "state": s.get("state"), "error": s.get("error"),
-            "settings": {k: cfg.get(k) for k in ("capital", "risk_usdt", "max_notional", "max_positions", "initial_atr",
-                                                  "reward_r", "max_hold_hours", "fee", "watch_count")},
-            "capital": (s.get("settings") or {}).get("capital", 1000), "equity": p.get("equity"),
-            "realized": p.get("realized_pnl"), "today": p.get("daily_pnl"), "closed": p.get("closed_count"),
-            "open": len(p.get("positions") or []), "paper_on": p.get("enabled"),
-            "markets": len(markets), "live": sum(m.get("quote_quality") == "LIVE" for m in markets)}
+        return {"ok": False, "error": f"модуль реальной торговли не отвечает ({type(e).__name__})"}
+    r = s.get("real") or {}
+    pos = r.get("position")
+    return {"ok": s.get("state") not in ("ERROR", "STOPPED"), "connected": r.get("connected"), "armed": r.get("armed"),
+            "note": r.get("note"), "settings": r.get("settings") or {}, "available": r.get("available_usdt"),
+            "today": r.get("account_daily_net_usdt"), "pending": r.get("pending"),
+            "position": {k: pos.get(k) for k in ("symbol", "side", "entry", "opened", "unrealized")} if pos else None}
+
+
+def real_stats(trades: list[dict]) -> dict:
+    """Closed real trades since REAL_SINCE: count, wins, result, average PNL % of margin (as the real tab)."""
+    tr = [t for t in trades if (t.get("opened") or 0) >= REAL_SINCE and t.get("pnl") is not None]
+    margin = 0.0
+    for t in tr:
+        lev = float((t.get("limits") or {}).get("leverage") or 0)
+        if lev > 0:
+            margin += float(t.get("qty") or 0) * float(t.get("entry") or 0) / lev
+    pnl = sum(float(t["pnl"]) for t in tr)
+    return {"since": REAL_SINCE, "trades": len(tr), "wins": sum(float(t["pnl"]) > 0 for t in tr), "pnl": round(pnl, 4),
+            "roe": round(pnl / margin * 100, 2) if margin > 0 else None}
+
+
+def health() -> dict:
+    """Watchdog report (scripts/restart_helper.py writes it every 2 minutes)."""
+    try:
+        return json.loads((CTRL / "health.json").read_text(encoding="utf-8"))
+    except Exception:
+        return {}
 
 
 def real_trades() -> dict:
@@ -90,7 +111,7 @@ def real_trades() -> dict:
             out.append(t)
     finally:
         db.close()
-    return {"trades": out}
+    return {"trades": out, "since": REAL_SINCE}
 
 
 def restart_log(lines: int = 200, tail: int = 64 * 1024) -> list[str]:
@@ -110,7 +131,12 @@ def restart_log(lines: int = 200, tail: int = 64 * 1024) -> list[str]:
 
 
 def summary() -> dict:
-    return {"now": datetime.now().strftime("%d.%m %H:%M:%S"), "scanner": scanner(),
+    try:
+        stats = real_stats(real_trades()["trades"])
+    except Exception as e:
+        stats = {"error": f"{type(e).__name__}: {e}"}
+    return {"now": datetime.now().strftime("%d.%m %H:%M:%S"), "real": real_status(), "real_stats": stats,
+            "health": health(), "telegram": telegram_trades.status(), "sound": sound_alerts.status(),
             "restart_log": restart_log(), "helper": (CTRL / "restart.log").exists()}
 
 

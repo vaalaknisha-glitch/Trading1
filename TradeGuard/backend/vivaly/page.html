@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Vivaly T-BOT — новый ИИ</title>
+<title>Vivaly T-BOT — сканер</title>
 <style>
 :root{--bg:#0f1216;--card:#171b21;--line:#252b33;--text:#e6e9ee;--muted:#8b95a3;--up:#2fbf71;--down:#ef5350;--acc:#5aa2ff}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:13px/1.45 system-ui,Segoe UI,Roboto,sans-serif}
@@ -20,73 +20,97 @@ th{color:var(--muted);font-weight:500}td:first-child,th:first-child{text-align:l
 </style>
 </head>
 <body>
-<header><h1>Vivaly T-BOT · новый ИИ <span class="muted">PAPER</span></h1><span id="chips"></span></header>
+<header><h1>Сканер <span class="muted">· виртуальные деньги</span></h1><span id="chips"></span></header>
 <main>
+  <div class="card" id="problems" style="display:none;border-color:var(--down)"><h2 style="color:var(--down)">Есть проблемы</h2><div id="problemList"></div></div>
   <div class="grid" id="accounts"></div>
   <div class="card"><h2>Открытые сделки</h2><div class="scroll"><table id="open"></table></div></div>
-  <div class="card"><h2>Последний выбор ИИ входа <span id="roundinfo" class="muted"></span></h2><div class="scroll"><table id="round"></table></div></div>
+  <div class="card"><h2>Последний выбор ИИ входа <span id="roundinfo" class="muted"></span></h2><div class="scroll"><table id="round"></table></div>
+    <div class="muted" style="margin-top:6px">Ожидание — сколько ИИ рассчитывает заработать на сделке после комиссий, в % от цены. Сделка открывается, если ожидание не меньше порога.</div></div>
   <div class="card"><h2>Закрытые сделки</h2><div class="scroll"><table id="trades"></table></div></div>
-  <div class="card"><h2>Обучение (каждый час)</h2><div id="training"></div></div>
-  <details class="card"><summary>Служебное</summary><pre id="debug" class="muted" style="white-space:pre-wrap"></pre></details>
+  <div class="card"><h2>Обучение по расписанию</h2><div id="training"></div></div>
 </main>
 <script>
 const $=id=>document.getElementById(id);
-const n=(v,d=2)=>v==null||isNaN(v)?'—':Number(v).toFixed(d);
+const n=(v,d=2)=>v==null||isNaN(v)?'—':Number(v).toLocaleString('ru-RU',{minimumFractionDigits:d,maximumFractionDigits:d});
 const cls=v=>v>0?'up':v<0?'down':'';
 const sgn=(v,d=2)=>v==null?'—':`<span class="${cls(v)}">${v>0?'+':''}${n(v,d)}</span>`;
 const time=t=>t?new Date(t*1000).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'—';
-const REASON={STOP:'стоп',BREAKEVEN:'безубыток',AI_EXIT:'ИИ выхода',LIQUIDATION:'ликвидация'};
+const hm=t=>t?new Date(t*1000).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}):'—';
+const px=v=>{if(v==null||isNaN(v))return '—';const x=Math.abs(v),d=x>=100?2:x>=1?4:x>=0.01?6:8;return n(v,d)};
+const coin=s=>String(s||'').replace(/USDT$/,'');
+const side=s=>s==='LONG'?'<span class="up">лонг</span>':'<span class="down">шорт</span>';
+const REASON={STOP:'стоп',BREAKEVEN:'безубыток',AI_EXIT:'решение ИИ выхода',LIQUIDATION:'ликвидация'};
+const VARIANT={champion:'текущая модель',d7:'новая, на 7 днях',d14:'новая, на 14 днях',d30:'новая, на 30 днях'};
+const ERR={model:'Загрузка модели',decide:'Выбор входа',exit:'ИИ выхода',train:'Обучение',universe:'Список монет',status:'Отчёт о состоянии',flush:'Сохранение истории'};
+function trainText(r){
+  if(!r)return '—';
+  if(r.error)return {'no data':'не хватило данных','too little data':'мало данных, модель пока не создана'}[r.error]||'ошибка: '+r.error;
+  if(r.result==='champion kept')return 'новые версии не лучше — оставлена текущая модель';
+  if(String(r.result||'').startsWith('champion'))return 'новая модель оказалась лучше и включена';
+  return r.result||'—';
+}
 function chips(s){
-  const b=s.backfill||{};const m=s.model;
-  const items=[
-    ['Монет',`${s.ready}/${s.universe}`],
-    ['История',b.state==='READY'?'готова':`загрузка ${b.done||0}/${b.total||0}${b.current?' · '+b.current:''}`],
-    ['Поток',Object.values(s.ws||{}).every(v=>v==='LIVE')?'online':JSON.stringify(s.ws)],
-    ['ИИ',m?`${m.id} · выход: ${m.exit_mode==='AI'?'ИИ':'правило'}`:'ещё не обучен'],
-    ['Обучение',s.training&&s.training.running?'идёт':'по расписанию'],
-  ];
+  const b=s.backfill||{},m=s.model,t=s.training||{},every=Math.round(((s.settings||{}).train_every_s||3600)/60);
+  const items=[['Монет на связи',`${s.ready} из ${s.universe}`]];
+  if(b.state!=='READY')items.push(['История',`загружается ${b.done||0} из ${b.total||s.universe||'…'}`]);
+  items.push(['ИИ',m?`модель от ${time(m.trained)}`:'ещё не обучен']);
+  const rep=t.last_report;
+  items.push(['Обучение',t.running?'идёт сейчас':`каждые ${every} мин`+(rep?` · последнее ${hm(rep.started)}: ${trainText(rep)}`:'')]);
   $('chips').innerHTML=items.map(([k,v])=>`<span class="chip">${k}: <b>${v}</b></span>`).join(' ');
+}
+function problems(s){
+  const list=Object.entries(s.errors||{}).map(([k,v])=>`${ERR[k]||k}: ${v}`);
+  if(!Object.values(s.ws||{}).every(v=>v==='LIVE')&&(s.backfill||{}).state==='READY')list.push('Нет связи с биржей: котировки не приходят, сканер переподключается сам.');
+  $('problems').style.display=list.length?'':'none';
+  $('problemList').innerHTML=list.map(x=>`<div class="muted" style="color:var(--text)">• ${String(x).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))}</div>`).join('');
 }
 function accounts(s){
   $('accounts').innerHTML=Object.entries(s.accounts).map(([name,a])=>{
     const st=a.settings,all=a.all,today=a.today;
-    const win=all.trades?100*all.wins/all.trades:null;
-    return `<div class="card"><h2>Счёт ${name}: ${st.margin} USDT × ${st.leverage} плечо, до ${st.max_positions} сделок</h2>
+    const win=all.trades?100*all.wins/all.trades:null,used=all.trades*st.margin;
+    return `<div class="card"><h2>Счёт ${name}: ${n(st.margin,0)} USDT на сделку × плечо ${n(st.leverage,0)}x, до ${st.max_positions} сделок</h2>
       <div class="big ${cls(all.pnl)}">${all.pnl>0?'+':''}${n(all.pnl)} USDT</div>
-      <div class="kv"><span>Сегодня</span><b>${sgn(today.pnl)} · ${today.trades} сд.</b>
-      <span>Сделок / прибыльных</span><b>${all.trades} / ${win==null?'—':n(win,0)+' %'}</b>
-      <span>Комиссии</span><b>${n(all.fees)}</b><span>Funding</span><b>${sgn(all.funding,3)}</b>
-      <span>Открыто</span><b>${a.positions.length} · ${sgn(a.unrealized)} USDT</b></div></div>`}).join('');
+      <div class="kv"><span>В среднем на сделку</span><b>${used?sgn(all.pnl/used*100)+' % от маржи':'—'}</b>
+      <span>Сегодня</span><b>${sgn(today.pnl)} USDT · ${today.trades} сд.</b>
+      <span>Сделок / в плюс</span><b>${all.trades} / ${win==null?'—':n(win,0)+' %'}</b>
+      <span>Комиссии</span><b>${n(all.fees)} USDT</b><span>Funding</span><b>${sgn(all.funding,3)} USDT</b>
+      <span>Открыто сейчас</span><b>${a.positions.length} · ${sgn(a.unrealized)} USDT</b></div></div>`}).join('');
 }
 function openTable(s){
   const rows=Object.entries(s.accounts).flatMap(([name,a])=>a.positions.map(p=>({...p,name})));
-  $('open').innerHTML='<tr><th>Монета</th><th>Счёт</th><th>Сторона</th><th>Вход</th><th>Стоп %</th><th>БУ</th><th>P&L USDT</th><th>ИИ ожидал %</th><th>ИИ выхода %</th><th>Открыта</th></tr>'+
-    (rows.length?rows.map(p=>`<tr><td>${p.symbol}</td><td>${p.name}</td><td>${p.side==='LONG'?'лонг':'шорт'}</td><td>${n(p.entry,6)}</td><td>${n(p.stop_pct,1)}</td><td>${p.be_on?'да':'—'}</td><td>${sgn(p.unrealized)}</td><td>${sgn(p.decision&&p.decision.expected_pct,2)}</td><td>${sgn(p.exit_ai_pct,2)}</td><td>${time(p.opened)}</td></tr>`).join(''):'<tr><td colspan="10" class="muted">нет</td></tr>');
+  $('open').innerHTML='<tr><th>Монета</th><th>Счёт</th><th>Сторона</th><th>Цена входа</th><th>Стоп, %</th><th>Безубыток</th><th>Сейчас, USDT</th><th title="Сколько ИИ входа ожидал заработать на сделке, % от цены">ИИ ожидал, %</th><th title="Сколько ещё ИИ выхода ждёт от сделки, % от цены. Ниже нуля — готов закрыть">ИИ выхода ждёт, %</th><th>Открыта</th></tr>'+
+    (rows.length?rows.map(p=>`<tr><td>${coin(p.symbol)}</td><td>${p.name}</td><td>${side(p.side)}</td><td>${px(p.entry)}</td><td>${n(p.stop_pct,1)}</td><td>${p.be_on?'да':'нет'}</td><td>${sgn(p.unrealized)}</td><td>${sgn(p.decision&&p.decision.expected_pct,2)}</td><td>${sgn(p.exit_ai_pct,2)}</td><td>${time(p.opened)}</td></tr>`).join(''):'<tr><td colspan="10" class="muted">открытых сделок нет</td></tr>');
 }
 function roundTable(s){
   const r=s.last_round||{};
-  $('roundinfo').textContent=r.t?`${time(r.t)} · монет ${r.coins||0} · выше порога ${r.above_edge||0} · открыто ${(r.opened||[]).length}`:(r.note||'');
-  $('round').innerHTML='<tr><th>Монета</th><th>Лучшее</th><th>Стоп %</th><th>Ожидание %</th><th>Лонг лучш.</th><th>Шорт лучш.</th></tr>'+
-    (r.candidates||[]).slice(0,15).map(c=>`<tr><td>${c.symbol}</td><td>${c.side==='LONG'?'лонг':'шорт'}</td><td>${n(c.stop_pct,1)}</td><td>${sgn(c.expected_pct,3)}</td><td>${sgn(c.long_best,3)}</td><td>${sgn(c.short_best,3)}</td></tr>`).join('')+
+  $('roundinfo').textContent=r.t?`${time(r.t)} · проверено монет ${r.coins||0} · выше порога ${r.above_edge||0} · открыто ${(r.opened||[]).length}`:'';
+  $('round').innerHTML='<tr><th>Монета</th><th>Лучшая сторона</th><th>Стоп, %</th><th>Ожидание, %</th><th>Лучшее для лонга, %</th><th>Лучшее для шорта, %</th></tr>'+
+    (r.candidates||[]).slice(0,15).map(c=>`<tr><td>${coin(c.symbol)}</td><td>${side(c.side)}</td><td>${n(c.stop_pct,1)}</td><td>${sgn(c.expected_pct,3)}</td><td>${sgn(c.long_best,3)}</td><td>${sgn(c.short_best,3)}</td></tr>`).join('')+
     (r.note?`<tr><td colspan="6" class="muted">${r.note}</td></tr>`:'');
 }
 function tradesTable(s){
-  $('trades').innerHTML='<tr><th>Монета</th><th>Счёт</th><th>Сторона</th><th>Причина</th><th>Ход цены %</th><th>P&L USDT</th><th>% на маржу</th><th>Funding</th><th>Время</th></tr>'+
-    (s.trades.length?s.trades.map(t=>`<tr><td>${t.symbol}</td><td>${t.account}</td><td>${t.side==='LONG'?'лонг':'шорт'}</td><td>${REASON[t.reason]||t.reason}</td><td>${sgn(t.move_pct)}</td><td>${sgn(t.pnl,3)}</td><td>${sgn(t.pnl_pct_margin,1)}</td><td>${n(t.funding,4)}</td><td>${time(t.opened)} → ${time(t.closed)}</td></tr>`).join(''):'<tr><td colspan="9" class="muted">пока нет</td></tr>');
+  $('trades').innerHTML='<tr><th>Монета</th><th>Счёт</th><th>Сторона</th><th>Закрыта по</th><th>Ход цены, %</th><th>Итог, USDT</th><th>% от маржи</th><th>Funding</th><th>Время</th></tr>'+
+    (s.trades.length?s.trades.map(t=>`<tr><td>${coin(t.symbol)}</td><td>${t.account}</td><td>${side(t.side)}</td><td>${REASON[t.reason]||t.reason}</td><td>${sgn(t.move_pct)}</td><td>${sgn(t.pnl,3)}</td><td>${sgn(t.pnl_pct_margin,1)}</td><td>${n(t.funding,4)}</td><td>${time(t.opened)} → ${time(t.closed)}</td></tr>`).join(''):'<tr><td colspan="9" class="muted">пока нет</td></tr>');
 }
 function training(s){
-  const r=s.training&&s.training.last_report;
-  if(!r){$('training').innerHTML='<span class="muted">Первое обучение начнётся, когда загрузится история всех монет.</span>';return}
-  const sc=r.scores||{};
-  $('training').innerHTML=`<div class="muted">${time(r.started)} · ${r.result||r.error||''} · ${r.seconds||'—'} с · строк ${r.rows}, признаков ${r.features}</div>
-   <div class="scroll"><table><tr><th>Вариант</th><th>Сделок в тесте (6 ч)</th><th>Сумма %</th><th>Средняя %</th><th>Прибыльных</th></tr>
-   ${Object.entries(sc).map(([k,v])=>`<tr><td>${k==='champion'?'текущая модель':k.replace('d','окно ')+' дн.'}</td><td>${v.trades}</td><td>${sgn(v.total)}</td><td>${sgn(v.mean,3)}</td><td>${v.win==null?'—':n(100*v.win,0)+' %'}</td></tr>`).join('')}</table></div>
-   ${r.exit_scores?`<div class="muted">ИИ выхода в тесте: правило ${sgn(r.exit_scores.rule&&r.exit_scores.rule.total)} · новый ${sgn(r.exit_scores.new&&r.exit_scores.new.total)}${r.exit_scores.champion?' · текущий '+sgn(r.exit_scores.champion.total):''}</div>`:''}`;
+  const t=s.training||{},r=t.last_report,set=s.settings||{},m=s.model;
+  const every=Math.round((set.train_every_s||3600)/60);
+  const head=`<div class="kv" style="max-width:640px;margin-bottom:8px"><span>Расписание</span><b>каждые ${every} мин, данные за ${set.train_days||30} дней</b>
+    <span>Текущая модель</span><b>${m?'от '+time(m.trained)+(m.exit_mode==='AI'?', выход — ИИ':', выход — по стопу и безубытку'):'ещё нет'}</b>
+    <span>Последнее обучение</span><b>${r?time(r.started)+(r.seconds?` (${Math.round(r.seconds/60)} мин)`:''):'ещё не было'}</b>
+    <span>Результат</span><b>${t.running?'идёт обучение…':trainText(r)}</b>
+    <span>Следующее</span><b>${t.running?'—':t.last_start?'около '+hm(t.last_start+(set.train_every_s||3600)):'после загрузки истории'}</b></div>`;
+  if(!r||!r.scores){$('training').innerHTML=head+'<div class="muted">Первое обучение начнётся, когда загрузится история всех монет.</div>';return}
+  const sc=r.scores,ex=r.exit_scores;
+  $('training').innerHTML=head+`<div class="muted">Проверка на последних ${set.test_hours||6} часах, которых новые версии не видели:</div>
+   <div class="scroll"><table><tr><th>Версия ИИ входа</th><th>Сделок в проверке</th><th>Сумма, %</th><th>В среднем, %</th><th>В плюс</th></tr>
+   ${Object.entries(sc).map(([k,v])=>`<tr><td>${VARIANT[k]||k}</td><td>${v.trades}</td><td>${sgn(v.total)}</td><td>${sgn(v.mean,3)}</td><td>${v.win==null?'—':n(100*v.win,0)+' %'}</td></tr>`).join('')}</table></div>
+   ${ex?`<div class="muted" style="margin-top:6px">Выход в той же проверке: по стопу и безубытку ${sgn(ex.rule&&ex.rule.total)} % · новый ИИ выхода ${sgn(ex.new&&ex.new.total)} %${ex.champion?' · текущий ИИ выхода '+sgn(ex.champion.total)+' %':''}</div>`:''}`;
 }
 async function tick(){
-  try{const s=await (await fetch('/api/status')).json();chips(s);accounts(s);openTable(s);roundTable(s);tradesTable(s);training(s);
-    $('debug').textContent=JSON.stringify({errors:s.errors,feed_errors:s.feed_errors,ws_errors:s.ws_errors,ws_messages:s.ws_messages,settings:s.settings},null,1);
-  }catch(e){$('chips').innerHTML='<span class="chip down">нет связи с ботом</span>'}
+  try{const s=await (await fetch('/api/status')).json();chips(s);problems(s);accounts(s);openTable(s);roundTable(s);tradesTable(s);training(s);
+  }catch(e){$('chips').innerHTML='<span class="chip down">нет связи со сканером</span>'}
 }
 tick();setInterval(tick,5000);
 </script>
