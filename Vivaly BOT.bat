@@ -15,8 +15,6 @@ if not exist "%PYW%" (
 )
 echo Vivaly BOT: запускаю всё, что ещё не запущено...
 
-rem Desktop shortcut "Vivaly BOT" (owner 25.10): created once, if missing
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$d=[Environment]::GetFolderPath('Desktop'); $l=Join-Path $d 'Vivaly BOT.lnk'; if(-not (Test-Path $l)){ $s=(New-Object -ComObject WScript.Shell).CreateShortcut($l); $s.TargetPath='%~f0'; $s.WorkingDirectory='%~dp0'; $s.IconLocation='%SystemRoot%\System32\imageres.dll,109'; $s.Description='Vivaly BOT'; $s.Save(); Write-Output ' - desktop shortcut Vivaly BOT created' }"
 
 schtasks /Run /TN "TradeGuard Restart Helper" >nul 2>&1
 if errorlevel 1 (echo  - сторож не установлен: один раз запустите TradeGuard\Install-Restart-Helper.bat) else (echo  - сторож и помощник перезапуска: работают)
