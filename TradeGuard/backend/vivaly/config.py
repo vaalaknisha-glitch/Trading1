@@ -45,6 +45,11 @@ class Settings(BaseModel):
     min_edge_pct: float = 0.10
     # Owner 26.10: gated recipes also need this plain net result after costs (not "better than the typical coin")
     min_net_pct: float = 0.0
+    # Owner 26.10 (thread "Fix stop placement for scalping"): the AI may not pick a stop narrower than this many
+    # 15-minute ATRs of the coin (feature m15_atr_14). Paper 26.10: half of the stops at <= 1.5 ATR15 were hit in
+    # minutes; on 80 coins x 10 days ordinary noise reaches 1 ATR15 within 30 min in 25 % of cases, 2 ATR15 in 5 %.
+    # 0 = no floor. Training reports the 48 h test also with STOP_FLOOR_CHECK floors, so the number can be revised.
+    stop_floor_atr15: float = Field(2.0, ge=0)
     be_at_r: float = 1.0                  # break-even after +1R (R = distance to the AI stop)
     pause_after_stop_s: int = 3600       # coin pause after a losing stop
     decision_every_s: int = 300          # entry decisions on closed 5m boundaries

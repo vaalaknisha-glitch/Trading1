@@ -60,6 +60,7 @@ EXIT_STEP = 5
 EXIT_THRESHOLDS = (0.0, 0.1, 0.2, 0.3, 0.5, 0.75, 1.0, 1.5, 2.0)
 MAX_POSITIONS = 10
 KEEP_MODELS = 72             # champion folders kept (one per hour = 3 days); older ones are removed
+STOP_FLOOR_CHECK = (0.0, 1.0, 1.5, 2.0, 3.0)   # evaluate_entry also reports the test with these stop floors (x ATR15)
 FEW_SLOTS = (1, 3)           # evaluate_entry also reports the portfolio with this many slots (real: 1 bot)
 SIDE_LIMIT = 0.85            # side_check: one side above this share of the chosen recipe's test trades is flagged
 PARAMS = dict(objective='huber', alpha=1.0, learning_rate=0.05, num_leaves=31, min_data_in_leaf=200,
@@ -273,12 +274,25 @@ def train_entry(X, y, names, rounds=300):
     return lgb.train({**PARAMS, 'num_threads': threads()}, ds, num_boost_round=rounds)
 
 
+def stop_floor(names, matrix, k):
+    """(markets x levels) True where the stop level is at least k 15-minute ATRs of the coin (owner 26.10: no stop
+    inside the coin's ordinary noise). Unknown ATR or k = 0: every level allowed."""
+    ok = np.ones((len(matrix), len(STOP_GRID_PCT)), bool)
+    if not k or 'm15_atr_14' not in names:
+        return ok
+    atr = matrix[:, names.index('m15_atr_14')].astype(np.float64)
+    with np.errstate(invalid='ignore'):
+        return ok & ~(np.asarray(STOP_GRID_PCT)[None, :] / 100 < k * atr[:, None])
+
+
 def choose(pred, settings, stop_ok=None, gate=None):
     """pred: (markets x 16) predicted value for side-major (LONG levels, SHORT levels). Best allowed choice per market.
+    stop_ok: allowed stop levels, (levels,) for all markets or (markets x levels).
     gate: the same shape, predicted plain net result (GATED recipes): choices below settings.min_net_pct are not allowed."""
     p = pred.copy()
     if stop_ok is not None:
-        p[:, ~np.tile(stop_ok, 2)] = -np.inf
+        ok = np.broadcast_to(np.asarray(stop_ok, bool), (len(p), len(STOP_GRID_PCT)))
+        p[~np.hstack([ok, ok])] = -np.inf
     if gate is not None:
         p[~(gate >= settings.min_net_pct)] = -np.inf
     best = p.argmax(1)
@@ -356,7 +370,8 @@ def level_bias(model, model_names, data, mask, settings, lam, gate=None, prior=B
     pred, gp = predictions(model, model_names, data, idx, gate)
     if pred is None:
         return out
-    side, level, value, take = choose(pred, settings, gate=gp)
+    floor = stop_floor(data.names, data.matrix[idx], settings.stop_floor_atr15)
+    side, level, value, take = choose(pred, settings, floor, gate=gp)
     k = np.where(side == 1, level, level + len(STOP_GRID_PCT))
     for j in range(len(out)):
         sel = take & (k == j)
@@ -371,9 +386,11 @@ def level_bias(model, model_names, data, mask, settings, lam, gate=None, prior=B
     return out
 
 
-def evaluate_entry(model, model_names, data, mask, settings, lam=None, carry=None, gate=None, bias=None):
+def evaluate_entry(model, model_names, data, mask, settings, lam=None, carry=None, gate=None, bias=None, floors=False):
     """Portfolio trading of the rows in mask: best side / level per market when the AI expects >= min_edge.
-    carry: open positions from the previous hours (forward ledger, see portfolio); gate, bias: see predictions."""
+    carry: open positions from the previous hours (forward ledger, see portfolio); gate, bias: see predictions.
+    Stop levels under settings.stop_floor_atr15 are not allowed; floors=True also reports the result with each
+    STOP_FLOOR_CHECK floor (same predictions), out['floors']."""
     lam = settings.hold_cost_pct_per_h if lam is None else lam
     idx = np.flatnonzero(mask)
     if model is None or not len(idx):
@@ -381,15 +398,27 @@ def evaluate_entry(model, model_names, data, mask, settings, lam=None, carry=Non
     pred, gp = predictions(model, model_names, data, idx, gate, bias)
     if pred is None:
         return dict(total=None, trades=0, note='other features')
-    side, level, value, take = choose(pred, settings, gate=gp)
-    res = np.where(side == 1, data.labels['LONG'][idx, level], data.labels['SHORT'][idx, level])
-    held = np.where(side == 1, data.held['LONG'][idx, level], data.held['SHORT'][idx, level]).astype(np.float64)
+    def chosen(k):
+        side, level, value, take = choose(pred, settings, stop_floor(data.names, data.matrix[idx], k), gate=gp)
+        res = np.where(side == 1, data.labels['LONG'][idx, level], data.labels['SHORT'][idx, level])
+        held = np.where(side == 1, data.held['LONG'][idx, level], data.held['SHORT'][idx, level]).astype(np.float64)
+        return side, level, value, take, res, held
+
+    side, level, value, take, res, held = chosen(settings.stop_floor_atr15)
     out = portfolio(data.time[idx], data.symbol[idx], value, take, res, held, side=side, lam=lam, carry=carry)
     out['above_edge'] = int(take.sum())
     # real trading runs 1 bot (owner's setting) or a few: the same trades with fewer slots
     for n in FEW_SLOTS:
         few = portfolio(data.time[idx], data.symbol[idx], value, take, res, held, slots=n, side=side, lam=lam)
         out[f'slots{n}'] = {k: few[k] for k in ('total', 'trades', 'mean', 'win', 'hours', 'long', 'short')}
+    lv = level[take & np.isfinite(res)]
+    out['stops'] = {str(p): int((lv == j).sum()) for j, p in enumerate(STOP_GRID_PCT) if (lv == j).any()}
+    if floors:
+        out['floors'] = {}
+        for k in STOP_FLOOR_CHECK:
+            _, _, v, tk, r, h = chosen(k)
+            f = portfolio(data.time[idx], data.symbol[idx], v, tk, r, h, lam=lam)
+            out['floors'][str(k)] = {key: f[key] for key in ('total', 'trades', 'mean', 'win', 'hours')}
     return out
 
 
@@ -573,7 +602,7 @@ def exit_picks(data, model, model_names, mask, settings, rng):
         use = offset + sel
         pred = entry_predict(model, model_names, data.names, data.matrix[use]) if model is not None else None
         if pred is not None:
-            side, level, value, _ = choose(pred, settings)
+            side, level, value, _ = choose(pred, settings, stop_floor(data.names, data.matrix[use], settings.stop_floor_atr15))
             pick_ = np.flatnonzero(value >= np.quantile(value, 0.7))
         else:
             side = rng.choice([1, -1], size=len(use))
@@ -748,7 +777,7 @@ def run(settings=None, store=None, now=None, universe=None):
             del X, y
             works[tag] = (work, wnames)
         evals[tag] = (model, names)
-        scores[tag] = evaluate_entry(model, names, data, test, settings, lam, gate=gate)
+        scores[tag] = evaluate_entry(model, names, data, test, settings, lam, gate=gate, floors=True)
         # the evaluation model's optimism per choice on the test it did not see -> correction of the working model
         bias = level_bias(model, names, data, test, settings, lam, gate)
         wmeta = dict(names=wnames, tag=tag, days=days, lam=lam, fit_end=complete, rows=int(fit.sum()),

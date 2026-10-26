@@ -406,6 +406,8 @@ class Engine:
         real_lev = self.real.limits.leverage
         real_liq = 1 / real_lev - self.settings.maintenance_margin - 0.002 if real_lev > 1 else 1.0
         real_allowed = np.array([p / 100 + self.settings.round_trip_cost() < real_liq for p in STOP_GRID_PCT])
+        # owner 26.10: no stop inside the coin's ordinary noise (settings.stop_floor_atr15 x 15-minute ATR)
+        floor = train.stop_floor(names, matrix, self.settings.stop_floor_atr15)
         order = np.argsort(-pred.max(1))
         for i in order:
             sym = got[i][0]
@@ -423,7 +425,7 @@ class Engine:
             if not q or now - q['t'] > 10:
                 continue
             if self.real.armed:
-                side_i, level, value, take = train.choose(pred[i:i + 1], self.settings, real_allowed, g)
+                side_i, level, value, take = train.choose(pred[i:i + 1], self.settings, real_allowed & floor[i], g)
                 if take[0]:
                     real_wanted.append((float(value[0]), sym, 'LONG' if side_i[0] == 1 else 'SHORT', STOP_GRID_PCT[level[0]],
                                         dict(model=self.model['id'], expected_pct=float(value[0]), stop_pct=STOP_GRID_PCT[level[0]],
@@ -432,7 +434,7 @@ class Engine:
             for name, acc in self.paper.accounts.items():
                 liq = liquidation_distance(acc.leverage, self.settings.maintenance_margin) if acc.leverage > 1 else 1.0
                 allowed = np.array([p / 100 + self.settings.round_trip_cost() < liq for p in STOP_GRID_PCT])
-                side_i, level, value, take = train.choose(pred[i:i + 1], self.settings, allowed, g)
+                side_i, level, value, take = train.choose(pred[i:i + 1], self.settings, allowed & floor[i], g)
                 if not take[0]:
                     continue
                 s_name = 'LONG' if side_i[0] == 1 else 'SHORT'
