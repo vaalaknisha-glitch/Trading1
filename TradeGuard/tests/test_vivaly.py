@@ -337,7 +337,7 @@ def test_deep_history_grows_30_days_for_all_coins(tmp_path, monkeypatch):
             store.write(sym, t, x)
             return True
 
-        async def backfill_metrics(self, sym, day):
+        async def backfill_metrics(self, sym, day, strict=False):
             pass
 
         async def backfill_funding(self, sym, start, end=None):
@@ -824,3 +824,36 @@ def test_exit_state_from_fair_entry_not_slippage(paper):
     state = e.position_state(p, 100.0)
     assert state[0] == pytest.approx(0.0) and state[1] == pytest.approx(0.0)   # flat market = flat trade for the AI
     assert state[2] == pytest.approx(600 / 3600)
+
+
+def test_deep_archive_error_is_retried_not_taken_as_listing(tmp_path, monkeypatch):
+    """26.10: a 5xx/403 from the archive (or a dropped connection) must not mark a coin as having no older history;
+    404 does (the month is before the listing). Several coins load at once."""
+    import asyncio
+    import httpx
+    from backend.vivaly import engine as engine_mod, feed as feed_mod
+    monkeypatch.setattr(engine_mod, 'HOME', tmp_path)
+    today = 1_790_000_000 // 86400
+    codes = {'XUSDT': 503, 'YUSDT': 404}
+    seen = []
+
+    class Client:
+        def __init__(self, *a, **k): pass
+        async def get(self, url):
+            sym = url.split('/')[-3]
+            seen.append(sym)
+            return httpx.Response(codes[sym], request=httpx.Request('GET', url))
+
+    monkeypatch.setattr(feed_mod.httpx, 'AsyncClient', Client)
+    f = feed_mod.Feed.__new__(feed_mod.Feed)
+    f.store = BarStore(tmp_path / 'bars')
+    f.now = lambda: today * 86400 + 3600
+    e = engine_mod.Engine.__new__(engine_mod.Engine)
+    e.bars, e.feed, e.settings = f.store, f, Settings()
+    e.universe, e.deep, e.deep_failed, e.errors = ['XUSDT', 'YUSDT'], {}, {}, {}
+    e.members = {'XUSDT': {today}, 'YUSDT': {today}}
+    assert asyncio.run(e.deepen())
+    done = e.deep_done()
+    assert 'XUSDT' not in done and 'HTTPStatusError' in e.errors['deep XUSDT'] and 'XUSDT' in e.deep_failed
+    assert done['YUSDT'] == today - (365 + 21 + 3)          # 404: not listed yet, stop going back
+    assert {'XUSDT', 'YUSDT'} <= set(seen) and e.deep['pct'] < 100

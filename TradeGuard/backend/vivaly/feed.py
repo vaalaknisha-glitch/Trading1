@@ -172,14 +172,35 @@ class Feed:
 
     async def backfill_klines_month(self, symbol, year, month):
         """1m candles of one finished month (one file instead of ~30 daily ones), for the long training history."""
-        return await self.klines_zip(symbol, f'{KLINES_MONTHLY}/{symbol}/1m/{symbol}-1m-{year:04d}-{month:02d}.zip')
+        return await self.klines_zip(symbol, f'{KLINES_MONTHLY}/{symbol}/1m/{symbol}-1m-{year:04d}-{month:02d}.zip',
+                                     strict=True)
 
-    async def klines_zip(self, symbol, url):
-        async with httpx.AsyncClient(timeout=120, trust_env=False) as c:
-            r = await c.get(url)
-        if r.status_code != 200:
+    async def archive_get(self, url, strict=False):
+        """GET from the public archive with one kept-alive client (until 26.10 every file opened its own connection:
+        a new TLS handshake for each of the ~30 daily metrics files of a 30-day step). 404 = file not published (the
+        coin was not listed yet): None. Other answers (5xx, 403, 429) mean nothing about the coin: with strict they
+        raise, so the coin is retried instead of being marked as having no older history."""
+        c = getattr(self, 'archive_client', None)
+        if c is None:
+            c = self.archive_client = httpx.AsyncClient(timeout=120, trust_env=False,
+                                                        limits=httpx.Limits(max_connections=32))
+        r = await c.get(url)
+        if r.status_code == 200:
+            return r.content
+        if strict and r.status_code != 404:
+            raise httpx.HTTPStatusError(f'archive answered {r.status_code}', request=r.request, response=r)
+        return None
+
+    async def klines_zip(self, symbol, url, strict=False):
+        content = await self.archive_get(url, strict)
+        if content is None:
             return False
-        z = zipfile.ZipFile(io.BytesIO(r.content))
+        # unzip, parse and write in a worker thread: a month is ~43 000 rows and 30 day files, the event loop (live
+        # quotes, exits) does not wait for it
+        return await asyncio.to_thread(self.write_klines, symbol, content)
+
+    def write_klines(self, symbol, content):
+        z = zipfile.ZipFile(io.BytesIO(content))
         t, vals = [], []
         for line in z.read(z.namelist()[0]).decode().splitlines():
             p = line.split(',')
@@ -217,14 +238,17 @@ class Feed:
             upto = min(stop, int(self.now()) - 600) if done else seen[-1] + 60
             self.store.blank(symbol, 'funding_rate', first, upto, seen)
 
-    async def backfill_metrics(self, symbol, day):
+    async def backfill_metrics(self, symbol, day, strict=False):
         """Open interest and long/short ratios for one UTC day from the public Binance archive (5-minute rows)."""
         name = time.strftime('%Y-%m-%d', time.gmtime(day * 86400))
-        async with httpx.AsyncClient(timeout=30, trust_env=False) as c:
-            r = await c.get(f'{ARCHIVE}/{symbol}/{symbol}-metrics-{name}.zip')
-        if r.status_code != 200:
+        content = await self.archive_get(f'{ARCHIVE}/{symbol}/{symbol}-metrics-{name}.zip', strict)
+        if content is None:
             return False
-        z = zipfile.ZipFile(io.BytesIO(r.content))
+        await asyncio.to_thread(self.write_metrics, symbol, content)
+        return True
+
+    def write_metrics(self, symbol, content):
+        z = zipfile.ZipFile(io.BytesIO(content))
         lines = z.read(z.namelist()[0]).decode().splitlines()[1:]
         t, vals = [], []
         for line in lines:
@@ -238,7 +262,6 @@ class Feed:
             vals.append(row)
         if t:
             self.store.write(symbol, np.array(t), np.array(vals), ('oi_value', 'top_pos_ratio', 'global_acc_ratio'))
-        return True
 
     # ------------------------------------------------------------------ REST snapshots while running
     async def derivatives(self, symbol):

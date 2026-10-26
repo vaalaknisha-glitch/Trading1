@@ -233,29 +233,48 @@ class Engine:
             return False
         live = [reach[x] for x in self.universe if x in reach] or list(reach.values())
         depth = sorted(today - v for v in live)[len(live) // 10]   # history of 90 % of today's coins
-        todo = [x for x in coins if reach[x] > goal[x] and time.time() - self.deep_failed.get(x, 0) > 3600]
+        todo = [x for x in coins if reach[x] > goal[x] and time.time() - self.deep_failed.get(x, 0) > s.deep_retry_s]
+        need = sum(max(0, normal - goal[x]) for x in coins)
+        left = sum(max(0, reach[x] - goal[x]) for x in coins)
         self.deep.update(total=len(coins), done=sum(1 for x in coins if reach[x] <= goal[x]),
-                         days=s.long_days, days_ready=max(0, depth - s.history_days - 3))
+                         days=s.long_days, days_ready=max(0, depth - s.history_days - 3),
+                         pct=round(100 * (1 - left / need), 1) if need else 100.0, **self.deep_eta(left))
         if not todo:
-            # a coin whose archive keeps failing (retried hourly) does not hold back the long training
+            # a coin whose archive keeps failing (retried after deep_retry_s) does not hold back the long training
             self.deep.update(state='READY' if self.deep['done'] >= 0.9 * self.deep['total'] else 'LOADING', current=None)
             return False
-        sym = max(todo, key=lambda x: (reach[x] - goal[x], x in ('BTCUSDT', 'ETHUSDT')))
-        start = max(goal[sym], reach[sym] - 30)
-        self.deep.update(state='LOADING', current=sym)
+        # several coins at once (until 26.10 one coin at a time: ~30 s per 30-day step, mostly waiting on the network,
+        # ~3100 steps for a year of 416 coins); still the shortest histories first, so all coins grow together
+        picks = sorted(todo, key=lambda x: (reach[x] - goal[x], x in ('BTCUSDT', 'ETHUSDT')), reverse=True)
+        picks = picks[:max(1, s.deep_parallel)]
+        self.deep.update(state='LOADING', current=', '.join(picks))
+        await asyncio.gather(*(self.deep_step(x, max(goal[x], reach[x] - 30), reach[x], target) for x in picks))
+        self.deep['current'] = None
+        return True
+
+    async def deep_step(self, sym, start, reach, target):
         try:
-            got = await self.load_deep(sym, start, reach[sym])
+            got = await self.load_deep(sym, start, reach)
+            # no await from here to the file write: steps of other coins finishing at the same time don't overwrite it
             done = self.deep_done()
             done[sym] = start if got else target       # nothing at all: the coin was not listed yet, stop going back
             tmp = HOME / 'deep_history.tmp'
             tmp.write_text(json.dumps(done), encoding='utf8')
             tmp.replace(HOME / 'deep_history.json')
             self.errors.pop('deep ' + sym, None)
+            self.deep_failed.pop(sym, None)
         except Exception as exc:
             self.deep_failed[sym] = time.time()
             self.errors['deep ' + sym] = type(exc).__name__ + ': ' + str(exc)[:120]
-        self.deep['current'] = None
-        return True
+
+    def deep_eta(self, left):
+        """Hours left at the speed of the last hour (coin-days loaded per hour), for the status."""
+        now = time.time()
+        log = [p for p in getattr(self, 'deep_log', []) if now - p[0] <= 3600] + [(now, left)]
+        self.deep_log = log
+        t0, left0 = log[0]
+        rate = (left0 - left) / (now - t0) * 3600 if now - t0 >= 300 else 0.0
+        return dict(days_per_h=round(rate), eta_h=round(left / rate, 1) if rate > 0 else None)
 
     async def load_deep(self, sym, first, last):
         """Days [first, last) from the Binance archive (whole months as one file; a month is published a few days
@@ -267,14 +286,19 @@ class Engine:
             t, x = self.bars.load(sym, first * 86400, last * 86400)
             return x, np.isfinite(x[:, C['close']]).reshape(-1, 1440).sum(1)
 
-        x, close = have()
+        x, close = await asyncio.to_thread(have)
         month = lambda d: time.gmtime(d * 86400)[:2]
         for ym in sorted({month(first + int(i)) for i in np.flatnonzero(close < 1435)}, reverse=True):
             await self.feed.backfill_klines_month(sym, *ym)
-        x, close = have()
+        x, close = await asyncio.to_thread(have)
         oi = np.isfinite(x[:, C['oi_value']]).reshape(-1, 1440).sum(1)
-        for i in np.flatnonzero((close > 0) & (oi < 100)):
-            await self.feed.backfill_metrics(sym, first + int(i))
+        days = [first + int(i) for i in np.flatnonzero((close > 0) & (oi < 100))]
+        gate = asyncio.Semaphore(8)
+
+        async def metrics(day):
+            async with gate:
+                await self.feed.backfill_metrics(sym, day, strict=True)
+        await asyncio.gather(*(metrics(d) for d in days))
         if close.any():
             await self.feed.backfill_funding(sym, first * 86400, last * 86400)
         return bool(close.any())
