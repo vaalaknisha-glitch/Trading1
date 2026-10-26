@@ -161,8 +161,7 @@ class Engine:
     async def load_symbol(self, sym, days):
         now = int(self.feed.now()) // MINUTE * MINUTE
         start = now - days * 86400
-        last = self.bars.last_minute(sym, lookback_days=days)
-        await self.feed.backfill(sym, (last + MINUTE) if last and last > start else start, now)
+        await self.fill_candle_gaps(sym, start, now)
         await self.feed.backfill_funding(sym, start)
         today = now // 86400
         t, x = self.bars.load(sym, start, now)
@@ -175,6 +174,27 @@ class Engine:
         self.rings[sym] = Ring(self.settings.history_days * 1440, t, x)
         for bt, row in self.buffer.get(sym, [])[-30:]:
             self.rings[sym].append(bt, row)
+
+    async def fill_candle_gaps(self, sym, start, now):
+        """Every minute without a candle in [start, now - 2 min): whole past days from the Binance archive first, the
+        rest (today, unpublished days, short holes) from REST. Live minutes are written from the first second of the
+        service, so a fresh minute says nothing about the history before it (until 26.10 that hid 93 coins' history)."""
+        t, x = self.bars.load(sym, start, now)
+        missing = ~np.isfinite(x[:, C['close']])
+        for day in range(start // 86400, now // 86400):
+            a, b = max(0, (day * 86400 - start) // MINUTE), ((day + 1) * 86400 - start) // MINUTE
+            if missing[a:b].sum() > 5:
+                await self.feed.backfill_klines_archive(sym, day)
+        t, x = self.bars.load(sym, start, now)
+        missing = ~np.isfinite(x[:, C['close']])
+        missing[len(missing) - 2:] = False
+        idx = np.flatnonzero(missing)
+        if not len(idx):
+            return
+        # holes closer than an hour go into one request range; a range before the coin's listing returns nothing
+        cut = np.flatnonzero(np.diff(idx) > 60) + 1
+        for part in np.split(idx, cut):
+            await self.feed.backfill(sym, int(t[part[0]]), int(t[part[-1]]) + MINUTE)
 
     def flush(self, sym=None):
         for s in ([sym] if sym else list(self.buffer)):

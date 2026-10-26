@@ -14,6 +14,7 @@ from .bars import C, COLS, BarStore
 
 REST = 'https://fapi.binance.com'
 ARCHIVE = 'https://data.binance.vision/data/futures/um/daily/metrics'
+KLINES_ARCHIVE = 'https://data.binance.vision/data/futures/um/daily/klines'
 CANDLE_COLS = ('open', 'high', 'low', 'close', 'volume', 'quote_volume', 'trades', 'taker_buy_base', 'taker_buy_quote')
 # Binance shares 2400 weight/min per IP between all bots on the PC; this bot keeps itself well below half of it.
 WEIGHT_PER_MIN = 900
@@ -167,6 +168,28 @@ class Feed:
                 break
             cursor = int(t[-1]) + 60
         return cursor
+
+    async def backfill_klines_archive(self, symbol, day):
+        """1m candles of one past UTC day from the public Binance archive (no REST weight). False if not published."""
+        name = time.strftime('%Y-%m-%d', time.gmtime(day * 86400))
+        async with httpx.AsyncClient(timeout=30, trust_env=False) as c:
+            r = await c.get(f'{KLINES_ARCHIVE}/{symbol}/1m/{symbol}-1m-{name}.zip')
+        if r.status_code != 200:
+            return False
+        z = zipfile.ZipFile(io.BytesIO(r.content))
+        t, vals = [], []
+        for line in z.read(z.namelist()[0]).decode().splitlines():
+            p = line.split(',')
+            try:
+                ts = int(p[0])
+                row = [float(p[i]) for i in (1, 2, 3, 4, 5, 7, 8, 9, 10)]
+            except (ValueError, IndexError):
+                continue   # header line or a broken row
+            t.append((ts // 1000 if ts < 10**14 else ts // 10**6) // 60 * 60)
+            vals.append(row)
+        if t:
+            self.store.write(symbol, np.array(t), np.array(vals), CANDLE_COLS)
+        return bool(t)
 
     async def backfill_funding(self, symbol, start):
         rows = await self.get('/fapi/v1/fundingRate', weight=1, symbol=symbol, startTime=start * 1000, limit=1000)
