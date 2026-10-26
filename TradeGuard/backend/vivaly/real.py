@@ -27,12 +27,14 @@ from .config import HOME, Settings
 from .paper import Store
 
 PAUSE_AFTER_LOSS_S = 3600
+REJECT_PAUSE_S = 900
 FALLBACK_MMR = 0.025
 FINAL = ('FILLED', 'CANCELED', 'EXPIRED', 'REJECTED', 'EXPIRED_IN_MATCH')
 TEXT = {'BELOW_EXCHANGE_MINIMUM': 'объём меньше биржевого минимума', 'STOP_BEYOND_LIQUIDATION': 'стоп ИИ дальше ликвидации',
         'LEVERAGE_NOT_CONFIRMED': 'биржа не подтвердила плечо', 'NOT_ENOUGH_BALANCE': 'не хватает свободного баланса',
         'SYMBOL_UNAVAILABLE': 'монета не торгуется', 'COIN_PAUSED': 'пауза 1 ч после убытка',
-        'EXCHANGE_NOTIONAL_LIMIT': 'объём выше биржевого предела для этого плеча'}
+        'EXCHANGE_NOTIONAL_LIMIT': 'объём выше биржевого предела для этого плеча',
+        'ORDER_REJECTED': 'биржа отклонила ордер входа, монета пропущена на 15 мин'}
 
 
 class Skip(Exception):
@@ -224,6 +226,9 @@ class Real:
                 await self.open(symbol, side, stop_pct, decision)
                 return symbol in self.state['positions']
             except Skip as s:
+                if s.code == 'ORDER_REJECTED':
+                    self.state['pauses'][symbol] = time.time() + REJECT_PAUSE_S
+                    self.save()
                 self.skipped.append(dict(t=time.time(), symbol=symbol, side=side, reason=TEXT.get(s.code, s.code)))
                 self.skipped = self.skipped[-50:]
                 return False
@@ -292,7 +297,9 @@ class Real:
                 self.save()
                 self.store.event('REAL_ORDER_REJECTED', dict(kind=kind, symbol=symbol, code=exc.code))
                 if kind == 'entry':
-                    raise
+                    # refused by the exchange, nothing executed: skip this coin for a while instead of stopping
+                    # all real entries (audit 26.10)
+                    raise Skip('ORDER_REJECTED')
                 return None
             self.armed = False
             self.note = 'Проверяем неизвестный результат ордера; новые входы остановлены'
@@ -367,7 +374,9 @@ class Real:
             created = await self.client.call('POST', '/fapi/v1/algoOrder', params)
         except LiveError as exc:
             if exc.code == -2021:          # the stop would trigger at once: price is already there
-                if not p.get('guard'):
+                # also when moving to break-even: price fell back past it before the new stop was placed; leaving
+                # the old stop would keep the initial risk while the bot shows break-even (audit 26.10)
+                if not p.get('guard') or p['be_on']:
                     await self.close_position(p['symbol'], 'BREAKEVEN' if p['be_on'] else 'STOP')
                 return
             raise
@@ -477,7 +486,8 @@ class Real:
             if p.get('guard') not in algos:
                 p.pop('exchange_stop', None)
                 p.pop('guard', None)
-                await self.protect(p)
+            # the exchange stop must match the bot's stop (break-even included); protect() does nothing when it does
+            await self.protect(p)
         self.save()
         self.last_sync = time.time()
 
