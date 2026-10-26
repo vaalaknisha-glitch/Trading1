@@ -294,7 +294,7 @@ def test_long_history_dataset_chunked_and_sparse(tmp_path):
     data = train.Dataset(store, ['XUSDT'], start, end, s)
     tt, raw = data.load('XUSDT')
     at = data.x_parts[0][1]
-    names, m, lab, held = data.chunked(tt, raw, at, s, chunk_days=2)
+    names, m, lab, held, _ = data.chunked(tt, raw, at, s, chunk_days=2)
     full = one.matrix[:, :len(names)]
     close = np.isclose(m, full, rtol=1e-3, atol=1e-6, equal_nan=True)
     # only indicators longer than the warm-up (history_days, as in the live ring) may differ
@@ -713,14 +713,22 @@ def test_hourly_training_end_to_end(tmp_path, monkeypatch):
                             REPORT=home / 'training.json', HISTORY=home / 'h.jsonl', LEDGER=home / 'ledger.json',
                             LONG=home / 'models' / 'long', LONG_REPORT=home / 'long.json').items():
         monkeypatch.setattr(train, name, value)
-    monkeypatch.setattr(train, 'VARIANTS', (('d3', 3, None), ('d4_t0', 4, 0.0), ('d3_g', 3, None)))
+    monkeypatch.setattr(train, 'VARIANTS', (('d3', 3, None), ('d4_t0', 4, 0.0), ('d3_g', 3, None),
+                                            ('goal_d3', 3, 0.0), ('fast_d3', 3, 0.0)))
     monkeypatch.setattr(train, 'GATED', {'d3_g': 'd3'})
     monkeypatch.setattr(train, 'LONG_VARIANTS', (('d5', 5, None),))
     s = Settings(history_days=2, label_horizon_min=120, test_hours=12, exit_trade_min=180, exit_horizon_min=60,
-                 min_edge_pct=-5.0, ledger_min_hours=1)
+                 min_edge_pct=-5.0, ledger_min_hours=1, goal_horizon_min=240, fast_horizon_min=15)
     first = train.run(s, store, now=end - 3600, universe=syms)
     assert 'error' not in first, first
-    assert set(first['scores']) == {'d3', 'd4_t0', 'd3_g'} and first['basis'] in ('test', 'test_sum')
+    assert set(first['scores']) == {'d3', 'd4_t0', 'd3_g', 'goal_d3', 'fast_d3'} and first['basis'] in ('test', 'test_sum')
+    # each target on its own test hours: the goal labels need 4 h, so its test ends 2 h before the others'
+    assert first['scores']['goal_d3']['target'] == 'goal' and first['scores']['fast_d3']['target'] == 'fast'
+    assert first['scores']['goal_d3']['test'][1] == end - 3600 - 240 * 60
+    assert first['scores']['d3']['test'][1] == end - 3600 - 120 * 60
+    assert train.working('fast_d3')[1]['take_pct'] == s.fast_take_pct and train.working('goal_d3')[1]['target'] == 'goal'
+    champ = json.loads((home / 'models' / 'champion.json').read_text())
+    assert champ['version'] == 'v1.0' and champ['target'] == train.target_of(first['recipe'])
     assert first['variants']['d3_g']['gated'] and len(first['variants']['d3']['level_bias']) == 16
     assert min(first['variants']['d3']['level_bias']) >= 0
     work = train.working('d3_g')
@@ -744,6 +752,9 @@ def test_hourly_training_end_to_end(tmp_path, monkeypatch):
     assert 'error' not in second, second
     ledger = json.loads((home / 'ledger.json').read_text())
     assert ledger['d3']['entries'] and ledger['d3']['entries'][-1]['hi'] == end - 120 * 60
+    assert ledger['goal_d3']['until'] == end - 240 * 60             # scored only where its 4 h labels are complete
+    champ2 = json.loads((home / 'models' / 'champion.json').read_text())
+    assert champ2['version'] == ('v1.1' if second['recipe'] == first['recipe'] else 'v2.0')
     assert ledger['d5']['entries']                                    # long model: forward test after its training
     assert second['forward']['d3']['hours'] == pytest.approx(1.0)
 
@@ -857,3 +868,36 @@ def test_deep_archive_error_is_retried_not_taken_as_listing(tmp_path, monkeypatc
     assert 'XUSDT' not in done and 'HTTPStatusError' in e.errors['deep XUSDT'] and 'XUSDT' in e.deep_failed
     assert done['YUSDT'] == today - (365 + 21 + 3)          # 404: not listed yet, stop going back
     assert {'XUSDT', 'YUSDT'} <= set(seen) and e.deep['pct'] < 100
+
+def test_fast_labels_take_stop_and_time_limit():
+    """Fast target: +take net when the take price trades before the stop, the stop when it comes first (or in the
+    same minute), else the close after the time limit minus costs."""
+    s = Settings(fast_take_pct=1.0, fast_horizon_min=5)
+    cost = 100 * s.round_trip_cost()
+    n = 40
+    t = 1_790_000_000 // 86400 * 86400 + 60 * np.arange(n)
+    x = np.full((n, len(COLS)), np.nan)
+    c = np.full(n, 100.0)
+    c[11:] = 101.5                       # after the decision at minute 10: up 1.5 % in the next minute
+    c[31:] = 98.0                        # after the decision at minute 30: down 2 %
+    o = np.r_[c[0], c[:-1]]
+    x[:, C['open']], x[:, C['close']] = o, c
+    x[:, C['high']], x[:, C['low']] = np.maximum(o, c), np.minimum(o, c)
+    x[:, C['spread_bps']] = 0.0
+    lab, held = labels.fast_labels(t, x, np.array([10, 30, 20]), STOP_GRID_PCT, s)
+    j = STOP_GRID_PCT.index(1.3)
+    assert lab['LONG'][0, j] == pytest.approx(1.0) and held['LONG'][0, j] == 1          # take
+    assert lab['SHORT'][0, j] == pytest.approx(-1.3 - cost)                             # stop
+    assert lab['LONG'][1, j] == pytest.approx(-1.3 - cost) and held['LONG'][1, j] == 1
+    assert lab['LONG'][2, j] == pytest.approx(-cost) and held['LONG'][2, j] == 5        # flat: time limit
+
+
+def test_paper_take_order_and_target_names(paper):
+    from backend.vivaly import train
+    p = paper.open('A', 'XUSDT', 'LONG', 100, 100, 2.0, 1000, {}, take_pct=1.0, max_hold_s=900)
+    assert p['take'] > p['entry'] * 1.01 and p['max_hold_s'] == 900
+    assert paper.tick('XUSDT', 100.5, 100.5, 1060) == []
+    closed = paper.tick('XUSDT', 101.5, 101.5, 1120)
+    assert closed[0]['reason'] == 'TAKE' and closed[0]['pnl'] == pytest.approx(1.0, abs=0.02)
+    assert [train.target_of(k) for k in ('d14', 'd14_t0', 'd14_g', 'goal_d14', 'fast_d30', 'd90')] == \
+        ['rel', 'rel', 'rel', 'goal', 'fast', 'rel']

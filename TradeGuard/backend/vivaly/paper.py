@@ -100,7 +100,9 @@ class Paper:
             return 'stop beyond liquidation'
         return None
 
-    def open(self, account, symbol, side, bid, ask, stop_pct, now, decision):
+    def open(self, account, symbol, side, bid, ask, stop_pct, now, decision, take_pct=None, max_hold_s=None):
+        """take_pct / max_hold_s: fast-target trades (owner 26.10) also close at +take_pct net (a take order) and at
+        market after max_hold_s (engine.exits)."""
         if self.can_open(account, symbol, stop_pct, now) or not 0 < bid <= ask:
             return None
         s, a = self.settings, self.accounts[account]
@@ -114,6 +116,11 @@ class Paper:
                  liquidation=entry * (1 - d * liquidation_distance(a.leverage, s.maintenance_margin)) if a.leverage > 1 else None,
                  best=(bid + ask) / 2, worst=entry, entry_fee=entry * qty * s.taker_fee, funding=0.0, last_quote=now,
                  decision=decision, unrealized=-entry * qty * s.taker_fee, fair_entry=(bid + ask) / 2)
+        if take_pct:
+            # entry already carries its slippage: the take covers the exit slippage and both fees, so it nets take_pct
+            p['take'] = entry * (1 + d * (take_pct / 100 + 2 * s.taker_fee + s.slippage))
+        if max_hold_s:
+            p['max_hold_s'] = max_hold_s
         self.positions[account][symbol] = p
         self.save()
         self.store.event('OPEN', p)
@@ -131,6 +138,10 @@ class Paper:
             p['last_quote'] = now
             if d * (price - p['stop']) <= 0:
                 closed.append(self.close(account, symbol, price, 'BREAKEVEN' if p['be_on'] else 'STOP', now))
+                continue
+            if p.get('take') and d * (price - p['take']) >= 0:
+                # the take is counted like the training labels: taker fee and slippage on both sides (conservative)
+                closed.append(self.close(account, symbol, p['take'], 'TAKE', now))
                 continue
             self.mark(p, price)
             if not p['be_on'] and d * (price - p['be_trigger']) >= 0:

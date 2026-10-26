@@ -57,9 +57,13 @@ const hm=t=>t?new Date(t*1000).toLocaleTimeString('ru-RU',{hour:'2-digit',minute
 const px=v=>{if(v==null||isNaN(v))return '—';const x=Math.abs(v),d=x>=100?2:x>=1?4:x>=0.01?6:8;return n(v,d)};
 const coin=s=>String(s||'').replace(/USDT$/,'');
 const side=s=>s==='LONG'?'<span class="up">лонг</span>':'<span class="down">шорт</span>';
-const REASON={STOP:'стоп',BREAKEVEN:'безубыток',AI_EXIT:'решение ИИ выхода',LIQUIDATION:'ликвидация'};
-// recipe tags: d14 = 14 days, d14_t0 = 14 days without time cost, d14_t15 = 14 days, 0.15 % per hour held
-const VARIANT=new Proxy({},{get:(o,k)=>{const m=typeof k==='string'&&k.match(/^d(\d+)(?:_t(\d+))?$/);
+const REASON={STOP:'стоп',BREAKEVEN:'безубыток',AI_EXIT:'решение ИИ выхода',LIQUIDATION:'ликвидация',TAKE:'тейк',TIME:'лимит времени'};
+// recipe tags: d14 = 14 days, d14_t0 = 14 days without time cost, d14_t15 = 14 days, 0.15 % per hour held;
+// goal_d14 / fast_d14: the other entry targets (owner 26.10)
+const TARGET_NAME={goal:'цель «чистый плюс»',fast:'цель «+1 % быстро»'};
+const VARIANT=new Proxy({},{get:(o,k)=>{if(typeof k!=='string')return undefined;
+  const t=k.match(/^(goal|fast)_d(\d+)$/);if(t)return TARGET_NAME[t[1]]+', '+t[2]+' дней';
+  const m=k.match(/^d(\d+)(?:_t(\d+))?$/);
   return m?m[1]+' дней'+(m[2]==null?'':m[2]==='0'?', без штрафа за время':', штраф '+(m[2]/100).toLocaleString('ru-RU')+' %/ч'):undefined}});
 const ERR={model:'Загрузка модели',decide:'Выбор входа',exit:'ИИ выхода',train:'Обучение',universe:'Список монет',status:'Отчёт о состоянии',flush:'Сохранение истории'};
 // owner 26.10: short — accepted or rejected, details are in the test table below
@@ -71,7 +75,10 @@ function trainText(r){
   return res.startsWith('champion kept')?`<span class="down">отклонена</span> — оставлена текущая`:`<span class="up">принята</span> — включена новая`;
 }
 const NUM=v=>(+v).toLocaleString('ru-RU',{maximumFractionDigits:2});
-const modelText=(m,fmt)=>m?`вход и выход от ${fmt(m.trained)} · <span class="up">в работе</span>`:'ещё нет';
+// owner 26.10: short version name + recipe + target, so a model can be named in a talk ("v3.2")
+const TARGET_TITLE={rel:'цель 1: лучше средней монеты',goal:'цель 2: чистый плюс',fast:'цель 3: +1 % быстро'};
+const modelText=(m,fmt)=>m?`<b>${m.version||'—'}</b> · ${VARIANT[m.recipe||m.entry_variant]||m.recipe||m.entry_variant||''}${m.target?' · '+TARGET_TITLE[m.target]:''} · обучена ${fmt(m.trained)} · <span class="up">в работе</span>`:'ещё нет';
+const ver=d=>d&&d.version?`<span title="${(VARIANT[d.recipe]||d.recipe||'')+(d.target?' · '+TARGET_TITLE[d.target]:'')}">${d.version}</span>`:'—';
 const stopText='ставит ИИ входа: 0,4–7 % от цены';
 const exitText=m=>m&&m.exit_mode==='AI'?`каждые 5 минут, закрывает, если ждёт ещё −${NUM(m.exit_threshold)} %`:'выключен — сделку закрывают стоп и безубыток';
 function chips(s){  // only what is not normal: the model, training and coins are in «Обучение» below
@@ -102,13 +109,13 @@ function accounts(s){
 }
 function openTable(s){
   const rows=((s.accounts||{}).A||{positions:[]}).positions.map(p=>({...p,name:'A'}));  // owner: tables show strategy A only, B is in its card
-  $('open').innerHTML='<tr><th>Монета</th><th>Сторона</th><th>Цена входа</th><th>Стоп, %</th><th>Безубыток</th><th>Сейчас, USDT</th><th title="Прогноз ИИ входа в момент входа: сколько заработает вся сделка, % от цены после комиссий, если держать до стопа или безубытка (горизонт до 6 ч)">Прогноз на входе, %</th><th title="Прогноз ИИ выхода сейчас, раз в 5 минут: сколько ещё даст сделка от текущей цены за следующие 4 ч, % от цены. Если ниже минус порога, который подбирает обучение (виден в разделе «Обучение»), ИИ закрывает сделку">Прогноз на остаток, %</th><th>Открыта</th></tr>'+
-    (rows.length?rows.map(p=>`<tr data-k="${key(p)}"><td>${plus(p,false)}${coin(p.symbol)}</td><td>${side(p.side)}</td><td>${px(p.entry)}</td><td>${n(p.stop_pct,1)}</td><td>${p.be_on?'да':'нет'}</td><td>${sgn(p.unrealized)}</td><td>${sgn(p.decision&&p.decision.expected_pct,2)}</td><td>${sgn(p.exit_ai_pct,2)}</td><td>${time(p.opened)}</td></tr>`).join(''):'<tr><td colspan="9" class="muted">открытых сделок нет</td></tr>');
+  $('open').innerHTML='<tr><th>Монета</th><th>Сторона</th><th>Цена входа</th><th>Стоп, %</th><th>Безубыток</th><th>Сейчас, USDT</th><th title="Прогноз ИИ входа в момент входа: сколько заработает вся сделка, % от цены после комиссий, если держать до стопа или безубытка (горизонт до 6 ч)">Прогноз на входе, %</th><th title="Прогноз ИИ выхода сейчас, раз в 5 минут: сколько ещё даст сделка от текущей цены за следующие 4 ч, % от цены. Если ниже минус порога, который подбирает обучение (виден в разделе «Обучение»), ИИ закрывает сделку">Прогноз на остаток, %</th><th title="Версия модели, которая открыла сделку (наведите: версия обучения и цель)">Модель</th><th>Открыта</th></tr>'+
+    (rows.length?rows.map(p=>`<tr data-k="${key(p)}"><td>${plus(p,false)}${coin(p.symbol)}</td><td>${side(p.side)}</td><td>${px(p.entry)}</td><td>${n(p.stop_pct,1)}</td><td>${p.be_on?'да':'нет'}</td><td>${sgn(p.unrealized)}</td><td>${sgn(p.decision&&p.decision.expected_pct,2)}</td><td>${sgn(p.exit_ai_pct,2)}</td><td>${ver(p.decision)}</td><td>${time(p.opened)}</td></tr>`).join(''):'<tr><td colspan="10" class="muted">открытых сделок нет</td></tr>');
 }
 function tradesTable(s){
   const tA=TA||(s.trades||[]).filter(t=>t.account==='A');  // all of strategy A from /api/trades; the status keeps only the last 100
-  $('trades').innerHTML='<tr><th>Монета</th><th>Сторона</th><th>Закрыта по</th><th>Ход цены, %</th><th>Итог, USDT</th><th>% от маржи</th><th>Фандинг, USDT</th><th>Время</th></tr>'+
-    (tA.length?tA.map(t=>`<tr data-k="${key(t)}"><td>${plus(t,true)}${coin(t.symbol)}</td><td>${side(t.side)}</td><td>${REASON[t.reason]||t.reason}</td><td>${sgn(t.move_pct)}</td><td>${sgn(t.pnl,3)}</td><td>${sgn(t.pnl_pct_margin,1)}</td><td>${n(t.funding,4)}</td><td>${time(t.opened)} → ${time(t.closed)}</td></tr>`).join(''):'<tr><td colspan="8" class="muted">пока нет</td></tr>');
+  $('trades').innerHTML='<tr><th>Монета</th><th>Сторона</th><th>Закрыта по</th><th>Ход цены, %</th><th>Итог, USDT</th><th>% от маржи</th><th>Фандинг, USDT</th><th title="Версия модели, которая открыла сделку (наведите: версия обучения и цель)">Модель</th><th>Время</th></tr>'+
+    (tA.length?tA.map(t=>`<tr data-k="${key(t)}"><td>${plus(t,true)}${coin(t.symbol)}</td><td>${side(t.side)}</td><td>${REASON[t.reason]||t.reason}</td><td>${sgn(t.move_pct)}</td><td>${sgn(t.pnl,3)}</td><td>${sgn(t.pnl_pct_margin,1)}</td><td>${n(t.funding,4)}</td><td>${ver(t.decision)}</td><td>${time(t.opened)} → ${time(t.closed)}</td></tr>`).join(''):'<tr><td colspan="9" class="muted">пока нет</td></tr>');
 }
 function training(s){
   const t=s.training||{},r=t.last_report,set=s.settings||{},m=s.model;
@@ -131,7 +138,7 @@ function training(s){
   Object.entries(fw).filter(([k])=>!sc[k]).forEach(([k,f])=>rows.push(`<tr${k===r.recipe?' class="best"':''}><td>${VARIANT[k]||k}${k===r.recipe?' ✓':''}</td><td colspan="5" class="muted" title="Длинные версии (60 дней и больше) обучаются раз в сутки на всём до «сейчас − 6 ч», поэтому эти ${hours} часов уже были в их обучении: проверять на них нечестно. Их сравнивают только по часам после обучения (столбец справа).">эти ${hours} ч были в её обучении — смотрим только «вперёд»</td><td>${fwText(f)}</td></tr>`));
   const base=[['all_long','все в лонг'],['all_short','все в шорт']].filter(([k])=>bl[k]).map(([k,t])=>`<tr class="muted"><td>для сравнения: ${t}</td><td>${bl[k].trades}</td><td>—</td><td>${sgn(bl[k].total)}</td><td>${sgn(bl[k].mean,3)}</td><td>${bl[k].win==null?'—':n(100*bl[k].win,0)+' %'}</td><td>—</td></tr>`);
   const ex=r.exit_scores&&r.exit_scores.check,rule=r.exit_scores&&r.exit_scores.rule;
-  $('training').innerHTML=head+`<h3 class="sub" title="Каждая версия обучается на днях до этих ${hours} часов и «торгует» их на истории, как бот: не больше 10 сделок сразу, одна на монету. «Вперёд» — что делали рабочие модели этой версии в часы после своего обучения, которых они не видели (за последние 72 ч): сколько сделок и сколько в среднем на сделку после комиссий; с 12 ч — ещё и примерно % депозита в сутки, если депозит поделён на 10 равных сделок. Когда это накопится за сутки, версии сравниваются по нему. Новая версия включается, только если заметно лучше текущей. Модель в работе всегда переобучена до «сейчас − 6 ч».">Проверка на последних ${hours} часах ${r.basis==='forward'?'· выбор по результату «вперёд»':''}</h3>
+  $('training').innerHTML=head+`<h3 class="sub" title="Каждая версия обучается на днях до этих ${hours} часов и «торгует» их на истории, как бот: не больше 10 сделок сразу, одна на монету. «Вперёд» — что делали рабочие модели этой версии в часы после своего обучения, которых они не видели (за последние 72 ч): сколько сделок и сколько в среднем на сделку после комиссий; с 12 ч — ещё и примерно % депозита в сутки, если депозит поделён на 10 равных сделок. Когда это накопится за сутки, версии сравниваются по нему: по % депозита в сутки, потому что три цели обучения (лучше средней монеты, чистый плюс, +1 % быстро) торгуют с разной частотой и сроком. Новая версия включается, только если заметно лучше текущей. Модель в работе всегда переобучена до «сейчас − 6 ч».">Проверка на последних ${hours} часах ${r.basis==='forward'?'· выбор по результату «вперёд», % депозита в сутки':'· выбор по % депозита в сутки на этих часах'}</h3>
    <div class="scroll"><table><tr><th>Версия (обучена на)</th><th>Сделок</th><th>Лонг / шорт</th><th>Сумма, %</th><th>В среднем, %</th><th>В плюс</th><th>Вперёд (новые часы)</th></tr>
    ${rows.join('')}${base.join('')}</table></div>
    ${ex?`<div class="muted" title="Порог ИИ выхода подобран на первой половине сделок проверки, здесь — вторая половина, которую подбор не видел">ИИ выхода на отдельных сделках: ${sgn(ex.total)} % за ${ex.trades} сделок (закрыл ${ex.closes}, держал в среднем ${n(ex.hours,1)} ч) · без ИИ выхода: ${sgn(rule.total)} % (${n(rule.hours,1)} ч)</div>`:''}

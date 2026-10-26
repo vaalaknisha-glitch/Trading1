@@ -113,6 +113,57 @@ def entry_labels(times, x, at, grid_pct, settings, raw=None):
     return out, held
 
 
+def fast_labels(times, x, at, grid_pct, settings, raw=None):
+    """Fast target (owner 26.10): LONG and SHORT entries at the close of minute `at` for every stop level, with a take
+    order at +fast_take_pct net (entry +- take + round-trip cost) and a market close after fast_horizon_min minutes.
+    Stop and take in the same minute count as the stop (conservative); a stop fills at its price or at the minute open
+    beyond it. Returns (side -> (len(at) x len(grid)) net %, side -> minutes held) like entry_labels; funding left out
+    (minutes-long holds). NaN / -1 where the path is too short or has unknown minutes."""
+    raw = x if raw is None else raw
+    high, low, close, open_ = x[:, C['high']], x[:, C['low']], x[:, C['close']], x[:, C['open']]
+    gap = np.concatenate([[0], np.cumsum(np.isnan(raw[:, C['close']]))])
+    spread = np.nan_to_num(x[:, C['spread_bps']], nan=2.0) / 1e4
+    cost = settings.round_trip_cost()
+    take_net = settings.fast_take_pct / 100
+    at = np.asarray(at, dtype=np.int64)
+    hz = settings.fast_horizon_min
+    n = len(close)
+    steps = np.arange(1, hz + 1)
+    idx = at[:, None] + steps[None, :]
+    inside = idx[:, -1] < n
+    idx = np.minimum(idx, n - 1)
+    hi, lo, op = high[idx], low[idx], open_[idx]
+    holes = gap[np.minimum(at + hz + 1, n)] - gap[np.minimum(at + 1, n)] > 0
+    out, held = {}, {}
+    rows = np.arange(len(at))
+    for side, sign in (('LONG', 1.0), ('SHORT', -1.0)):
+        entry = close[at] * (1 + sign * spread[at] / 2)
+        adverse = sign * np.where(sign > 0, lo, hi)
+        favour = sign * np.where(sign > 0, hi, lo)
+        take = sign * entry * (1 + sign * (take_net + cost))
+        hit_take = favour >= take[:, None]
+        k = np.where(hit_take.any(1), hit_take.argmax(1), hz)
+        last = close[idx[:, -1]]
+        res = np.full((len(at), len(grid_pct)), np.nan)
+        mins = np.full((len(at), len(grid_pct)), -1, dtype=np.int64)
+        for j, pct in enumerate(grid_pct):
+            stop = entry * (1 - sign * pct / 100)
+            hit_stop = adverse <= (sign * stop)[:, None]
+            s = np.where(hit_stop.any(1), hit_stop.argmax(1), hz)
+            stopped = (s <= k) & (s < hz)
+            took = (k < s) & (k < hz)
+            o = op[rows, np.minimum(s, hz - 1)]
+            fill_stop = np.where(sign * o < sign * stop, o, stop)
+            net = np.where(stopped, sign * (fill_stop / entry - 1) - cost,
+                           np.where(took, take_net, sign * (last / entry - 1) - cost))
+            m = np.where(stopped, s + 1, np.where(took, k + 1, hz))
+            bad = ~inside | holes
+            res[:, j] = np.where(bad, np.nan, net * 100)
+            mins[:, j] = np.where(bad, -1, m)
+        out[side], held[side] = res, mins
+    return out, held
+
+
 def exit_rows(times, x, trades, settings, checkpoints=8, rng=None, lam=None):
     """Rows for the exit AI. trades: arrays (entry index, sign, stop pct). For random moments while the trade is still
     open under the stop/break-even rule (trades live up to exit_trade_min, longer than the entry labels, so the AI also
