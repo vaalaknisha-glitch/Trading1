@@ -252,7 +252,7 @@ def test_history_gaps_are_filled_even_after_live_minutes(tmp_path):
             store.write(sym, t[m], x[m])
 
     e = engine_mod.Engine.__new__(engine_mod.Engine)
-    e.bars, e.feed, e.delisted = store, Feed(), set()
+    e.bars, e.feed = store, Feed()
     asyncio.run(e.fill_candle_gaps('XUSDT', start, now))
     _, got = store.load('XUSDT', start, now - 120)
     assert np.isfinite(got[:, C['close']]).all()
@@ -495,14 +495,6 @@ def test_refresh_universe_writes_lists_for_every_past_day(tmp_path, monkeypatch)
         async def subscribe(self, syms):
             self.subscribed = syms
 
-        async def archive_symbols(self):
-            return list(vol) + ['GONEUSDT']
-
-        async def archive_daily(self, sym, first):
-            assert sym == 'GONEUSDT'
-            # delisted 30 days ago, the most volatile coin before that
-            return [[d * 86400000, 1, 1.5, 1, 1, 0, 0, 50e6] for d in range(today - 200, today - 30)]
-
     class Paper:
         def open_symbols(self):
             return set()
@@ -510,16 +502,11 @@ def test_refresh_universe_writes_lists_for_every_past_day(tmp_path, monkeypatch)
     e = engine_mod.Engine.__new__(engine_mod.Engine)
     e.feed, e.settings, e.paper = Feed(), Settings(), Paper()
     e.real = type('R', (), {'state': {'positions': {}}})()
-    e.universe, e.rings, e.ready, e.members, e.errors = [], {}, set(), {}, {}
-    asyncio.run(e.refresh_universe(fetch_delisted=False))
-    assert 'GONEUSDT' not in e.members
+    e.universe, e.rings, e.ready, e.members = [], {}, set(), {}
     asyncio.run(e.refresh_universe())
     h = universe.load()
-    assert e.universe == ['AUSDT', 'BTCUSDT', 'ETHUSDT'] and not e.errors
+    assert e.universe == ['AUSDT', 'BTCUSDT', 'ETHUSDT']
     assert len(h) == 365 + 21 + 3 + 1 and e.members['AUSDT'] == set(h)
-    gone = e.members['GONEUSDT']                                 # in the training on its own days only
-    assert min(gone) == today - 200 + 7 and max(gone) == today - 30 + 7 and e.delisted == {'GONEUSDT'}
-    assert (tmp_path / 'delisted.json').exists()
 
 
 def synthetic_store(tmp_path, coins=12, days=8, drift=-0.0002):

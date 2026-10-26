@@ -71,7 +71,6 @@ class Engine:
         self.feed.on_funding = self.on_funding
         self.universe: list[str] = []
         self.members: dict[str, set] = {}       # coin -> days it was in the list (universe.py), for training
-        self.delisted: set[str] = set()          # coins only in the Binance archive: no REST, no live data
         self.past_failed: dict[str, float] = {}
         self.rings: dict[str, Ring] = {}
         self.ready: set[str] = set()
@@ -125,10 +124,9 @@ class Engine:
         s = self.settings
         return int(self.feed.now()) // 86400 - (s.long_days + s.history_days + 3)
 
-    async def refresh_universe(self, fetch_delisted=True):
-        """Today's list by volatility (universe.py) and the list of every past day, from the 1d klines of all coins,
-        delisted ones included (owner 26.10: coins that were volatile earlier must be in the training too).
-        fetch_delisted False: delisted coins from the cache only (quick start; the archive is read right after)."""
+    async def refresh_universe(self):
+        """Today's list by volatility (universe.py) and the list of every past day not computed yet, from the 1d
+        klines of all coins (owner 26.10: also coins that were volatile earlier must be in the training)."""
         s = self.settings
         cache = HOME / 'universe.json'
         old = json.loads(cache.read_text(encoding='utf8')) if cache.exists() else {}
@@ -136,29 +134,21 @@ class Engine:
         listed = await self.feed.candidates()
         today = int(self.feed.now()) // 86400
         first = self.history_span()
+        history = universe.load()
+        missing = [d for d in range(first, today + 1) if d not in history] or [today]
+        need = today - min(missing) + s.vol_days + 2
         stats = {}
         for sym in listed:
-            rows = await self.feed.daily_klines(sym, today - first + s.vol_days + 2)
+            rows = await self.feed.daily_klines(sym, need)
             if sym not in known:
                 known[sym] = bool(self.tradfi(rows))
             if not known[sym]:
                 stats[sym] = universe.daily(rows)
-        gone = {}
-        try:
-            gone = await self.delisted_daily(set(listed), first - s.vol_days - 2, fetch_delisted)
-            self.errors.pop('delisted', None)
-        except Exception as exc:
-            self.errors['delisted'] = type(exc).__name__ + ': ' + str(exc)[:160]
-        listing = dict(listed)
-        for sym, rows in gone.items():
-            if rows and not self.tradfi(rows):
-                stats[sym] = universe.daily(rows)
-                listing[sym] = int(rows[0][0] // 86400000)
-        self.delisted = set(gone)
-        history = universe.lists(stats, listing, range(first, today + 1), s.universe_size, s.min_turnover_usdt,
-                                 s.vol_days, s.min_listing_days)
+        history.update(universe.lists(stats, listed, missing, s.universe_size, s.min_turnover_usdt, s.vol_days,
+                                      s.min_listing_days))
+        history = {d: v for d, v in history.items() if d >= first}
         universe.save(history)
-        picked = [x for x in history[today] if x in listed]
+        picked = history[today]
         for sym in set(picked) - set(self.universe):
             if sym not in self.rings:
                 self.ready.discard(sym)          # loaded for training only: reload with its live minutes
@@ -166,30 +156,6 @@ class Engine:
         self.members = universe.members(history, first, today)
         cache.write_text(json.dumps(dict(symbols=picked, tradfi=known, t=time.time())), encoding='utf8')
         await self.feed.subscribe(list(dict.fromkeys(picked + sorted(self.paper.open_symbols() | set(self.real.state['positions'])))))
-
-    async def delisted_daily(self, listed, first_day, fetch=True):
-        """1d klines of coins Binance has delisted (only in its archive), cached in delisted.json: a delisted coin's
-        days do not change; one delisted in the last two months is checked again weekly (its last month may be
-        published later)."""
-        p = HOME / 'delisted.json'
-        try:
-            cache = json.loads(p.read_text(encoding='utf8')) if p.exists() else {}
-        except ValueError:
-            cache = {}
-        today = int(self.feed.now()) // 86400
-        for sym in await self.feed.archive_symbols() if fetch else ():
-            if sym in listed:
-                continue
-            c = cache.get(sym)
-            recent = c and c['rows'] and c['rows'][-1][0] // 86400000 >= today - 62
-            if c is None or (recent and time.time() - c['t'] > 7 * 86400):
-                cache[sym] = dict(rows=await self.feed.archive_daily(sym, first_day), t=time.time())
-        if fetch:
-            tmp = HOME / 'delisted.tmp'
-            tmp.write_text(json.dumps(cache), encoding='utf8')
-            tmp.replace(p)
-        return {sym: [r for r in c['rows'] if r[0] // 86400000 >= first_day] for sym, c in cache.items()
-                if sym not in listed}
 
     def training_coins(self, days):
         """Coins (not in today's list) that were in the list during the last `days` days: training needs them."""
@@ -303,21 +269,14 @@ class Engine:
         for i in np.flatnonzero((close > 0) & (oi < 100)):
             await self.feed.backfill_metrics(sym, first + int(i))
         if close.any():
-            await self.funding(sym, first * 86400, last * 86400)
+            await self.feed.backfill_funding(sym, first * 86400, last * 86400)
         return bool(close.any())
-
-    async def funding(self, sym, start, end=None):
-        try:
-            await self.feed.backfill_funding(sym, start, end)
-        except Exception:
-            if sym not in self.delisted:            # a delisted coin may have no funding history in REST any more
-                raise
 
     async def load_symbol(self, sym, days, ring=True):
         now = int(self.feed.now()) // MINUTE * MINUTE
         start = now - days * 86400
         await self.fill_candle_gaps(sym, start, now)
-        await self.funding(sym, start)
+        await self.feed.backfill_funding(sym, start)
         today = now // 86400
         t, x = self.bars.load(sym, start, now)
         for day in range(start // 86400, today):
@@ -342,8 +301,6 @@ class Engine:
             a, b = max(0, (day * 86400 - start) // MINUTE), ((day + 1) * 86400 - start) // MINUTE
             if missing[a:b].sum() > 5:
                 await self.feed.backfill_klines_archive(sym, day)
-        if sym in self.delisted:
-            return                                   # REST does not know delisted coins
         t, x = self.bars.load(sym, start, now)
         missing = ~np.isfinite(x[:, C['close']])
         missing[len(missing) - 2:] = False
@@ -583,7 +540,6 @@ class Engine:
         while True:
             try:
                 await self.feed.clock()
-                await self.refresh_universe(fetch_delisted=False)
                 await self.refresh_universe()
             except Exception as exc:
                 self.errors['universe'] = type(exc).__name__ + ': ' + str(exc)[:160]
