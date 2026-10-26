@@ -31,6 +31,7 @@ tr.tx td{white-space:normal;text-align:left;background:var(--bg)}.tx svg{display
 .pager .pg-info{margin-left:auto}.pager select{margin-left:4px;padding:3px 6px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--text);font:inherit}
 .pager .pg-nav{display:flex;gap:3px;align-items:center}.pager .pg-nav button{min-width:28px;padding:2px 7px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--text);font:inherit;cursor:pointer}
 .pager .pg-nav button.on{border-color:var(--acc);color:var(--acc);font-weight:600}.pager .pg-nav button:disabled{opacity:.4;cursor:default}
+.pager .pg-f{display:flex;gap:6px;flex-wrap:wrap}.pager .pg-f select{margin-left:0;padding:5px 8px;border-radius:7px;cursor:pointer}.pager .pg-f select.on{border-color:var(--acc);color:var(--acc)}
 html{color-scheme:light dark;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
 ::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}::-webkit-scrollbar-button{display:none}
 ::-webkit-scrollbar-thumb{background:var(--line);border-radius:10px;border:2px solid transparent;background-clip:padding-box}::-webkit-scrollbar-thumb:hover{background-color:var(--muted)}
@@ -218,20 +219,29 @@ function applySort(tb){const st=SORT[sortKey(tb)],head=tb.querySelector('tr');if
   pageTable(tb);}
 // Pages and coin search under long tables (owner 26.10): <div class="pager" data-for="tableId"> after the table.
 const PG={};
-function pgState(id){return PG[id]||(PG[id]={page:0,size:10,q:''});}  // owner: 10 per page on open
+function pgState(id){return PG[id]||(PG[id]={page:0,size:10,q:'',f:{}});}  // owner: 10 per page on open
+// filters next to the coin search, found by column title; the choices of side and close reason come from the rows themselves
+const PG_F=[['side','Сторона','Сторона'],['reason','Закрыта по','Закрыта'],['res','Итог','Итог']];
+function pgCols(tb){const h=[...((tb.querySelector('tr')||{}).cells||[])].map(c=>c.textContent.trim()),o={};PG_F.forEach(([k,t])=>{const i=h.findIndex(x=>x.startsWith(t));if(i>=0)o[k]=i;});return o;}
+function pgPass(r,cols,f){for(const k in f){const v=f[k];if(!v||cols[k]==null)continue;const td=r.cells[cols[k]];
+  if(k==='res'){const x=cellVal(td);if(v==='+'?!(x>0):!(x<0))return false;}else if(cellText(td)!==v)return false;}return true;}
+function pgFilters(rows,cols,f){return PG_F.filter(([k])=>cols[k]!=null).map(([k,,label])=>{
+  const opts=k==='res'?[['+','в плюс'],['-','в минус']]:[...new Set(rows.map(r=>cellText(r.cells[cols[k]])).concat(f[k]?[f[k]]:[]))].filter(Boolean).sort().map(v=>[v,v]);
+  return `<select data-f="${k}"${f[k]?' class="on"':''}><option value="">${label}: все</option>${opts.map(([v,t])=>`<option value="${v}"${v===f[k]?' selected':''}>${label}: ${t}</option>`).join('')}</select>`;}).join('');}
 function pageTable(tb){const box=tb.id&&document.querySelector(`.pager[data-for="${tb.id}"]`);if(!box)return;const st=pgState(tb.id);
   if(!box.dataset.ready){box.dataset.ready=1;
-    box.innerHTML=`<input type="search" class="pg-q" placeholder="Поиск монеты"><span class="pg-info"></span><label class="pg-size">Показывать <select>${[10,50,100].map(v=>`<option${v===st.size?' selected':''}>${v}</option>`).join('')}</select></label><span class="pg-nav"></span>`;
+    box.innerHTML=`<input type="search" class="pg-q" placeholder="Поиск монеты"><span class="pg-f"></span><span class="pg-info"></span><label class="pg-size">Показывать <select>${[10,50,100].map(v=>`<option${v===st.size?' selected':''}>${v}</option>`).join('')}</select></label><span class="pg-nav"></span>`;
     box.querySelector('.pg-q').addEventListener('input',e=>{st.q=e.target.value.trim().toUpperCase();st.page=0;const t=document.getElementById(box.dataset.for);if(t)applySort(t);});
-    box.querySelector('select').addEventListener('change',e=>{st.size=+e.target.value;st.page=0;const t=document.getElementById(box.dataset.for);if(t)applySort(t);});
+    box.addEventListener('change',e=>{const fs=e.target.closest('select[data-f]');if(fs)st.f[fs.dataset.f]=fs.value;else if(e.target.closest('.pg-size'))st.size=+e.target.value;else return;st.page=0;const t=document.getElementById(box.dataset.for);if(t)applySort(t);});
     box.addEventListener('click',e=>{const b=e.target.closest('button[data-p]');if(!b||b.disabled)return;st.page=+b.dataset.p;const t=document.getElementById(box.dataset.for);if(t)applySort(t);});}
-  const rows=dataRows(tb),hit=rows.filter(r=>!st.q||cellText(r.cells[0]).toUpperCase().includes(st.q)),pages=Math.max(1,Math.ceil(hit.length/st.size));
+  const rows=dataRows(tb),cols=pgCols(tb),hit=rows.filter(r=>(!st.q||cellText(r.cells[0]).toUpperCase().includes(st.q))&&pgPass(r,cols,st.f)),pages=Math.max(1,Math.ceil(hit.length/st.size));
   st.page=Math.min(st.page,pages-1);const from=st.page*st.size,show=new Set(hit.slice(from,from+st.size));
   for(const r of rows){const on=show.has(r),nx=r.nextElementSibling;r.style.display=on?'':'none';if(nx&&nx.classList.contains('tx')&&nx.dataset.for===r.dataset.k)nx.style.display=on?'':'none';}
   const info=hit.length?`${from+1}–${Math.min(from+st.size,hit.length)} из ${hit.length}`:(rows.length?'ничего не найдено':'');
   const p=st.page,nums=[...new Set([0,p-1,p,p+1,pages-1])].filter(i=>i>=0&&i<pages).sort((a,b)=>a-b);
   let nav=`<button data-p="${p-1}"${p?'':' disabled'} title="Назад">‹</button>`;nums.forEach((i,j)=>{if(j&&i-nums[j-1]>1)nav+='<span>…</span>';nav+=`<button data-p="${i}"${i===p?' class="on"':''}>${i+1}</button>`;});
   nav+=`<button data-p="${p+1}"${p<pages-1?'':' disabled'} title="Дальше">›</button>`;
+  const fh=pgFilters(rows,cols,st.f);if(box.dataset.f!==fh){box.dataset.f=fh;box.querySelector('.pg-f').innerHTML=fh;}
   const ie=box.querySelector('.pg-info'),ne=box.querySelector('.pg-nav');if(ie.textContent!==info)ie.textContent=info;if(box.dataset.nav!==nav){box.dataset.nav=nav;ne.innerHTML=nav;}}  // compare with what was set: innerHTML re-serializes and would loop the observer
 document.addEventListener('click',e=>{const th=e.target.closest('th');if(!th||!th.closest('table'))return;const tb=th.closest('table'),k=sortKey(tb),i=[...th.parentNode.children].indexOf(th),st=SORT[k];
   SORT[k]=!st||st.i!==i?{i,d:'desc'}:st.d==='desc'?{i,d:'asc'}:null;applySort(tb);});
