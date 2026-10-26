@@ -807,3 +807,20 @@ def test_stop_floor_blocks_stops_inside_the_coins_noise():
     tight = train.stop_floor(names, np.array([[0, 0.009]]), 2.0)        # 0.9 % ATR15: from 2.0 %
     side, level, value, take = train.choose(pred[:1], s, tight & np.ones(len(STOP_GRID_PCT), bool))
     assert side[0] == -1 and STOP_GRID_PCT[level[0]] == 4.5 and value[0] == pytest.approx(0.2)
+
+
+def test_exit_state_from_fair_entry_not_slippage(paper):
+    """Exit AI sees the trade like in training (mid prices); paper money still pays the slippage reserve."""
+    import backend.vivaly.engine as engine_mod
+    p = paper.open('A', 'XUSDT', 'LONG', 99.99, 100.01, 1.0, 1000, {})
+    assert p['entry'] > 100.01 and p['fair_entry'] == pytest.approx(100.0)
+
+    class Feed:
+        def now(self):
+            return 1000 + 600
+
+    e = engine_mod.Engine.__new__(engine_mod.Engine)
+    e.feed = Feed()
+    state = e.position_state(p, 100.0)
+    assert state[0] == pytest.approx(0.0) and state[1] == pytest.approx(0.0)   # flat market = flat trade for the AI
+    assert state[2] == pytest.approx(600 / 3600)

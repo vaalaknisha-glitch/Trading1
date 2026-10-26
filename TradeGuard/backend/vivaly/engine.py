@@ -457,11 +457,15 @@ class Engine:
         self.last_round = dict(t=boundary, candidates=table[:30], opened=opened, coins=len(got),
                                above_edge=int((pred.max(1) >= self.settings.min_edge_pct).sum()), note=None)
 
-    def position_state(self, p, price):
+    def position_state(self, p, mid):
+        """Trade state for the exit AI as in training: from the mid price at entry and the mid now (training uses candle
+        closes; paper's entry carries the slippage reserve and marks use the worse side of the book, which made the
+        trade look ~0.05-0.1 % worse than it was)."""
         d = 1 if p['side'] == 'LONG' else -1
-        best = d * (p['best'] / p['entry'] - 1)
-        return [d * (price / p['entry'] - 1) * 100, best * 100, (self.feed.now() - p['opened']) / 3600, p['stop_pct'],
-                d * (price / p['stop'] - 1) * 100, float(p['be_on']), d]
+        base = p.get('fair_entry') or p['entry']
+        best = d * (p['best'] / base - 1)
+        return [d * (mid / base - 1) * 100, best * 100, (self.feed.now() - p['opened']) / 3600, p['stop_pct'],
+                d * (mid / p['stop'] - 1) * 100, float(p['be_on']), d]
 
     async def exits(self, boundary=None):
         self.load_model()
@@ -490,7 +494,8 @@ class Engine:
                 if not p or p.get('closing'):
                     continue
                 price = q['bid'] if p['side'] == 'LONG' else q['ask']
-                x = np.concatenate([vec, np.array(self.position_state(p, price), dtype=np.float32)])[None, cols]
+                state = self.position_state(p, (q['bid'] + q['ask']) / 2)
+                x = np.concatenate([vec, np.array(state, dtype=np.float32)])[None, cols]
                 hold = float(self.model['exit'].predict(x)[0])
                 p['exit_ai_pct'] = round(hold, 3)
                 # checked like in training: on whole minutes EXIT_STEP after the entry (entries are on 5m boundaries)

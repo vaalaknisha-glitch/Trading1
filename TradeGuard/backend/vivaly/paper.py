@@ -112,8 +112,8 @@ class Paper:
                  opened=now, stop=entry * (1 - d * dist), initial_stop=entry * (1 - d * dist), stop_pct=stop_pct,
                  be_trigger=entry * (1 + d * dist * s.be_at_r), be_stop=entry * (1 + d * s.round_trip_cost()), be_on=False,
                  liquidation=entry * (1 - d * liquidation_distance(a.leverage, s.maintenance_margin)) if a.leverage > 1 else None,
-                 best=entry, worst=entry, entry_fee=entry * qty * s.taker_fee, funding=0.0, last_quote=now,
-                 decision=decision, unrealized=-entry * qty * s.taker_fee)
+                 best=(bid + ask) / 2, worst=entry, entry_fee=entry * qty * s.taker_fee, funding=0.0, last_quote=now,
+                 decision=decision, unrealized=-entry * qty * s.taker_fee, fair_entry=(bid + ask) / 2)
         self.positions[account][symbol] = p
         self.save()
         self.store.event('OPEN', p)
