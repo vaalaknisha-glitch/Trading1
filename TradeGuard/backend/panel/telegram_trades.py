@@ -335,8 +335,8 @@ def picture(t: dict, rows: list[tuple], step: int, pct_only: bool) -> bytes:
     fig.text(0.035, 0.835, f"держали {held(f['closed'] - f['opened'])}  ·  {f['reason']}", color=mute, fontsize=15,
              va="center")
     fig.text(0.035, 0.035, f"Вход {price(f['entry'])}  →  Выход {price(f['exit'])}", color=ink, fontsize=13)
-    fig.text(0.965, 0.035, f"свечи 1 мин · Binance · Vivaly T-BOT" if step == 60 else
-             f"свечи {step // 60} мин · Binance · Vivaly T-BOT", color=mute, fontsize=12, ha="right")
+    fig.text(0.965, 0.035, f"свечи 1 мин · Binance · Vivaly T-Bot" if step == 60 else
+             f"свечи {step // 60} мин · Binance · Vivaly T-Bot", color=mute, fontsize=12, ha="right")
     buf = io.BytesIO()
     fig.savefig(buf, format="png", facecolor=bg)
     return buf.getvalue()
@@ -368,7 +368,7 @@ def send_test() -> str:
         finally:
             db.close()
     if row is None:
-        call(token, "sendMessage", {"chat_id": s["chat_id"], "text": "🧪 Тест: Vivaly T-BOT подключён к группе. "
+        call(token, "sendMessage", {"chat_id": s["chat_id"], "text": "🧪 Тест: Vivaly T-Bot подключён к группе. "
                                     "Реальных сделок пока нет."})
         return "Отправлено тестовое сообщение (реальных сделок ещё нет)"
     t = json.loads(row[0])
@@ -379,16 +379,16 @@ def send_test() -> str:
 
 # ---------- look of the bot and the group (button «Оформить бота и группу») ----------
 
-BOT_NAME = "Vivaly T-BOT"
-BOT_SHORT = "Реальные сделки торгового бота Vivaly T-BOT: график, PNL %, причина закрытия."
-BOT_ABOUT = ("Vivaly T-BOT — торговый бот на фьючерсах Binance USDT-M.\n\n"
+BOT_NAME = "Vivaly T-Bot"
+BOT_SHORT = "Реальные сделки торгового бота Vivaly T-Bot: график, PNL %, причина закрытия."
+BOT_ABOUT = ("Vivaly T-Bot — торговый бот на фьючерсах Binance USDT-M.\n\n"
              "Сюда приходит каждая закрытая реальная сделка: график с точками входа и выхода, PNL % от маржи, "
              "плечо, время в сделке и причина закрытия.\n\n"
              "Это дневник бота, а не торговые сигналы и не финансовый совет.")
-GROUP_TITLE = "Vivaly T-BOT · сделки"
-GROUP_ABOUT = ("Дневник реальной торговли бота Vivaly T-BOT (Binance USDT-M). Каждая закрытая сделка: график, "
+GROUP_TITLE = "Vivaly T-Bot · сделки"
+GROUP_ABOUT = ("Дневник реальной торговли бота Vivaly T-Bot (Binance USDT-M). Каждая закрытая сделка: график, "
                "PNL % от маржи, плечо, причина закрытия. Не сигналы и не финансовый совет.")
-WELCOME = ("<b>📈 Vivaly T-BOT · дневник сделок</b>\n\n"
+WELCOME = ("<b>📈 Vivaly T-Bot · дневник сделок</b>\n\n"
            "Здесь бот сам публикует каждую закрытую <b>реальную</b> сделку:\n"
            "• график свечей 1 мин с точками входа 🟢 и выхода 🟠\n"
            "• PNL % от маржи (как ROE на Binance) и плечо\n"
@@ -398,27 +398,8 @@ WELCOME = ("<b>📈 Vivaly T-BOT · дневник сделок</b>\n\n"
 
 
 def avatar() -> bytes:
-    """640×640 picture for the bot and the group: three candles going up on the panel's dark background."""
-    import matplotlib
-    matplotlib.use("Agg")
-    from matplotlib.figure import Figure
-    from matplotlib.patches import Circle, FancyBboxPatch
-
-    fig = Figure(figsize=(6.4, 6.4), dpi=100, facecolor="#1e1f22")
-    ax = fig.add_axes((0, 0, 1, 1))
-    ax.set_xlim(0, 100)
-    ax.set_ylim(0, 100)
-    ax.axis("off")
-    ax.add_patch(Circle((50, 50), 47, color="#262a30"))  # Telegram shows it as a circle
-    for x, lo, b0, b1, hi, col in ((31, 30, 36, 50, 56, "#61d2b9"), (50, 40, 58, 47, 63, "#f28b95"),
-                                   (69, 46, 52, 74, 80, "#61d2b9")):
-        ax.plot([x, x], [lo, hi], color=col, linewidth=5, solid_capstyle="round")
-        ax.add_patch(FancyBboxPatch((x - 6, min(b0, b1)), 12, abs(b1 - b0), boxstyle="round,pad=0,rounding_size=1.5",
-                                    color=col))
-    ax.text(50, 17, "T-BOT", color="#f2f3f5", fontsize=40, fontweight="bold", ha="center", va="center")
-    buf = io.BytesIO()
-    fig.savefig(buf, format="png", facecolor="#1e1f22")
-    return buf.getvalue()
+    """640×640 picture for the bot and the group: the Vivaly T-Bot robot, fits Telegram's round crop."""
+    return (Path(__file__).with_name("brand") / "telegram-avatar.png").read_bytes()
 
 
 def decorate() -> list[str]:
