@@ -291,6 +291,7 @@ def run(settings=None, store=None, now=None, universe=None):
     test = (data.time >= test_start) & (data.time < test_end)
     current = champion_id()
     champ = load(current) if current else None
+    report['champion_trained'] = champ[2].get('trained') if champ else None   # shown in the panel next to «текущая модель»
     scores = {}
     if champ:
         names_ok = champ[2].get('names') == data.names + EXTRA_ENTRY
