@@ -20,7 +20,7 @@ main{display:grid;gap:12px;padding-top:12px;padding-bottom:24px}
 .big{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums;margin:2px 0 6px}
 .kv{display:grid;grid-template-columns:1fr auto;color:var(--muted)}.kv>*{padding:3px 0;border-bottom:1px dashed var(--line)}.kv b{color:var(--text);text-align:right;font-weight:500}
 table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}th,td{padding:5px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
-th{color:var(--muted);font-weight:500}th.srt{cursor:pointer;user-select:none}th.srt:hover{color:var(--text)}th[data-dir=desc]::after{content:" ▼";font-size:10px}th[data-dir=asc]::after{content:" ▲";font-size:10px}#chips:empty{display:none}td:first-child,th:first-child{text-align:left}.scroll{overflow-x:auto}
+th{color:var(--muted);font-weight:500}.train-kv{margin-bottom:8px}.train-kv>span{white-space:nowrap;padding-right:24px}h3.sub{font-size:15px;font-weight:600;margin:14px 0 6px;color:var(--text)}tr.best td{font-weight:600}th.srt{cursor:pointer;user-select:none}th.srt:hover{color:var(--text)}th[data-dir=desc]::after{content:" ▼";font-size:10px}th[data-dir=asc]::after{content:" ▲";font-size:10px}#chips:empty{display:none}td:first-child,th:first-child{text-align:left}.scroll{overflow-x:auto}
 .up{color:var(--up)}.down{color:var(--down)}.muted{color:var(--muted)}details summary{cursor:pointer;color:var(--muted)}
 .tplus{border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:6px;padding:0 7px;margin-right:6px;font:600 13px/20px system-ui;cursor:pointer}.tplus:hover{border-color:var(--acc);color:var(--acc)}
 tr.tx td{white-space:normal;text-align:left;background:var(--bg)}.tx svg{display:block;width:100%;height:auto;max-height:340px;touch-action:none;user-select:none}.tx .cv{cursor:grab}.tx .cv.drag{cursor:grabbing}.tx .axis{cursor:ns-resize}
@@ -48,7 +48,7 @@ const px=v=>{if(v==null||isNaN(v))return '—';const x=Math.abs(v),d=x>=100?2:x>
 const coin=s=>String(s||'').replace(/USDT$/,'');
 const side=s=>s==='LONG'?'<span class="up">лонг</span>':'<span class="down">шорт</span>';
 const REASON={STOP:'стоп',BREAKEVEN:'безубыток',AI_EXIT:'решение ИИ выхода',LIQUIDATION:'ликвидация'};
-const VARIANT={champion:'текущая модель',d7:'новая, на 7 днях',d14:'новая, на 14 днях',d30:'новая, на 30 днях'};
+const VARIANT={d7:'7 дней',d14:'14 дней',d30:'30 дней'};
 const ERR={model:'Загрузка модели',decide:'Выбор входа',exit:'ИИ выхода',train:'Обучение',universe:'Список монет',status:'Отчёт о состоянии',flush:'Сохранение истории'};
 function trainText(r){
   if(!r)return '—';
@@ -96,17 +96,18 @@ function tradesTable(s){
 function training(s){
   const t=s.training||{},r=t.last_report,set=s.settings||{},m=s.model;
   const every=Math.round((set.train_every_s||3600)/60);
-  const head=`<div class="kv" style="max-width:640px;margin-bottom:8px"><span>Расписание</span><b>каждые ${every} мин, данные за ${set.train_days||30} дней</b>
+  const head=`<div class="kv train-kv"><span>Расписание</span><b>каждые ${every} мин, данные за ${set.train_days||30} дней</b>
     <span>Текущая модель</span><b>${m?'от '+time(m.trained)+(m.exit_mode==='AI'?', выход — ИИ (раз в 5 мин, закрывает при прогнозе ниже −'+m.exit_threshold+' %)':', выход — по стопу и безубытку'):'ещё нет'}</b>
     <span>Последнее обучение</span><b>${r?time(r.started)+(r.seconds?` (${Math.round(r.seconds/60)} мин)`:''):'ещё не было'}</b>
     <span>Результат</span><b>${t.running?'идёт обучение…':trainText(r)}</b>
     <span>Следующее</span><b>${t.running?'—':t.last_start?'около '+hm(t.last_start+(set.train_every_s||3600)):'после загрузки истории'}</b></div>`;
   if(!r||!r.scores){$('training').innerHTML=head+'<div class="muted">Первое обучение начнётся, когда загрузится история всех монет.</div>';return}
-  const sc=r.scores,ex=r.exit_scores;
-  $('training').innerHTML=head+`<div class="muted">Проверка на последних ${set.test_hours||6} часах, которых новые версии не видели:</div>
-   <div class="scroll"><table><tr><th>Версия ИИ входа</th><th>Сделок в проверке</th><th>Сумма, %</th><th>В среднем, %</th><th>В плюс</th></tr>
-   ${Object.entries(sc).map(([k,v])=>`<tr><td>${VARIANT[k]||k}</td><td>${v.trades}</td><td>${sgn(v.total)}</td><td>${sgn(v.mean,3)}</td><td>${v.win==null?'—':n(100*v.win,0)+' %'}</td></tr>`).join('')}</table></div>
-   ${ex?`<div class="muted" style="margin-top:6px">Выход в той же проверке: по стопу и безубытку ${sgn(ex.rule&&ex.rule.total)} % · новый ИИ выхода ${sgn(ex.new&&ex.new.total)} %${ex.champion?' · текущий ИИ выхода '+sgn(ex.champion.total)+' %':''}</div>`:''}`;
+  const sc=r.scores,kept=String(r.result||'').startsWith('champion kept'),ct=kept&&m?m.trained:r.champion_trained;
+  const best=Object.keys(sc).reduce((a,k)=>a==null||sc[k].total>sc[a].total||sc[k].total===sc[a].total&&k==='champion'?k:a,null);
+  const name=k=>k==='champion'?`${kept||!best||best==='champion'?'текущая модель':'прежняя модель'}${ct?' ('+time(ct)+')':''}`:VARIANT[k]||k;
+  $('training').innerHTML=head+`<h3 class="sub" title="Новые версии обучаются на истории за 7, 14 и 30 дней, которая заканчивается до этих ${set.test_hours||6} часов. Потом все версии, вместе с текущей, «торгуют» эти часы на истории; включается лучшая по сумме.">Проверка на последних ${set.test_hours||6} часах</h3>
+   <div class="scroll"><table><tr><th>Модель (обучена на)</th><th>Сделок в проверке</th><th>Сумма, %</th><th>В среднем, %</th><th>В плюс</th></tr>
+   ${Object.entries(sc).map(([k,v])=>`<tr${k===best?' class="best"':''}><td>${name(k)}${k===best?' ✓':''}</td><td>${v.trades}</td><td>${sgn(v.total)}</td><td>${sgn(v.mean,3)}</td><td>${v.win==null?'—':n(100*v.win,0)+' %'}</td></tr>`).join('')}</table></div>`;
 }
 const CHART_COLORS={up:'up',down:'down',acc:'acc'},CHART_REASON=REASON;
 // + : chart of a trade under its row (Binance USDT-M candles, loaded by this window directly from Binance).
