@@ -106,6 +106,30 @@ def select(names, matrix, rng, sample=50_000):
     return [n for n, s in zip(names, share) if n not in DROP and (s >= MIN_FINITE or n in NEEDED)]
 
 
+def group_median(groups, values, min_count=10):
+    """Median over the rows with the same group (decision time) per column, NaN-aware; NaN with fewer than min_count.
+    The median, not the mean: a few coins that pump 30 % lift the mean of every long, so the typical coin would look
+    "worse than the market" as a long and the AI shorted everything (26.10 check on the owner's data)."""
+    order = np.argsort(groups, kind='stable')
+    g = groups[order]
+    starts = np.r_[0, np.flatnonzero(np.diff(g)) + 1]
+    ends = np.r_[starts[1:], len(g)]
+    v = values[order].astype(np.float64)
+    out = np.full_like(v, np.nan)
+    with np.errstate(all='ignore'):
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore', RuntimeWarning)
+            for a, b in zip(starts, ends):
+                block = v[a:b]
+                m = np.nanmedian(block, axis=0)
+                m[np.isfinite(block).sum(0) < min_count] = np.nan
+                out[a:b] = m
+    res = np.empty_like(out)
+    res[order] = out
+    return res.astype(np.float32)
+
+
 def group_mean(groups, values, min_count=10):
     """Mean over the rows with the same group (decision time) per column, NaN-aware; NaN with fewer than min_count."""
     order = np.argsort(groups, kind='stable')
@@ -168,8 +192,8 @@ class Dataset:
             self.labels = {s: np.vstack(v) for s, v in self.labels.items()}
             self.held = {s: np.vstack(v) for s, v in self.held.items()}
             hours = {s: np.where(self.held[s] >= 0, self.held[s], np.nan).astype(np.float32) / 60 for s in self.held}
-            self.market = {s: group_mean(self.time, self.labels[s]) for s in self.labels}
-            self.market_hours = {s: group_mean(self.time, hours[s]) for s in self.labels}
+            self.market = {s: group_median(self.time, self.labels[s]) for s in self.labels}
+            self.market_hours = {s: group_median(self.time, hours[s]) for s in self.labels}
         else:
             self.matrix, self.time = np.empty((0, 0), np.float32), np.empty(0)
         self.symbol = np.array(self.symbols)
@@ -197,8 +221,8 @@ class Dataset:
         return t, raw
 
     def target(self, side, idx, level, lam):
-        """Training target: (net - time cost) of this coin minus the same for the average coin at that moment, minus
-        the round-trip cost (an average coin is worth "only the costs")."""
+        """Training target: (net - time cost) of this coin minus the same for the typical (median) coin at that moment,
+        minus the round-trip cost (a typical coin is worth "only the costs")."""
         lv = (idx, level)
         held = self.held[side][lv].astype(np.float64)
         own = self.labels[side][lv] - lam * np.where(held >= 0, held, np.nan) / 60

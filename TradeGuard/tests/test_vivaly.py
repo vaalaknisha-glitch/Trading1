@@ -404,16 +404,20 @@ def test_relative_target_removes_the_market_move(tmp_path):
     idx = np.arange(len(data.time))
     lv = np.full(len(idx), 4)
     short_abs = np.nanmean(data.labels['SHORT'][idx, 4])
-    short_rel = np.nanmean(data.target('SHORT', idx, lv, 0.0))
-    long_rel = np.nanmean(data.target('LONG', idx, lv, 0.0))
+    # the typical (median) coin is worth only the costs on both sides
+    short_rel = np.nanmedian(data.target('SHORT', idx, lv, 0.0))
+    long_rel = np.nanmedian(data.target('LONG', idx, lv, 0.0))
     cost = 100 * s.round_trip_cost()
     assert short_abs > long_rel + 0.1                           # the raw label favours shorts
     assert short_rel == pytest.approx(-cost, abs=0.02) and long_rel == pytest.approx(-cost, abs=0.02)
     # time cost: the longer a trade is held, the lower its value
-    slow = np.nanmean(data.target('SHORT', idx, lv, 1.0))
+    slow = np.nanmedian(data.target('SHORT', idx, lv, 1.0))
     assert abs(slow - short_rel) < 1.0                          # relative: the average coin pays it too
     g = train.group_mean(np.array([1, 1, 2, 2, 2]), np.array([[1.0], [3.0], [np.nan], [5.0], [7.0]]), min_count=2)
     assert g[:, 0] == pytest.approx([2, 2, 6, 6, 6])
+    # median: one pumping coin does not make every other long look bad
+    m = train.group_median(np.zeros(11), np.r_[np.zeros(10), 30.0][:, None], min_count=10)
+    assert (m == 0).all()
 
 
 def test_portfolio_one_trade_per_coin_and_ten_slots():
