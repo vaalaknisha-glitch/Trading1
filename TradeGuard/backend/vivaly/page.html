@@ -59,13 +59,20 @@ const side=s=>s==='LONG'?'<span class="up">лонг</span>':'<span class="down">
 const REASON={STOP:'стоп',BREAKEVEN:'безубыток',AI_EXIT:'решение ИИ выхода',LIQUIDATION:'ликвидация'};
 const VARIANT={d7:'7 дней',d14:'14 дней',d30:'30 дней'};
 const ERR={model:'Загрузка модели',decide:'Выбор входа',exit:'ИИ выхода',train:'Обучение',universe:'Список монет',status:'Отчёт о состоянии',flush:'Сохранение истории'};
-function trainText(r){
-  if(!r)return '—';
+function trainText(r,m,fmt,h){  // result of the last training in words: which model is on now and how it did on the test hours
+  if(!r)return 'ещё не было';
   if(r.error)return {'no data':'не хватило данных','too little data':'мало данных, модель пока не создана'}[r.error]||'ошибка: '+r.error;
-  if(r.result==='champion kept')return 'новые версии не лучше — оставлена текущая модель';
-  if(String(r.result||'').startsWith('champion'))return 'новая модель оказалась лучше и включена';
-  return r.result||'—';
+  const sc=r.scores||{},res=String(r.result||''),pc=v=>v==null?'—':(v>0?'+':v<0?'−':'')+NUM(Math.abs(v))+' %',D={d7:'7 дней',d14:'14 дней',d30:'30 дней'};
+  const top=Object.keys(sc).filter(k=>k!=='champion').sort((a,b)=>sc[b].total-sc[a].total)[0],was=sc.champion?` против ${pc(sc.champion.total)} у прежней`:'';
+  if(res.startsWith('champion kept'))return `оставлена текущая модель: новые версии в проверке на последних ${h} ч не лучше`+(top&&sc.champion?` (лучшая новая, на данных за ${D[top]||top}: ${pc(sc[top].total)} против ${pc(sc.champion.total)})`:'');
+  const k=/entry (\w+), exit (\w+)/.exec(res);if(!k)return res||'—';
+  const on=m&&m.trained?`модель от ${fmt(m.trained)}`:'новая модель';
+  if(k[1]==='champion')return `включена ${on}: вход прежний, а переобученный ИИ выхода в проверке на последних ${h} ч оказался лучше`;
+  return `включена ${on}, обученная на данных за ${D[k[1]]||k[1]}: в проверке на последних ${h} ч ${pc((sc[k[1]]||{}).total)}${was}`+(k[2]==='new'?'; ИИ выхода тоже новый':'');
 }
+const NUM=v=>(+v).toLocaleString('ru-RU',{maximumFractionDigits:2});
+// owner 26.10: the exit threshold is not a stop, say so where it is shown
+const exitText=m=>!m?'—':m.exit_mode==='AI'?`ИИ проверяет сделку каждые 5 минут и закрывает её, если ждёт, что дальше она потеряет больше ${NUM(m.exit_threshold)} % цены. Это не стоп: стоп работает отдельно, его ставит ИИ входа`:'по стопу и безубытку';
 function chips(s){  // only what is not normal: the model, training and coins are in «Обучение» below
   const b=s.backfill||{};
   $('chips').innerHTML=b.state!=='READY'?`<span class="chip">История<b>загружается ${b.done||0} из ${b.total||s.universe||'…'}</b></span>`:'';
@@ -105,11 +112,12 @@ function tradesTable(s){
 function training(s){
   const t=s.training||{},r=t.last_report,set=s.settings||{},m=s.model;
   const every=Math.round((set.train_every_s||3600)/60);
-  const head=`<div class="kv train-kv"><span>Расписание</span><b>каждые ${every} мин, данные за ${set.train_days||30} дней</b>
-    <span>Текущая модель</span><b>${m?'от '+time(m.trained)+(m.exit_mode==='AI'?', выход — ИИ (раз в 5 мин, закрывает при прогнозе ниже −'+m.exit_threshold+' %)':', выход — по стопу и безубытку'):'ещё нет'}</b>
-    <span>Последнее обучение</span><b>${r?time(r.started)+(r.seconds?` (${Math.round(r.seconds/60)} мин)`:''):'ещё не было'}</b>
-    <span>Результат</span><b>${t.running?'идёт обучение…':trainText(r)}</b>
-    <span>Следующее</span><b>${t.running?'—':t.last_start?'около '+hm(t.last_start+(set.train_every_s||3600)):'после загрузки истории'}</b></div>`;
+  const next=t.running?'идёт сейчас':t.last_start?'около '+hm(t.last_start+(set.train_every_s||3600)):(s.backfill||{}).state==='READY'?'начнётся в течение минуты':'начнётся сразу после загрузки истории монет';
+  const head=`<div class="kv train-kv"><span>Расписание</span><b>каждые ${every} минут</b>
+    <span>Текущая модель</span><b>${m?'от '+time(m.trained)+(m.entry_variant&&VARIANT[m.entry_variant]?', вход обучен на данных за '+VARIANT[m.entry_variant]:''):'ещё нет'}</b>
+    <span>Выход из сделок</span><b>${exitText(m)}</b>
+    <span>Последнее обучение</span><b>${r?time(r.started)+(r.seconds?`, шло ${Math.max(1,Math.round(r.seconds/60))} мин`:'')+' — '+trainText(r,m,time,set.test_hours||6):'ещё не было'}</b>
+    <span>Следующее обучение</span><b>${next}</b></div>`;
   if(!r||!r.scores){$('training').innerHTML=head+'<div class="muted">Первое обучение начнётся, когда загрузится история всех монет.</div>';return}
   const sc=r.scores,kept=String(r.result||'').startsWith('champion kept'),ct=kept&&m?m.trained:r.champion_trained;
   const best=Object.keys(sc).reduce((a,k)=>a==null||sc[k].total>sc[a].total||sc[k].total===sc[a].total&&k==='champion'?k:a,null);
