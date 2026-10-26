@@ -38,10 +38,13 @@ class Settings(BaseModel):
     # Bybit fees agreed by the owner 25.10 (Binance is cheaper: 0.05/0.02), plus slippage on market orders.
     taker_fee: float = 0.00055
     maker_fee: float = 0.0002
-    slippage: float = 0.0002
+    # Owner 26.10: a bit more slippage in paper and training until real trades show the per-coin truth (was 0.0002)
+    slippage: float = 0.0005
     maintenance_margin: float = 0.005    # liquidation estimate for isolated margin
     # Middle selectivity (owner 25.10): enter when the AI expects at least this net result after costs.
     min_edge_pct: float = 0.10
+    # Owner 26.10: gated recipes also need this plain net result after costs (not "better than the typical coin")
+    min_net_pct: float = 0.0
     be_at_r: float = 1.0                  # break-even after +1R (R = distance to the AI stop)
     pause_after_stop_s: int = 3600       # coin pause after a losing stop
     decision_every_s: int = 300          # entry decisions on closed 5m boundaries
@@ -62,7 +65,8 @@ class Settings(BaseModel):
     test_hours: int = 48
     ledger_hours: int = 72
     ledger_min_hours: int = 24
-    switch_margin_pct: float = 1.0       # a recipe replaces the current one only when better by this many % (sum)
+    switch_margin_pct: float = 0.1       # owner 26.10: a recipe replaces the current one only when its mean per trade
+                                         # is better by this many %
     history_days: int = 21               # minutes kept in memory per coin (4h indicators need ~9 days)
     # Owner 26.10: also train on long history (other market regimes): a year is downloaded in the background in
     # 30-day steps after the normal history; variants 60 ... 360 days join as their history arrives, retrain once a

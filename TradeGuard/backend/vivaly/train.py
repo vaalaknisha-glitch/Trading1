@@ -39,7 +39,15 @@ NEEDED = ('m5_atr_14', 'm60_atr_14')       # entry_extra uses them
 DROP = ('book_known', 'liq_known')          # "this row is from the last days" flags, never learned
 MIN_FINITE = 0.5                            # a feature is used only when known on at least half of the training rows
 # recipe: (tag, days, time cost % per hour held; None = settings.hold_cost_pct_per_h)
-VARIANTS = (('d7', 7, None), ('d14', 14, None), ('d30', 30, None), ('d14_t0', 14, 0.0), ('d14_t15', 14, 0.15))
+VARIANTS = (('d7', 7, None), ('d14', 14, None), ('d30', 30, None), ('d14_t0', 14, 0.0), ('d14_t15', 14, 0.15),
+            ('d14_g', 14, None))
+# Owner 26.10 (overnight review): the entry AI learns "better than the typical coin", so it also entered when every coin
+# was expected to lose. A gated recipe uses the same entry model as its base recipe plus a second model of the plain
+# net result after costs (no market subtracted), and enters only when that one also expects at least min_net_pct.
+GATED = {'d14_g': 'd14'}
+MIN_TEST_TRADES = 20         # recipe choice: mean per trade counts only with this many trades on the 48 h test
+MIN_FORWARD_TRADES = 30      # ... and on the forward test
+BIAS_PRIOR = 50              # level_bias: a level's correction is shrunk as if it had this many more trades at 0
 # Owner 26.10: also long history so the AI sees other market regimes: 60, 90 ... 360 days, each as soon as the
 # background download reaches it; decisions every 15 min for the last 30 days and every 60 min before that (memory).
 LONG_VARIANTS = tuple((f'd{d}', d, None) for d in range(60, 361, 30))
@@ -225,16 +233,19 @@ class Dataset:
         t, raw = self.store.load(sym, *self.span)
         return t, raw
 
-    def target(self, side, idx, level, lam):
+    def target(self, side, idx, level, lam, absolute=False):
         """Training target: (net - time cost) of this coin minus the same for the typical (median) coin at that moment,
-        minus the round-trip cost (a typical coin is worth "only the costs")."""
+        minus the round-trip cost (a typical coin is worth "only the costs"). absolute: the plain net result minus the
+        time cost (the gate model of a GATED recipe)."""
         lv = (idx, level)
         held = self.held[side][lv].astype(np.float64)
         own = self.labels[side][lv] - lam * np.where(held >= 0, held, np.nan) / 60
+        if absolute:
+            return own
         market = self.market[side][lv] - lam * self.market_hours[side][lv]
         return own - market - self.settings.round_trip_cost() * 100
 
-    def entry_training(self, mask, rng, lam, limit=None):
+    def entry_training(self, mask, rng, lam, limit=None, absolute=False):
         """One random stop level per (row, side): the level is an input, so the model learns all levels.
         Returns (X, y, feature names of X)."""
         idx = np.flatnonzero(mask)
@@ -245,7 +256,7 @@ class Dataset:
         parts, ys = [], []
         for side, sign in (('LONG', 1.0), ('SHORT', -1.0)):
             lv = rng.integers(0, len(STOP_GRID_PCT), size=len(idx))
-            y = self.target(side, idx, lv, lam)
+            y = self.target(side, idx, lv, lam, absolute)
             ok = np.isfinite(y)
             base = self.matrix[idx[ok]][:, cols]
             stops = np.asarray(STOP_GRID_PCT)[lv[ok]]
@@ -262,11 +273,14 @@ def train_entry(X, y, names, rounds=300):
     return lgb.train({**PARAMS, 'num_threads': threads()}, ds, num_boost_round=rounds)
 
 
-def choose(pred, settings, stop_ok=None):
-    """pred: (markets x 16) predicted value for side-major (LONG levels, SHORT levels). Best allowed choice per market."""
+def choose(pred, settings, stop_ok=None, gate=None):
+    """pred: (markets x 16) predicted value for side-major (LONG levels, SHORT levels). Best allowed choice per market.
+    gate: the same shape, predicted plain net result (GATED recipes): choices below settings.min_net_pct are not allowed."""
     p = pred.copy()
     if stop_ok is not None:
         p[:, ~np.tile(stop_ok, 2)] = -np.inf
+    if gate is not None:
+        p[~(gate >= settings.min_net_pct)] = -np.inf
     best = p.argmax(1)
     value = p[np.arange(len(p)), best]
     side = np.where(best < len(STOP_GRID_PCT), 1, -1)
@@ -314,17 +328,60 @@ def portfolio(times, symbols, value, take, result, held, slots=MAX_POSITIONS, si
     return out
 
 
-def evaluate_entry(model, model_names, data, mask, settings, lam=None, carry=None):
+def predictions(model, model_names, data, idx, gate=None, bias=None):
+    """(entry predictions corrected by bias, gate predictions or None); (None, None) when a model needs other features.
+    gate: (booster, names) of a GATED recipe; bias: level_bias of the model (16 values subtracted)."""
+    pred = entry_predict(model, model_names, data.names, data.matrix[idx])
+    if pred is None:
+        return None, None
+    if bias is not None:
+        pred = pred - np.asarray(bias, dtype=np.float64)
+    gp = None
+    if gate is not None:
+        gp = entry_predict(gate[0], gate[1], data.names, data.matrix[idx])
+        if gp is None:
+            return None, None
+    return pred, gp
+
+
+def level_bias(model, model_names, data, mask, settings, lam, gate=None, prior=BIAS_PRIOR):
+    """Owner 26.10 (overnight review, option A): the AI takes the best of 16 estimates (side x stop level), so the
+    winner is too optimistic, most of all where the estimate is noisy (tight stops: 25 of 30 paper trades took 1.3 %,
+    14 were stopped in ~12 min). Per choice: how much the estimate of the choices it took exceeded their real target
+    on the test, shrunk towards 0 by `prior` trades, never negative. The working model subtracts it before choosing."""
+    idx = np.flatnonzero(mask)
+    out = [0.0] * (2 * len(STOP_GRID_PCT))
+    if model is None or not len(idx):
+        return out
+    pred, gp = predictions(model, model_names, data, idx, gate)
+    if pred is None:
+        return out
+    side, level, value, take = choose(pred, settings, gate=gp)
+    k = np.where(side == 1, level, level + len(STOP_GRID_PCT))
+    for j in range(len(out)):
+        sel = take & (k == j)
+        if not sel.any():
+            continue
+        s_name = 'LONG' if j < len(STOP_GRID_PCT) else 'SHORT'
+        real = data.target(s_name, idx[sel], np.full(sel.sum(), j % len(STOP_GRID_PCT)), lam)
+        diff = pred[sel, j] - real
+        diff = diff[np.isfinite(diff)]
+        if len(diff):
+            out[j] = round(max(0.0, float(diff.sum()) / (len(diff) + prior)), 4)
+    return out
+
+
+def evaluate_entry(model, model_names, data, mask, settings, lam=None, carry=None, gate=None, bias=None):
     """Portfolio trading of the rows in mask: best side / level per market when the AI expects >= min_edge.
-    carry: open positions from the previous hours (forward ledger, see portfolio)."""
+    carry: open positions from the previous hours (forward ledger, see portfolio); gate, bias: see predictions."""
     lam = settings.hold_cost_pct_per_h if lam is None else lam
     idx = np.flatnonzero(mask)
     if model is None or not len(idx):
         return portfolio(np.empty(0), np.empty(0), np.empty(0), np.empty(0, bool), np.empty(0), np.empty(0))
-    pred = entry_predict(model, model_names, data.names, data.matrix[idx])
+    pred, gp = predictions(model, model_names, data, idx, gate, bias)
     if pred is None:
         return dict(total=None, trades=0, note='other features')
-    side, level, value, take = choose(pred, settings)
+    side, level, value, take = choose(pred, settings, gate=gp)
     res = np.where(side == 1, data.labels['LONG'][idx, level], data.labels['SHORT'][idx, level])
     held = np.where(side == 1, data.held['LONG'][idx, level], data.held['SHORT'][idx, level]).astype(np.float64)
     out = portfolio(data.time[idx], data.symbol[idx], value, take, res, held, side=side, lam=lam, carry=carry)
@@ -369,6 +426,17 @@ def load_long(tag):
     return load_booster(LONG / tag)
 
 
+def gate_of(folder_or_tag, meta):
+    """Gate model (booster, names) of a GATED recipe's working model or of a champion folder, else None."""
+    import lightgbm as lgb
+    if not meta or not meta.get('gate_names'):
+        return None
+    folder = folder_or_tag if not isinstance(folder_or_tag, str) else RECIPE_MODELS / folder_or_tag
+    if not (folder / 'gate.txt').exists():
+        return None
+    return lgb.Booster(model_file=str(folder / 'gate.txt')), meta['gate_names']
+
+
 def working(tag):
     """The recipe's newest working model: (booster, meta) or None. meta: names, fit_end (last decision it learned)."""
     got = load_booster((LONG if tag in dict((t, d) for t, d, _ in LONG_VARIANTS) else RECIPE_MODELS) / tag)
@@ -377,11 +445,13 @@ def working(tag):
     return got
 
 
-def save(entry, exit_, meta):
+def save(entry, exit_, meta, gate=None):
     stamp = time.strftime('%Y%m%d-%H%M%S', time.gmtime())
     folder = MODELS / stamp
     folder.mkdir(parents=True, exist_ok=True)
     entry.save_model(str(folder / 'entry.txt'))
+    if gate is not None:
+        gate.save_model(str(folder / 'gate.txt'))
     if exit_ is not None:
         exit_.save_model(str(folder / 'exit.txt'))
     (folder / 'meta.json').write_text(json.dumps({**meta, 'id': stamp}, ensure_ascii=False, indent=1, default=str),
@@ -453,7 +523,8 @@ def update_ledger(ledger, data, upto, settings, tags):
             carry = book.setdefault('open', dict(ends=[], busy={}))
             carry['ends'] = [e for e in carry.get('ends', []) if e > lo]
             carry['busy'] = {k: v for k, v in carry.get('busy', {}).items() if v > lo}
-            r = evaluate_entry(model, meta['names'], data, mask, settings, lam, carry=carry)
+            r = evaluate_entry(model, meta['names'], data, mask, settings, lam, carry=carry,
+                               gate=gate_of(tag, meta), bias=meta.get('level_bias'))
             if r.get('total') is not None:
                 book['entries'].append(dict(lo=lo, hi=upto, model=meta.get('trained'), **{k: r[k] for k in (
                     'total', 'trades', 'value', 'long', 'short', 'long_total', 'short_total')}))
@@ -641,26 +712,53 @@ def run(settings=None, store=None, now=None, universe=None):
     report['baselines'] = baselines(data, test, settings, rng)
     # forward test of last hour's working models (before they are replaced)
     ledger = update_ledger(read_ledger(), data, complete, settings, [t for t, _, _ in VARIANTS + LONG_VARIANTS])
-    evals, scores = {}, {}
+    evals, scores, works = {}, {}, {}
     for tag, days, lam in VARIANTS:
         lam = settings.hold_cost_pct_per_h if lam is None else lam
         mask = (data.time >= train_end - days * 86400) & (data.time + horizon <= test_start)
-        X, y, names = data.entry_training(mask, rng, lam)
-        if len(y) < 5000:
-            report['variants'][tag] = dict(skipped=f'{len(y)} rows')
-            continue
-        model = train_entry(X, y, names)
-        del X, y
-        evals[tag] = (model, names)
-        scores[tag] = evaluate_entry(model, names, data, test, settings, lam)
-        # working model: the same recipe on everything with complete labels
         fit = data.time >= complete - days * 86400
-        X, y, wnames = data.entry_training(fit, rng, lam)
-        work = train_entry(X, y, wnames)
-        del X, y
-        save_booster(work, RECIPE_MODELS / tag, dict(names=wnames, tag=tag, days=days, lam=lam, fit_end=complete,
-                                                     rows=int(fit.sum()), trained=time.time()))
-        report['variants'][tag] = dict(rows=int(mask.sum()), lam=lam, **scores[tag])
+        gate = gate_work = None
+        if tag in GATED:
+            # the base recipe's entry models + a plain-net model as the gate
+            base = GATED[tag]
+            if base not in evals or base not in works:
+                report['variants'][tag] = dict(skipped=f'no {base}')
+                continue
+            X, y, gnames = data.entry_training(mask, rng, lam, absolute=True)
+            if len(y) < 5000:
+                report['variants'][tag] = dict(skipped=f'{len(y)} rows')
+                continue
+            gate = (train_entry(X, y, gnames), gnames)
+            del X, y
+            model, names = evals[base]
+            work, wnames = works[base]
+            X, y, gwnames = data.entry_training(fit, rng, lam, absolute=True)
+            gate_work = (train_entry(X, y, gwnames), gwnames)
+            del X, y
+        else:
+            X, y, names = data.entry_training(mask, rng, lam)
+            if len(y) < 5000:
+                report['variants'][tag] = dict(skipped=f'{len(y)} rows')
+                continue
+            model = train_entry(X, y, names)
+            del X, y
+            # working model: the same recipe on everything with complete labels
+            X, y, wnames = data.entry_training(fit, rng, lam)
+            work = train_entry(X, y, wnames)
+            del X, y
+            works[tag] = (work, wnames)
+        evals[tag] = (model, names)
+        scores[tag] = evaluate_entry(model, names, data, test, settings, lam, gate=gate)
+        # the evaluation model's optimism per choice on the test it did not see -> correction of the working model
+        bias = level_bias(model, names, data, test, settings, lam, gate)
+        wmeta = dict(names=wnames, tag=tag, days=days, lam=lam, fit_end=complete, rows=int(fit.sum()),
+                     trained=time.time(), level_bias=bias)
+        if gate_work is not None:
+            wmeta['gate_names'] = gate_work[1]
+            save_booster(gate_work[0], RECIPE_MODELS / tag, wmeta, name='gate')
+        save_booster(work, RECIPE_MODELS / tag, wmeta)
+        report['variants'][tag] = dict(rows=int(mask.sum()), lam=lam, level_bias=bias, gated=tag in GATED,
+                                       **scores[tag])
     for tag, days, lam in LONG_VARIANTS:
         got = working(tag)
         if got is None:
@@ -684,11 +782,17 @@ def run(settings=None, store=None, now=None, universe=None):
             forward[tag] = dict(per_day=per_day, hours=hours, entries=len(ledger[tag]['entries']), trades=trades,
                                 mean=mean)
     report['forward'] = forward
-    ready = {k: v['per_day'] for k, v in forward.items() if v['hours'] >= settings.ledger_min_hours}
+    # Owner 26.10 (overnight review): compare recipes on the mean result per trade (with enough trades), switch only
+    # when better by switch_margin_pct per trade; the sum let a recipe win by trading more, and flipped every hour
+    ready = {k: v['mean'] for k, v in forward.items() if v['hours'] >= settings.ledger_min_hours
+             and (v.get('trades') or 0) >= MIN_FORWARD_TRADES and v.get('mean') is not None}
     if len(ready) >= 2:
         basis, basis_scores = 'forward', ready
     else:
-        basis, basis_scores = 'test', {k: v['total'] for k, v in scores.items()}
+        basis, basis_scores = 'test', {k: v['mean'] for k, v in scores.items()
+                                       if (v.get('trades') or 0) >= MIN_TEST_TRADES and v.get('mean') is not None}
+        if not basis_scores:      # nobody traded enough: the old sum, so there is still a working recipe
+            basis, basis_scores = 'test_sum', {k: v['total'] for k, v in scores.items() if v.get('total') is not None}
     report['basis'] = basis
     available = {k: v for k, v in basis_scores.items() if working(k) is not None}
     best = pick(available, current, settings.switch_margin_pct)
@@ -735,11 +839,13 @@ def run(settings=None, store=None, now=None, universe=None):
         threshold = info.get('exit_threshold') or settings.exit_margin_pct
     report['exit_scores'] = exit_scores
     LEDGER.write_text(json.dumps(ledger, default=str), encoding='utf8')
+    gate = gate_of(best, entry_meta)
     meta = dict(names=entry_names, exit_names=exit_names, entry_variant=best, recipe=best, lam=entry_meta.get('lam'),
+                gate_names=gate[1] if gate else None, level_bias=entry_meta.get('level_bias'),
                 fit_end=entry_meta['fit_end'], exit_mode='AI' if exit_model is not None else 'RULE', basis=basis,
                 test=report['test'], scores=scores, forward=forward, exit_scores=exit_scores,
                 exit_threshold=threshold, trained=time.time(), settings=settings.model_dump())
-    model_id = save(entry_model, exit_model, meta)
+    model_id = save(entry_model, exit_model, meta, gate=gate[0] if gate else None)
     set_champion(model_id, dict(recipe=best, entry=best, exit='AI' if exit_model is not None else 'RULE',
                                 exit_threshold=threshold))
     prune(model_id)
