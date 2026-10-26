@@ -183,7 +183,7 @@ class Feed:
         c = getattr(self, 'archive_client', None)
         if c is None:
             c = self.archive_client = httpx.AsyncClient(timeout=120, trust_env=False,
-                                                        limits=httpx.Limits(max_connections=32))
+                                                        limits=httpx.Limits(max_connections=64))
         r = await c.get(url)
         if r.status_code == 200:
             return r.content
