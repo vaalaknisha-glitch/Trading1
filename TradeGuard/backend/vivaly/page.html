@@ -33,8 +33,6 @@ tr.tx td{white-space:normal;text-align:left;background:var(--bg)}.tx svg{display
   <div class="card" id="problems" style="display:none;border-color:var(--down)"><h2 style="color:var(--down)">Есть проблемы</h2><div id="problemList"></div></div>
   <div class="grid" id="accounts"></div>
   <div class="card"><h2>Открытые сделки</h2><div class="scroll"><table id="open"></table></div></div>
-  <div class="card"><h2>Последний выбор ИИ входа <span id="roundinfo" class="muted"></span></h2><div class="scroll"><table id="round"></table></div>
-    <div class="muted" style="margin-top:6px">Ожидание — сколько ИИ рассчитывает заработать на сделке после комиссий, в % от цены. Сделка открывается, если ожидание не меньше порога.</div></div>
   <div class="card"><h2>Закрытые сделки</h2><div class="scroll"><table id="trades"></table></div></div>
   <div class="card"><h2>Обучение по расписанию</h2><div id="training"></div></div>
 </main>
@@ -89,13 +87,6 @@ function openTable(s){
   const rows=Object.entries(s.accounts).flatMap(([name,a])=>a.positions.map(p=>({...p,name})));
   $('open').innerHTML='<tr><th>Монета</th><th>Стратегия</th><th>Сторона</th><th>Цена входа</th><th>Стоп, %</th><th>Безубыток</th><th>Сейчас, USDT</th><th title="Сколько ИИ входа ожидал заработать на сделке, % от цены">ИИ ожидал, %</th><th title="Сколько ещё ИИ выхода ждёт от сделки, % от цены. Ниже нуля — готов закрыть">ИИ выхода ждёт, %</th><th>Открыта</th></tr>'+
     (rows.length?rows.map(p=>`<tr data-k="${key(p)}"><td>${plus(p,false)}${coin(p.symbol)}</td><td>${p.name}</td><td>${side(p.side)}</td><td>${px(p.entry)}</td><td>${n(p.stop_pct,1)}</td><td>${p.be_on?'да':'нет'}</td><td>${sgn(p.unrealized)}</td><td>${sgn(p.decision&&p.decision.expected_pct,2)}</td><td>${sgn(p.exit_ai_pct,2)}</td><td>${time(p.opened)}</td></tr>`).join(''):'<tr><td colspan="10" class="muted">открытых сделок нет</td></tr>');
-}
-function roundTable(s){
-  const r=s.last_round||{};
-  $('roundinfo').textContent=r.t?`${time(r.t)} · проверено монет ${r.coins||0} · выше порога ${r.above_edge||0} · открыто ${(r.opened||[]).length}`:'';
-  $('round').innerHTML='<tr><th>Монета</th><th>Лучшая сторона</th><th>Стоп, %</th><th>Ожидание, %</th><th>Лучшее для лонга, %</th><th>Лучшее для шорта, %</th></tr>'+
-    (r.candidates||[]).slice(0,15).map(c=>`<tr><td>${coin(c.symbol)}</td><td>${side(c.side)}</td><td>${n(c.stop_pct,1)}</td><td>${sgn(c.expected_pct,3)}</td><td>${sgn(c.long_best,3)}</td><td>${sgn(c.short_best,3)}</td></tr>`).join('')+
-    (r.note?`<tr><td colspan="6" class="muted">${r.note}</td></tr>`:'');
 }
 function tradesTable(s){
   $('trades').innerHTML='<tr><th>Монета</th><th>Стратегия</th><th>Сторона</th><th>Закрыта по</th><th>Ход цены, %</th><th>Итог, USDT</th><th>% от маржи</th><th>Funding</th><th>Время</th></tr>'+
@@ -157,7 +148,7 @@ async function miniChart(t,k,box){
   CH[k]=out.join('')+'</svg>'+`<p class="cap">${coin(t.symbol)} · свечи ${iv[1]} · вход ${dt(t.opened)}${t._closed?` → выход ${dt(closed)} (держали ${dur(closed-t.opened)}) · ${REASON[t.reason]||t.reason||''}`:` · открыта ${dur(now-t.opened)}`} · ${t.side==='LONG'?'лонг':'шорт'}${stop?' · пунктир красный — первоначальный стоп':''}.</p>`;
   const r=document.querySelector(`tr.tx[data-for="${k}"] .mini`);if(r)r.innerHTML=CH[k];}
 async function tick(){
-  try{const s=await (await fetch('/api/status')).json();chips(s);problems(s);accounts(s);openTable(s);roundTable(s);tradesTable(s);restoreCharts();training(s);
+  try{const s=await (await fetch('/api/status')).json();chips(s);problems(s);accounts(s);openTable(s);tradesTable(s);restoreCharts();training(s);
   }catch(e){$('chips').innerHTML='<span class="chip down">нет связи со сканером</span>'}
 }
 tick();setInterval(tick,5000);
