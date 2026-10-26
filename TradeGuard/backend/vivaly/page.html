@@ -20,7 +20,7 @@ main{display:grid;gap:12px;padding-top:12px;padding-bottom:24px}
 .big{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums;margin:2px 0 6px}
 .kv{display:grid;grid-template-columns:1fr auto;color:var(--muted)}.kv>*{padding:3px 0;border-bottom:1px dashed var(--line)}.kv b{color:var(--text);text-align:right;font-weight:500}
 table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}th,td{padding:5px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
-th{color:var(--muted);font-weight:500}td:first-child,th:first-child{text-align:left}.scroll{overflow-x:auto}
+th{color:var(--muted);font-weight:500}th.srt{cursor:pointer;user-select:none}th.srt:hover{color:var(--text)}th[data-dir=desc]::after{content:" ▼";font-size:10px}th[data-dir=asc]::after{content:" ▲";font-size:10px}#chips:empty{display:none}td:first-child,th:first-child{text-align:left}.scroll{overflow-x:auto}
 .up{color:var(--up)}.down{color:var(--down)}.muted{color:var(--muted)}details summary{cursor:pointer;color:var(--muted)}
 .tplus{border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:6px;padding:0 7px;margin-right:6px;font:600 13px/20px system-ui;cursor:pointer}.tplus:hover{border-color:var(--acc);color:var(--acc)}
 tr.tx td{white-space:normal;text-align:left;background:var(--bg)}.tx svg{display:block;width:100%;height:auto;max-height:340px;touch-action:none;user-select:none}.tx .cv{cursor:grab}.tx .cv.drag{cursor:grabbing}.tx .axis{cursor:ns-resize}
@@ -29,7 +29,7 @@ tr.tx td{white-space:normal;text-align:left;background:var(--bg)}.tx svg{display
 </style>
 </head>
 <body>
-<header><h1>Сканер <span class="muted">· виртуальные деньги</span></h1><span id="chips"></span></header>
+<header><h1>Сканер</h1><span id="chips"></span></header>
 <main>
   <div class="card" id="problems" style="display:none;border-color:var(--down)"><h2 style="color:var(--down)">Есть проблемы</h2><div id="problemList"></div></div>
   <div class="grid" id="accounts"></div>
@@ -57,15 +57,14 @@ function trainText(r){
   if(String(r.result||'').startsWith('champion'))return 'новая модель оказалась лучше и включена';
   return r.result||'—';
 }
-function chips(s){
-  const b=s.backfill||{},m=s.model,t=s.training||{},every=Math.round(((s.settings||{}).train_every_s||3600)/60);
-  const items=[['Монет на связи',`${s.ready} из ${s.universe}`]];
-  if(b.state!=='READY')items.push(['История',`загружается ${b.done||0} из ${b.total||s.universe||'…'}`]);
-  items.push(['ИИ',m?`модель от ${time(m.trained)}`:'ещё не обучен']);
-  const rep=t.last_report;
-  items.push(['Обучение',t.running?'идёт сейчас':`каждые ${every} мин`+(rep?` · последнее ${hm(rep.started)}: ${trainText(rep)}`:'')]);
-  $('chips').innerHTML=items.map(([k,v])=>`<span class="chip">${k}<b>${v}</b></span>`).join('');
+function chips(s){  // only what is not normal: the model, training and coins are in «Обучение» below
+  const b=s.backfill||{};
+  $('chips').innerHTML=b.state!=='READY'?`<span class="chip">История<b>загружается ${b.done||0} из ${b.total||s.universe||'…'}</b></span>`:'';
 }
+const plural=(k,one,few,many)=>{const m=Math.abs(k)%100,d=m%10;return m>10&&m<20?many:d===1?one:d>=2&&d<=4?few:many;};
+const deals=k=>`${k} ${plural(k,'сделка','сделки','сделок')}`;
+function dealsLine(all){if(!all.trades)return 'пока нет';const w=all.wins||0,l=all.trades-w;
+  return `всего ${all.trades} · <span class="up">${w} в плюс</span> · <span class="down">${l} в минус</span> · ${n(100*w/all.trades,0)} % в плюс`;}
 function problems(s){
   const list=Object.entries(s.errors||{}).map(([k,v])=>`${ERR[k]||k}: ${v}`);
   if(!Object.values(s.ws||{}).every(v=>v==='LIVE')&&(s.backfill||{}).state==='READY')list.push('Нет связи с биржей: котировки не приходят, сканер переподключается сам.');
@@ -75,23 +74,23 @@ function problems(s){
 function accounts(s){
   $('accounts').innerHTML=Object.entries(s.accounts).map(([name,a])=>{
     const st=a.settings,all=a.all,today=a.today;
-    const win=all.trades?100*all.wins/all.trades:null,used=all.trades*st.margin;
-    return `<div class="card"><h2>Стратегия ${name}: ${n(st.margin,0)} USDT × ${n(st.leverage,0)}x</h2>
+    const used=all.trades*st.margin;
+    return `<div class="card"><h2>Стратегия ${name}: ${n(st.margin,0)} USDT, плечо ${n(st.leverage,0)}x</h2>
       <div class="big ${cls(all.pnl)}">${all.pnl>0?'+':''}${n(all.pnl)} USDT</div>
       <div class="kv"><span>В среднем на сделку</span><b>${used?sgn(all.pnl/used*100)+' % от маржи':'—'}</b>
-      <span>Сегодня</span><b>${sgn(today.pnl)} USDT · ${today.trades} сд.</b>
-      <span>Сделок / в плюс</span><b>${all.trades} / ${win==null?'—':n(win,0)+' %'}</b>
-      <span>Комиссии</span><b>${n(all.fees)} USDT</b><span>Funding</span><b>${sgn(all.funding,3)} USDT</b>
+      <span>Сделки</span><b>${dealsLine(all)}</b>
+      <span>Сегодня</span><b>${sgn(today.pnl)} USDT · ${deals(today.trades)}</b>
+      <span>Комиссии</span><b>${n(all.fees)} USDT</b><span title="Плата за удержание позиции между лонгами и шортами, раз в 8 ч">Фандинг</span><b>${sgn(all.funding,3)} USDT</b>
       <span>Открыто сейчас</span><b>${a.positions.length} из ${st.max_positions}${a.positions.length?' · '+sgn(a.unrealized)+' USDT':''}</b></div></div>`}).join('');
 }
 function openTable(s){
   const rows=((s.accounts||{}).A||{positions:[]}).positions.map(p=>({...p,name:'A'}));  // owner: tables show strategy A only, B is in its card
-  $('open').innerHTML='<tr><th>Монета</th><th>Сторона</th><th>Цена входа</th><th>Стоп, %</th><th>Безубыток</th><th>Сейчас, USDT</th><th title="Сколько ИИ входа ожидал заработать на сделке, % от цены">ИИ ожидал, %</th><th title="Сколько ещё ИИ выхода ждёт от сделки, % от цены. Ниже нуля — готов закрыть">ИИ выхода ждёт, %</th><th>Открыта</th></tr>'+
+  $('open').innerHTML='<tr><th>Монета</th><th>Сторона</th><th>Цена входа</th><th>Стоп, %</th><th>Безубыток</th><th>Сейчас, USDT</th><th title="Прогноз ИИ входа в момент входа: сколько заработает вся сделка, % от цены после комиссий, если держать до стопа или безубытка (горизонт до 6 ч)">Прогноз на входе, %</th><th title="Прогноз ИИ выхода сейчас, раз в 5 минут: сколько ещё даст сделка от текущей цены за следующие 4 ч, % от цены. Если ниже −0,03 % — ИИ закрывает сделку">Прогноз на остаток, %</th><th>Открыта</th></tr>'+
     (rows.length?rows.map(p=>`<tr data-k="${key(p)}"><td>${plus(p,false)}${coin(p.symbol)}</td><td>${side(p.side)}</td><td>${px(p.entry)}</td><td>${n(p.stop_pct,1)}</td><td>${p.be_on?'да':'нет'}</td><td>${sgn(p.unrealized)}</td><td>${sgn(p.decision&&p.decision.expected_pct,2)}</td><td>${sgn(p.exit_ai_pct,2)}</td><td>${time(p.opened)}</td></tr>`).join(''):'<tr><td colspan="9" class="muted">открытых сделок нет</td></tr>');
 }
 function tradesTable(s){
   const tA=(s.trades||[]).filter(t=>t.account==='A');
-  $('trades').innerHTML='<tr><th>Монета</th><th>Сторона</th><th>Закрыта по</th><th>Ход цены, %</th><th>Итог, USDT</th><th>% от маржи</th><th>Funding</th><th>Время</th></tr>'+
+  $('trades').innerHTML='<tr><th>Монета</th><th>Сторона</th><th>Закрыта по</th><th>Ход цены, %</th><th>Итог, USDT</th><th>% от маржи</th><th>Фандинг, USDT</th><th>Время</th></tr>'+
     (tA.length?tA.map(t=>`<tr data-k="${key(t)}"><td>${plus(t,true)}${coin(t.symbol)}</td><td>${side(t.side)}</td><td>${REASON[t.reason]||t.reason}</td><td>${sgn(t.move_pct)}</td><td>${sgn(t.pnl,3)}</td><td>${sgn(t.pnl_pct_margin,1)}</td><td>${n(t.funding,4)}</td><td>${time(t.opened)} → ${time(t.closed)}</td></tr>`).join(''):'<tr><td colspan="8" class="muted">пока нет</td></tr>');
 }
 function training(s){
@@ -109,6 +108,7 @@ function training(s){
    ${Object.entries(sc).map(([k,v])=>`<tr><td>${VARIANT[k]||k}</td><td>${v.trades}</td><td>${sgn(v.total)}</td><td>${sgn(v.mean,3)}</td><td>${v.win==null?'—':n(100*v.win,0)+' %'}</td></tr>`).join('')}</table></div>
    ${ex?`<div class="muted" style="margin-top:6px">Выход в той же проверке: по стопу и безубытку ${sgn(ex.rule&&ex.rule.total)} % · новый ИИ выхода ${sgn(ex.new&&ex.new.total)} %${ex.champion?' · текущий ИИ выхода '+sgn(ex.champion.total)+' %':''}</div>`:''}`;
 }
+const CHART_COLORS={up:'up',down:'down',acc:'acc'},CHART_REASON=REASON;
 // + : chart of a trade under its row (Binance USDT-M candles, loaded by this window directly from Binance).
 // Like Binance: wheel = zoom, drag = move, drag on the price scale = stretch, double click = back to the trade.
 const TR={}, OPEN=new Set(), CH={};
@@ -165,13 +165,13 @@ async function loadChart(S){const t=S.t;if(!t||S.busy)return;S.busy=1;const now=
   S.step=st;S.c=c;if(!old||S.a==null)homeView(S);else if(follow){const d=c[c.length-1].t-old[old.length-1].t;S.a+=d;S.b+=d;}
   drawChart(S);}
 function niceStep(r){const m=Math.pow(10,Math.floor(Math.log10(r))),q=r/m;return (q<=1?1:q<=2?2:q<=2.5?2.5:q<=5?5:10)*m;}
-function drawChart(S){const t=S.t,c=S.c;if(!t||!c)return;const st=S.step,a=S.a,b=S.b,cl=tEnd(t),exit=t._closed?t.exit:(t.price||t.last_quote||t.entry);
+function drawChart(S){const t=S.t,c=S.c;if(!t||!c)return;const st=S.step,a=S.a,b=S.b,cl=tEnd(t),exit=t._closed?(t.exit??t.entry):(t.price||t.last_quote||t.entry);
   const vis=c.filter(q=>q.t+st>a&&q.t<b),inTrade=t.opened<b&&cl>a;
   let lo=Math.min(...vis.map(q=>q.l)),hi=Math.max(...vis.map(q=>q.h));
   if(inTrade||!vis.length){lo=Math.min(isFinite(lo)?lo:t.entry,t.entry,exit);hi=Math.max(isFinite(hi)?hi:t.entry,t.entry,exit);}
   const half=Math.max((hi-lo)/2*1.12,hi*.0005)*S.yz,mid=(hi+lo)/2+S.yo;S.half=half;
   const y=v=>CT+(mid+half-v)/(2*half)*PH,x=v=>CL+(v-a)/(b-a)*PW,w=Math.max(1,Math.min(16,PW/((b-a)/st)*.7));
-  const cv=n=>getComputedStyle(document.documentElement).getPropertyValue('--'+n).trim(),UP=cv('up'),DN=cv('down'),ACC=cv('acc'),MUT=cv('muted'),CARD=cv('card'),LINE=cv('line');
+  const cv=n=>getComputedStyle(document.documentElement).getPropertyValue('--'+n).trim(),UP=cv(CHART_COLORS.up),DN=cv(CHART_COLORS.down),ACC=cv(CHART_COLORS.acc),MUT=cv('muted'),CARD=cv('card'),LINE=cv('line');
   const win=t.side==='LONG'?exit>=t.entry:exit<=t.entry,zone=win?UP:DN;
   const o=[`<svg viewBox="0 0 ${CW} ${CHH}" role="img"><defs><clipPath id="${S.id}"><rect x="${CL}" y="${CT}" width="${PW}" height="${PH}"/></clipPath></defs>`];
   const ts=niceStep(2*half/6);for(let v=Math.ceil((mid-half)/ts)*ts;v<=mid+half;v+=ts)
@@ -189,10 +189,30 @@ function drawChart(S){const t=S.t,c=S.c;if(!t||!c)return;const st=S.step,a=S.a,b
   for(const g of tags)o.push(`<rect x="${CW-CR+2}" y="${g.yy-8}" width="${CR-4}" height="16" rx="3" fill="${g.col}"/><text x="${CW-CR+6}" y="${g.yy+4}" font-size="11" fill="#fff">${g.txt}</text>`);
   [0,1,2,3].forEach(i=>{const v=a+(b-a)*(i+.5)/4;o.push(`<text x="${x(v)}" y="${CHH-6}" font-size="11" fill="${MUT}" text-anchor="middle">${dt(v)}</text>`);});
   S.cv.innerHTML=o.join('')+'</svg>';
-  S.el.querySelector('.cap').textContent=`${coin(t.symbol)} · свечи ${S.tf} · вход ${dt(t.opened)}${t._closed?` → выход ${dt(cl)} (держали ${dur(cl-t.opened)}) · ${REASON[t.reason]||t.reason||''}`:` · открыта ${dur(Date.now()/1000-t.opened)}`} · ${t.side==='LONG'?'лонг':'шорт'}${stop?' · красная метка — первоначальный стоп (стрелка: он за краем графика)':''}.`;}
+  S.el.querySelector('.cap').textContent=`${coin(t.symbol)} · свечи ${S.tf} · вход ${dt(t.opened)}${t._closed?` → выход ${dt(cl)} (держали ${dur(cl-t.opened)}) · ${CHART_REASON[t.reason]||t.reason||''}`:` · открыта ${dur(Date.now()/1000-t.opened)}`} · ${t.side==='LONG'?'лонг':'шорт'}${stop?' · красная метка — первоначальный стоп (стрелка: он за краем графика)':''}.`;}
+// Click a column header to sort (again = reverse, third time = original order). Kept across the 5 s refresh.
+const SORT={};
+const sortKey=tb=>tb.id||(tb.closest('[id]')||{}).id||'';
+function cellVal(td){if(!td)return null;const s=[...td.childNodes].filter(n=>!(n.nodeType===1&&n.tagName==='BUTTON')).map(n=>n.textContent).join('').trim();
+  let m=s.match(/^(\d\d)\.(\d\d)(?:\.(\d{2,4}))?,?\s+(\d\d):(\d\d)/);if(m)return +(m[3]||0)*1e8+(+m[2])*1e6+(+m[1])*1e4+(+m[4])*100+(+m[5]);
+  const c=s.replace(/[\s  ]/g,'').replace('−','-');if(/^[+-]?\d/.test(c))return parseFloat(c.replace(',','.'));
+  return s===''||s==='—'?null:s.toLowerCase();}
+function dataRows(tb){return [...tb.querySelectorAll('tr')].filter(r=>!r.querySelector('th')&&!r.classList.contains('tx')&&r.cells.length>1);}
+function applySort(tb){const st=SORT[sortKey(tb)],head=tb.querySelector('tr');if(!head)return;
+  [...head.children].forEach((th,i)=>{th.classList.add('srt');const d=st&&st.i===i?st.d:0;if(String(d||'')!==(th.dataset.dir||''))d?th.dataset.dir=d:delete th.dataset.dir;});
+  const rows=dataRows(tb);if(rows.length<2)return;rows.forEach((r,i)=>{if(r.dataset.o==null)r.dataset.o=i;});
+  const want=rows.slice().sort((x,y)=>{if(!st)return x.dataset.o-y.dataset.o;const a=cellVal(x.cells[st.i]),b=cellVal(y.cells[st.i]);
+    if(a===b)return x.dataset.o-y.dataset.o;if(a==null)return 1;if(b==null)return -1;
+    const r=typeof a==='number'&&typeof b==='number'?a-b:String(a).localeCompare(String(b),'ru');return st.d==='asc'?r:-r;});
+  if(want.every((r,i)=>r===rows[i]))return;
+  const par=rows[0].parentNode;for(const r of want){const nx=r.nextElementSibling,tx=nx&&nx.classList.contains('tx')&&nx.dataset.for===r.dataset.k?nx:null;par.appendChild(r);if(tx)par.appendChild(tx);}}
+document.addEventListener('click',e=>{const th=e.target.closest('th');if(!th||!th.closest('table'))return;const tb=th.closest('table'),k=sortKey(tb),i=[...th.parentNode.children].indexOf(th),st=SORT[k];
+  SORT[k]=!st||st.i!==i?{i,d:'desc'}:st.d==='desc'?{i,d:'asc'}:null;applySort(tb);});
+let sortQueued=false;
+new MutationObserver(()=>{if(sortQueued)return;sortQueued=true;queueMicrotask(()=>{sortQueued=false;document.querySelectorAll('table').forEach(applySort);});}).observe(document.body,{childList:true,subtree:true});
 async function tick(){
   try{const s=await (await fetch('/api/status')).json();chips(s);problems(s);accounts(s);openTable(s);tradesTable(s);restoreCharts();training(s);
-  }catch(e){$('chips').innerHTML='<span class="chip down">нет связи со сканером</span>'}
+  }catch(e){$('chips').innerHTML='<span class="chip down">Нет связи со сканером</span>'}
 }
 tick();setInterval(tick,5000);
 </script>
