@@ -125,3 +125,45 @@ def exit_rows(times, x, trades, settings, checkpoints=8, rng=None):
     final = s * (price / e - 1)
     state = np.column_stack([now * 100, best * 100, k / 60, pct[trade], s * (close[p] / stop - 1) * 100, be_on, s])
     return p, state.astype(np.float32), names, (final - now) * 100
+
+
+def exit_paths(times, x, trades, settings, step=5):
+    """Whole test trades for checking the exit AI the way the bot uses it: every `step` minutes from minute `step`
+    while the trade is still open under the stop/break-even rule. Returns (row minute indices, state matrix, trade
+    number per row, result in % if closed at that row, result in % of the rule exit per trade). Costs are left out:
+    a trade pays them once whichever way it ends."""
+    names = ['pos_unrealized', 'pos_best', 'pos_hours', 'pos_stop_pct', 'pos_to_stop', 'pos_be_on', 'pos_side']
+    high, low, close = x[:, C['high']], x[:, C['low']], x[:, C['close']]
+    cost = settings.round_trip_cost()
+    i, sign, pct = (np.asarray(v, dtype=np.float64) for v in trades)
+    empty = (np.empty(0, np.int64), np.empty((0, len(names)), np.float32), np.empty(0, np.int64), np.empty(0), np.empty(0))
+    if not len(i):
+        return empty
+    i = i.astype(np.int64)
+    entry = close[i]
+    dist = pct / 100
+    stop0, trig, be = entry * (1 - sign * dist), entry * (1 + sign * dist * settings.be_at_r), entry * (1 + sign * cost)
+    m, price, _ = simulate(high, low, close, i, entry, stop0, trig, be, sign, settings.label_horizon_min)
+    rule = sign * (price / entry - 1) * 100
+    rows, states, tid, now = [], [], [], []
+    for n in np.flatnonzero(m > 0):
+        k = np.arange(step, m[n], step)   # still open after minute k (it ends at minute m)
+        if not len(k):
+            continue
+        a, s, e = i[n], sign[n], entry[n]
+        p = a + k
+        hmax = np.maximum.accumulate(high[a + 1:p[-1] + 1])[k - 1]
+        lmin = np.minimum.accumulate(low[a + 1:p[-1] + 1])[k - 1]
+        best = np.where(s > 0, hmax / e - 1, 1 - lmin / e)
+        be_on = best >= dist[n] * settings.be_at_r
+        stop = np.where(be_on, be[n], stop0[n])
+        cur = s * (close[p] / e - 1)
+        states.append(np.column_stack([cur * 100, best * 100, k / 60, np.full(len(k), pct[n]),
+                                       s * (close[p] / stop - 1) * 100, be_on, np.full(len(k), s)]))
+        rows.append(p)
+        tid.append(np.full(len(k), n))
+        now.append(cur * 100)
+    rule = np.where(m > 0, rule, np.nan)
+    if not rows:
+        return empty[:4] + (rule,)
+    return np.concatenate(rows), np.vstack(states).astype(np.float32), np.concatenate(tid), np.concatenate(now), rule
