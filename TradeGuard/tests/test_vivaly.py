@@ -298,7 +298,7 @@ def test_deep_history_grows_30_days_for_all_coins(tmp_path, monkeypatch):
     monkeypatch.setattr(engine_mod, 'HOME', tmp_path)
     store = BarStore(tmp_path / 'bars')
     today = 1_790_000_000 // 86400
-    listed = {'XUSDT': today - 1000, 'YUSDT': today - 130}
+    listed = {'XUSDT': today - 1000, 'YUSDT': today - 130, 'ZUSDT': today - 1000}
     calls = []
 
     class Feed:
@@ -327,6 +327,7 @@ def test_deep_history_grows_30_days_for_all_coins(tmp_path, monkeypatch):
     e = engine_mod.Engine.__new__(engine_mod.Engine)
     e.bars, e.feed, e.settings = store, Feed(), Settings()
     e.universe, e.deep, e.deep_failed, e.errors = ['XUSDT', 'YUSDT'], {}, {}, {}
+    e.members = {'XUSDT': {today}, 'YUSDT': {today}, 'ZUSDT': {today - 100, today - 99}}   # Z: in a list 100 days ago
     order, load = [], e.load_deep
 
     async def logged(sym, first, last):
@@ -339,6 +340,7 @@ def test_deep_history_grows_30_days_for_all_coins(tmp_path, monkeypatch):
     done = e.deep_done()
     target = today - (365 + 21 + 3)
     assert done['XUSDT'] == target and done['YUSDT'] == target       # Y stopped at its listing
+    assert done['ZUSDT'] == today - 100 - 21 - 3                      # a past-list coin: back to its list days only
     assert e.deep['state'] == 'READY'
     assert {o[0] for o in order[:2]} == {'XUSDT', 'YUSDT'}                # both grow before either goes further
     assert all(n <= 30 for _, n in order)
@@ -433,6 +435,78 @@ def test_side_check_flags_one_sided_tests():
     assert train.side_check(dict(trades=428, long=406, short=22), 'd14_t15')['warning'] == 'LONG 95 %'
     assert 'warning' not in train.side_check(dict(trades=100, long=53, short=47), 'd7')
     assert train.side_check(None, 'd7') is None
+
+
+def test_coin_lists_by_volatility_every_day():
+    """Owner 26.10: coins by volatility among liquid ones, the same rule for every past day, from whole days before."""
+    from backend.vivaly import universe
+    d0 = 20000
+    days = np.arange(d0, d0 + 40)
+
+    def st(rng, turn):
+        return days, np.asarray(rng, float), np.asarray(turn, float)
+
+    calm, wild = np.full(40, 0.02), np.full(40, 0.02)
+    wild[20:] = 0.15                                          # B gets volatile from day 20
+    stats = {'AUSDT': st(np.full(40, 0.05), np.full(40, 50e6)), 'BUSDT': st(wild, np.full(40, 50e6)),
+             'CUSDT': st(np.full(40, 0.30), np.full(40, 1e6)),     # wild but illiquid: never
+             'DUSDT': st(calm, np.full(40, 50e6)), 'BTCUSDT': st(calm, np.full(40, 1e9)),
+             'ETHUSDT': st(calm, np.full(40, 1e9))}
+    out = universe.lists(stats, {'DUSDT': d0 + 30}, [d0 + 15, d0 + 21, d0 + 36], 1, 10e6)
+    assert out[d0 + 15][0] == 'AUSDT'
+    assert out[d0 + 21][0] == 'AUSDT'                         # day 20 alone is not enough: mean over 14 days
+    assert out[d0 + 36][0] == 'BUSDT'
+    assert all('CUSDT' not in v for v in out.values())
+    assert all({'BTCUSDT', 'ETHUSDT'} <= set(v) for v in out.values())
+    m = universe.members(out, d0 + 20, d0 + 40)
+    assert m['AUSDT'] == {d0 + 21} and m['BUSDT'] == {d0 + 36}
+
+
+def test_training_uses_a_coin_only_on_its_list_days(tmp_path):
+    from backend.vivaly import train
+    store, syms, end = synthetic_store(tmp_path / 'b', coins=3, days=8)
+    s = Settings()
+    first = end // 86400 - 8
+    members = {sym: {first + 6} for sym in syms}
+    members['BTCUSDT'] = members['ETHUSDT'] = set(range(first, first + 9))
+    data = train.Dataset(store, syms, end - 4 * 86400, end - 6 * 3600, s, members=members)
+    assert len(data.time) and set((data.time // 86400).astype(int)) == {first + 6}
+
+
+def test_refresh_universe_writes_lists_for_every_past_day(tmp_path, monkeypatch):
+    import asyncio
+    from backend.vivaly import engine as engine_mod, universe
+    monkeypatch.setattr(engine_mod, 'HOME', tmp_path)
+    monkeypatch.setattr(universe, 'PATH', tmp_path / 'universe_history.json')
+    today = 1_790_000_000 // 86400
+    vol = {'AUSDT': 0.08, 'BUSDT': 0.03, 'BTCUSDT': 0.02, 'ETHUSDT': 0.02}
+
+    class Feed:
+        def now(self):
+            return today * 86400 + 600
+
+        async def candidates(self):
+            return {s: today - 900 for s in vol}
+
+        async def daily_klines(self, sym, days):
+            return [[d * 86400000, 1, 1 + vol[sym], 1, 1, 0, 0, 1e6 if sym == 'BUSDT' else 50e6]
+                    for d in range(today - days, today)]
+
+        async def subscribe(self, syms):
+            self.subscribed = syms
+
+    class Paper:
+        def open_symbols(self):
+            return set()
+
+    e = engine_mod.Engine.__new__(engine_mod.Engine)
+    e.feed, e.settings, e.paper = Feed(), Settings(), Paper()
+    e.real = type('R', (), {'state': {'positions': {}}})()
+    e.universe, e.rings, e.ready, e.members = [], {}, set(), {}
+    asyncio.run(e.refresh_universe())
+    h = universe.load()
+    assert e.universe == ['AUSDT', 'BTCUSDT', 'ETHUSDT']
+    assert len(h) == 365 + 21 + 3 + 1 and e.members['AUSDT'] == set(h)
 
 
 def synthetic_store(tmp_path, coins=12, days=8, drift=-0.0002):

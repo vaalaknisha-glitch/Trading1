@@ -12,7 +12,7 @@ from .config import HOME, ROOT, STOP_GRID_PCT, Settings, liquidation_distance
 from .feed import Feed
 from .paper import Paper, Store
 from .real import Real
-from . import features, train
+from . import features, train, universe
 
 MINUTE = 60
 
@@ -70,6 +70,7 @@ class Engine:
         self.feed.on_minute = self.on_minute
         self.feed.on_funding = self.on_funding
         self.universe: list[str] = []
+        self.members: dict[str, set] = {}       # coin -> days it was in the list (universe.py), for training
         self.rings: dict[str, Ring] = {}
         self.ready: set[str] = set()
         self.buffer: dict[str, list] = {}
@@ -106,35 +107,59 @@ class Engine:
         self.paper.funding(s, rate, mark, when)
 
     # ------------------------------------------------------------------ universe and history
-    async def tradfi(self, symbol):
-        """Stocks / commodities trade on weekdays: weekend turnover collapses (same test as the old rotation bot)."""
-        try:
-            d = await self.feed.daily_turnover(symbol)
-        except Exception:
-            return False
+    @staticmethod
+    def tradfi(rows):
+        """Stocks / commodities trade on weekdays: weekend turnover collapses (same test as the old rotation bot).
+        rows: the coin's 1d klines (last 30 days used)."""
+        d = np.array([[r[0] / 86400000, float(r[7])] for r in rows[-30:]]) if rows else np.empty((0, 2))
         if len(d) < 14:
             return False
         weekend = ((d[:, 0].astype(int) + 3) % 7) >= 5
         we, wd = d[weekend, 1], d[~weekend, 1]
         return len(we) >= 2 and len(wd) >= 5 and np.median(we) < 0.55 * np.median(wd)
 
+    def history_span(self):
+        """First day number the coin lists are kept / used for (long training plus warm-up)."""
+        s = self.settings
+        return int(self.feed.now()) // 86400 - (s.long_days + s.history_days + 3)
+
     async def refresh_universe(self):
+        """Today's list by volatility (universe.py) and the list of every past day not computed yet, from the 1d
+        klines of all coins (owner 26.10: also coins that were volatile earlier must be in the training)."""
+        s = self.settings
         cache = HOME / 'universe.json'
         old = json.loads(cache.read_text(encoding='utf8')) if cache.exists() else {}
         known = old.get('tradfi', {})
-
-        async def check(sym):
+        listed = await self.feed.candidates()
+        today = int(self.feed.now()) // 86400
+        first = self.history_span()
+        history = universe.load()
+        missing = [d for d in range(first, today + 1) if d not in history] or [today]
+        need = today - min(missing) + s.vol_days + 2
+        stats = {}
+        for sym in listed:
+            rows = await self.feed.daily_klines(sym, need)
             if sym not in known:
-                known[sym] = bool(await self.tradfi(sym))
-            return known[sym]
-
-        picked = await self.feed.universe(self.settings.universe_size, self.settings.min_listing_days, check)
-        for need in ('BTCUSDT', 'ETHUSDT'):
-            if need not in picked:
-                picked.append(need)
+                known[sym] = bool(self.tradfi(rows))
+            if not known[sym]:
+                stats[sym] = universe.daily(rows)
+        history.update(universe.lists(stats, listed, missing, s.universe_size, s.min_turnover_usdt, s.vol_days,
+                                      s.min_listing_days))
+        history = {d: v for d, v in history.items() if d >= first}
+        universe.save(history)
+        picked = history[today]
+        for sym in set(picked) - set(self.universe):
+            if sym not in self.rings:
+                self.ready.discard(sym)          # loaded for training only: reload with its live minutes
         self.universe = picked
+        self.members = universe.members(history, first, today)
         cache.write_text(json.dumps(dict(symbols=picked, tradfi=known, t=time.time())), encoding='utf8')
         await self.feed.subscribe(list(dict.fromkeys(picked + sorted(self.paper.open_symbols() | set(self.real.state['positions'])))))
+
+    def training_coins(self, days):
+        """Coins (not in today's list) that were in the list during the last `days` days: training needs them."""
+        today = int(self.feed.now()) // 86400
+        return sorted(sym for sym, ds in self.members.items() if max(ds) >= today - days and sym not in self.universe)
 
     async def fill_history(self):
         s = self.settings
@@ -146,25 +171,31 @@ class Engine:
             # open paper and real positions too (a coin can drop out of the top 100 while a trade is open: the exit AI
             # still needs its history)
             held = self.paper.open_symbols() | set(self.real.state.get('positions', {}))
-            todo = [x for x in self.universe if x not in self.ready] + sorted(held - self.ready - set(self.universe))
+            live = [x for x in self.universe if x not in self.ready] + sorted(held - self.ready - set(self.universe))
             # BTC / ETH first: every coin's features use them, entries wait until both are loaded (26.10: ~25 min)
-            todo.sort(key=lambda x: x not in ('BTCUSDT', 'ETHUSDT'))
-            self.backfill.update(total=len(self.universe), done=len(self.ready & set(self.universe)))
-            if not todo:
+            live.sort(key=lambda x: x not in ('BTCUSDT', 'ETHUSDT'))
+            # then coins of the past lists in the training window (no live minutes, no memory ring)
+            past = [x for x in self.training_coins(s.train_days + 2) if x not in self.ready and x not in held]
+            self.backfill.update(total=len(self.universe), done=len(self.ready & set(self.universe)),
+                                 past=len(past))
+            if not live and not past:
                 self.backfill['state'] = 'READY'
                 if not await self.deepen():
                     await asyncio.sleep(60)
                 continue
-            self.backfill['state'] = 'LOADING'
-            for sym in todo:
+            if live:
+                self.backfill['state'] = 'LOADING'
+            for sym in live + past:
                 self.backfill['current'] = sym
                 try:
-                    await self.load_symbol(sym, days)
+                    await self.load_symbol(sym, days, ring=sym in live)
                     self.ready.add(sym)
                     self.errors.pop('history ' + sym, None)
                 except Exception as exc:
                     self.errors['history ' + sym] = type(exc).__name__ + ': ' + str(exc)[:120]
                 self.backfill['done'] = len(self.ready & set(self.universe))
+                if all(x in self.ready for x in live):
+                    self.backfill['state'] = 'READY'      # training may start while coins of past lists load
             self.backfill['current'] = None
 
     def deep_done(self):
@@ -176,25 +207,30 @@ class Engine:
 
     async def deepen(self):
         """30 more days back for the coin with the shortest history, so all coins grow together month by month
-        (owner 26.10: a year in 30-day steps, each step joins the training). False when all done."""
+        (owner 26.10: a year in 30-day steps, each step joins the training). Coins of past lists only go back to
+        their first day in a list (plus warm-up); today's coins a whole year. False when all done."""
         s = self.settings
         today = int(self.feed.now()) // 86400
         target = today - (s.long_days + s.history_days + 3)
         normal = today - (s.train_days + s.history_days + 2)
         done = self.deep_done()
-        reach = {x: min(done.get(x, normal), normal) for x in self.universe}
+        coins = list(dict.fromkeys(self.universe + sorted(self.members)))
+        goal = {x: target if x in self.universe else max(target, min(self.members[x]) - s.history_days - 3)
+                for x in coins}
+        reach = {x: min(done.get(x, normal), normal) for x in coins}
         if not reach:
             return False
-        depth = sorted(today - v for v in reach.values())[len(reach) // 10]   # history of 90 % of the coins
-        todo = [x for x in self.universe if reach[x] > target and time.time() - self.deep_failed.get(x, 0) > 3600]
-        self.deep.update(total=len(self.universe), done=sum(1 for v in reach.values() if v <= target),
+        live = [reach[x] for x in self.universe if x in reach] or list(reach.values())
+        depth = sorted(today - v for v in live)[len(live) // 10]   # history of 90 % of today's coins
+        todo = [x for x in coins if reach[x] > goal[x] and time.time() - self.deep_failed.get(x, 0) > 3600]
+        self.deep.update(total=len(coins), done=sum(1 for x in coins if reach[x] <= goal[x]),
                          days=s.long_days, days_ready=max(0, depth - s.history_days - 3))
         if not todo:
             # a coin whose archive keeps failing (retried hourly) does not hold back the long training
             self.deep.update(state='READY' if self.deep['done'] >= 0.9 * self.deep['total'] else 'LOADING', current=None)
             return False
-        sym = max(todo, key=lambda x: (reach[x], x in ('BTCUSDT', 'ETHUSDT')))
-        start = max(target, reach[sym] - 30)
+        sym = max(todo, key=lambda x: (reach[x] - goal[x], x in ('BTCUSDT', 'ETHUSDT')))
+        start = max(goal[sym], reach[sym] - 30)
         self.deep.update(state='LOADING', current=sym)
         try:
             got = await self.load_deep(sym, start, reach[sym])
@@ -232,7 +268,7 @@ class Engine:
             await self.feed.backfill_funding(sym, first * 86400, last * 86400)
         return bool(close.any())
 
-    async def load_symbol(self, sym, days):
+    async def load_symbol(self, sym, days, ring=True):
         now = int(self.feed.now()) // MINUTE * MINUTE
         start = now - days * 86400
         await self.fill_candle_gaps(sym, start, now)
@@ -244,6 +280,8 @@ class Engine:
             if a >= 0 and np.isfinite(x[a:b, C['oi_value']]).sum() < 100:
                 await self.feed.backfill_metrics(sym, day)
         self.flush(sym)
+        if not ring:
+            return
         t, x = self.bars.load(sym, now - self.settings.history_days * 86400, now + MINUTE)
         self.rings[sym] = Ring(self.settings.history_days * 1440, t, x)
         for bt, row in self.buffer.get(sym, [])[-30:]:

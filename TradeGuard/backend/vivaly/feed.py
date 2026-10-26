@@ -125,28 +125,22 @@ class Feed:
         self.offset = data['serverTime'] / 1000 - (t0 + time.time()) / 2
 
     # ------------------------------------------------------------------ universe
-    async def universe(self, size, min_days, tradfi=None):
+    async def candidates(self):
+        """USDT perpetual coins trading now -> listing day number (stocks, indexes, commodities, pre-market left out).
+        The volatility list (universe.py) is chosen from these."""
         info = await self.get('/fapi/v1/exchangeInfo', weight=1)
-        now = self.now()
         ok = {}
         for r in info['symbols']:
             if r.get('status') != 'TRADING' or r.get('contractType') != 'PERPETUAL' or r.get('quoteAsset') != 'USDT':
                 continue
             if r.get('underlyingType') not in (None, 'COIN'):
-                continue  # stocks, indexes, commodities, pre-market
-            if now - r.get('onboardDate', 0) / 1000 < min_days * 86400:
-                continue  # brand-new listings
-            ok[r['symbol']] = r
-        tickers = await self.get('/fapi/v1/ticker/24hr', weight=40)
-        ranked = sorted((t for t in tickers if t['symbol'] in ok), key=lambda t: -float(t['quoteVolume']))
-        picked = []
-        for t in ranked:
-            if tradfi and await tradfi(t['symbol']):
                 continue
-            picked.append(t['symbol'])
-            if len(picked) >= size:
-                break
-        return picked
+            ok[r['symbol']] = int(r.get('onboardDate', 0) // 86400000)
+        return ok
+
+    async def daily_klines(self, symbol, days):
+        return await self.get('/fapi/v1/klines', weight=2 if days < 500 else 5, symbol=symbol, interval='1d',
+                              limit=min(days, 1000))
 
     async def daily_turnover(self, symbol, days=30):
         rows = await self.get('/fapi/v1/klines', weight=1, symbol=symbol, interval='1d', limit=days)
