@@ -7,7 +7,8 @@
 
 ## Запуск
 
-Двойной щелчок по `C:\Trading\TradeGuard\Flow-Recorder.bat`: запуск через pythonw без окна.
+Запускается из `C:\Trading\Vivaly BOT.bat` (задача Windows «TradeGuard-Flow-Recorder», pythonw без окна);
+перезапуск — `Restart-Flow-Recorder.bat`. Сторож поднимает её, если она упала.
 Повторный запуск защищён блокировкой файла Windows; второй процесс сразу завершается.
 
 В PowerShell из `C:\Trading\TradeGuard`:
