@@ -226,6 +226,24 @@ def test_exit_paths_and_first_close():
     assert train.evaluate_exit(None, test, every, s)['total'] == pytest.approx(rule.sum(), abs=1e-3)
 
 
+def test_exit_target_is_hold_to_the_end_of_the_trade():
+    """exit_targets(): holding on is worth the rule result of the whole trade minus the result now, minus the time
+    cost until the trade ends (owner 26.10: the old 4 h target made the AI close nearly every trade at the first
+    check)."""
+    from backend.vivaly import train
+    t, x = walk(3000, seed=3)
+    s = Settings()
+    trades = (np.array([100, 900, 2000]), np.array([1.0, -1.0, 1.0]), np.array([0.6, 2.0, 1.3]))
+    p, st, tid, now, rule, mins = labels.exit_paths(t, x, trades, s, step=5)
+    paths = ([], [st], tid, now, rule, mins, trades[0])
+    y0 = train.exit_targets(paths, lam=0.0)
+    assert y0 == pytest.approx(rule[tid] - now)
+    hours = st[:, train.STATE.index('pos_hours')]
+    y1 = train.exit_targets(paths, lam=0.3)
+    assert y1 == pytest.approx(y0 - 0.3 * (mins[tid] / 60 - hours))
+    assert (y1 <= y0 + 1e-9).all()
+
+
 def test_history_gaps_are_filled_even_after_live_minutes(tmp_path):
     """Live minutes written first must not hide missing history (26.10: 93 of 102 coins had no past candles)."""
     import asyncio
@@ -683,6 +701,7 @@ def test_hourly_training_end_to_end(tmp_path, monkeypatch):
     meta = json.loads((home / 'models' / 'champion.json').read_text())
     entry, exit_, m = train.load(meta['id'])
     assert exit_ is not None and m['exit_mode'] == 'AI'
+    assert m['exit_objective'] in train.EXIT_OBJECTIVES and first['exit_rows']['rows'] > 0
     assert m['fit_end'] == end - 3600 - 120 * 60                       # trained up to now - label horizon
     assert not any(n.endswith('_known') for n in m['names'] + m['exit_names'])
     assert not any(n.startswith('book_') or n.startswith('liq_') for n in m['names'])   # never recorded here
