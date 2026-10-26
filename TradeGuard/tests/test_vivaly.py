@@ -109,6 +109,17 @@ def test_paper_open_close_and_pause(paper):
     assert paper.open('A', 'XUSDT', 'LONG', 100, 100.01, 1.0, 1100 + 3700, {}) is not None
 
 
+def test_paper_close_all_at_market(paper):
+    paper.open('A', 'XUSDT', 'SHORT', 100, 100.01, 4.5, 1000, {})
+    paper.open('B', 'XUSDT', 'SHORT', 100, 100.01, 4.5, 1000, {})
+    paper.open('A', 'YUSDT', 'LONG', 50, 50.01, 4.5, 1000, {})
+    closed = paper.close_all({'XUSDT': (99.0, 99.02)}, 2000)
+    assert len(closed) == 2 and all(t['reason'] == 'MANUAL_CLOSE' for t in closed)
+    assert closed[0]['exit'] == pytest.approx(99.02 * (1 + paper.settings.slippage))   # short buys at the ask
+    assert paper.open_symbols() == {'YUSDT'}                                            # no price: left open
+    assert not paper.paused('A', 'XUSDT', 2001)                                         # no coin pause
+
+
 def test_paper_breakeven_is_zero_after_costs(paper):
     p = paper.open('A', 'YUSDT', 'LONG', 100, 100, 1.0, 0, {})
     paper.tick('YUSDT', p['be_trigger'] + 0.01, p['be_trigger'] + 0.02, 10)

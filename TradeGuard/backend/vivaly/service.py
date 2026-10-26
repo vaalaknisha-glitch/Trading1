@@ -1,12 +1,13 @@
 """Web page and API of the new AI bot (http://127.0.0.1:8800)."""
 import asyncio
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from .binance import LiveError
-from .config import PORT
+from .config import HOME, PORT
 from .engine import Engine
 from .store_json import safe
 
@@ -14,6 +15,7 @@ engine: Engine | None = None
 # Real-trading buttons may come only from this PC: the bot's own page or the panel (port 8790).
 ORIGINS = {f'http://{h}:{p}' for h in ('127.0.0.1', 'localhost') for p in (8790, PORT)}
 HOSTS = {f'{h}:{PORT}' for h in ('127.0.0.1', 'localhost')}
+PAPER_CLOSE_ALL = HOME / 'PAPER_CLOSE_ALL'
 
 
 @asynccontextmanager
@@ -21,11 +23,37 @@ async def lifespan(app):
     global engine
     engine = Engine()
     task = asyncio.create_task(engine.run())
+    control = asyncio.create_task(paper_control())
     yield
+    control.cancel()
     task.cancel()
     engine.flush()
     engine.paper.save()
     await engine.real.shutdown()
+
+
+async def paper_control():
+    """PAPER_CLOSE_ALL (a file Claude drops in data/vivaly on the owner's request) closes every paper position at the
+    current price; the file is removed first, the result goes to the events. Real trading is never touched."""
+    while True:
+        await asyncio.sleep(10)
+        try:
+            if PAPER_CLOSE_ALL.exists():
+                prices = {}
+                for sym in engine.paper.open_symbols():
+                    q = engine.feed.quotes.get(sym)
+                    if q and engine.feed.now() - q['t'] <= 30:
+                        prices[sym] = (q['bid'], q['ask'])
+                # right after a start the quotes come in over a minute: wait for them (at most 10 min)
+                if len(prices) < len(engine.paper.open_symbols()) and time.time() - PAPER_CLOSE_ALL.stat().st_mtime < 600:
+                    continue
+                PAPER_CLOSE_ALL.unlink()
+                closed = engine.paper.close_all(prices, engine.feed.now())
+                for trade in closed:
+                    engine.store.event('CLOSE', trade)
+                engine.store.event('PAPER_CLOSE_ALL', dict(closed=len(closed), left=len(engine.paper.open_symbols())))
+        except Exception as exc:
+            engine.errors['paper_control'] = type(exc).__name__ + ': ' + str(exc)[:160]
 
 
 app = FastAPI(lifespan=lifespan)

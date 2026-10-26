@@ -193,5 +193,17 @@ class Paper:
         self.save()
         return trade
 
+    def close_all(self, prices, now, reason='MANUAL_CLOSE'):
+        """Close every paper position at the given price (symbol -> (bid, ask)), e.g. the owner's «закрыть старые сделки».
+        Coins without a price are left open. Returns the closed trades."""
+        closed = []
+        for account, book in self.positions.items():
+            for symbol, p in list(book.items()):
+                q = prices.get(symbol)
+                if not q or not 0 < q[0] <= q[1]:
+                    continue
+                closed.append(self.close(account, symbol, q[0] if p['side'] == 'LONG' else q[1], reason, now))
+        return closed
+
     def open_symbols(self):
         return {sym for book in self.positions.values() for sym in book}
