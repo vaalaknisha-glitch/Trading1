@@ -45,6 +45,15 @@ VARIANTS = (('d7', 7, None), ('d14', 14, None), ('d30', 30, None), ('d14_t0', 14
 # was expected to lose. A gated recipe uses the same entry model as its base recipe plus a second model of the plain
 # net result after costs (no market subtracted), and enters only when that one also expects at least min_net_pct.
 GATED = {'d14_g': 'd14'}
+# Owner 26.10 (thread "Choose new AI models and training approaches"): three entry targets compete. 'rel' (the
+# recipes above: better than the typical coin), 'goal' (plain net result after costs, held with stop / break-even up
+# to goal_horizon_min) and 'fast' (+fast_take_pct net before the stop within fast_horizon_min, else closed at market).
+# Recipes are compared on % of the deposit per day, since the targets trade at different frequencies and hold times.
+TARGET_VARIANTS = (('goal_d14', 14, 0.0), ('goal_d30', 30, 0.0), ('fast_d14', 14, 0.0), ('fast_d30', 30, 0.0))
+VARIANTS = VARIANTS + TARGET_VARIANTS
+TARGETS = ('rel', 'goal', 'fast')
+# owner 26.10: short names on the pages and in replies (numbered like he asked: "цель 1", ...)
+TARGET_TITLE = {'rel': 'цель 1: лучше средней монеты', 'goal': 'цель 2: чистый плюс', 'fast': 'цель 3: +1 % быстро'}
 MIN_TEST_TRADES = 20         # recipe choice: mean per trade counts only with this many trades on the 48 h test
 MIN_FORWARD_TRADES = 30      # ... and on the forward test
 BIAS_PRIOR = 50              # level_bias: a level's correction is shrunk as if it had this many more trades at 0
@@ -77,6 +86,17 @@ PARAMS = dict(objective='huber', alpha=1.0, learning_rate=0.05, num_leaves=31, m
 
 def threads():
     return max(1, (os.cpu_count() or 2) // 2)
+
+
+def target_of(tag):
+    """Entry target of a recipe tag: 'goal_d14' -> 'goal', 'fast_d30' -> 'fast', everything else 'rel'."""
+    head = str(tag or '').split('_')[0]
+    return head if head in TARGETS else 'rel'
+
+
+def horizon_min(target, settings):
+    """Minutes a decision needs after it before its label of this target is complete."""
+    return {'goal': settings.goal_horizon_min, 'fast': settings.fast_horizon_min}.get(target, settings.label_horizon_min)
 
 
 def entry_extra(names, matrix, side, stop_pct):
@@ -168,17 +188,24 @@ def group_mean(groups, values, min_count=10):
 
 class Dataset:
     """Feature rows at decision times for all coins, with labels (net % after costs, minutes held) for every side and
-    stop level and the average of all coins at the same moment."""
+    stop level and the average of all coins at the same moment.
+    targets: the entry targets to label besides 'rel' (the stop / break-even labels of label_horizon_min, which the
+    median-relative target and the exit AI use): 'goal' (the same with goal_horizon_min) and 'fast' (labels.fast_labels).
+    """
 
     def __init__(self, store, symbols, start, end, settings, every_min=15, sparse_before=None, sparse_min=60,
-                 chunk_days=30, members=None):
+                 chunk_days=30, members=None, targets=('rel',)):
         self.names, self.rows, self.times, self.symbols = None, [], [], []
         self.labels, self.held = {'LONG': [], 'SHORT': []}, {'LONG': [], 'SHORT': []}
+        self.targets = tuple(t for t in targets if t != 'rel')
+        self.tlabels = {t: {'LONG': [], 'SHORT': []} for t in self.targets}
+        self.theld = {t: {'LONG': [], 'SHORT': []} for t in self.targets}
         self.x_parts = []
         self.settings = settings
         warm = settings.history_days * 86400
         ref = self.ref = {}
-        self.store, self.span = store, (start - warm, end + settings.label_horizon_min * 60 + 60)
+        longest = max([settings.label_horizon_min] + [horizon_min(t, settings) for t in self.targets])
+        self.store, self.span = store, (start - warm, end + longest * 60 + 60)
         for tag, sym in (('btc', 'BTCUSDT'), ('eth', 'ETHUSDT')):
             t, x = store.load(sym, *self.span)
             ref[tag] = fill(x)[:, C['close']] if len(x) and np.isfinite(x[:, C['close']]).any() else None
@@ -196,9 +223,11 @@ class Dataset:
                 continue
             if end - start <= 60 * 86400:
                 names, m = features.compute(t, raw, at, ref['btc'], ref['eth'])
-                lab, held = labels.entry_labels(t, fill(raw), at, STOP_GRID_PCT, settings, raw)
+                xf = fill(raw)
+                lab, held = labels.entry_labels(t, xf, at, STOP_GRID_PCT, settings, raw)
+                extra = self.target_labels(t, xf, at, raw)
             else:
-                names, m, lab, held = self.chunked(t, raw, at, settings, chunk_days)
+                names, m, lab, held, extra = self.chunked(t, raw, at, settings, chunk_days)
             self.names = names
             self.rows.append(m)
             self.times.append(t[at] + 60)
@@ -206,6 +235,10 @@ class Dataset:
             for s in lab:
                 self.labels[s].append(lab[s].astype(np.float32))
                 self.held[s].append(np.clip(held[s], -1, 32000).astype(np.int16))
+            for tg, (tl, th) in extra.items():
+                for s in tl:
+                    self.tlabels[tg][s].append(tl[s].astype(np.float32))
+                    self.theld[tg][s].append(np.clip(th[s], -1, 32000).astype(np.int16))
             self.x_parts.append((sym, at, sum(len(r) for r in self.rows) - len(at)))
         if self.rows:
             self.matrix = np.vstack(self.rows)
@@ -213,6 +246,8 @@ class Dataset:
             self.names, self.matrix = features.cross_section(self.names, self.matrix, self.time)
             self.labels = {s: np.vstack(v) for s, v in self.labels.items()}
             self.held = {s: np.vstack(v) for s, v in self.held.items()}
+            self.tlabels = {t: {s: np.vstack(v) for s, v in d.items()} for t, d in self.tlabels.items()}
+            self.theld = {t: {s: np.vstack(v) for s, v in d.items()} for t, d in self.theld.items()}
             hours = {s: np.where(self.held[s] >= 0, self.held[s], np.nan).astype(np.float32) / 60 for s in self.held}
             self.market = {s: group_median(self.time, self.labels[s]) for s in self.labels}
             self.market_hours = {s: group_median(self.time, hours[s]) for s in self.labels}
@@ -221,32 +256,63 @@ class Dataset:
         self.symbol = np.array(self.symbols)
         self.rows = self.times = None
 
+    def target_labels(self, t, x, at, raw):
+        """{target: (labels, minutes held)} of the extra targets for the rows `at` (x: filled minutes)."""
+        out = {}
+        for tg in self.targets:
+            if tg == 'goal':
+                s = self.settings.model_copy(update=dict(label_horizon_min=self.settings.goal_horizon_min))
+                out[tg] = labels.entry_labels(t, x, at, STOP_GRID_PCT, s, raw)
+            elif tg == 'fast':
+                out[tg] = labels.fast_labels(t, x, at, STOP_GRID_PCT, self.settings, raw)
+        return out
+
+    def lab(self, target='rel'):
+        """(labels, minutes held) of an entry target: side -> (rows x stop levels)."""
+        if target in (None, 'rel'):
+            return self.labels, self.held
+        return self.tlabels[target], self.theld[target]
+
     def chunked(self, t, raw, at, settings, chunk_days):
         """Long history: features and labels month by month (each with its warm-up before and label horizon after),
         so memory does not grow with the length of the history."""
-        warm, after = settings.history_days * 1440, settings.label_horizon_min + 2
+        longest = max([settings.label_horizon_min] + [horizon_min(tg, settings) for tg in self.targets])
+        warm, after = settings.history_days * 1440, longest + 2
         parts, labs, helds, names = [], {'LONG': [], 'SHORT': []}, {'LONG': [], 'SHORT': []}, None
+        extra = {tg: ({'LONG': [], 'SHORT': []}, {'LONG': [], 'SHORT': []}) for tg in self.targets}
         for seg in np.split(at, np.flatnonzero(np.diff(at // (chunk_days * 1440))) + 1):
             lo, hi = max(0, int(seg[0]) - warm), min(len(t), int(seg[-1]) + after)
             ref = [r[lo:hi] if r is not None else None for r in (self.ref['btc'], self.ref['eth'])]
             names, m = features.compute(t[lo:hi], raw[lo:hi], seg - lo, *ref)
-            lab, held = labels.entry_labels(t[lo:hi], fill(raw[lo:hi]), seg - lo, STOP_GRID_PCT, settings, raw[lo:hi])
+            xf = fill(raw[lo:hi])
+            lab, held = labels.entry_labels(t[lo:hi], xf, seg - lo, STOP_GRID_PCT, settings, raw[lo:hi])
             parts.append(m)
             for k in labs:
                 labs[k].append(lab[k])
                 helds[k].append(held[k])
+            for tg, (tl, th) in self.target_labels(t[lo:hi], xf, seg - lo, raw[lo:hi]).items():
+                for k in tl:
+                    extra[tg][0][k].append(tl[k])
+                    extra[tg][1][k].append(th[k])
         return (names, np.vstack(parts), {k: np.vstack(v) for k, v in labs.items()},
-                {k: np.vstack(v) for k, v in helds.items()})
+                {k: np.vstack(v) for k, v in helds.items()},
+                {tg: ({k: np.vstack(v) for k, v in a.items()}, {k: np.vstack(v) for k, v in b.items()})
+                 for tg, (a, b) in extra.items()})
 
     def load(self, sym):
         t, raw = self.store.load(sym, *self.span)
         return t, raw
 
-    def target(self, side, idx, level, lam, absolute=False):
+    def target(self, side, idx, level, lam, absolute=False, target='rel'):
         """Training target: (net - time cost) of this coin minus the same for the typical (median) coin at that moment,
         minus the round-trip cost (a typical coin is worth "only the costs"). absolute: the plain net result minus the
-        time cost (the gate model of a GATED recipe)."""
+        time cost (the gate model of a GATED recipe). target 'goal' / 'fast': that target's plain net result minus the
+        time cost (owner 26.10: no typical coin subtracted)."""
         lv = (idx, level)
+        if target not in (None, 'rel'):
+            labs, helds = self.lab(target)
+            held = helds[side][lv].astype(np.float64)
+            return labs[side][lv] - lam * np.where(held >= 0, held, np.nan) / 60
         held = self.held[side][lv].astype(np.float64)
         own = self.labels[side][lv] - lam * np.where(held >= 0, held, np.nan) / 60
         if absolute:
@@ -254,7 +320,7 @@ class Dataset:
         market = self.market[side][lv] - lam * self.market_hours[side][lv]
         return own - market - self.settings.round_trip_cost() * 100
 
-    def entry_training(self, mask, rng, lam, limit=None, absolute=False):
+    def entry_training(self, mask, rng, lam, limit=None, absolute=False, target='rel'):
         """One random stop level per (row, side): the level is an input, so the model learns all levels.
         Returns (X, y, feature names of X)."""
         idx = np.flatnonzero(mask)
@@ -265,7 +331,7 @@ class Dataset:
         parts, ys = [], []
         for side, sign in (('LONG', 1.0), ('SHORT', -1.0)):
             lv = rng.integers(0, len(STOP_GRID_PCT), size=len(idx))
-            y = self.target(side, idx, lv, lam, absolute)
+            y = self.target(side, idx, lv, lam, absolute, target)
             ok = np.isfinite(y)
             base = self.matrix[idx[ok]][:, cols]
             stops = np.asarray(STOP_GRID_PCT)[lv[ok]]
@@ -370,7 +436,7 @@ def predictions(model, model_names, data, idx, gate=None, bias=None):
     return pred, gp
 
 
-def level_bias(model, model_names, data, mask, settings, lam, gate=None, prior=BIAS_PRIOR):
+def level_bias(model, model_names, data, mask, settings, lam, gate=None, prior=BIAS_PRIOR, target='rel'):
     """Owner 26.10 (overnight review, option A): the AI takes the best of 16 estimates (side x stop level), so the
     winner is too optimistic, most of all where the estimate is noisy (tight stops: 25 of 30 paper trades took 1.3 %,
     14 were stopped in ~12 min). Per choice: how much the estimate of the choices it took exceeded their real target
@@ -390,7 +456,7 @@ def level_bias(model, model_names, data, mask, settings, lam, gate=None, prior=B
         if not sel.any():
             continue
         s_name = 'LONG' if j < len(STOP_GRID_PCT) else 'SHORT'
-        real = data.target(s_name, idx[sel], np.full(sel.sum(), j % len(STOP_GRID_PCT)), lam)
+        real = data.target(s_name, idx[sel], np.full(sel.sum(), j % len(STOP_GRID_PCT)), lam, target=target)
         diff = pred[sel, j] - real
         diff = diff[np.isfinite(diff)]
         if len(diff):
@@ -398,16 +464,17 @@ def level_bias(model, model_names, data, mask, settings, lam, gate=None, prior=B
     return out
 
 
-def exit_replay(data, rows, side, level, exit_ai, settings):
+def exit_replay(data, rows, side, level, exit_ai, settings, target='rel'):
     """Result (% after costs) and minutes held of the entries at data rows `rows` when the exit AI closes them like the
     bot: checked every EXIT_STEP minutes, closed at the first check where it expects holding on to lose more than its
     threshold, else the stop / break-even label. Paths up to the entry label horizon (like the labels). Closed by the
     AI: result at that minute's close minus fees, slippage and half the spread at entry (funding left out, small over
     such holds)."""
     booster, names, threshold = exit_ai
-    res = np.where(side == 1, data.labels['LONG'][rows, level], data.labels['SHORT'][rows, level]).astype(np.float64)
-    held = np.where(side == 1, data.held['LONG'][rows, level], data.held['SHORT'][rows, level]).astype(np.float64)
-    hz = settings.model_copy(update=dict(exit_trade_min=settings.label_horizon_min))
+    labs, helds = data.lab(target)
+    res = np.where(side == 1, labs['LONG'][rows, level], labs['SHORT'][rows, level]).astype(np.float64)
+    held = np.where(side == 1, helds['LONG'][rows, level], helds['SHORT'][rows, level]).astype(np.float64)
+    hz = settings.model_copy(update=dict(exit_trade_min=horizon_min(target, settings)))
     cost = settings.round_trip_cost() * 100
     where = {}
     for sym, at, offset in data.x_parts:
@@ -442,14 +509,19 @@ def exit_replay(data, rows, side, level, exit_ai, settings):
 
 
 def evaluate_entry(model, model_names, data, mask, settings, lam=None, carry=None, gate=None, bias=None, floors=False,
-                   exit_ai=None):
+                   exit_ai=None, target='rel'):
     """Portfolio trading of the rows in mask: best side / level per market when the AI expects >= min_edge.
     carry: open positions from the previous hours (forward ledger, see portfolio); gate, bias: see predictions.
     exit_ai: (booster, names, threshold) - the trades taken are closed by this exit AI like in the bot (exit_replay),
     otherwise by the stop / break-even only (labels).
     Stop levels under settings.stop_floor_atr15 are not allowed; floors=True also reports the result with each
-    STOP_FLOOR_CHECK floor (same predictions), out['floors']."""
+    STOP_FLOOR_CHECK floor (same predictions), out['floors'].
+    target: the entry target whose trades are scored (data.lab); fast trades close at their take or time limit, the
+    exit AI does not touch them (like in the bot)."""
     lam = settings.hold_cost_pct_per_h if lam is None else lam
+    labs, helds = data.lab(target)
+    if target == 'fast':
+        exit_ai = None
     idx = np.flatnonzero(mask)
     if model is None or not len(idx):
         return portfolio(np.empty(0), np.empty(0), np.empty(0), np.empty(0, bool), np.empty(0), np.empty(0))
@@ -458,8 +530,8 @@ def evaluate_entry(model, model_names, data, mask, settings, lam=None, carry=Non
         return dict(total=None, trades=0, note='other features')
     def chosen(k):
         side, level, value, take = choose(pred, settings, stop_floor(data.names, data.matrix[idx], k), gate=gp)
-        res = np.where(side == 1, data.labels['LONG'][idx, level], data.labels['SHORT'][idx, level])
-        held = np.where(side == 1, data.held['LONG'][idx, level], data.held['SHORT'][idx, level]).astype(np.float64)
+        res = np.where(side == 1, labs['LONG'][idx, level], labs['SHORT'][idx, level])
+        held = np.where(side == 1, helds['LONG'][idx, level], helds['SHORT'][idx, level]).astype(np.float64)
         return side, level, value, take, res, held
 
     side, level, value, take, res, held = chosen(settings.stop_floor_atr15)
@@ -476,7 +548,7 @@ def evaluate_entry(model, model_names, data, mask, settings, lam=None, carry=Non
             new = np.asarray([i for i in got if not replayed[i]], dtype=np.int64)
             if not len(new):
                 break
-            r, h = exit_replay(data, idx[new], side[new], level[new], exit_ai, settings)
+            r, h = exit_replay(data, idx[new], side[new], level[new], exit_ai, settings, target)
             res, held = res.copy(), held.copy()
             res[new], held[new] = r, h
             replayed[new] = True
@@ -591,12 +663,20 @@ def champion_id():
 
 
 def set_champion(model_id, info):
+    """Owner 26.10: every working model gets a short version name for the pages and for talking about it: vN.M, N
+    grows when another recipe takes over, M with every hourly retrain of the same recipe (v3.0, v3.1, ... v4.0)."""
     MODELS.mkdir(parents=True, exist_ok=True)
     old, since = champion_info(), time.time()
-    if old.get('recipe') and old.get('recipe') == info.get('recipe'):
+    same = bool(old.get('recipe')) and old.get('recipe') == info.get('recipe')
+    if same:
         since = old.get('since', since)
+    major, minor = int(old.get('major') or 0), int(old.get('minor') or 0)
+    major, minor = (major, minor + 1) if same and old.get('major') else (major + 1, 0)
+    target = info.get('target') or target_of(info.get('recipe'))
     tmp = MODELS / 'champion.tmp'
-    tmp.write_text(json.dumps({**info, 'id': model_id, 'since': since}, ensure_ascii=False), encoding='utf8')
+    tmp.write_text(json.dumps({**info, 'id': model_id, 'since': since, 'major': major, 'minor': minor,
+                               'version': f'v{major}.{minor}', 'target': target,
+                               'target_title': TARGET_TITLE.get(target)}, ensure_ascii=False), encoding='utf8')
     tmp.replace(MODELS / 'champion.json')
 
 
@@ -616,18 +696,22 @@ def read_ledger():
         return {}
 
 
-def update_ledger(ledger, data, upto, settings, tags, exit_ai=None):
+def update_ledger(ledger, data, upto, settings, tags, exit_ai=None, end_data=None):
     """Score each recipe's working model on the decisions after it was trained and not scored yet (up to `upto`),
-    closed by exit_ai (the champion's exit AI: trained before these hours) like the bot, see evaluate_entry."""
+    closed by exit_ai (the champion's exit AI: trained before these hours) like the bot, see evaluate_entry.
+    end_data: the last minute of data; a target with a longer label (goal: 12 h) is scored only up to end_data minus
+    its horizon, so a decision is scored once its whole trade is in the data."""
     keep_from = upto - settings.ledger_hours * 3600
     for tag in tags:
         got = working(tag)
         if got is None:
             continue
         model, meta = got
+        target = meta.get('target') or target_of(tag)
+        until = upto if end_data is None else min(upto, end_data - horizon_min(target, settings) * 60)
         book = ledger.setdefault(tag, dict(until=0, entries=[]))
         lo = max(float(meta['fit_end']), float(book.get('until', 0)))
-        mask = (data.time > lo) & (data.time <= upto)
+        mask = (data.time > lo) & (data.time <= until)
         if mask.any():
             lam = meta.get('lam', settings.hold_cost_pct_per_h)
             # positions of the previous hours still hold their slots (the bot keeps them too)
@@ -635,11 +719,11 @@ def update_ledger(ledger, data, upto, settings, tags, exit_ai=None):
             carry['ends'] = [e for e in carry.get('ends', []) if e > lo]
             carry['busy'] = {k: v for k, v in carry.get('busy', {}).items() if v > lo}
             r = evaluate_entry(model, meta['names'], data, mask, settings, lam, carry=carry,
-                               gate=gate_of(tag, meta), bias=meta.get('level_bias'), exit_ai=exit_ai)
+                               gate=gate_of(tag, meta), bias=meta.get('level_bias'), exit_ai=exit_ai, target=target)
             if r.get('total') is not None:
-                book['entries'].append(dict(lo=lo, hi=upto, model=meta.get('trained'), exit=r.get('exit'), **{k: r[k] for k in (
+                book['entries'].append(dict(lo=lo, hi=until, model=meta.get('trained'), exit=r.get('exit'), **{k: r[k] for k in (
                     'total', 'trades', 'value', 'long', 'short', 'long_total', 'short_total')}))
-            book['until'] = upto
+            book['until'] = until
         book['entries'] = [e for e in book['entries'] if e['hi'] > keep_from]
     return ledger
 
@@ -805,7 +889,10 @@ def run(settings=None, store=None, now=None, universe=None):
     test_start = test_end - settings.test_hours * 3600
     train_end = test_start - horizon              # evaluation models: labels end before the test
     longest = max(d for _, d, _ in VARIANTS)
-    data = Dataset(store, symbols, train_end - longest * 86400, complete, settings, members=members)
+    # the longest label (goal target) moves that target's test and training window back by the extra hours
+    extra = max(horizon_min(t, settings) for t in TARGETS) * 60 - horizon
+    data = Dataset(store, symbols, train_end - 2 * extra - longest * 86400, complete, settings, members=members,
+                   targets=TARGETS)
     report = dict(started=started, symbols=len(symbols), rows=int(len(data.time)), features=len(data.names or []),
                   test=[test_start, test_end], train_end=train_end, fit_end=complete, variants={}, kind='hourly')
     if not len(data.time):
@@ -836,12 +923,18 @@ def run(settings=None, store=None, now=None, universe=None):
         champ_exit = (champ[1], champ[2]['exit_names'],
                       float(info.get('exit_threshold') or champ[2].get('exit_threshold') or settings.exit_margin_pct))
     ledger = update_ledger(read_ledger(), data, complete, settings, [t for t, _, _ in VARIANTS + LONG_VARIANTS],
-                           exit_ai=champ_exit)
+                           exit_ai=champ_exit, end_data=end_data)
     evals, scores, works = {}, {}, {}
     for tag, days, lam in VARIANTS:
         lam = settings.hold_cost_pct_per_h if lam is None else lam
-        mask = (data.time >= train_end - days * 86400) & (data.time + horizon <= test_start)
-        fit = data.time >= complete - days * 86400
+        target = target_of(tag)
+        # each target's own label horizon: its test ends where its labels are complete (goal: now - 12 h)
+        h_t = horizon_min(target, settings) * 60
+        t_end = min(complete, end_data - h_t)
+        t_start = t_end - settings.test_hours * 3600
+        test_t = (data.time >= t_start) & (data.time < t_end)
+        mask = (data.time >= t_start - h_t - days * 86400) & (data.time + h_t <= t_start)
+        fit = (data.time >= t_end - days * 86400) & (data.time <= t_end)
         gate = gate_work = None
         if tag in GATED:
             # the base recipe's entry models + a plain-net model as the gate
@@ -861,23 +954,26 @@ def run(settings=None, store=None, now=None, universe=None):
             gate_work = (train_entry(X, y, gwnames), gwnames)
             del X, y
         else:
-            X, y, names = data.entry_training(mask, rng, lam)
+            X, y, names = data.entry_training(mask, rng, lam, target=target)
             if len(y) < 5000:
                 report['variants'][tag] = dict(skipped=f'{len(y)} rows')
                 continue
             model = train_entry(X, y, names)
             del X, y
             # working model: the same recipe on everything with complete labels
-            X, y, wnames = data.entry_training(fit, rng, lam)
+            X, y, wnames = data.entry_training(fit, rng, lam, target=target)
             work = train_entry(X, y, wnames)
             del X, y
             works[tag] = (work, wnames)
         evals[tag] = (model, names)
-        scores[tag] = evaluate_entry(model, names, data, test, settings, lam, gate=gate, floors=True)
+        scores[tag] = evaluate_entry(model, names, data, test_t, settings, lam, gate=gate, floors=True, target=target)
+        scores[tag].update(target=target, test=[t_start, t_end])
         # the evaluation model's optimism per choice on the test it did not see -> correction of the working model
-        bias = level_bias(model, names, data, test, settings, lam, gate)
-        wmeta = dict(names=wnames, tag=tag, days=days, lam=lam, fit_end=complete, rows=int(fit.sum()),
-                     trained=time.time(), level_bias=bias)
+        bias = level_bias(model, names, data, test_t, settings, lam, gate, target=target)
+        wmeta = dict(names=wnames, tag=tag, days=days, lam=lam, fit_end=t_end, rows=int(fit.sum()),
+                     trained=time.time(), level_bias=bias, target=target)
+        if target == 'fast':
+            wmeta.update(take_pct=settings.fast_take_pct, max_hold_min=settings.fast_horizon_min)
         if gate_work is not None:
             wmeta['gate_names'] = gate_work[1]
             save_booster(gate_work[0], RECIPE_MODELS / tag, wmeta, name='gate')
@@ -907,20 +1003,26 @@ def run(settings=None, store=None, now=None, universe=None):
             forward[tag] = dict(per_day=per_day, hours=hours, entries=len(ledger[tag]['entries']), trades=trades,
                                 mean=mean)
     report['forward'] = forward
-    # Owner 26.10 (overnight review): compare recipes on the mean result per trade (with enough trades), switch only
-    # when better by switch_margin_pct per trade; the sum let a recipe win by trading more, and flipped every hour
-    ready = {k: v['mean'] for k, v in forward.items() if v['hours'] >= settings.ledger_min_hours
-             and (v.get('trades') or 0) >= MIN_FORWARD_TRADES and v.get('mean') is not None}
+    # Owner 26.10 (three entry targets): compare recipes on % of the deposit per day (deposit = MAX_POSITIONS equal
+    # positions), only recipes with enough trades; the targets trade at different frequencies and hold times, so the
+    # mean per trade alone would favour one rare lucky trade. Switch only when better by switch_margin_day_pct.
+    ready = {k: v['per_day'] / MAX_POSITIONS for k, v in forward.items() if v['hours'] >= settings.ledger_min_hours
+             and (v.get('trades') or 0) >= MIN_FORWARD_TRADES}
+    for k, v in forward.items():
+        v['deposit_day_pct'] = round(v['per_day'] / MAX_POSITIONS, 3)
+    days_test = settings.test_hours / 24
     if len(ready) >= 2:
         basis, basis_scores = 'forward', ready
     else:
-        basis, basis_scores = 'test', {k: v['mean'] for k, v in scores.items()
-                                       if (v.get('trades') or 0) >= MIN_TEST_TRADES and v.get('mean') is not None}
-        if not basis_scores:      # nobody traded enough: the old sum, so there is still a working recipe
-            basis, basis_scores = 'test_sum', {k: v['total'] for k, v in scores.items() if v.get('total') is not None}
+        basis, basis_scores = 'test', {k: v['total'] / days_test / MAX_POSITIONS for k, v in scores.items()
+                                       if (v.get('trades') or 0) >= MIN_TEST_TRADES and v.get('total') is not None}
+        if not basis_scores:      # nobody traded enough: all recipes, so there is still a working recipe
+            basis, basis_scores = 'test_sum', {k: v['total'] / days_test / MAX_POSITIONS for k, v in scores.items()
+                                               if v.get('total') is not None}
     report['basis'] = basis
+    report['basis_scores'] = {k: round(v, 3) for k, v in basis_scores.items()}
     available = {k: v for k, v in basis_scores.items() if working(k) is not None}
-    best = pick(available, current, settings.switch_margin_pct)
+    best = pick(available, current, settings.switch_margin_day_pct)
     if best is None:
         report['error'] = 'too little data'
         LEDGER.write_text(json.dumps(ledger, default=str), encoding='utf8')
@@ -986,9 +1088,11 @@ def run(settings=None, store=None, now=None, universe=None):
                 gate_names=gate[1] if gate else None, level_bias=entry_meta.get('level_bias'),
                 fit_end=entry_meta['fit_end'], exit_mode='AI' if exit_model is not None else 'RULE', basis=basis,
                 test=report['test'], scores=scores, forward=forward, exit_scores=exit_scores,
-                exit_threshold=threshold, exit_objective=objective, trained=time.time(), settings=settings.model_dump())
+                exit_threshold=threshold, exit_objective=objective, trained=time.time(), settings=settings.model_dump(),
+                target=entry_meta.get('target') or target_of(best), take_pct=entry_meta.get('take_pct'),
+                max_hold_min=entry_meta.get('max_hold_min'))
     model_id = save(entry_model, exit_model, meta, gate=gate[0] if gate else None)
-    set_champion(model_id, dict(recipe=best, entry=best, exit='AI' if exit_model is not None else 'RULE',
+    set_champion(model_id, dict(recipe=best, entry=best, target=meta['target'], exit='AI' if exit_model is not None else 'RULE',
                                 exit_threshold=threshold))
     prune(model_id)
     kept = best == current

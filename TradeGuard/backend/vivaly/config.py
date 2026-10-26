@@ -56,6 +56,13 @@ class Settings(BaseModel):
     exit_every_s: int = 60               # exit loop every minute; the exit AI decides every train.EXIT_STEP minutes
     exit_margin_pct: float = 0.3         # closing threshold until training has picked one (champion.json exit_threshold)
     label_horizon_min: int = 360         # entry labels: hold with stop/BE up to 6 h (labelling only, not a trade limit)
+    # Owner 26.10 (thread "Choose new AI models and training approaches"): three entry targets compete as recipes.
+    # goal: plain net result after costs (no typical coin subtracted), the trade held with stop / break-even up to
+    # goal_horizon_min; fast: +fast_take_pct net (a take order) before the stop, else closed at market after
+    # fast_horizon_min. The bot trades the take and the time limit of fast trades itself (paper and real).
+    goal_horizon_min: int = 720
+    fast_take_pct: float = Field(1.0, gt=0)
+    fast_horizon_min: int = Field(15, ge=5)
     exit_horizon_min: int = 240          # exit labels: value of holding 4 h more
     # Owner 26.10 (audit): a fast big result is good, a long hold to break-even is bad, a long hold is not good just
     # because it ends in a big result. Training values every trade as net result minus this much per hour held (the
@@ -72,6 +79,9 @@ class Settings(BaseModel):
     ledger_min_hours: int = 24
     switch_margin_pct: float = 0.1       # owner 26.10: a recipe replaces the current one only when its mean per trade
                                          # is better by this many %
+    # Owner 26.10 (three entry targets): recipes trade at different frequencies and hold times, so they are compared on
+    # % of the deposit per day (deposit = 10 equal positions); a recipe replaces the current one when better by this
+    switch_margin_day_pct: float = 0.1
     history_days: int = 21               # minutes kept in memory per coin (4h indicators need ~9 days)
     # Owner 26.10: also train on long history (other market regimes): a year is downloaded in the background in
     # 30-day steps after the normal history; variants 60 ... 360 days join as their history arrives, retrain once a

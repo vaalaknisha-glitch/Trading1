@@ -253,7 +253,8 @@ function trainText(r){
   return res.startsWith('champion kept')?`<span class="neg">отклонена</span> — оставлена текущая`:`<span class="pos">принята</span> — включена новая`;
 }
 const NUM=v=>(+v).toLocaleString('ru-RU',{maximumFractionDigits:2});
-const modelText=(m,fmt)=>m?`вход и выход от ${fmt(m.trained)} · <span class="pos">в работе</span>`:'ещё нет';
+// owner 26.10: short version name (vN.M) + recipe + target of the working model
+const modelText=(m,fmt)=>m?`<b>${m.version||'—'}</b> · ${m.recipe||m.entry_variant||''}${m.target_title?' · '+m.target_title:''} · обучена ${fmt(m.trained)} · <span class="pos">в работе</span>`:'ещё нет';
 const stopText='ставит ИИ входа: 0,4–7 % от цены';
 const exitText=m=>m&&m.exit_mode==='AI'?`каждые 5 минут, закрывает, если ждёт ещё −${NUM(m.exit_threshold)} %`:'выключен — сделку закрывают стоп и безубыток';
 function renderSum(){
@@ -440,7 +441,7 @@ const RERR={ALREADY_CONNECTED:'Ключ уже подключён.',CONNECT_KEY_
 const rErr=e=>{const k=Object.keys(RERR).find(k=>String(e).includes(k));return k?RERR[k]:String(e||'Ошибка');};
 const PH_IN='Прогноз ИИ входа в момент входа: сколько заработает вся сделка, % от цены после комиссий, если держать до стопа или безубытка (горизонт до 6 ч)',
   PH_LEFT='Прогноз ИИ выхода сейчас, раз в 5 минут: сколько ещё даст сделка от текущей цены за следующие 4 ч, % от цены. Если ниже минус порога, который подбирает обучение (виден в разделе «Обучение»), ИИ закрывает сделку';
-const RREASON={STOP:'стоп',BREAKEVEN:'безубыток',AI_EXIT:'ИИ выхода',MANUAL_CLOSE:'вашей кнопкой',PROTECTION_FAILURE:'биржа не подтвердила стоп'};
+const RREASON={STOP:'стоп',BREAKEVEN:'безубыток',AI_EXIT:'ИИ выхода',TAKE:'тейк',TIME:'лимит времени',MANUAL_CLOSE:'вашей кнопкой',PROTECTION_FAILURE:'биржа не подтвердила стоп'};
 const coin=s=>esc(String(s||'').replace(/USDT$/,''));
 const sideTag=s=>`<span class="tag ${s==='LONG'?'long':'short'}">${s==='LONG'?'лонг':'шорт'}</span>`;
 const px=v=>v==null?'—':(+v).toLocaleString('ru-RU',{maximumSignificantDigits:6});
