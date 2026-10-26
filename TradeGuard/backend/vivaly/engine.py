@@ -434,9 +434,6 @@ class Engine:
         real_allowed = np.array([p / 100 + self.settings.round_trip_cost() < real_liq for p in STOP_GRID_PCT])
         # owner 26.10: no stop inside the coin's ordinary noise (settings.stop_floor_atr15 x 15-minute ATR)
         floor = train.stop_floor(names, matrix, self.settings.stop_floor_atr15)
-        # fast-target champion (owner 26.10): its trades have a take order and a time limit (exits())
-        fast = dict(take_pct=meta.get('take_pct'), max_hold_min=meta.get('max_hold_min')) \
-            if meta.get('target') == 'fast' and meta.get('take_pct') else {}
         # owner 26.10: every trade says which model version, recipe and target opened it
         named = dict(version=self.model.get('version'), recipe=self.model.get('recipe'), target=self.model.get('target'))
         order = np.argsort(-pred.max(1))
@@ -461,7 +458,7 @@ class Engine:
                     real_wanted.append((float(value[0]), sym, 'LONG' if side_i[0] == 1 else 'SHORT', STOP_GRID_PCT[level[0]],
                                         dict(model=self.model['id'], expected_pct=float(value[0]), stop_pct=STOP_GRID_PCT[level[0]],
                                              long=row['long_best'], short=row['short_best'], t=boundary,
-                                             net_pct=net_of(g, side_i[0], level[0]), **named, **fast)))
+                                             net_pct=net_of(g, side_i[0], level[0]), **named)))
             for name, acc in self.paper.accounts.items():
                 liq = liquidation_distance(acc.leverage, self.settings.maintenance_margin) if acc.leverage > 1 else 1.0
                 allowed = np.array([p / 100 + self.settings.round_trip_cost() < liq for p in STOP_GRID_PCT])
@@ -471,10 +468,8 @@ class Engine:
                 s_name = 'LONG' if side_i[0] == 1 else 'SHORT'
                 decision = dict(model=self.model['id'], expected_pct=float(value[0]), stop_pct=STOP_GRID_PCT[level[0]],
                                 long=row['long_best'], short=row['short_best'], t=boundary,
-                                net_pct=net_of(g, side_i[0], level[0]), **named, **fast)
-                p = self.paper.open(name, sym, s_name, q['bid'], q['ask'], STOP_GRID_PCT[level[0]], now, decision,
-                                    take_pct=fast.get('take_pct'),
-                                    max_hold_s=60 * fast['max_hold_min'] if fast.get('max_hold_min') else None)
+                                net_pct=net_of(g, side_i[0], level[0]), **named)
+                p = self.paper.open(name, sym, s_name, q['bid'], q['ask'], STOP_GRID_PCT[level[0]], now, decision)
                 if p:
                     opened.append(dict(account=name, symbol=sym, side=s_name, stop_pct=p['stop_pct'],
                                        expected_pct=round(float(value[0]), 3)))
@@ -500,37 +495,8 @@ class Engine:
         return [d * (mid / base - 1) * 100, best * 100, (self.feed.now() - p['opened']) / 3600, p['stop_pct'],
                 d * (mid / p['stop'] - 1) * 100, float(p['be_on']), d]
 
-    async def fast_exits(self):
-        """Fast-target trades (owner 26.10): closed at market after their time limit, and real ones at their take price
-        (paper takes fill in Paper.tick). The exit AI does not touch them."""
-        now = self.feed.now()
-        for account, book in list(self.paper.positions.items()):
-            for sym, p in list(book.items()):
-                if p.get('max_hold_s') and now - p['opened'] >= p['max_hold_s'] and not p.get('closing'):
-                    q = self.feed.quotes.get(sym)
-                    if q and now - q['t'] <= 10:
-                        trade = self.paper.close(account, sym, q['bid'] if p['side'] == 'LONG' else q['ask'], 'TIME', now)
-                        self.store.event('CLOSE', trade)
-        for sym, p in list(self.real.state['positions'].items()):
-            fast = (p.get('decision') or {})
-            if p.get('closing') or not fast.get('max_hold_min'):
-                continue
-            q = self.feed.quotes.get(sym)
-            d = 1 if p['side'] == 'LONG' else -1
-            price = (q['bid'] if d == 1 else q['ask']) if q and now - q['t'] <= 10 else None
-            take = p['entry'] * (1 + d * (fast['take_pct'] / 100 + self.settings.round_trip_cost())) \
-                if fast.get('take_pct') else None
-            reason = 'TIME' if now - p['opened'] >= 60 * fast['max_hold_min'] else \
-                'TAKE' if price is not None and take is not None and d * (price - take) >= 0 else None
-            if reason:
-                try:
-                    await self.real.ai_close(sym, reason)
-                except Exception as exc:
-                    self.real.error(exc)
-
     async def exits(self, boundary=None):
         self.load_model()
-        await self.fast_exits()
         if not self.model or self.model['exit'] is None:
             self.last_exit = dict(t=self.feed.now(), decisions=[], note='выход по стопу и безубытку (ИИ выхода не лучше правила)')
             return
@@ -553,7 +519,7 @@ class Engine:
             books = list(self.paper.positions.items()) + [('REAL', self.real.state['positions'])]
             for account, book in books:
                 p = book.get(sym)
-                if not p or p.get('closing') or p.get('max_hold_s') or (p.get('decision') or {}).get('max_hold_min'):
+                if not p or p.get('closing'):
                     continue
                 price = q['bid'] if p['side'] == 'LONG' else q['ask']
                 state = self.position_state(p, (q['bid'] + q['ask']) / 2)

@@ -726,7 +726,9 @@ def test_hourly_training_end_to_end(tmp_path, monkeypatch):
     assert first['scores']['goal_d3']['target'] == 'goal' and first['scores']['fast_d3']['target'] == 'fast'
     assert first['scores']['goal_d3']['test'][1] == end - 3600 - 240 * 60
     assert first['scores']['d3']['test'][1] == end - 3600 - 120 * 60
-    assert train.working('fast_d3')[1]['take_pct'] == s.fast_take_pct and train.working('goal_d3')[1]['target'] == 'goal'
+    # fast entries are scored as ordinary trades (rel labels), so on the same test hours as the rel recipes
+    assert first['scores']['fast_d3']['test'] == first['scores']['d3']['test']
+    assert 'take_pct' not in train.working('fast_d3')[1] and train.working('goal_d3')[1]['target'] == 'goal'
     champ = json.loads((home / 'models' / 'champion.json').read_text())
     assert champ['version'] == 'v1.0' and champ['target'] == train.target_of(first['recipe'])
     assert first['variants']['d3_g']['gated'] and len(first['variants']['d3']['level_bias']) == 16
@@ -892,12 +894,8 @@ def test_fast_labels_take_stop_and_time_limit():
     assert lab['LONG'][2, j] == pytest.approx(-cost) and held['LONG'][2, j] == 5        # flat: time limit
 
 
-def test_paper_take_order_and_target_names(paper):
+def test_target_names():
     from backend.vivaly import train
-    p = paper.open('A', 'XUSDT', 'LONG', 100, 100, 2.0, 1000, {}, take_pct=1.0, max_hold_s=900)
-    assert p['take'] > p['entry'] * 1.01 and p['max_hold_s'] == 900
-    assert paper.tick('XUSDT', 100.5, 100.5, 1060) == []
-    closed = paper.tick('XUSDT', 101.5, 101.5, 1120)
-    assert closed[0]['reason'] == 'TAKE' and closed[0]['pnl'] == pytest.approx(1.0, abs=0.02)
+    assert [train.trade_of(t) for t in train.TARGETS] == ['rel', 'goal', 'rel']
     assert [train.target_of(k) for k in ('d14', 'd14_t0', 'd14_g', 'goal_d14', 'fast_d30', 'd90')] == \
         ['rel', 'rel', 'rel', 'goal', 'fast', 'rel']
