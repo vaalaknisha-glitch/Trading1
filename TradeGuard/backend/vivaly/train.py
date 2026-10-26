@@ -99,6 +99,18 @@ def horizon_min(target, settings):
     return {'goal': settings.goal_horizon_min, 'fast': settings.fast_horizon_min}.get(target, settings.label_horizon_min)
 
 
+def trade_of(target):
+    """Which trades score a target's entries: 'fast' is only what the entry AI learns (owner 26.10: price should go
+    +1 % our way within 15 min); its trades are ordinary ones like the bot trades them (stop, break-even, exit AI), so
+    they are scored with the 'rel' trade labels. 'goal' trades are held to its longer horizon."""
+    return 'rel' if target == 'fast' else target
+
+
+def scored_horizon_min(target, settings):
+    """Minutes after a decision until both its training label and its scored trade are complete."""
+    return max(horizon_min(target, settings), horizon_min(trade_of(target), settings))
+
+
 def entry_extra(names, matrix, side, stop_pct):
     a5 = matrix[:, names.index('m5_atr_14')].astype(np.float64)
     a60 = matrix[:, names.index('m60_atr_14')].astype(np.float64)
@@ -516,12 +528,11 @@ def evaluate_entry(model, model_names, data, mask, settings, lam=None, carry=Non
     otherwise by the stop / break-even only (labels).
     Stop levels under settings.stop_floor_atr15 are not allowed; floors=True also reports the result with each
     STOP_FLOOR_CHECK floor (same predictions), out['floors'].
-    target: the entry target whose trades are scored (data.lab); fast trades close at their take or time limit, the
-    exit AI does not touch them (like in the bot)."""
+    target: the entry target of the model; its trades are scored with trade_of(target) labels (fast entries are
+    ordinary trades: stop, break-even, exit AI, like in the bot)."""
     lam = settings.hold_cost_pct_per_h if lam is None else lam
+    target = trade_of(target)
     labs, helds = data.lab(target)
-    if target == 'fast':
-        exit_ai = None
     idx = np.flatnonzero(mask)
     if model is None or not len(idx):
         return portfolio(np.empty(0), np.empty(0), np.empty(0), np.empty(0, bool), np.empty(0), np.empty(0))
@@ -708,7 +719,7 @@ def update_ledger(ledger, data, upto, settings, tags, exit_ai=None, end_data=Non
             continue
         model, meta = got
         target = meta.get('target') or target_of(tag)
-        until = upto if end_data is None else min(upto, end_data - horizon_min(target, settings) * 60)
+        until = upto if end_data is None else min(upto, end_data - scored_horizon_min(target, settings) * 60)
         book = ledger.setdefault(tag, dict(until=0, entries=[]))
         lo = max(float(meta['fit_end']), float(book.get('until', 0)))
         mask = (data.time > lo) & (data.time <= until)
@@ -929,7 +940,7 @@ def run(settings=None, store=None, now=None, universe=None):
         lam = settings.hold_cost_pct_per_h if lam is None else lam
         target = target_of(tag)
         # each target's own label horizon: its test ends where its labels are complete (goal: now - 12 h)
-        h_t = horizon_min(target, settings) * 60
+        h_t = scored_horizon_min(target, settings) * 60
         t_end = min(complete, end_data - h_t)
         t_start = t_end - settings.test_hours * 3600
         test_t = (data.time >= t_start) & (data.time < t_end)
@@ -972,8 +983,6 @@ def run(settings=None, store=None, now=None, universe=None):
         bias = level_bias(model, names, data, test_t, settings, lam, gate, target=target)
         wmeta = dict(names=wnames, tag=tag, days=days, lam=lam, fit_end=t_end, rows=int(fit.sum()),
                      trained=time.time(), level_bias=bias, target=target)
-        if target == 'fast':
-            wmeta.update(take_pct=settings.fast_take_pct, max_hold_min=settings.fast_horizon_min)
         if gate_work is not None:
             wmeta['gate_names'] = gate_work[1]
             save_booster(gate_work[0], RECIPE_MODELS / tag, wmeta, name='gate')
@@ -1089,8 +1098,7 @@ def run(settings=None, store=None, now=None, universe=None):
                 fit_end=entry_meta['fit_end'], exit_mode='AI' if exit_model is not None else 'RULE', basis=basis,
                 test=report['test'], scores=scores, forward=forward, exit_scores=exit_scores,
                 exit_threshold=threshold, exit_objective=objective, trained=time.time(), settings=settings.model_dump(),
-                target=entry_meta.get('target') or target_of(best), take_pct=entry_meta.get('take_pct'),
-                max_hold_min=entry_meta.get('max_hold_min'))
+                target=entry_meta.get('target') or target_of(best))
     model_id = save(entry_model, exit_model, meta, gate=gate[0] if gate else None)
     set_champion(model_id, dict(recipe=best, entry=best, target=meta['target'], exit='AI' if exit_model is not None else 'RULE',
                                 exit_threshold=threshold))

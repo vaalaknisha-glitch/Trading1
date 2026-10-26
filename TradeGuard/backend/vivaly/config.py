@@ -58,8 +58,9 @@ class Settings(BaseModel):
     label_horizon_min: int = 360         # entry labels: hold with stop/BE up to 6 h (labelling only, not a trade limit)
     # Owner 26.10 (thread "Choose new AI models and training approaches"): three entry targets compete as recipes.
     # goal: plain net result after costs (no typical coin subtracted), the trade held with stop / break-even up to
-    # goal_horizon_min; fast: +fast_take_pct net (a take order) before the stop, else closed at market after
-    # fast_horizon_min. The bot trades the take and the time limit of fast trades itself (paper and real).
+    # goal_horizon_min; fast: +fast_take_pct net before the stop within fast_horizon_min (else closed at market).
+    # fast only shapes what the entry AI learns; its trades are ordinary ones (stop, break-even, exit AI, no take or
+    # time limit, owner 26.10) and are scored as such (train.trade_of).
     goal_horizon_min: int = 720
     fast_take_pct: float = Field(1.0, gt=0)
     fast_horizon_min: int = Field(15, ge=5)
