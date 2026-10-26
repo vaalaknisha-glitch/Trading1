@@ -90,6 +90,12 @@ async def status():
     return JSONResponse(safe(engine.status()))
 
 
+@app.get('/api/trades')
+async def trades(account: str = 'A', limit: int = 2000):
+    # closed paper trades for the pages under «Закрытые сделки» (the status carries only the last 100)
+    return JSONResponse(safe(engine.store.trades(account=account[:8], limit=max(1, min(limit, 5000)))))
+
+
 @app.get('/api/real')
 async def real_status():
     return JSONResponse(safe(engine.real.status()))

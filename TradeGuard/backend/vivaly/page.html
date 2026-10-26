@@ -26,6 +26,14 @@ th{color:var(--muted);font-weight:500}.train-kv{margin-bottom:8px}.train-kv>span
 tr.tx td{white-space:normal;text-align:left;background:var(--bg)}.tx svg{display:block;width:100%;height:auto;max-height:340px;touch-action:none;user-select:none}.tx .cv{cursor:grab}.tx .cv.drag{cursor:grabbing}.tx .axis{cursor:ns-resize}
 .tfs{display:flex;gap:4px;align-items:center;margin:2px 0 6px;flex-wrap:wrap}.tfs button{border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:6px;padding:1px 9px;font:500 12px/18px system-ui;cursor:pointer}.tfs button.on{border-color:var(--acc);color:var(--acc)}.tfs .hint{margin-left:auto;font-size:11px;color:var(--muted)}.tx .cap{font-size:12px;color:var(--muted);margin:4px 0 0}
 @media(max-width:700px){.grid{grid-template-columns:1fr}}
+.pager{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px;font-size:13px;color:var(--muted)}
+.pager .pg-q{flex:0 1 220px;min-width:140px;padding:5px 9px;border:1px solid var(--line);border-radius:7px;background:var(--card);color:var(--text);font:inherit}
+.pager .pg-info{margin-left:auto}.pager select{margin-left:4px;padding:3px 6px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--text);font:inherit}
+.pager .pg-nav{display:flex;gap:3px;align-items:center}.pager .pg-nav button{min-width:28px;padding:2px 7px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--text);font:inherit;cursor:pointer}
+.pager .pg-nav button.on{border-color:var(--acc);color:var(--acc);font-weight:600}.pager .pg-nav button:disabled{opacity:.4;cursor:default}
+html{color-scheme:light dark;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}::-webkit-scrollbar-button{display:none}
+::-webkit-scrollbar-thumb{background:var(--line);border-radius:10px;border:2px solid transparent;background-clip:padding-box}::-webkit-scrollbar-thumb:hover{background-color:var(--muted)}
 </style>
 </head>
 <body>
@@ -34,7 +42,7 @@ tr.tx td{white-space:normal;text-align:left;background:var(--bg)}.tx svg{display
   <div class="card" id="problems" style="display:none;border-color:var(--down)"><h2 style="color:var(--down)">Есть проблемы</h2><div id="problemList"></div></div>
   <div class="grid" id="accounts"></div>
   <div class="card"><h2>Открытые сделки</h2><div class="scroll"><table id="open"></table></div></div>
-  <div class="card"><h2>Закрытые сделки</h2><div class="scroll"><table id="trades"></table></div></div>
+  <div class="card"><h2>Закрытые сделки</h2><div class="scroll"><table id="trades"></table></div><div class="pager" data-for="trades"></div></div>
   <div class="card"><h2>Обучение по расписанию</h2><div id="training"></div></div>
 </main>
 <script>
@@ -89,7 +97,7 @@ function openTable(s){
     (rows.length?rows.map(p=>`<tr data-k="${key(p)}"><td>${plus(p,false)}${coin(p.symbol)}</td><td>${side(p.side)}</td><td>${px(p.entry)}</td><td>${n(p.stop_pct,1)}</td><td>${p.be_on?'да':'нет'}</td><td>${sgn(p.unrealized)}</td><td>${sgn(p.decision&&p.decision.expected_pct,2)}</td><td>${sgn(p.exit_ai_pct,2)}</td><td>${time(p.opened)}</td></tr>`).join(''):'<tr><td colspan="9" class="muted">открытых сделок нет</td></tr>');
 }
 function tradesTable(s){
-  const tA=(s.trades||[]).filter(t=>t.account==='A');
+  const tA=TA||(s.trades||[]).filter(t=>t.account==='A');  // all of strategy A from /api/trades; the status keeps only the last 100
   $('trades').innerHTML='<tr><th>Монета</th><th>Сторона</th><th>Закрыта по</th><th>Ход цены, %</th><th>Итог, USDT</th><th>% от маржи</th><th>Фандинг, USDT</th><th>Время</th></tr>'+
     (tA.length?tA.map(t=>`<tr data-k="${key(t)}"><td>${plus(t,true)}${coin(t.symbol)}</td><td>${side(t.side)}</td><td>${REASON[t.reason]||t.reason}</td><td>${sgn(t.move_pct)}</td><td>${sgn(t.pnl,3)}</td><td>${sgn(t.pnl_pct_margin,1)}</td><td>${n(t.funding,4)}</td><td>${time(t.opened)} → ${time(t.closed)}</td></tr>`).join(''):'<tr><td colspan="8" class="muted">пока нет</td></tr>');
 }
@@ -194,25 +202,47 @@ function drawChart(S){const t=S.t,c=S.c;if(!t||!c)return;const st=S.step,a=S.a,b
 // Click a column header to sort (again = reverse, third time = original order). Kept across the 5 s refresh.
 const SORT={};
 const sortKey=tb=>tb.id||(tb.closest('[id]')||{}).id||'';
-function cellVal(td){if(!td)return null;const s=[...td.childNodes].filter(n=>!(n.nodeType===1&&n.tagName==='BUTTON')).map(n=>n.textContent).join('').trim();
+const cellText=td=>td?[...td.childNodes].filter(n=>!(n.nodeType===1&&n.tagName==='BUTTON')).map(n=>n.textContent).join('').trim():'';
+function cellVal(td){if(!td)return null;const s=cellText(td);
   let m=s.match(/^(\d\d)\.(\d\d)(?:\.(\d{2,4}))?,?\s+(\d\d):(\d\d)/);if(m)return +(m[3]||0)*1e8+(+m[2])*1e6+(+m[1])*1e4+(+m[4])*100+(+m[5]);
   const c=s.replace(/[\s  ]/g,'').replace('−','-');if(/^[+-]?\d/.test(c))return parseFloat(c.replace(',','.'));
   return s===''||s==='—'?null:s.toLowerCase();}
 function dataRows(tb){return [...tb.querySelectorAll('tr')].filter(r=>!r.querySelector('th')&&!r.classList.contains('tx')&&r.cells.length>1);}
 function applySort(tb){const st=SORT[sortKey(tb)],head=tb.querySelector('tr');if(!head)return;
   [...head.children].forEach((th,i)=>{th.classList.add('srt');const d=st&&st.i===i?st.d:0;if(String(d||'')!==(th.dataset.dir||''))d?th.dataset.dir=d:delete th.dataset.dir;});
-  const rows=dataRows(tb);if(rows.length<2)return;rows.forEach((r,i)=>{if(r.dataset.o==null)r.dataset.o=i;});
+  const rows=dataRows(tb);if(rows.length<2)return pageTable(tb);rows.forEach((r,i)=>{if(r.dataset.o==null)r.dataset.o=i;});
   const want=rows.slice().sort((x,y)=>{if(!st)return x.dataset.o-y.dataset.o;const a=cellVal(x.cells[st.i]),b=cellVal(y.cells[st.i]);
     if(a===b)return x.dataset.o-y.dataset.o;if(a==null)return 1;if(b==null)return -1;
     const r=typeof a==='number'&&typeof b==='number'?a-b:String(a).localeCompare(String(b),'ru');return st.d==='asc'?r:-r;});
-  if(want.every((r,i)=>r===rows[i]))return;
-  const par=rows[0].parentNode;for(const r of want){const nx=r.nextElementSibling,tx=nx&&nx.classList.contains('tx')&&nx.dataset.for===r.dataset.k?nx:null;par.appendChild(r);if(tx)par.appendChild(tx);}}
+  if(!want.every((r,i)=>r===rows[i])){const par=rows[0].parentNode;for(const r of want){const nx=r.nextElementSibling,tx=nx&&nx.classList.contains('tx')&&nx.dataset.for===r.dataset.k?nx:null;par.appendChild(r);if(tx)par.appendChild(tx);}}
+  pageTable(tb);}
+// Pages and coin search under long tables (owner 26.10): <div class="pager" data-for="tableId"> after the table.
+const PG={};
+function pgState(id){return PG[id]||(PG[id]={page:0,size:10,q:''});}  // owner: 10 per page on open
+function pageTable(tb){const box=tb.id&&document.querySelector(`.pager[data-for="${tb.id}"]`);if(!box)return;const st=pgState(tb.id);
+  if(!box.dataset.ready){box.dataset.ready=1;
+    box.innerHTML=`<input type="search" class="pg-q" placeholder="Поиск монеты"><span class="pg-info"></span><label class="pg-size">Показывать <select>${[10,50,100].map(v=>`<option${v===st.size?' selected':''}>${v}</option>`).join('')}</select></label><span class="pg-nav"></span>`;
+    box.querySelector('.pg-q').addEventListener('input',e=>{st.q=e.target.value.trim().toUpperCase();st.page=0;const t=document.getElementById(box.dataset.for);if(t)applySort(t);});
+    box.querySelector('select').addEventListener('change',e=>{st.size=+e.target.value;st.page=0;const t=document.getElementById(box.dataset.for);if(t)applySort(t);});
+    box.addEventListener('click',e=>{const b=e.target.closest('button[data-p]');if(!b||b.disabled)return;st.page=+b.dataset.p;const t=document.getElementById(box.dataset.for);if(t)applySort(t);});}
+  const rows=dataRows(tb),hit=rows.filter(r=>!st.q||cellText(r.cells[0]).toUpperCase().includes(st.q)),pages=Math.max(1,Math.ceil(hit.length/st.size));
+  st.page=Math.min(st.page,pages-1);const from=st.page*st.size,show=new Set(hit.slice(from,from+st.size));
+  for(const r of rows){const on=show.has(r),nx=r.nextElementSibling;r.style.display=on?'':'none';if(nx&&nx.classList.contains('tx')&&nx.dataset.for===r.dataset.k)nx.style.display=on?'':'none';}
+  const info=hit.length?`${from+1}–${Math.min(from+st.size,hit.length)} из ${hit.length}`:(rows.length?'ничего не найдено':'');
+  const p=st.page,nums=[...new Set([0,p-1,p,p+1,pages-1])].filter(i=>i>=0&&i<pages).sort((a,b)=>a-b);
+  let nav=`<button data-p="${p-1}"${p?'':' disabled'} title="Назад">‹</button>`;nums.forEach((i,j)=>{if(j&&i-nums[j-1]>1)nav+='<span>…</span>';nav+=`<button data-p="${i}"${i===p?' class="on"':''}>${i+1}</button>`;});
+  nav+=`<button data-p="${p+1}"${p<pages-1?'':' disabled'} title="Дальше">›</button>`;
+  const ie=box.querySelector('.pg-info'),ne=box.querySelector('.pg-nav');if(ie.textContent!==info)ie.textContent=info;if(box.dataset.nav!==nav){box.dataset.nav=nav;ne.innerHTML=nav;}}  // compare with what was set: innerHTML re-serializes and would loop the observer
 document.addEventListener('click',e=>{const th=e.target.closest('th');if(!th||!th.closest('table'))return;const tb=th.closest('table'),k=sortKey(tb),i=[...th.parentNode.children].indexOf(th),st=SORT[k];
   SORT[k]=!st||st.i!==i?{i,d:'desc'}:st.d==='desc'?{i,d:'asc'}:null;applySort(tb);});
 let sortQueued=false;
 new MutationObserver(()=>{if(sortQueued)return;sortQueued=true;queueMicrotask(()=>{sortQueued=false;document.querySelectorAll('table').forEach(applySort);});}).observe(document.body,{childList:true,subtree:true});
+// strategy A history for the pages: reloaded when its trade count changes, at least once a minute
+let TA=null,taN=-1,taT=0;
+async function loadTA(s){const nA=(((s.accounts||{}).A||{}).all||{}).trades;if(nA===taN&&Date.now()-taT<60000)return;
+  try{const r=await fetch('/api/trades?account=A&limit=2000');if(r.ok){TA=await r.json();taN=nA;taT=Date.now();}}catch(e){}}
 async function tick(){
-  try{const s=await (await fetch('/api/status')).json();chips(s);problems(s);accounts(s);openTable(s);tradesTable(s);restoreCharts();training(s);
+  try{const s=await (await fetch('/api/status')).json();await loadTA(s);chips(s);problems(s);accounts(s);openTable(s);tradesTable(s);restoreCharts();training(s);
   }catch(e){$('chips').innerHTML='<span class="chip down">Нет связи со сканером</span>'}
 }
 tick();setInterval(tick,5000);

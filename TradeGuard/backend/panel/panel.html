@@ -97,6 +97,17 @@ pre{background:var(--card);border:1px solid var(--line);border-radius:8px;paddin
 tr.tx td{white-space:normal;text-align:left!important;background:var(--bg)}.tx svg{display:block;width:100%;height:auto;max-height:340px;touch-action:none;user-select:none}.tx .cv{cursor:grab}.tx .cv.drag{cursor:grabbing}.tx .axis{cursor:ns-resize}.tx .cap{font-size:12px;color:var(--muted);margin:4px 0 0}
 .tfs{display:flex;gap:4px;align-items:center;margin:2px 0 6px;flex-wrap:wrap}.tfs button{border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:6px;padding:1px 9px;font:500 12px/18px system-ui;cursor:pointer}.tfs button.on{border-color:var(--accent);color:var(--accent)}.tfs .hint{margin-left:auto;font-size:11px;color:var(--muted)}
 .tt th{white-space:normal;vertical-align:bottom}.rc-kv .wide{grid-column:span 2}th.srt{cursor:pointer;user-select:none}th.srt:hover{color:var(--text)}th[data-dir=desc]::after{content:" ▼";font-size:10px}th[data-dir=asc]::after{content:" ▲";font-size:10px}
+.pager{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px;font-size:13px;color:var(--muted)}
+.pager .pg-q{flex:0 1 220px;min-width:140px;padding:5px 9px;border:1px solid var(--line);border-radius:7px;background:var(--card);color:var(--text);font:inherit}
+.pager .pg-info{margin-left:auto}.pager select{margin-left:4px;padding:3px 6px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--text);font:inherit}
+.pager .pg-nav{display:flex;gap:3px;align-items:center}.pager .pg-nav button{min-width:28px;padding:2px 7px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--text);font:inherit;cursor:pointer}
+.pager .pg-nav button.on{border-color:var(--accent);color:var(--accent);font-weight:600}.pager .pg-nav button:disabled{opacity:.4;cursor:default}
+html{color-scheme:light dark;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}::-webkit-scrollbar-button{display:none}
+::-webkit-scrollbar-thumb{background:var(--line);border-radius:10px;border:2px solid transparent;background-clip:padding-box}::-webkit-scrollbar-thumb:hover{background-color:var(--muted)}
+nav .bell{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;margin-left:8px;padding:0;border:1px solid var(--line);border-radius:50%;background:var(--card);color:var(--text);cursor:pointer}
+nav .bell:hover{border-color:var(--accent);color:var(--accent)}nav .bell.off{color:var(--muted)}nav .bell svg{width:16px;height:16px}
+nav .bell{position:relative}
 </style>
 </head>
 <body>
@@ -106,7 +117,7 @@ tr.tx td{white-space:normal;text-align:left!important;background:var(--bg)}.tx s
   <button data-tab="real" style="color:#f59e0b">Реальная торговля</button>
   <button data-tab="svc">Служебное</button>
   <span class="sub" id="upd"></span>
-  <button id="sndNav" title="Звук при входе и выходе из сделки — настройки во вкладке «Служебное»" style="padding:5px 9px">🔔</button>
+  <button id="sndNav" class="bell" title="Звук при входе и выходе из сделки — настройки во вкладке «Служебное»"></button>
 </nav>
 <main>
   <section id="sum" class="on"><div class="pad">
@@ -131,7 +142,7 @@ tr.tx td{white-space:normal;text-align:left!important;background:var(--bg)}.tx s
     </div>
     <div class="kv rc-kv card" id="rcStats"></div>
     <h2 class="t">Открытые сделки</h2><div class="pnl" id="rcPos"></div>
-    <h2 class="t">Закрытые сделки</h2><div class="pnl" id="rcTrades"></div>
+    <h2 class="t">Закрытые сделки</h2><div class="pnl"><div id="rcTrades"></div><div class="pager" data-for="rcTradesT"></div></div>
     <details class="rc-det"><summary>Пропущенные входы</summary><div class="pnl" id="rcSkip"></div></details>
     <div class="card" style="margin-top:16px"><h3>Ключ API Binance</h3><div id="rcKey"></div></div>
   </div></section>
@@ -217,7 +228,7 @@ async function load(){
   const [a,b]=await Promise.allSettled([fetch('/api/summary').then(r=>r.json()),fetch('http://127.0.0.1:8800/api/status',{cache:'no-store'}).then(r=>r.json())]);
   viv=b.status==='fulfilled'?b.value:null;
   if(a.status!=='fulfilled'){$('#upd').textContent='пульт не отвечает'; return;}
-  lastSum=a.value; $('#upd').textContent='обновлено '+lastSum.now;
+  lastSum=a.value; $('#upd').textContent='';
   try{renderSum();}catch(e){console.error(e);}
   logLines=lastSum.restart_log; logRender(lastSum.helper);
 }
@@ -373,7 +384,7 @@ function sndShow(s,full=true){if(!s)return;snd=s;
   $('#sndOwn').innerHTML=own.length?'Свои звуки: '+own.map(([k,v])=>`${esc(v.replace(/^Свой: /,''))} <a href="#" data-snd-del="${esc(k)}" title="Удалить" style="color:var(--bad);text-decoration:none">✕</a>`).join(' · '):'';
   const any=s.enabled&&Object.values(s.events).some(e=>e.on);
   $('#sndDot').className='dot '+(any?(s.play_error?'bad':'ok'):'');
-  $('#sndNav').textContent=any?'🔔':'🔕';$('#sndNav').style.color=any?'':'var(--muted)';
+  $('#sndNav').innerHTML=BELL+(any?'':BELL_OFF);$('#sndNav').classList.toggle('off',!any);
   $('#sndRecent').innerHTML=(s.play_error?`<div class="err">Ошибка звука: ${esc(s.play_error)}</div>`:'')
     +(s.recent.length?'Последние сигналы (с запуска пульта):<br>'+s.recent.map(r=>`${esc(r.at)} — ${esc(r.text)}`).join('<br>'):'Сигналов с запуска пульта ещё не было.');}
 function sndForm(){const ev={};Object.keys(snd.names).forEach(k=>ev[k]={on:$(`[data-snd-on="${k}"]`).checked,sound:$(`[data-snd="${k}"]`).value});
@@ -394,6 +405,9 @@ $('#sndFile').onchange=async()=>{const f=$('#sndFile').files[0];$('#sndFile').va
 $('#snd').addEventListener('click',async e=>{const a=e.target.closest('[data-snd-del]');if(!a)return;e.preventDefault();
   if(!confirm('Удалить звук «'+snd.sounds[a.dataset.sndDel]+'»?'))return;
   try{sndShow(await sndPost('delete',{sound:a.dataset.sndDel}));sndMsg('Удалено.');}catch(e){sndMsg('Не удалено: '+e.message,true);}});
+const BELL='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="position:absolute"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>',
+  BELL_OFF='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="position:absolute"><path d="M3 3l18 18"/></svg>';
+$('#sndNav').innerHTML=BELL;
 $('#sndNav').onclick=()=>{show('svc');$('#snd').scrollIntoView({behavior:'smooth',block:'start'});};
 sndLoad();setInterval(()=>sndLoad(false),20000);
 
@@ -464,7 +478,7 @@ function renderReal(){
   $('#rcPos').innerHTML=P.length?`<table class="tt" id="rcPosT"><thead><tr>${TH('Монета')}${TH('Сторона')}${TH('Цена входа')}${TH('Стоп, %')}${TH('Безубыток')}${TH('Маржа')}${TH('Сейчас, USDT')}${TH('% от маржи')}${TH('Прогноз на входе, %',PH_IN)}${TH('Прогноз на остаток, %',PH_LEFT)}${TH('Открыта')}</tr></thead><tbody>${P.map(p=>
     `<tr data-k="${key(p)}"><td>${plus(p,false)}${coin(p.symbol)}</td><td>${sideTag(p.side)}</td><td>${px(p.entry)}</td><td>${num(p.stop_pct,1)}</td><td>${p.be_on?'да':'нет'}</td><td>${num(p.margin)} × ${p.leverage}x</td><td>${sgn(p.unrealized,'')}</td><td>${p.margin?sgp(p.unrealized/p.margin*100):'—'}</td><td>${p.decision&&p.decision.expected_pct!=null?sgp(p.decision.expected_pct):'—'}</td><td>${p.exit_ai_pct!=null?sgp(p.exit_ai_pct):'—'}</td><td>${dtm(p.opened)}</td></tr>`).join('')}</tbody></table>`
     :'<div class="note" style="margin:0">Открытых сделок нет.</div>';
-  $('#rcTrades').innerHTML=tr.length?`<table class="tt" id="rcTradesT"><thead><tr>${TH('Монета')}${TH('Сторона')}${TH('Закрыта по')}${TH('Ход цены, %')}${TH('Маржа')}${TH('Итог, USDT')}${TH('% от маржи')}${TH('Комиссии, USDT')}${TH('Фандинг, USDT')}${TH('Время')}</tr></thead><tbody>${tr.slice(0,100).map(t=>
+  $('#rcTrades').innerHTML=tr.length?`<table class="tt" id="rcTradesT"><thead><tr>${TH('Монета')}${TH('Сторона')}${TH('Закрыта по')}${TH('Ход цены, %')}${TH('Маржа')}${TH('Итог, USDT')}${TH('% от маржи')}${TH('Комиссии, USDT')}${TH('Фандинг, USDT')}${TH('Время')}</tr></thead><tbody>${tr.map(t=>
     `<tr data-k="${key(t)}"><td>${plus(t,true)}${coin(t.symbol)}</td><td>${sideTag(t.side)}</td><td>${RREASON[t.reason]||esc(t.reason)}</td><td>${t.move_pct!=null?sgp(t.move_pct):'—'}</td><td>${num(t.margin)} × ${t.leverage}x</td><td>${sgn(t.pnl,'')}</td><td>${sgp(t.pnl_pct_margin)}</td><td>${num(t.fees,3)}</td><td>${num(t.funding,4)}</td><td>${dtm(t.opened)} → ${dtm(t.closed)}</td></tr>`).join('')}</tbody></table>`
     :'<div class="note" style="margin:0">Сделок пока нет. Итог считается после комиссий и фандинга.</div>';
   restoreCharts();
@@ -577,19 +591,37 @@ function drawChart(S){const t=S.t,c=S.c;if(!t||!c)return;const st=S.step,a=S.a,b
 // Click a column header to sort (again = reverse, third time = original order). Kept across the 5 s refresh.
 const SORT={};
 const sortKey=tb=>tb.id||(tb.closest('[id]')||{}).id||'';
-function cellVal(td){if(!td)return null;const s=[...td.childNodes].filter(n=>!(n.nodeType===1&&n.tagName==='BUTTON')).map(n=>n.textContent).join('').trim();
+const cellText=td=>td?[...td.childNodes].filter(n=>!(n.nodeType===1&&n.tagName==='BUTTON')).map(n=>n.textContent).join('').trim():'';
+function cellVal(td){if(!td)return null;const s=cellText(td);
   let m=s.match(/^(\d\d)\.(\d\d)(?:\.(\d{2,4}))?,?\s+(\d\d):(\d\d)/);if(m)return +(m[3]||0)*1e8+(+m[2])*1e6+(+m[1])*1e4+(+m[4])*100+(+m[5]);
   const c=s.replace(/[\s  ]/g,'').replace('−','-');if(/^[+-]?\d/.test(c))return parseFloat(c.replace(',','.'));
   return s===''||s==='—'?null:s.toLowerCase();}
 function dataRows(tb){return [...tb.querySelectorAll('tr')].filter(r=>!r.querySelector('th')&&!r.classList.contains('tx')&&r.cells.length>1);}
 function applySort(tb){const st=SORT[sortKey(tb)],head=tb.querySelector('tr');if(!head)return;
   [...head.children].forEach((th,i)=>{th.classList.add('srt');const d=st&&st.i===i?st.d:0;if(String(d||'')!==(th.dataset.dir||''))d?th.dataset.dir=d:delete th.dataset.dir;});
-  const rows=dataRows(tb);if(rows.length<2)return;rows.forEach((r,i)=>{if(r.dataset.o==null)r.dataset.o=i;});
+  const rows=dataRows(tb);if(rows.length<2)return pageTable(tb);rows.forEach((r,i)=>{if(r.dataset.o==null)r.dataset.o=i;});
   const want=rows.slice().sort((x,y)=>{if(!st)return x.dataset.o-y.dataset.o;const a=cellVal(x.cells[st.i]),b=cellVal(y.cells[st.i]);
     if(a===b)return x.dataset.o-y.dataset.o;if(a==null)return 1;if(b==null)return -1;
     const r=typeof a==='number'&&typeof b==='number'?a-b:String(a).localeCompare(String(b),'ru');return st.d==='asc'?r:-r;});
-  if(want.every((r,i)=>r===rows[i]))return;
-  const par=rows[0].parentNode;for(const r of want){const nx=r.nextElementSibling,tx=nx&&nx.classList.contains('tx')&&nx.dataset.for===r.dataset.k?nx:null;par.appendChild(r);if(tx)par.appendChild(tx);}}
+  if(!want.every((r,i)=>r===rows[i])){const par=rows[0].parentNode;for(const r of want){const nx=r.nextElementSibling,tx=nx&&nx.classList.contains('tx')&&nx.dataset.for===r.dataset.k?nx:null;par.appendChild(r);if(tx)par.appendChild(tx);}}
+  pageTable(tb);}
+// Pages and coin search under long tables (owner 26.10): <div class="pager" data-for="tableId"> after the table.
+const PG={};
+function pgState(id){return PG[id]||(PG[id]={page:0,size:10,q:''});}  // owner: 10 per page on open
+function pageTable(tb){const box=tb.id&&document.querySelector(`.pager[data-for="${tb.id}"]`);if(!box)return;const st=pgState(tb.id);
+  if(!box.dataset.ready){box.dataset.ready=1;
+    box.innerHTML=`<input type="search" class="pg-q" placeholder="Поиск монеты"><span class="pg-info"></span><label class="pg-size">Показывать <select>${[10,50,100].map(v=>`<option${v===st.size?' selected':''}>${v}</option>`).join('')}</select></label><span class="pg-nav"></span>`;
+    box.querySelector('.pg-q').addEventListener('input',e=>{st.q=e.target.value.trim().toUpperCase();st.page=0;const t=document.getElementById(box.dataset.for);if(t)applySort(t);});
+    box.querySelector('select').addEventListener('change',e=>{st.size=+e.target.value;st.page=0;const t=document.getElementById(box.dataset.for);if(t)applySort(t);});
+    box.addEventListener('click',e=>{const b=e.target.closest('button[data-p]');if(!b||b.disabled)return;st.page=+b.dataset.p;const t=document.getElementById(box.dataset.for);if(t)applySort(t);});}
+  const rows=dataRows(tb),hit=rows.filter(r=>!st.q||cellText(r.cells[0]).toUpperCase().includes(st.q)),pages=Math.max(1,Math.ceil(hit.length/st.size));
+  st.page=Math.min(st.page,pages-1);const from=st.page*st.size,show=new Set(hit.slice(from,from+st.size));
+  for(const r of rows){const on=show.has(r),nx=r.nextElementSibling;r.style.display=on?'':'none';if(nx&&nx.classList.contains('tx')&&nx.dataset.for===r.dataset.k)nx.style.display=on?'':'none';}
+  const info=hit.length?`${from+1}–${Math.min(from+st.size,hit.length)} из ${hit.length}`:(rows.length?'ничего не найдено':'');
+  const p=st.page,nums=[...new Set([0,p-1,p,p+1,pages-1])].filter(i=>i>=0&&i<pages).sort((a,b)=>a-b);
+  let nav=`<button data-p="${p-1}"${p?'':' disabled'} title="Назад">‹</button>`;nums.forEach((i,j)=>{if(j&&i-nums[j-1]>1)nav+='<span>…</span>';nav+=`<button data-p="${i}"${i===p?' class="on"':''}>${i+1}</button>`;});
+  nav+=`<button data-p="${p+1}"${p<pages-1?'':' disabled'} title="Дальше">›</button>`;
+  const ie=box.querySelector('.pg-info'),ne=box.querySelector('.pg-nav');if(ie.textContent!==info)ie.textContent=info;if(box.dataset.nav!==nav){box.dataset.nav=nav;ne.innerHTML=nav;}}  // compare with what was set: innerHTML re-serializes and would loop the observer
 document.addEventListener('click',e=>{const th=e.target.closest('th');if(!th||!th.closest('table'))return;const tb=th.closest('table'),k=sortKey(tb),i=[...th.parentNode.children].indexOf(th),st=SORT[k];
   SORT[k]=!st||st.i!==i?{i,d:'desc'}:st.d==='desc'?{i,d:'asc'}:null;applySort(tb);});
 let sortQueued=false;
