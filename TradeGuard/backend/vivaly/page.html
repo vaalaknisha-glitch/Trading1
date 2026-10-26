@@ -84,13 +84,14 @@ function accounts(s){
       <span>Открыто сейчас</span><b>${a.positions.length} из ${st.max_positions}${a.positions.length?' · '+sgn(a.unrealized)+' USDT':''}</b></div></div>`}).join('');
 }
 function openTable(s){
-  const rows=Object.entries(s.accounts).flatMap(([name,a])=>a.positions.map(p=>({...p,name})));
-  $('open').innerHTML='<tr><th>Монета</th><th>Стратегия</th><th>Сторона</th><th>Цена входа</th><th>Стоп, %</th><th>Безубыток</th><th>Сейчас, USDT</th><th title="Сколько ИИ входа ожидал заработать на сделке, % от цены">ИИ ожидал, %</th><th title="Сколько ещё ИИ выхода ждёт от сделки, % от цены. Ниже нуля — готов закрыть">ИИ выхода ждёт, %</th><th>Открыта</th></tr>'+
-    (rows.length?rows.map(p=>`<tr data-k="${key(p)}"><td>${plus(p,false)}${coin(p.symbol)}</td><td>${p.name}</td><td>${side(p.side)}</td><td>${px(p.entry)}</td><td>${n(p.stop_pct,1)}</td><td>${p.be_on?'да':'нет'}</td><td>${sgn(p.unrealized)}</td><td>${sgn(p.decision&&p.decision.expected_pct,2)}</td><td>${sgn(p.exit_ai_pct,2)}</td><td>${time(p.opened)}</td></tr>`).join(''):'<tr><td colspan="10" class="muted">открытых сделок нет</td></tr>');
+  const rows=((s.accounts||{}).A||{positions:[]}).positions.map(p=>({...p,name:'A'}));  // owner: tables show strategy A only, B is in its card
+  $('open').innerHTML='<tr><th>Монета</th><th>Сторона</th><th>Цена входа</th><th>Стоп, %</th><th>Безубыток</th><th>Сейчас, USDT</th><th title="Сколько ИИ входа ожидал заработать на сделке, % от цены">ИИ ожидал, %</th><th title="Сколько ещё ИИ выхода ждёт от сделки, % от цены. Ниже нуля — готов закрыть">ИИ выхода ждёт, %</th><th>Открыта</th></tr>'+
+    (rows.length?rows.map(p=>`<tr data-k="${key(p)}"><td>${plus(p,false)}${coin(p.symbol)}</td><td>${side(p.side)}</td><td>${px(p.entry)}</td><td>${n(p.stop_pct,1)}</td><td>${p.be_on?'да':'нет'}</td><td>${sgn(p.unrealized)}</td><td>${sgn(p.decision&&p.decision.expected_pct,2)}</td><td>${sgn(p.exit_ai_pct,2)}</td><td>${time(p.opened)}</td></tr>`).join(''):'<tr><td colspan="9" class="muted">открытых сделок нет</td></tr>');
 }
 function tradesTable(s){
-  $('trades').innerHTML='<tr><th>Монета</th><th>Стратегия</th><th>Сторона</th><th>Закрыта по</th><th>Ход цены, %</th><th>Итог, USDT</th><th>% от маржи</th><th>Funding</th><th>Время</th></tr>'+
-    (s.trades.length?s.trades.map(t=>`<tr data-k="${key(t)}"><td>${plus(t,true)}${coin(t.symbol)}</td><td>${t.account}</td><td>${side(t.side)}</td><td>${REASON[t.reason]||t.reason}</td><td>${sgn(t.move_pct)}</td><td>${sgn(t.pnl,3)}</td><td>${sgn(t.pnl_pct_margin,1)}</td><td>${n(t.funding,4)}</td><td>${time(t.opened)} → ${time(t.closed)}</td></tr>`).join(''):'<tr><td colspan="9" class="muted">пока нет</td></tr>');
+  const tA=(s.trades||[]).filter(t=>t.account==='A');
+  $('trades').innerHTML='<tr><th>Монета</th><th>Сторона</th><th>Закрыта по</th><th>Ход цены, %</th><th>Итог, USDT</th><th>% от маржи</th><th>Funding</th><th>Время</th></tr>'+
+    (tA.length?tA.map(t=>`<tr data-k="${key(t)}"><td>${plus(t,true)}${coin(t.symbol)}</td><td>${side(t.side)}</td><td>${REASON[t.reason]||t.reason}</td><td>${sgn(t.move_pct)}</td><td>${sgn(t.pnl,3)}</td><td>${sgn(t.pnl_pct_margin,1)}</td><td>${n(t.funding,4)}</td><td>${time(t.opened)} → ${time(t.closed)}</td></tr>`).join(''):'<tr><td colspan="8" class="muted">пока нет</td></tr>');
 }
 function training(s){
   const t=s.training||{},r=t.last_report,set=s.settings||{},m=s.model;
