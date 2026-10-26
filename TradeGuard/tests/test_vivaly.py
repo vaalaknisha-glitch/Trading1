@@ -568,6 +568,34 @@ def test_portfolio_one_trade_per_coin_and_ten_slots():
     assert train.portfolio(times, syms, value, np.ones(60, bool), res, held)['trades'] == 40
 
 
+def test_portfolio_carry_keeps_slots_between_ledger_pieces():
+    """26.10 "1300 % в сутки": every hourly forward piece started with an empty portfolio and refilled all 10 slots.
+    With carry the positions of the previous piece still hold their slots and coins."""
+    import json
+    from backend.vivaly import train
+    times = np.repeat(np.arange(4) * 900, 15).astype(float)
+    syms = np.tile(np.array([f'S{i}' for i in range(15)]), 4)
+    value = np.tile(np.arange(15, 0, -1), 4).astype(float)
+    res, held, take = np.ones(60), np.full(60, 120.0), np.ones(60, bool)
+    whole = train.portfolio(times, syms, value, take, res, held)['trades']
+    carry, pieces = {}, 0
+    for k in range(4):                              # the same hours scored in 4 pieces, state through JSON like ledger
+        m = times == k * 900
+        pieces += train.portfolio(times[m], syms[m], value[m], take[m], res[m], held[m], carry=carry)['trades']
+        carry = json.loads(json.dumps(carry))
+    assert pieces == whole == 10
+    empty = sum(train.portfolio(times[times == k * 900], syms[:15], value[:15], take[:15], res[:15], held[:15])['trades']
+                for k in range(4))
+    assert empty == 40                              # the old way: 4x the trades
+
+
+def test_ledger_trades_mean():
+    from backend.vivaly import train
+    book = dict(entries=[dict(lo=0, hi=3600, total=3.0, trades=10), dict(lo=3600, hi=7200, total=-1.0, trades=10)])
+    assert train.ledger_trades(book) == (20, 0.1)
+    assert train.ledger_trades(None) == (0, None)
+
+
 def test_recipe_switch_needs_a_clear_margin():
     from backend.vivaly import train
     assert train.pick({'d7': 5.0, 'd14': 5.5}, 'd7', 1.0) == 'd7'

@@ -274,13 +274,17 @@ def choose(pred, settings, stop_ok=None):
     return side, level, value, value >= settings.min_edge_pct
 
 
-def portfolio(times, symbols, value, take, result, held, slots=MAX_POSITIONS, side=None, lam=0.0):
+def portfolio(times, symbols, value, take, result, held, slots=MAX_POSITIONS, side=None, lam=0.0, carry=None):
     """Trade the rows like the bot: decisions in time order, best value first, at most `slots` open positions and one
-    per coin, each open until its exit (minutes held). Returns the summary (results in % of notional after costs)."""
+    per coin, each open until its exit (minutes held). Returns the summary (results in % of notional after costs).
+    carry: {'ends': [...], 'busy': {symbol: end}} positions still open from the previous stretch of hours (forward
+    ledger: without it every hourly piece started empty and refilled all slots, 26.10 ~1300 %/day); updated in place."""
     ok = take & np.isfinite(result) & (held > 0)
     idx = np.flatnonzero(ok)
     idx = idx[np.lexsort((-value[idx], times[idx]))]
     busy, ends, picked = {}, [], []
+    if carry is not None:
+        busy, ends = carry.setdefault('busy', {}), carry.setdefault('ends', [])
     for i in idx:
         t = times[i]
         ends = [e for e in ends if e > t]
@@ -290,6 +294,10 @@ def portfolio(times, symbols, value, take, result, held, slots=MAX_POSITIONS, si
         ends.append(end)
         busy[symbols[i]] = end
         picked.append(i)
+    if carry is not None:
+        last = float(times[idx].max()) if len(idx) else 0.0
+        carry['ends'] = [float(e) for e in ends if e > last]
+        carry['busy'] = {str(k): float(v) for k, v in busy.items() if v > last}
     picked = np.asarray(picked, dtype=np.int64)
     out = dict(total=0.0, trades=0, mean=None, win=None, hours=None, long=0, short=0, long_total=0.0, short_total=0.0,
                value=0.0)
@@ -306,8 +314,9 @@ def portfolio(times, symbols, value, take, result, held, slots=MAX_POSITIONS, si
     return out
 
 
-def evaluate_entry(model, model_names, data, mask, settings, lam=None):
-    """Portfolio trading of the rows in mask: best side / level per market when the AI expects >= min_edge."""
+def evaluate_entry(model, model_names, data, mask, settings, lam=None, carry=None):
+    """Portfolio trading of the rows in mask: best side / level per market when the AI expects >= min_edge.
+    carry: open positions from the previous hours (forward ledger, see portfolio)."""
     lam = settings.hold_cost_pct_per_h if lam is None else lam
     idx = np.flatnonzero(mask)
     if model is None or not len(idx):
@@ -318,7 +327,7 @@ def evaluate_entry(model, model_names, data, mask, settings, lam=None):
     side, level, value, take = choose(pred, settings)
     res = np.where(side == 1, data.labels['LONG'][idx, level], data.labels['SHORT'][idx, level])
     held = np.where(side == 1, data.held['LONG'][idx, level], data.held['SHORT'][idx, level]).astype(np.float64)
-    out = portfolio(data.time[idx], data.symbol[idx], value, take, res, held, side=side, lam=lam)
+    out = portfolio(data.time[idx], data.symbol[idx], value, take, res, held, side=side, lam=lam, carry=carry)
     out['above_edge'] = int(take.sum())
     # real trading runs 1 bot (owner's setting) or a few: the same trades with fewer slots
     for n in FEW_SLOTS:
@@ -440,7 +449,11 @@ def update_ledger(ledger, data, upto, settings, tags):
         mask = (data.time > lo) & (data.time <= upto)
         if mask.any():
             lam = meta.get('lam', settings.hold_cost_pct_per_h)
-            r = evaluate_entry(model, meta['names'], data, mask, settings, lam)
+            # positions of the previous hours still hold their slots (the bot keeps them too)
+            carry = book.setdefault('open', dict(ends=[], busy={}))
+            carry['ends'] = [e for e in carry.get('ends', []) if e > lo]
+            carry['busy'] = {k: v for k, v in carry.get('busy', {}).items() if v > lo}
+            r = evaluate_entry(model, meta['names'], data, mask, settings, lam, carry=carry)
             if r.get('total') is not None:
                 book['entries'].append(dict(lo=lo, hi=upto, model=meta.get('trained'), **{k: r[k] for k in (
                     'total', 'trades', 'value', 'long', 'short', 'long_total', 'short_total')}))
@@ -450,12 +463,21 @@ def update_ledger(ledger, data, upto, settings, tags):
 
 
 def ledger_score(book):
-    """Forward result per 24 h over the kept hours, and the hours covered."""
+    """Forward result per 24 h over the kept hours (sum of the trades' % in a 10-slot portfolio: / 10 = % of a
+    deposit split into 10 equal positions), and the hours covered. Used to compare recipes; pages show it only
+    from ledger_min_hours on (from 1-2 h it was extrapolated x13 and looked like 1300 %/day)."""
     entries = book.get('entries', []) if book else []
     hours = sum(e['hi'] - e['lo'] for e in entries) / 3600
     if not hours:
         return None, 0.0
     return round(sum(e['total'] for e in entries) / hours * 24, 3), round(hours, 1)
+
+
+def ledger_trades(book):
+    """(trades, mean % per trade after costs) over the kept forward hours."""
+    entries = book.get('entries', []) if book else []
+    n = sum(int(e.get('trades') or 0) for e in entries)
+    return n, (round(sum(e['total'] for e in entries) / n, 4) if n else None)
 
 
 def pick(scores, current, margin):
@@ -658,7 +680,9 @@ def run(settings=None, store=None, now=None, universe=None):
     for tag in [t for t, _, _ in VARIANTS + LONG_VARIANTS]:
         per_day, hours = ledger_score(ledger.get(tag))
         if per_day is not None:
-            forward[tag] = dict(per_day=per_day, hours=hours, entries=len(ledger[tag]['entries']))
+            trades, mean = ledger_trades(ledger.get(tag))
+            forward[tag] = dict(per_day=per_day, hours=hours, entries=len(ledger[tag]['entries']), trades=trades,
+                                mean=mean)
     report['forward'] = forward
     ready = {k: v['per_day'] for k, v in forward.items() if v['hours'] >= settings.ledger_min_hours}
     if len(ready) >= 2:
