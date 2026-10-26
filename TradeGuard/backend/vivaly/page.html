@@ -22,6 +22,8 @@ main{display:grid;gap:12px;padding-top:12px;padding-bottom:24px}
 table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}th,td{padding:5px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
 th{color:var(--muted);font-weight:500}td:first-child,th:first-child{text-align:left}.scroll{overflow-x:auto}
 .up{color:var(--up)}.down{color:var(--down)}.muted{color:var(--muted)}details summary{cursor:pointer;color:var(--muted)}
+.tplus{border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:6px;padding:0 7px;margin-right:6px;font:600 13px/20px system-ui;cursor:pointer}.tplus:hover{border-color:var(--acc);color:var(--acc)}
+tr.tx td{white-space:normal;text-align:left;background:var(--bg)}.tx svg{display:block;width:100%;height:auto;max-height:260px}.tx .cap{font-size:12px;color:var(--muted);margin:4px 0 0}
 @media(max-width:700px){.grid{grid-template-columns:1fr}}
 </style>
 </head>
@@ -31,8 +33,6 @@ th{color:var(--muted);font-weight:500}td:first-child,th:first-child{text-align:l
   <div class="card" id="problems" style="display:none;border-color:var(--down)"><h2 style="color:var(--down)">Есть проблемы</h2><div id="problemList"></div></div>
   <div class="grid" id="accounts"></div>
   <div class="card"><h2>Открытые сделки</h2><div class="scroll"><table id="open"></table></div></div>
-  <div class="card"><h2>Последний выбор ИИ входа <span id="roundinfo" class="muted"></span></h2><div class="scroll"><table id="round"></table></div>
-    <div class="muted" style="margin-top:6px">Ожидание — сколько ИИ рассчитывает заработать на сделке после комиссий, в % от цены. Сделка открывается, если ожидание не меньше порога.</div></div>
   <div class="card"><h2>Закрытые сделки</h2><div class="scroll"><table id="trades"></table></div></div>
   <div class="card"><h2>Обучение по расписанию</h2><div id="training"></div></div>
 </main>
@@ -86,18 +86,11 @@ function accounts(s){
 function openTable(s){
   const rows=Object.entries(s.accounts).flatMap(([name,a])=>a.positions.map(p=>({...p,name})));
   $('open').innerHTML='<tr><th>Монета</th><th>Стратегия</th><th>Сторона</th><th>Цена входа</th><th>Стоп, %</th><th>Безубыток</th><th>Сейчас, USDT</th><th title="Сколько ИИ входа ожидал заработать на сделке, % от цены">ИИ ожидал, %</th><th title="Сколько ещё ИИ выхода ждёт от сделки, % от цены. Ниже нуля — готов закрыть">ИИ выхода ждёт, %</th><th>Открыта</th></tr>'+
-    (rows.length?rows.map(p=>`<tr><td>${coin(p.symbol)}</td><td>${p.name}</td><td>${side(p.side)}</td><td>${px(p.entry)}</td><td>${n(p.stop_pct,1)}</td><td>${p.be_on?'да':'нет'}</td><td>${sgn(p.unrealized)}</td><td>${sgn(p.decision&&p.decision.expected_pct,2)}</td><td>${sgn(p.exit_ai_pct,2)}</td><td>${time(p.opened)}</td></tr>`).join(''):'<tr><td colspan="10" class="muted">открытых сделок нет</td></tr>');
-}
-function roundTable(s){
-  const r=s.last_round||{};
-  $('roundinfo').textContent=r.t?`${time(r.t)} · проверено монет ${r.coins||0} · выше порога ${r.above_edge||0} · открыто ${(r.opened||[]).length}`:'';
-  $('round').innerHTML='<tr><th>Монета</th><th>Лучшая сторона</th><th>Стоп, %</th><th>Ожидание, %</th><th>Лучшее для лонга, %</th><th>Лучшее для шорта, %</th></tr>'+
-    (r.candidates||[]).slice(0,15).map(c=>`<tr><td>${coin(c.symbol)}</td><td>${side(c.side)}</td><td>${n(c.stop_pct,1)}</td><td>${sgn(c.expected_pct,3)}</td><td>${sgn(c.long_best,3)}</td><td>${sgn(c.short_best,3)}</td></tr>`).join('')+
-    (r.note?`<tr><td colspan="6" class="muted">${r.note}</td></tr>`:'');
+    (rows.length?rows.map(p=>`<tr data-k="${key(p)}"><td>${plus(p,false)}${coin(p.symbol)}</td><td>${p.name}</td><td>${side(p.side)}</td><td>${px(p.entry)}</td><td>${n(p.stop_pct,1)}</td><td>${p.be_on?'да':'нет'}</td><td>${sgn(p.unrealized)}</td><td>${sgn(p.decision&&p.decision.expected_pct,2)}</td><td>${sgn(p.exit_ai_pct,2)}</td><td>${time(p.opened)}</td></tr>`).join(''):'<tr><td colspan="10" class="muted">открытых сделок нет</td></tr>');
 }
 function tradesTable(s){
   $('trades').innerHTML='<tr><th>Монета</th><th>Стратегия</th><th>Сторона</th><th>Закрыта по</th><th>Ход цены, %</th><th>Итог, USDT</th><th>% от маржи</th><th>Funding</th><th>Время</th></tr>'+
-    (s.trades.length?s.trades.map(t=>`<tr><td>${coin(t.symbol)}</td><td>${t.account}</td><td>${side(t.side)}</td><td>${REASON[t.reason]||t.reason}</td><td>${sgn(t.move_pct)}</td><td>${sgn(t.pnl,3)}</td><td>${sgn(t.pnl_pct_margin,1)}</td><td>${n(t.funding,4)}</td><td>${time(t.opened)} → ${time(t.closed)}</td></tr>`).join(''):'<tr><td colspan="9" class="muted">пока нет</td></tr>');
+    (s.trades.length?s.trades.map(t=>`<tr data-k="${key(t)}"><td>${plus(t,true)}${coin(t.symbol)}</td><td>${t.account}</td><td>${side(t.side)}</td><td>${REASON[t.reason]||t.reason}</td><td>${sgn(t.move_pct)}</td><td>${sgn(t.pnl,3)}</td><td>${sgn(t.pnl_pct_margin,1)}</td><td>${n(t.funding,4)}</td><td>${time(t.opened)} → ${time(t.closed)}</td></tr>`).join(''):'<tr><td colspan="9" class="muted">пока нет</td></tr>');
 }
 function training(s){
   const t=s.training||{},r=t.last_report,set=s.settings||{},m=s.model;
@@ -114,8 +107,48 @@ function training(s){
    ${Object.entries(sc).map(([k,v])=>`<tr><td>${VARIANT[k]||k}</td><td>${v.trades}</td><td>${sgn(v.total)}</td><td>${sgn(v.mean,3)}</td><td>${v.win==null?'—':n(100*v.win,0)+' %'}</td></tr>`).join('')}</table></div>
    ${ex?`<div class="muted" style="margin-top:6px">Выход в той же проверке: по стопу и безубытку ${sgn(ex.rule&&ex.rule.total)} % · новый ИИ выхода ${sgn(ex.new&&ex.new.total)} %${ex.champion?' · текущий ИИ выхода '+sgn(ex.champion.total)+' %':''}</div>`:''}`;
 }
+// + : mini chart of a trade under its row (Binance USDT-M candles, loaded by this window directly from Binance)
+const TR={}, OPEN=new Set(), CH={};
+const key=t=>`${t.account||t.name||''}_${t.symbol}_${Math.round(t.opened)}`;
+const plus=(t,closed)=>{const k=key(t);TR[k]={...t,_closed:closed};return `<button class="tplus" data-k="${k}" title="График сделки">${OPEN.has(k)?'−':'+'}</button>`;};
+const dt=v=>new Date(v*1000).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+const dur=s=>{s=Math.max(0,Math.round(s/60));return s<60?s+' мин':Math.floor(s/60)+' ч '+(s%60)+' мин';};
+function chartRow(tr,k){const row=document.createElement('tr');row.className='tx';row.dataset.for=k;
+  row.innerHTML=`<td colspan="${tr.children.length}"><div class="mini">${CH[k]||'Загружаю свечи Binance…'}</div></td>`;tr.after(row);
+  if(!CH[k]||TR[k]&&!TR[k]._closed)miniChart(TR[k],k,row.querySelector('.mini'));}
+function restoreCharts(){for(const k of OPEN){const tr=document.querySelector(`tr[data-k="${k}"]`);if(!tr){OPEN.delete(k);continue;}if(!(tr.nextElementSibling&&tr.nextElementSibling.dataset.for===k))chartRow(tr,k);}}
+document.addEventListener('click',e=>{const b=e.target.closest('button.tplus');if(!b)return;const k=b.dataset.k,tr=b.closest('tr'),nx=tr.nextElementSibling;
+  if(OPEN.has(k)){OPEN.delete(k);if(nx&&nx.dataset.for===k)nx.remove();b.textContent='+';return;}
+  OPEN.add(k);b.textContent='−';chartRow(tr,k);});
+const LOADED={};
+async function miniChart(t,k,box){
+  if(!t)return;const now=Date.now()/1000,closed=t._closed?t.closed:now,exit=t._closed?t.exit:(t.price||t.last_quote||t.entry);
+  if(!t._closed&&LOADED[k]&&now-LOADED[k]<55)return;LOADED[k]=now;
+  const span=Math.max(60,closed-t.opened),iv=[[60,'1m'],[300,'5m'],[900,'15m'],[3600,'1h']].find(([s])=>(span+7200)/s<=400)||[3600,'1h'];
+  const step=iv[0],start=Math.floor((t.opened-Math.max(1800,span*.5))/step)*step,end=Math.min(now,closed+Math.max(1800,span*.5));
+  let raw;try{const q=new URLSearchParams({symbol:t.symbol,interval:iv[1],startTime:String(start*1000),endTime:String(Math.floor(end*1000)),limit:'1000'});
+    const r=await fetch('https://fapi.binance.com/fapi/v1/klines?'+q,{credentials:'omit'});if(!r.ok)throw Error('код '+r.status);raw=await r.json();}
+  catch(e){CH[k]='Свечи Binance недоступны ('+String(e.message||'нет связи').replace(/[<>&]/g,'')+'). Попробуйте позже.';LOADED[k]=0;}
+  if(raw===undefined){const r=document.querySelector(`tr.tx[data-for="${k}"] .mini`);if(r)r.innerHTML=CH[k];return;}
+  const c=(Array.isArray(raw)?raw:[]).map(q=>({t:q[0]/1000,o:+q[1],h:+q[2],l:+q[3],c:+q[4]})).filter(q=>q.h>0&&q.l>0);
+  if(!c.length){CH[k]='Свечей за это время нет.';const r=document.querySelector(`tr.tx[data-for="${k}"] .mini`);if(r)r.innerHTML=CH[k];return;}
+  const stop=t.initial_stop||t.stop, lv=[t.entry,exit].concat(stop?[stop]:[]);
+  const W=900,H=230,L=8,R=112,T=12,B=26,lo=Math.min(...c.map(q=>q.l),...lv),hi=Math.max(...c.map(q=>q.h),...lv),pad=(hi-lo||hi*.001)*.08;
+  const y=v=>T+(hi+pad-v)/(hi-lo+2*pad)*(H-T-B),t0=c[0].t,t1=c[c.length-1].t+step,x=v=>L+(v-t0)/(t1-t0)*(W-L-R),w=Math.max(1,(W-L-R)/c.length*.65);
+  const cv=n=>getComputedStyle(document.documentElement).getPropertyValue('--'+n).trim(),UP=cv('up'),DN=cv('down'),ACC=cv('acc'),MUT=cv('muted'),CARD=cv('card');
+  const win=t.side==='LONG'?exit>=t.entry:exit<=t.entry,zone=win?UP:DN;
+  const out=[`<svg viewBox="0 0 ${W} ${H}" role="img">`,`<rect x="${x(t.opened)}" y="${T}" width="${Math.max(1,x(closed)-x(t.opened))}" height="${H-T-B}" fill="${zone}" opacity=".08"/>`];
+  for(const q of c){const cx=x(q.t+step/2),col=q.c>=q.o?UP:DN;
+    out.push(`<path d="M${cx} ${y(q.h)}V${y(q.l)}" stroke="${col}"/><rect x="${cx-w/2}" y="${Math.min(y(q.o),y(q.c))}" width="${w}" height="${Math.max(1,Math.abs(y(q.o)-y(q.c)))}" fill="${col}"/>`);}
+  const line=(v,lab,col)=>`<path d="M${L} ${y(v)}H${W-R}" stroke="${col}" stroke-dasharray="4 4" opacity=".55"/><text x="${W-R+4}" y="${y(v)+4}" font-size="11" fill="${col}">${lab} ${px(v)}</text>`;
+  const dot=(tm,v,col)=>`<circle cx="${x(tm)}" cy="${y(v)}" r="5" fill="${col}" stroke="${CARD}" stroke-width="2"/>`;
+  if(stop)out.push(line(stop,'Стоп',DN));
+  out.push(line(t.entry,'Вход',ACC),dot(t.opened,t.entry,ACC),line(exit,t._closed?'Выход':'Сейчас',zone),dot(closed,exit,zone));
+  [t0,(t0+t1)/2,t1].forEach((v,i)=>out.push(`<text x="${x(v)}" y="${H-8}" font-size="11" fill="${MUT}" text-anchor="${['start','middle','end'][i]}">${dt(v)}</text>`));
+  CH[k]=out.join('')+'</svg>'+`<p class="cap">${coin(t.symbol)} · свечи ${iv[1]} · вход ${dt(t.opened)}${t._closed?` → выход ${dt(closed)} (держали ${dur(closed-t.opened)}) · ${REASON[t.reason]||t.reason||''}`:` · открыта ${dur(now-t.opened)}`} · ${t.side==='LONG'?'лонг':'шорт'}${stop?' · пунктир красный — первоначальный стоп':''}.</p>`;
+  const r=document.querySelector(`tr.tx[data-for="${k}"] .mini`);if(r)r.innerHTML=CH[k];}
 async function tick(){
-  try{const s=await (await fetch('/api/status')).json();chips(s);problems(s);accounts(s);openTable(s);roundTable(s);tradesTable(s);training(s);
+  try{const s=await (await fetch('/api/status')).json();chips(s);problems(s);accounts(s);openTable(s);tradesTable(s);restoreCharts();training(s);
   }catch(e){$('chips').innerHTML='<span class="chip down">нет связи со сканером</span>'}
 }
 tick();setInterval(tick,5000);

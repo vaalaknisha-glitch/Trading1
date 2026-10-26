@@ -25,7 +25,6 @@ import subprocess
 import sys
 import time
 import urllib.parse
-import urllib.request
 import webbrowser
 
 from backend.panel import scanner_trades, sound_alerts, telegram_trades
@@ -38,7 +37,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data"
 CTRL = DATA / "control"
 LIVE_DB = DATA / "multi_market" / "live.sqlite"
-RESTART = {"vivaly": "vivaly.restart", "scanner": "multi_market.restart"}
+RESTART = {"vivaly": "vivaly.restart"}  # the old scanner (8780) is conserved since 26.10.2026
 # Real trading statistics in the panel start from 26.10.2026 00:00 MSK (owner 25.10: new start with the new AI).
 # Older real trades stay in live.sqlite and in Telegram; the real tab can still show them on request.
 REAL_SINCE = 1792962000
@@ -54,34 +53,6 @@ def _ro(path: Path) -> sqlite3.Connection | None:
 
 def _age(ms: float | None) -> float | None:
     return None if not ms else round(time.time() - ms / 1000)
-
-
-def real_status() -> dict:
-    """Real trading state from the scanner process (port 8780): live module on/off, key, settings, open position."""
-    try:
-        with urllib.request.urlopen(SCANNER + "/api/status", timeout=4) as r:
-            s = json.loads(r.read())
-    except Exception as e:
-        return {"ok": False, "error": f"модуль реальной торговли не отвечает ({type(e).__name__})"}
-    r = s.get("real") or {}
-    pos = r.get("position")
-    return {"ok": s.get("state") not in ("ERROR", "STOPPED"), "connected": r.get("connected"), "armed": r.get("armed"),
-            "note": r.get("note"), "settings": r.get("settings") or {}, "available": r.get("available_usdt"),
-            "today": r.get("account_daily_net_usdt"), "pending": r.get("pending"),
-            "position": {k: pos.get(k) for k in ("symbol", "side", "entry", "opened", "unrealized")} if pos else None}
-
-
-def real_stats(trades: list[dict]) -> dict:
-    """Closed real trades since REAL_SINCE: count, wins, result, average PNL % of margin (as the real tab)."""
-    tr = [t for t in trades if (t.get("opened") or 0) >= REAL_SINCE and t.get("pnl") is not None]
-    margin = 0.0
-    for t in tr:
-        lev = float((t.get("limits") or {}).get("leverage") or 0)
-        if lev > 0:
-            margin += float(t.get("qty") or 0) * float(t.get("entry") or 0) / lev
-    pnl = sum(float(t["pnl"]) for t in tr)
-    return {"since": REAL_SINCE, "trades": len(tr), "wins": sum(float(t["pnl"]) > 0 for t in tr), "pnl": round(pnl, 4),
-            "roe": round(pnl / margin * 100, 2) if margin > 0 else None}
 
 
 def health() -> dict:
@@ -131,11 +102,8 @@ def restart_log(lines: int = 200, tail: int = 64 * 1024) -> list[str]:
 
 
 def summary() -> dict:
-    try:
-        stats = real_stats(real_trades()["trades"])
-    except Exception as e:
-        stats = {"error": f"{type(e).__name__}: {e}"}
-    return {"now": datetime.now().strftime("%d.%m %H:%M:%S"), "real": real_status(), "real_stats": stats,
+    # real trading lives in the new AI (port 8800, /api/real): the page reads it directly
+    return {"now": datetime.now().strftime("%d.%m %H:%M:%S"),
             "health": health(), "telegram": telegram_trades.status(), "sound": sound_alerts.status(),
             "restart_log": restart_log(), "helper": (CTRL / "restart.log").exists()}
 
