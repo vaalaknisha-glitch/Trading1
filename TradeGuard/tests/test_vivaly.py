@@ -623,7 +623,7 @@ def test_level_bias_shrinks_optimistic_levels(tmp_path):
             self.v = v
 
     store, syms, end = synthetic_store(tmp_path, days=4)
-    s = Settings(history_days=2, label_horizon_min=120, min_edge_pct=0.0)
+    s = Settings(history_days=2, label_horizon_min=120, min_edge_pct=0.0, stop_floor_atr15=0)
     data = train.Dataset(store, syms, end - 2 * 86400, end - 3 * 3600, s)
     mask = np.isfinite(data.labels['LONG'][:, 3])
     fake = np.full((mask.sum(), 16), -9.0)
@@ -676,6 +676,8 @@ def test_hourly_training_end_to_end(tmp_path, monkeypatch):
     assert work is not None and train.gate_of('d3_g', work[1]) is not None    # gate saved with the working model
     assert train.gate_of('d3', train.working('d3')[1]) is None
     assert first['scores']['d3']['slots1']['trades'] <= first['scores']['d3']['trades']
+    assert set(first['scores']['d3']['floors']) == {str(k) for k in train.STOP_FLOOR_CHECK}
+    assert first['scores']['d3']['floors']['0.0']['trades'] >= 1
     assert first['side_check']['recipe'] == first['recipe'] and 0 <= first['side_check']['long_share'] <= 1
     assert first['scores']['d3']['trades'] <= len(syms) * 12 * 4
     meta = json.loads((home / 'models' / 'champion.json').read_text())
@@ -730,3 +732,26 @@ def test_forward_reads_the_ledger_once(tmp_path, monkeypatch):
     assert forward.ledger()['d7']['entries']
     path.unlink()
     assert forward.ledger()['d7']['entries']        # kept from the cache while the file does not change
+
+
+def test_stop_floor_blocks_stops_inside_the_coins_noise():
+    """Owner 26.10 ("Fix stop placement for scalping"): no stop narrower than stop_floor_atr15 x 15-minute ATR.
+    Paper: 1.3 % stops on coins moving ~1.2 % in 15 min were mostly hit within minutes."""
+    from backend.vivaly import train
+    names = ['x', 'm15_atr_14']
+    matrix = np.array([[0, 0.002], [0, 0.0065], [0, np.nan], [0, 0.05]])
+    ok = train.stop_floor(names, matrix, 2.0)
+    assert ok[0].tolist() == [p >= 0.4 for p in STOP_GRID_PCT]          # calm coin: every level from 0.4 %
+    assert ok[1].tolist() == [p >= 1.3 for p in STOP_GRID_PCT]          # 0.65 % ATR15: from 1.3 %
+    assert ok[2].all() and not ok[3].any()                              # unknown ATR: no floor; 5 % ATR15: nothing
+    assert train.stop_floor(names, matrix, 0).all() and train.stop_floor(['x'], matrix[:, :1], 2.0).all()
+    s = Settings(min_edge_pct=0.0)
+    pred = np.full((2, 16), -1.0)
+    pred[:, 3] = 0.5                                                    # LONG 1.3 % best
+    pred[:, 8 + 6] = 0.2                                                # SHORT 4.5 % second
+    side, level, value, take = train.choose(pred, s, ok[[0, 3]])
+    assert side[0] == 1 and level[0] == 3 and take[0]
+    assert not take[1]                                                  # every level blocked: no entry
+    tight = train.stop_floor(names, np.array([[0, 0.009]]), 2.0)        # 0.9 % ATR15: from 2.0 %
+    side, level, value, take = train.choose(pred[:1], s, tight & np.ones(len(STOP_GRID_PCT), bool))
+    assert side[0] == -1 and STOP_GRID_PCT[level[0]] == 4.5 and value[0] == pytest.approx(0.2)
