@@ -25,7 +25,11 @@ class Account(BaseModel):
 
 
 class Settings(BaseModel):
+    # Owner 26.10: the coins are chosen by volatility (mean daily range over vol_days), among coins with a median
+    # daily turnover of at least min_turnover_usdt (honest slippage); the same rule for every past day (universe.py).
     universe_size: int = Field(100, ge=10, le=150)
+    min_turnover_usdt: float = 10e6
+    vol_days: int = 14
     min_listing_days: int = Field(7, ge=0)
     accounts: list[Account] = [
         Account(name='A', margin=100, leverage=1),

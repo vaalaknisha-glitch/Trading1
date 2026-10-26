@@ -25,7 +25,7 @@ import time
 import numpy as np
 from .bars import BarStore, fill, C
 from .config import HOME, STOP_GRID_PCT, Settings
-from . import features, labels
+from . import features, labels, universe
 
 MODELS = HOME / 'models'
 RECIPE_MODELS = MODELS / 'recipes'
@@ -153,7 +153,7 @@ class Dataset:
     stop level and the average of all coins at the same moment."""
 
     def __init__(self, store, symbols, start, end, settings, every_min=15, sparse_before=None, sparse_min=60,
-                 chunk_days=30):
+                 chunk_days=30, members=None):
         self.names, self.rows, self.times, self.symbols = None, [], [], []
         self.labels, self.held = {'LONG': [], 'SHORT': []}, {'LONG': [], 'SHORT': []}
         self.x_parts = []
@@ -171,6 +171,9 @@ class Dataset:
             step = np.where(t < sparse_before, sparse_min, every_min) if sparse_before else every_min
             at = np.flatnonzero((t >= start) & (t < end) & ((t + 60) % (step * 60) == 0) & np.isfinite(raw[:, C['close']]))
             at = at[at >= 1440]
+            if members is not None:      # only the days the coin was in the list (no survivors-only training)
+                days = np.fromiter(members.get(sym, ()), np.int64)
+                at = at[np.isin((t[at] + 60) // 86400, days)]
             if not len(at):
                 continue
             if end - start <= 60 * 86400:
@@ -576,8 +579,8 @@ def run(settings=None, store=None, now=None, universe=None):
     store = store or BarStore()
     rng = np.random.default_rng(int(time.time()))
     started = time.time()
-    symbols = universe or current_universe(store)
-    last = max((store.last_minute(s) or 0) for s in symbols[:5]) if symbols else 0
+    symbols, members = coins(store, universe, settings)
+    last = max((store.last_minute(s) or 0) for s in ['BTCUSDT', 'ETHUSDT'] + list(symbols[:5])) if symbols else 0
     end_data = (now or last + 60)
     horizon = settings.label_horizon_min * 60
     complete = end_data - horizon                 # decisions up to here have their whole label
@@ -585,7 +588,7 @@ def run(settings=None, store=None, now=None, universe=None):
     test_start = test_end - settings.test_hours * 3600
     train_end = test_start - horizon              # evaluation models: labels end before the test
     longest = max(d for _, d, _ in VARIANTS)
-    data = Dataset(store, symbols, train_end - longest * 86400, complete, settings)
+    data = Dataset(store, symbols, train_end - longest * 86400, complete, settings, members=members)
     report = dict(started=started, symbols=len(symbols), rows=int(len(data.time)), features=len(data.names or []),
                   test=[test_start, test_end], train_end=train_end, fit_end=complete, variants={}, kind='hourly')
     if not len(data.time):
@@ -750,15 +753,15 @@ def run_long(settings=None, store=None, now=None, universe=None, depth=0):
     store = store or BarStore()
     rng = np.random.default_rng(int(time.time()))
     started = time.time()
-    symbols = universe or current_universe(store)
-    last = max((store.last_minute(s) or 0) for s in symbols[:5]) if symbols else 0
+    symbols, members = coins(store, universe, settings)
+    last = max((store.last_minute(s) or 0) for s in ['BTCUSDT', 'ETHUSDT'] + list(symbols[:5])) if symbols else 0
     horizon = settings.label_horizon_min * 60
     complete = (now or last + 60) - horizon
     # only as far back as the history reaches (no need to load a year of empty days)
     deepest = max(d for _, d, _ in LONG_VARIANTS)
     longest = min(deepest, max(60, depth + 7)) if depth else deepest
     data = Dataset(store, symbols, complete - longest * 86400, complete, settings,
-                   sparse_before=complete - settings.train_days * 86400)
+                   sparse_before=complete - settings.train_days * 86400, members=members)
     report = dict(started=started, symbols=len(symbols), rows=int(len(data.time)), features=len(data.names or []),
                   fit_end=complete, variants={}, depth=depth)
     if not len(data.time):
@@ -794,6 +797,19 @@ def finish(report):
     with HISTORY.open('a', encoding='utf8') as f:
         f.write(json.dumps(report, ensure_ascii=False, default=str) + '\n')
     return report
+
+
+def coins(store, given, settings):
+    """Coins to train on and the days of each (universe.py lists); without lists: today's coins, all days."""
+    if given:
+        return given, None
+    history = universe.load()
+    if history:
+        today = max(history)
+        members = universe.members(history, today - (settings.long_days + settings.history_days + 3), today)
+        have = set(store.symbols())
+        return sorted(s for s in members if s in have), members
+    return current_universe(store), None
 
 
 def current_universe(store):

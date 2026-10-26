@@ -5,8 +5,9 @@
 Копия последних CLOUD_KEEP архивов кладётся в OneDrive (папка Vivaly-Backups), если OneDrive есть на ПК:
 так бекап переживёт поломку диска (решение владельца 26.10.2026).
 Что НЕ попадает в архив: сырые записи потока data\\flow, .venv, node_modules, данные _research,
-ключи .secrets и любые файлы больше 25 МБ. Минутные данные нового ИИ (data\\vivaly\\bars) попадают:
-их нельзя скачать заново.
+ключи .secrets и любые файлы больше 25 МБ. Минутные данные нового ИИ (data\\vivaly\\bars) попадают
+только с 25.10.2026, с запуска сервиса: стакан, ликвидации и премию с этого дня нельзя скачать заново. Более старые
+дни сервис сам качает из архива Binance (год истории для ~100–300 монет — десятки ГБ, в OneDrive не влезут).
 Базы *.sqlite копируются через sqlite3 backup (целый снимок, даже пока бот пишет), -wal/-shm не нужны.
 Заодно удаляются резервные копии правок в _backups (папки *_before*, *_patch) старше KEEP_DAYS дней.
 """
@@ -26,6 +27,8 @@ SKIP_DIRS = {
     'TradeGuard/data/flow',
 }
 SKIP_FILES = {'_research/bybit_funding_pack.tgz'}
+BARS = 'TradeGuard/data/vivaly/bars/'
+BARS_FROM = '2026-10-25'          # older day files come from the Binance archive again (see the top)
 
 
 def files():
@@ -36,6 +39,8 @@ def files():
         for f in fn:
             r = (rel + '/' + f).lstrip('/')
             if r in SKIP_FILES or f.endswith(('.sqlite-wal', '.sqlite-shm')):
+                continue
+            if r.startswith(BARS) and f.endswith('.npy') and f[:10] < BARS_FROM:
                 continue
             p = Path(dp)/f
             try:
