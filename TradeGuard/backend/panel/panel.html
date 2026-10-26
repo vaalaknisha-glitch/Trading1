@@ -243,7 +243,7 @@ async function load(){
 }
 
 // ---- Сводка ----
-const VAR=v=>({d7:'последних 7 днях',d14:'последних 14 днях',d30:'последних 30 днях'}[v]||v||'—');
+const VAR=v=>({d7:'последних 7 днях',d14:'последних 14 днях',d30:'последних 30 днях',d90:'последних 90 днях',d180:'последних 180 днях'}[v]||v||'—');
 // owner 26.10: short — accepted or rejected, details are in the test table below
 function trainText(r){
   if(!r)return 'ещё не было';

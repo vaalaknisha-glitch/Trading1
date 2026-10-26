@@ -74,6 +74,9 @@ class Engine:
         self.ready: set[str] = set()
         self.buffer: dict[str, list] = {}
         self.backfill = dict(state='WAITING', done=0, total=0, current=None)
+        # long training history (90 / 180 days), downloaded in the background after the normal history is ready
+        self.deep = dict(state='WAITING', done=0, total=0, current=None, days=self.settings.long_days)
+        self.deep_failed: dict[str, float] = {}
         self.model = None
         self.model_stamp = None
         self.last_round = dict(t=None, candidates=[], opened=[], note='ИИ ещё не обучен')
@@ -144,7 +147,8 @@ class Engine:
             self.backfill.update(total=len(self.universe), done=len(self.ready & set(self.universe)))
             if not todo:
                 self.backfill['state'] = 'READY'
-                await asyncio.sleep(60)
+                if not await self.deepen():
+                    await asyncio.sleep(60)
                 continue
             self.backfill['state'] = 'LOADING'
             for sym in todo:
@@ -157,6 +161,73 @@ class Engine:
                     self.errors['history ' + sym] = type(exc).__name__ + ': ' + str(exc)[:120]
                 self.backfill['done'] = len(self.ready & set(self.universe))
             self.backfill['current'] = None
+
+    def deep_done(self):
+        p = HOME / 'deep_history.json'
+        try:
+            return json.loads(p.read_text(encoding='utf8')) if p.exists() else {}
+        except ValueError:
+            return {}
+
+    async def deepen(self):
+        """One coin of the long history per call (the normal history of new coins goes first). False when all done."""
+        done = self.deep_done()
+        first = int(self.feed.now()) // 86400 - (self.settings.long_days + self.settings.history_days + 3)
+        todo = [x for x in self.universe if done.get(x, 1e9) > first
+                and time.time() - self.deep_failed.get(x, 0) > 3600]
+        self.deep.update(total=len(self.universe), done=sum(1 for x in self.universe if done.get(x, 1e9) <= first))
+        if not todo:
+            # a coin whose archive keeps failing (retried hourly) does not hold back the long training
+            self.deep.update(state='READY' if self.deep['done'] >= 0.9 * self.deep['total'] else 'LOADING', current=None)
+            return False
+        sym = todo[0]
+        self.deep.update(state='LOADING', current=sym)
+        try:
+            await self.load_deep(sym, first)
+            done = self.deep_done()
+            done[sym] = first
+            tmp = HOME / 'deep_history.tmp'
+            tmp.write_text(json.dumps(done), encoding='utf8')
+            tmp.replace(HOME / 'deep_history.json')
+            self.errors.pop('deep ' + sym, None)
+        except Exception as exc:
+            self.deep_failed[sym] = time.time()
+            self.errors['deep ' + sym] = type(exc).__name__ + ': ' + str(exc)[:120]
+        self.deep['current'] = None
+        return True
+
+    async def load_deep(self, sym, first):
+        """Days [first, start of the normal history) from the Binance archive: whole finished months as one file,
+        the rest day by day. Days before the coin's listing simply stay empty."""
+        s = self.settings
+        today = int(self.feed.now()) // 86400
+        last = today - (s.train_days + s.history_days + 2)
+        if last <= first:
+            return
+
+        def missing():
+            t, x = self.bars.load(sym, first * 86400, last * 86400)
+            have = np.isfinite(x[:, C['close']]).reshape(-1, 1440).sum(1)
+            return [first + i for i, n in enumerate(have) if n < 1435]
+
+        month = lambda d: time.gmtime(d * 86400)[:2]
+        this_month = month(today)
+        tried = {}
+        for d in missing():
+            ym = month(d)
+            if ym not in tried and ym != this_month:
+                tried[ym] = await self.feed.backfill_klines_month(sym, *ym)
+        for d in missing():
+            # no month file: day files only when the coin already traded before that month (else it was not listed)
+            ym = month(d)
+            if not tried.get(ym) and (ym == this_month or any(v for k, v in tried.items() if k < ym)):
+                await self.feed.backfill_klines_archive(sym, d)
+        t, x = self.bars.load(sym, first * 86400, last * 86400)
+        close = np.isfinite(x[:, C['close']]).reshape(-1, 1440).sum(1)
+        oi = np.isfinite(x[:, C['oi_value']]).reshape(-1, 1440).sum(1)
+        for i in np.flatnonzero((close > 0) & (oi < 100)):
+            await self.feed.backfill_metrics(sym, first + int(i))
+        await self.feed.backfill_funding(sym, first * 86400)
 
     async def load_symbol(self, sym, days):
         now = int(self.feed.now()) // MINUTE * MINUTE
@@ -396,13 +467,19 @@ class Engine:
                 running = self.trainer is not None and self.trainer.poll() is None
                 self.training['running'] = running
                 due = not self.training['last_start'] or time.time() - self.training['last_start'] >= self.settings.train_every_s
-                if not running and due and self.backfill['state'] == 'READY':
+                # 90 / 180 days: once a day when the long history is loaded (one attempt per 6 h if it fails)
+                long_due = (self.deep['state'] == 'READY' and time.time() - train.long_trained() >= self.settings.long_every_s
+                            and time.time() - self.training.get('long_last_start', 0) >= 6 * 3600)
+                if not running and (due or long_due) and self.backfill['state'] == 'READY':
                     self.flush()
                     log = open(HOME / 'train.log', 'a', encoding='utf8')
                     flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0) | getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0)
-                    self.trainer = subprocess.Popen([sys.executable, '-m', 'backend.vivaly.train'], cwd=str(ROOT),
-                                                    stdout=log, stderr=log, creationflags=flags)
-                    self.training['last_start'] = time.time()
+                    args = [sys.executable, '-m', 'backend.vivaly.train'] + (['--long'] if long_due else [])
+                    self.trainer = subprocess.Popen(args, cwd=str(ROOT), stdout=log, stderr=log, creationflags=flags)
+                    self.training['long_last_start' if long_due else 'last_start'] = time.time()
+                    self.training['kind'] = 'long' if long_due else 'hourly'
+                if train.LONG_REPORT.exists():
+                    self.training['long_report'] = json.loads(train.LONG_REPORT.read_text(encoding='utf8'))
                 if train.REPORT.exists():
                     self.training['last_report'] = json.loads(train.REPORT.read_text(encoding='utf8'))
             except Exception as exc:
@@ -445,7 +522,7 @@ class Engine:
                                   unrealized=sum(p.get('unrealized', 0) for p in self.paper.positions[name].values()))
         m = self.model
         return dict(now=now, started=self.started, universe=len(self.universe), ready=len(self.ready),
-                    backfill=self.backfill, ws=self.feed.ws_state, ws_messages=dict(self.feed.counts),
+                    backfill=self.backfill, deep=self.deep, ws=self.feed.ws_state, ws_messages=dict(self.feed.counts),
                     ws_errors=self.feed.last_error, ws_url=self.feed.ws_url, feed_errors=dict(self.feed.errors), errors=self.errors,
                     model=dict(id=m['id'], exit_mode=m['meta'].get('exit_mode'), entry_variant=m['meta'].get('entry_variant'),
                                trained=m['meta'].get('trained'), features=len(m['meta']['names']),

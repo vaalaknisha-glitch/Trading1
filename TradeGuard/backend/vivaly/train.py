@@ -7,6 +7,7 @@ against the current one on whole test trades checked every 5 minutes, with its c
 (stop and break-even only) is reported for comparison.
 
 Run: python -m backend.vivaly.train   (the service starts it every hour, below normal priority)
+     python -m backend.vivaly.train --long   (90 / 180 day variants, once a day when the long history is loaded)
 """
 import json
 import os
@@ -23,6 +24,13 @@ HISTORY = HOME / 'training_history.jsonl'
 LOCK = HOME / 'train.lock'
 EXTRA_ENTRY = ['side', 'stop_pct', 'stop_to_atr_5', 'stop_to_atr_60']
 VARIANTS = (('d7', 7), ('d14', 14), ('d30', 30))
+# Owner 26.10: also 90 and 180 days so the AI sees other market regimes. Trained once a day (python -m
+# backend.vivaly.train --long) on decisions every 15 min for the last 30 days and every 60 min before that (memory),
+# kept in models/long/<tag> and compared with the others on every hourly test.
+LONG_VARIANTS = (('d90', 90), ('d180', 180))
+LONG = MODELS / 'long'
+LONG_REPORT = HOME / 'training_long.json'
+LONG_ROWS = 400_000          # at most this many decision rows per long variant (x2 sides) to fit in memory
 # Exit AI is checked every EXIT_STEP minutes (owner 26.10: checked every minute it closed 193 of 199 paper trades
 # after a median 6 minutes); it closes when it expects holding to lose more than a threshold picked on the test.
 EXIT_STEP = 5
@@ -55,7 +63,8 @@ def candidates(names, matrix):
 class Dataset:
     """Feature rows at decision times for all coins, with labels for every side and stop level."""
 
-    def __init__(self, store, symbols, start, end, settings, every_min=15):
+    def __init__(self, store, symbols, start, end, settings, every_min=15, sparse_before=None, sparse_min=60,
+                 chunk_days=30):
         self.names, self.rows, self.times, self.symbols, self.labels = None, [], [], [], {'LONG': [], 'SHORT': []}
         self.x_parts = []
         warm = settings.history_days * 86400
@@ -68,13 +77,16 @@ class Dataset:
             t, raw = store.load(sym, start - warm, end + settings.label_horizon_min * 60 + 60)
             if not len(t) or np.isfinite(raw[:, C['close']]).sum() < 1440 * 3:
                 continue
-            at = np.flatnonzero((t >= start) & (t < end) & ((t + 60) % (every_min * 60) == 0) & np.isfinite(raw[:, C['close']]))
+            step = np.where(t < sparse_before, sparse_min, every_min) if sparse_before else every_min
+            at = np.flatnonzero((t >= start) & (t < end) & ((t + 60) % (step * 60) == 0) & np.isfinite(raw[:, C['close']]))
             at = at[at >= 1440]
             if not len(at):
                 continue
-            names, m = features.compute(t, raw, at, ref['btc'], ref['eth'])
-            x = fill(raw)
-            lab, _ = labels.entry_labels(t, x, at, STOP_GRID_PCT, settings)
+            if end - start <= 60 * 86400:
+                names, m = features.compute(t, raw, at, ref['btc'], ref['eth'])
+                lab, _ = labels.entry_labels(t, fill(raw), at, STOP_GRID_PCT, settings)
+            else:
+                names, m, lab = self.chunked(t, raw, at, settings, chunk_days)
             self.names = names
             self.rows.append(m)
             self.times.append(t[at] + 60)
@@ -91,13 +103,30 @@ class Dataset:
             self.matrix, self.time = np.empty((0, 0), np.float32), np.empty(0)
         self.rows = self.times = None
 
+    def chunked(self, t, raw, at, settings, chunk_days):
+        """Long history: features and labels month by month (each with its warm-up before and label horizon after),
+        so memory does not grow with the length of the history."""
+        warm, after = settings.history_days * 1440, settings.label_horizon_min + 2
+        parts, labs, names = [], {'LONG': [], 'SHORT': []}, None
+        for seg in np.split(at, np.flatnonzero(np.diff(at // (chunk_days * 1440))) + 1):
+            lo, hi = max(0, int(seg[0]) - warm), min(len(t), int(seg[-1]) + after)
+            ref = [r[lo:hi] if r is not None else None for r in (self.ref['btc'], self.ref['eth'])]
+            names, m = features.compute(t[lo:hi], raw[lo:hi], seg - lo, *ref)
+            lab, _ = labels.entry_labels(t[lo:hi], fill(raw[lo:hi]), seg - lo, STOP_GRID_PCT, settings)
+            parts.append(m)
+            for k in labs:
+                labs[k].append(lab[k])
+        return names, np.vstack(parts), {k: np.vstack(v) for k, v in labs.items()}
+
     def load(self, sym):
         t, raw = self.store.load(sym, *self.span)
         return t, raw
 
-    def entry_training(self, mask, rng):
+    def entry_training(self, mask, rng, limit=None):
         """One random stop level per (row, side): the level is an input, so the model learns all levels."""
         idx = np.flatnonzero(mask)
+        if limit and len(idx) > limit:
+            idx = np.sort(rng.choice(idx, size=limit, replace=False))
         parts, ys = [], []
         for side, sign in (('LONG', 1.0), ('SHORT', -1.0)):
             lv = rng.integers(0, len(STOP_GRID_PCT), size=len(idx))
@@ -310,6 +339,20 @@ def run(settings=None, store=None, now=None, universe=None):
         models[tag] = model
         scores[tag] = evaluate_entry(model, data, test, settings)
         report['variants'][tag] = dict(rows=int(len(y)), **scores[tag])
+    for tag, days in LONG_VARIANTS:
+        cand = load_long(tag)
+        if cand is None:
+            continue
+        model, meta = cand
+        if meta.get('names') != data.names + EXTRA_ENTRY:
+            report['variants'][tag] = dict(skipped='other features')
+            continue
+        if meta['train_end'] + horizon > test_start:   # never test on what it has seen
+            report['variants'][tag] = dict(skipped='saw the test window')
+            continue
+        models[tag] = model
+        scores[tag] = evaluate_entry(model, data, test, settings)
+        report['variants'][tag] = dict(rows=meta.get('rows'), trained=meta.get('trained'), **scores[tag])
     report['champion_before'] = current
     report['scores'] = {k: {kk: (None if isinstance(vv, float) and not np.isfinite(vv) else vv) for kk, vv in v.items()} for k, v in scores.items()}
     best = max(scores, key=lambda k: (scores[k]['total'], k == 'champion')) if scores else None
@@ -357,6 +400,71 @@ def run(settings=None, store=None, now=None, universe=None):
     return finish(report)
 
 
+def load_long(tag):
+    import lightgbm as lgb
+    folder = LONG / tag
+    if not (folder / 'meta.json').exists() or not (folder / 'entry.txt').exists():
+        return None
+    meta = json.loads((folder / 'meta.json').read_text(encoding='utf8'))
+    return lgb.Booster(model_file=str(folder / 'entry.txt')), meta
+
+
+def long_trained():
+    """When the long variants were last trained (0 = never), for the service's once-a-day start."""
+    try:
+        return json.loads(LONG_REPORT.read_text(encoding='utf8')).get('started', 0)
+    except (OSError, ValueError):
+        return 0
+
+
+def run_long(settings=None, store=None, now=None, universe=None):
+    """Train the 90 / 180 day entry variants on the same split as the hourly run and save them as candidates."""
+    settings = settings or Settings()
+    store = store or BarStore()
+    rng = np.random.default_rng(int(time.time()))
+    started = time.time()
+    symbols = universe or current_universe(store)
+    last = max((store.last_minute(s) or 0) for s in symbols[:5]) if symbols else 0
+    horizon = settings.label_horizon_min * 60
+    test_end = (now or last + 60) - horizon
+    test_start = test_end - settings.test_hours * 3600
+    train_end = test_start - horizon
+    longest = max(d for _, d in LONG_VARIANTS)
+    data = Dataset(store, symbols, train_end - longest * 86400, test_end, settings,
+                   sparse_before=train_end - settings.train_days * 86400)
+    report = dict(started=started, symbols=len(symbols), rows=int(len(data.time)), features=len(data.names or []),
+                  test=[test_start, test_end], train_end=train_end, variants={})
+    if not len(data.time):
+        report['error'] = 'no data'
+    else:
+        test = (data.time >= test_start) & (data.time < test_end)
+        first = float(data.time.min())
+        for tag, days in LONG_VARIANTS:
+            mask = (data.time >= train_end - days * 86400) & (data.time + horizon <= test_start)
+            if first > train_end - days * 86400 + 7 * 86400:   # history does not reach back that far yet
+                report['variants'][tag] = dict(skipped='history too short')
+                continue
+            X, y = data.entry_training(mask, rng, limit=LONG_ROWS)
+            if len(y) < 5000:
+                report['variants'][tag] = dict(skipped=f'{len(y)} rows')
+                continue
+            model = train_entry(X, y, data.names + EXTRA_ENTRY)
+            del X, y
+            score = evaluate_entry(model, data, test, settings)
+            folder = LONG / tag
+            folder.mkdir(parents=True, exist_ok=True)
+            model.save_model(str(folder / 'entry.tmp'))
+            os.replace(folder / 'entry.tmp', folder / 'entry.txt')
+            meta = dict(names=data.names + EXTRA_ENTRY, tag=tag, days=days, rows=int(mask.sum()), train_end=train_end,
+                        test=report['test'], score=score, trained=time.time())
+            (folder / 'meta.json').write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding='utf8')
+            report['variants'][tag] = dict(rows=int(mask.sum()), **score)
+    report['seconds'] = round(time.time() - started, 1)
+    HOME.mkdir(parents=True, exist_ok=True)
+    LONG_REPORT.write_text(json.dumps(report, ensure_ascii=False, indent=1, default=str), encoding='utf8')
+    return report
+
+
 def finish(report):
     report['seconds'] = round(time.time() - report['started'], 1)
     HOME.mkdir(parents=True, exist_ok=True)
@@ -378,13 +486,13 @@ def main():
     try:
         fd = os.open(LOCK, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     except FileExistsError:
-        if time.time() - LOCK.stat().st_mtime < 3 * 3600:
+        if time.time() - LOCK.stat().st_mtime < 6 * 3600:
             print('training already running');return
         LOCK.unlink(missing_ok=True)
         fd = os.open(LOCK, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     os.close(fd)
     try:
-        report = run()
+        report = run_long() if '--long' in sys.argv else run()
         print(json.dumps(report, ensure_ascii=False, default=str)[:2000])
     finally:
         LOCK.unlink(missing_ok=True)

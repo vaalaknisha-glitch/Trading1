@@ -243,3 +243,66 @@ def test_history_gaps_are_filled_even_after_live_minutes(tmp_path):
     calls.clear()
     asyncio.run(e.fill_candle_gaps('XUSDT', start, now))
     assert not calls                                          # nothing missing: no requests
+
+
+def test_long_history_dataset_chunked_and_sparse(tmp_path):
+    """90/180-day training: features month by month give the same rows as one pass; old decisions are hourly."""
+    from backend.vivaly import train
+    store = BarStore(tmp_path)
+    t, x = walk(10 * 1440, seed=7)
+    for sym in ('BTCUSDT', 'ETHUSDT', 'XUSDT'):
+        store.write(sym, t, x)
+    s = Settings(history_days=2, label_horizon_min=60)
+    start, end = int(t[0]) + 3 * 86400, int(t[0]) + 9 * 86400
+    one = train.Dataset(store, ['XUSDT'], start, end, s)
+    data = train.Dataset(store, ['XUSDT'], start, end, s)
+    tt, raw = data.load('XUSDT')
+    at = data.x_parts[0][1]
+    names, m, lab = data.chunked(tt, raw, at, s, chunk_days=2)
+    full = one.matrix[:, :len(names)]
+    close = np.isclose(m, full, rtol=1e-3, atol=1e-6, equal_nan=True)
+    # only indicators longer than the warm-up (history_days, as in the live ring) may differ
+    short = [j for j, n in enumerate(names) if n.startswith('m1_')]
+    assert close[:, short].mean() > 0.99
+    assert np.allclose(lab['LONG'], one.labels['LONG'], equal_nan=True)
+    sparse = train.Dataset(store, ['XUSDT'], start, end, s, sparse_before=start + 3 * 86400)
+    old = sparse.time < start + 3 * 86400
+    assert old.any() and (sparse.time[old] % 3600 == 0).all()
+    assert (sparse.time[~old] % 900 == 0).all() and (sparse.time[~old] % 3600 != 0).any()
+
+
+def test_deep_history_uses_month_files(tmp_path, monkeypatch):
+    """Long history: one month file per finished month, day files only for the recent days without a month file."""
+    import asyncio
+    from backend.vivaly import engine as engine_mod
+    store = BarStore(tmp_path)
+    today = 1_790_000_000 // 86400
+    calls = []
+
+    class Feed:
+        def now(self):
+            return today * 86400 + 3600
+
+        async def backfill_klines_month(self, sym, y, m):
+            calls.append(('month', y, m))
+            return (y, m) != gap      # one month file missing although the coin traded before and after
+
+        async def backfill_klines_archive(self, sym, day):
+            calls.append(('day', day))
+
+        async def backfill_metrics(self, sym, day):
+            calls.append(('metrics', day))
+
+        async def backfill_funding(self, sym, start):
+            calls.append(('funding', start))
+
+    e = engine_mod.Engine.__new__(engine_mod.Engine)
+    e.bars, e.feed, e.settings = store, Feed(), Settings()
+    first = today - 204
+    gap = engine_mod.time.gmtime((today - 120) * 86400)[:2]
+    asyncio.run(e.load_deep('XUSDT', first))
+    months = [c for c in calls if c[0] == 'month']
+    assert len(months) == len(set(months)) and 4 <= len(months) <= 6   # 204 - 53 days of normal history
+    days = [c[1] for c in calls if c[0] == 'day']
+    assert days and all(engine_mod.time.gmtime(d * 86400)[:2] == gap for d in days)
+    assert ('funding', first * 86400) in calls
