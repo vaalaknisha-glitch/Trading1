@@ -1,16 +1,25 @@
-"""Hourly training of the entry and exit AI with champion / challenger selection.
+"""Hourly training of the entry and exit AI.
 
-Every hour: several variants (training window 7 / 14 / 30 days) are trained on decisions that end before the test
-window; each one and the current champion trade the last `test_hours` of decisions none of them saw. The variant with
-the larger total result after costs becomes the champion. Exit AI: always on (owner 26.10): the new exit AI
-against the current one on whole test trades checked every 5 minutes, with its closing threshold; "no exit AI"
-(stop and break-even only) is reported for comparison.
+Owner 26.10 (audit): no choice on one 6 h window, no 18 h old model, no 100 % shorts. Every hour:
+- recipes (training window 7 / 14 / 30 days, and the time cost per hour held 0 / 0.05 / 0.15 %) are each trained twice:
+  an evaluation model on decisions that end before the last `test_hours` (48 h), which then trades those hours in a
+  portfolio like the bot's (at most 10 positions, one per coin, each held until its stop / break-even / 6 h);
+  and the working model on everything with complete labels (up to now - 6 h);
+- every working model of the previous hours is also scored on the decisions that came after it was trained (a true
+  forward test, kept for `ledger_hours`); once the recipes have `ledger_min_hours` of it, they are compared on it;
+- the best recipe trades with its fresh working model; another recipe replaces it only when clearly better;
+- target: net result after costs minus the time cost, relative to the average coin at the same moment (same side and
+  stop level), so the AI learns which coins are better rather than "the market fell, short everything".
+Long variants (60 ... 360 days, python -m backend.vivaly.train --long) train a working model once a day and join the
+comparison through the forward test. Exit AI: always on; its closing threshold is chosen on the first half of the test
+trades and checked on the second half, then it is retrained on everything.
 
 Run: python -m backend.vivaly.train   (the service starts it every hour, below normal priority)
-     python -m backend.vivaly.train --long   (90 / 180 day variants, once a day when the long history is loaded)
+     python -m backend.vivaly.train --long <days of history>
 """
 import json
 import os
+import shutil
 import sys
 import time
 import numpy as np
@@ -19,23 +28,30 @@ from .config import HOME, STOP_GRID_PCT, Settings
 from . import features, labels
 
 MODELS = HOME / 'models'
+RECIPE_MODELS = MODELS / 'recipes'
 REPORT = HOME / 'training.json'
 HISTORY = HOME / 'training_history.jsonl'
+LEDGER = HOME / 'ledger.json'
 LOCK = HOME / 'train.lock'
 EXTRA_ENTRY = ['side', 'stop_pct', 'stop_to_atr_5', 'stop_to_atr_60']
-VARIANTS = (('d7', 7), ('d14', 14), ('d30', 30))
+STATE = ['pos_unrealized', 'pos_best', 'pos_hours', 'pos_stop_pct', 'pos_to_stop', 'pos_be_on', 'pos_side']
+NEEDED = ('m5_atr_14', 'm60_atr_14')       # entry_extra uses them
+DROP = ('book_known', 'liq_known')          # "this row is from the last days" flags, never learned
+MIN_FINITE = 0.5                            # a feature is used only when known on at least half of the training rows
+# recipe: (tag, days, time cost % per hour held; None = settings.hold_cost_pct_per_h)
+VARIANTS = (('d7', 7, None), ('d14', 14, None), ('d30', 30, None), ('d14_t0', 14, 0.0), ('d14_t15', 14, 0.15))
 # Owner 26.10: also long history so the AI sees other market regimes: 60, 90 ... 360 days, each as soon as the
-# background download reaches it. Trained once a day and after every new 30 days (python -m backend.vivaly.train
-# --long) on decisions every 15 min for the last 30 days and every 60 min before that (memory), kept in
-# models/long/<tag> and compared with the others on every hourly test.
-LONG_VARIANTS = tuple((f'd{d}', d) for d in range(60, 361, 30))
+# background download reaches it; decisions every 15 min for the last 30 days and every 60 min before that (memory).
+LONG_VARIANTS = tuple((f'd{d}', d, None) for d in range(60, 361, 30))
 LONG = MODELS / 'long'
 LONG_REPORT = HOME / 'training_long.json'
 LONG_ROWS = 400_000          # at most this many decision rows per long variant (x2 sides) to fit in memory
 # Exit AI is checked every EXIT_STEP minutes (owner 26.10: checked every minute it closed 193 of 199 paper trades
-# after a median 6 minutes); it closes when it expects holding to lose more than a threshold picked on the test.
+# after a median 6 minutes); it closes when it expects holding (minus the time cost) to lose more than a threshold.
 EXIT_STEP = 5
-EXIT_THRESHOLDS = (0.1, 0.2, 0.3, 0.5, 0.75, 1.0, 1.5, 2.0)
+EXIT_THRESHOLDS = (0.0, 0.1, 0.2, 0.3, 0.5, 0.75, 1.0, 1.5, 2.0)
+MAX_POSITIONS = 10
+KEEP_MODELS = 72             # champion folders kept (one per hour = 3 days); older ones are removed
 PARAMS = dict(objective='huber', alpha=1.0, learning_rate=0.05, num_leaves=31, min_data_in_leaf=200,
               feature_fraction=0.5, bagging_fraction=0.7, bagging_freq=1, lambda_l2=10.0, verbose=-1)
 
@@ -61,21 +77,70 @@ def candidates(names, matrix):
     return np.hstack([base, extra])
 
 
+def columns(names, wanted):
+    """Positions of the model's features among the computed ones, None when one is missing."""
+    pos = {n: i for i, n in enumerate(names)}
+    if any(n not in pos for n in wanted):
+        return None
+    return [pos[n] for n in wanted]
+
+
+def entry_predict(booster, model_names, names, matrix):
+    """Predicted value (markets x 16, side-major) of an entry model whose meta names are model_names (its features +
+    EXTRA_ENTRY); names / matrix: all computed features. None when the model needs a feature that is not computed."""
+    base = list(model_names[:-len(EXTRA_ENTRY)])
+    cols = columns(names, base)
+    if cols is None:
+        return None
+    if not len(matrix):
+        return np.empty((0, 2 * len(STOP_GRID_PCT)))
+    return booster.predict(candidates(base, matrix[:, cols]), num_threads=threads()).reshape(len(matrix), -1)
+
+
+def select(names, matrix, rng, sample=50_000):
+    """Features used by one model: known on at least MIN_FINITE of its training rows (the archive history has no
+    order book, premium or liquidations), without the DROP flags."""
+    if len(matrix) > sample:
+        matrix = matrix[np.sort(rng.choice(len(matrix), size=sample, replace=False))]
+    share = np.isfinite(matrix).mean(0) if len(matrix) else np.zeros(len(names))
+    return [n for n, s in zip(names, share) if n not in DROP and (s >= MIN_FINITE or n in NEEDED)]
+
+
+def group_mean(groups, values, min_count=10):
+    """Mean over the rows with the same group (decision time) per column, NaN-aware; NaN with fewer than min_count."""
+    order = np.argsort(groups, kind='stable')
+    g = groups[order]
+    starts = np.r_[0, np.flatnonzero(np.diff(g)) + 1]
+    v = values[order].astype(np.float64)
+    ok = np.isfinite(v)
+    sums = np.add.reduceat(np.where(ok, v, 0.0), starts, axis=0)
+    counts = np.add.reduceat(ok.astype(np.int64), starts, axis=0)
+    with np.errstate(all='ignore'):
+        mean = np.where(counts >= min_count, sums / counts, np.nan)
+    sizes = np.diff(np.r_[starts, len(g)])
+    out = np.empty_like(v)
+    out[order] = np.repeat(mean, sizes, axis=0)
+    return out.astype(np.float32)
+
+
 class Dataset:
-    """Feature rows at decision times for all coins, with labels for every side and stop level."""
+    """Feature rows at decision times for all coins, with labels (net % after costs, minutes held) for every side and
+    stop level and the average of all coins at the same moment."""
 
     def __init__(self, store, symbols, start, end, settings, every_min=15, sparse_before=None, sparse_min=60,
                  chunk_days=30):
-        self.names, self.rows, self.times, self.symbols, self.labels = None, [], [], [], {'LONG': [], 'SHORT': []}
+        self.names, self.rows, self.times, self.symbols = None, [], [], []
+        self.labels, self.held = {'LONG': [], 'SHORT': []}, {'LONG': [], 'SHORT': []}
         self.x_parts = []
+        self.settings = settings
         warm = settings.history_days * 86400
         ref = self.ref = {}
         self.store, self.span = store, (start - warm, end + settings.label_horizon_min * 60 + 60)
         for tag, sym in (('btc', 'BTCUSDT'), ('eth', 'ETHUSDT')):
-            t, x = store.load(sym, start - warm, end + settings.label_horizon_min * 60 + 60)
+            t, x = store.load(sym, *self.span)
             ref[tag] = fill(x)[:, C['close']] if len(x) and np.isfinite(x[:, C['close']]).any() else None
         for sym in symbols:
-            t, raw = store.load(sym, start - warm, end + settings.label_horizon_min * 60 + 60)
+            t, raw = store.load(sym, *self.span)
             if not len(t) or np.isfinite(raw[:, C['close']]).sum() < 1440 * 3:
                 continue
             step = np.where(t < sparse_before, sparse_min, every_min) if sparse_before else every_min
@@ -85,59 +150,81 @@ class Dataset:
                 continue
             if end - start <= 60 * 86400:
                 names, m = features.compute(t, raw, at, ref['btc'], ref['eth'])
-                lab, _ = labels.entry_labels(t, fill(raw), at, STOP_GRID_PCT, settings)
+                lab, held = labels.entry_labels(t, fill(raw), at, STOP_GRID_PCT, settings, raw)
             else:
-                names, m, lab = self.chunked(t, raw, at, settings, chunk_days)
+                names, m, lab, held = self.chunked(t, raw, at, settings, chunk_days)
             self.names = names
             self.rows.append(m)
             self.times.append(t[at] + 60)
             self.symbols.extend([sym] * len(at))
             for s in lab:
                 self.labels[s].append(lab[s].astype(np.float32))
+                self.held[s].append(np.clip(held[s], -1, 32000).astype(np.int16))
             self.x_parts.append((sym, at, sum(len(r) for r in self.rows) - len(at)))
         if self.rows:
             self.matrix = np.vstack(self.rows)
             self.time = np.concatenate(self.times)
             self.names, self.matrix = features.cross_section(self.names, self.matrix, self.time)
             self.labels = {s: np.vstack(v) for s, v in self.labels.items()}
+            self.held = {s: np.vstack(v) for s, v in self.held.items()}
+            hours = {s: np.where(self.held[s] >= 0, self.held[s], np.nan).astype(np.float32) / 60 for s in self.held}
+            self.market = {s: group_mean(self.time, self.labels[s]) for s in self.labels}
+            self.market_hours = {s: group_mean(self.time, hours[s]) for s in self.labels}
         else:
             self.matrix, self.time = np.empty((0, 0), np.float32), np.empty(0)
+        self.symbol = np.array(self.symbols)
         self.rows = self.times = None
 
     def chunked(self, t, raw, at, settings, chunk_days):
         """Long history: features and labels month by month (each with its warm-up before and label horizon after),
         so memory does not grow with the length of the history."""
         warm, after = settings.history_days * 1440, settings.label_horizon_min + 2
-        parts, labs, names = [], {'LONG': [], 'SHORT': []}, None
+        parts, labs, helds, names = [], {'LONG': [], 'SHORT': []}, {'LONG': [], 'SHORT': []}, None
         for seg in np.split(at, np.flatnonzero(np.diff(at // (chunk_days * 1440))) + 1):
             lo, hi = max(0, int(seg[0]) - warm), min(len(t), int(seg[-1]) + after)
             ref = [r[lo:hi] if r is not None else None for r in (self.ref['btc'], self.ref['eth'])]
             names, m = features.compute(t[lo:hi], raw[lo:hi], seg - lo, *ref)
-            lab, _ = labels.entry_labels(t[lo:hi], fill(raw[lo:hi]), seg - lo, STOP_GRID_PCT, settings)
+            lab, held = labels.entry_labels(t[lo:hi], fill(raw[lo:hi]), seg - lo, STOP_GRID_PCT, settings, raw[lo:hi])
             parts.append(m)
             for k in labs:
                 labs[k].append(lab[k])
-        return names, np.vstack(parts), {k: np.vstack(v) for k, v in labs.items()}
+                helds[k].append(held[k])
+        return (names, np.vstack(parts), {k: np.vstack(v) for k, v in labs.items()},
+                {k: np.vstack(v) for k, v in helds.items()})
 
     def load(self, sym):
         t, raw = self.store.load(sym, *self.span)
         return t, raw
 
-    def entry_training(self, mask, rng, limit=None):
-        """One random stop level per (row, side): the level is an input, so the model learns all levels."""
+    def target(self, side, idx, level, lam):
+        """Training target: (net - time cost) of this coin minus the same for the average coin at that moment, minus
+        the round-trip cost (an average coin is worth "only the costs")."""
+        lv = (idx, level)
+        held = self.held[side][lv].astype(np.float64)
+        own = self.labels[side][lv] - lam * np.where(held >= 0, held, np.nan) / 60
+        market = self.market[side][lv] - lam * self.market_hours[side][lv]
+        return own - market - self.settings.round_trip_cost() * 100
+
+    def entry_training(self, mask, rng, lam, limit=None):
+        """One random stop level per (row, side): the level is an input, so the model learns all levels.
+        Returns (X, y, feature names of X)."""
         idx = np.flatnonzero(mask)
         if limit and len(idx) > limit:
             idx = np.sort(rng.choice(idx, size=limit, replace=False))
+        use = select(self.names, self.matrix[idx], rng)
+        cols = columns(self.names, use)
         parts, ys = [], []
         for side, sign in (('LONG', 1.0), ('SHORT', -1.0)):
             lv = rng.integers(0, len(STOP_GRID_PCT), size=len(idx))
-            y = self.labels[side][idx, lv]
+            y = self.target(side, idx, lv, lam)
             ok = np.isfinite(y)
-            base = self.matrix[idx[ok]]
+            base = self.matrix[idx[ok]][:, cols]
             stops = np.asarray(STOP_GRID_PCT)[lv[ok]]
-            parts.append(np.hstack([base, entry_extra(self.names, base, np.full(ok.sum(), sign), stops)]))
+            parts.append(np.hstack([base, entry_extra(use, base, np.full(ok.sum(), sign), stops)]))
             ys.append(y[ok])
-        return np.vstack(parts), np.clip(np.concatenate(ys), -10, 10)
+        if not parts or not sum(len(v) for v in ys):
+            return np.empty((0, len(use) + len(EXTRA_ENTRY)), np.float32), np.empty(0), use + EXTRA_ENTRY
+        return np.vstack(parts), np.clip(np.concatenate(ys), -10, 10), use + EXTRA_ENTRY
 
 
 def train_entry(X, y, names, rounds=300):
@@ -147,7 +234,7 @@ def train_entry(X, y, names, rounds=300):
 
 
 def choose(pred, settings, stop_ok=None):
-    """pred: (markets x 16) predicted net % for side-major (LONG levels, SHORT levels). Best allowed choice per market."""
+    """pred: (markets x 16) predicted value for side-major (LONG levels, SHORT levels). Best allowed choice per market."""
     p = pred.copy()
     if stop_ok is not None:
         p[:, ~np.tile(stop_ok, 2)] = -np.inf
@@ -158,82 +245,94 @@ def choose(pred, settings, stop_ok=None):
     return side, level, value, value >= settings.min_edge_pct
 
 
-def evaluate_entry(model, data, mask, settings):
-    """Trade the test rows: best side/level per market when the AI expects >= min_edge. Total and count."""
+def portfolio(times, symbols, value, take, result, held, slots=MAX_POSITIONS, side=None, lam=0.0):
+    """Trade the rows like the bot: decisions in time order, best value first, at most `slots` open positions and one
+    per coin, each open until its exit (minutes held). Returns the summary (results in % of notional after costs)."""
+    ok = take & np.isfinite(result) & (held > 0)
+    idx = np.flatnonzero(ok)
+    idx = idx[np.lexsort((-value[idx], times[idx]))]
+    busy, ends, picked = {}, [], []
+    for i in idx:
+        t = times[i]
+        ends = [e for e in ends if e > t]
+        if len(ends) >= slots or busy.get(symbols[i], 0) > t:
+            continue
+        end = t + held[i] * 60
+        ends.append(end)
+        busy[symbols[i]] = end
+        picked.append(i)
+    picked = np.asarray(picked, dtype=np.int64)
+    out = dict(total=0.0, trades=0, mean=None, win=None, hours=None, long=0, short=0, long_total=0.0, short_total=0.0,
+               value=0.0)
+    if not len(picked):
+        return out
+    r, h = result[picked], held[picked] / 60
+    out.update(total=round(float(r.sum()), 3), trades=int(len(picked)), mean=round(float(r.mean()), 4),
+               win=round(float((r > 0).mean()), 3), hours=round(float(h.mean()), 2),
+               value=round(float((r - lam * h).sum()), 3))
+    if side is not None:
+        s = side[picked]
+        out.update(long=int((s > 0).sum()), short=int((s < 0).sum()), long_total=round(float(r[s > 0].sum()), 3),
+                   short_total=round(float(r[s < 0].sum()), 3))
+    return out
+
+
+def evaluate_entry(model, model_names, data, mask, settings, lam=None):
+    """Portfolio trading of the rows in mask: best side / level per market when the AI expects >= min_edge."""
+    lam = settings.hold_cost_pct_per_h if lam is None else lam
     idx = np.flatnonzero(mask)
     if model is None or not len(idx):
-        return dict(total=0.0, trades=0, mean=None)
-    X = candidates(data.names, data.matrix[idx])
-    pred = model.predict(X, num_threads=threads()).reshape(len(idx), -1)
+        return portfolio(np.empty(0), np.empty(0), np.empty(0), np.empty(0, bool), np.empty(0), np.empty(0))
+    pred = entry_predict(model, model_names, data.names, data.matrix[idx])
+    if pred is None:
+        return dict(total=None, trades=0, note='other features')
     side, level, value, take = choose(pred, settings)
     res = np.where(side == 1, data.labels['LONG'][idx, level], data.labels['SHORT'][idx, level])
-    take &= np.isfinite(res)
-    # one trade per coin at a time is not modelled here; the same coin can repeat every 15 min in the test
-    total = float(np.nansum(res[take]))
-    return dict(total=round(total, 3), trades=int(take.sum()), mean=round(float(res[take].mean()), 4) if take.any() else None,
-                win=round(float((res[take] > 0).mean()), 3) if take.any() else None)
+    held = np.where(side == 1, data.held['LONG'][idx, level], data.held['SHORT'][idx, level]).astype(np.float64)
+    out = portfolio(data.time[idx], data.symbol[idx], value, take, res, held, side=side, lam=lam)
+    out['above_edge'] = int(take.sum())
+    return out
 
 
-def exit_picks(data, model, mask, settings, rng):
-    """Trades for the exit AI: the entries the entry AI likes most (top 30 % of its scores), or random candidates
-    when there is no entry AI. Yields (symbol, minute arrays, (entry minute, side, stop %))."""
-    for sym, at, offset in data.x_parts:
-        sel = np.flatnonzero(mask[offset:offset + len(at)])
-        if not len(sel):
-            continue
-        use = offset + sel
-        if model is not None:
-            pred = model.predict(candidates(data.names, data.matrix[use]), num_threads=threads()).reshape(len(use), -1)
-            side, level, value, _ = choose(pred, settings)
-            pick = np.flatnonzero(value >= np.quantile(value, 0.7))
-        else:
-            side = rng.choice([1, -1], size=len(use))
-            level = rng.integers(0, len(STOP_GRID_PCT), size=len(use))
-            pick = np.arange(len(use))
-        if not len(pick):
-            continue
-        t, raw = data.load(sym)
-        yield sym, t, fill(raw), (at[sel[pick]], side[pick].astype(float), np.asarray(STOP_GRID_PCT)[level[pick]])
+def baselines(data, mask, settings, rng):
+    """Random entries with one side for all (stop level 2 %), same portfolio rules: the market's own result."""
+    idx = np.flatnonzero(mask)
+    level = STOP_GRID_PCT.index(2.0)
+    out = {}
+    for side in ('LONG', 'SHORT'):
+        res, held = data.labels[side][idx, level], data.held[side][idx, level].astype(np.float64)
+        out['all_' + side.lower()] = portfolio(data.time[idx], data.symbol[idx], rng.random(len(idx)),
+                                               np.ones(len(idx), bool), res, held, lam=settings.hold_cost_pct_per_h)
+    return out
 
 
-def exit_dataset(data, model, mask, settings, rng):
-    """Training rows for the exit AI. Returns per coin (symbol, minute rows) plus position states and targets."""
-    out_rows, states, targets, names = [], [], [], None
-    for sym, t, x, trades in exit_picks(data, model, mask, settings, rng):
-        p, st, names, tg = labels.exit_rows(t, x, trades, settings, checkpoints=4, rng=rng)
-        if len(p):
-            out_rows.append((sym, p))
-            states.append(st)
-            targets.append(tg)
-    return out_rows, states, targets, names
+# ------------------------------------------------------------------ models on disk
+def save_booster(model, folder, meta, name='entry'):
+    folder.mkdir(parents=True, exist_ok=True)
+    model.save_model(str(folder / f'{name}.tmp'))
+    os.replace(folder / f'{name}.tmp', folder / f'{name}.txt')
+    (folder / 'meta.tmp').write_text(json.dumps(meta, ensure_ascii=False, indent=1, default=str), encoding='utf8')
+    os.replace(folder / 'meta.tmp', folder / 'meta.json')
 
 
-def exit_test(data, model, mask, settings, rng):
-    """Whole test trades, checked every EXIT_STEP minutes like the bot does. Returns (rows, states, trade number per
-    row, result if closed there per row, rule result per trade), trade numbers running over all coins."""
-    rows, states, tids, nows, rules = [], [], [], [], []
-    for sym, t, x, trades in exit_picks(data, model, mask, settings, rng):
-        p, st, tid, now, rule = labels.exit_paths(t, x, trades, settings, step=EXIT_STEP)
-        base = sum(len(r) for r in rules)
-        rules.append(rule)
-        if len(p):
-            rows.append((sym, p))
-            states.append(st)
-            tids.append(tid + base)
-            nows.append(now)
-    if not rules:
-        return [], [], np.empty(0, np.int64), np.empty(0), np.empty(0)
-    return (rows, states, np.concatenate(tids) if tids else np.empty(0, np.int64),
-            np.concatenate(nows) if nows else np.empty(0), np.concatenate(rules))
+def load_booster(folder, name='entry'):
+    import lightgbm as lgb
+    if not (folder / 'meta.json').exists() or not (folder / f'{name}.txt').exists():
+        return None
+    meta = json.loads((folder / 'meta.json').read_text(encoding='utf8'))
+    return lgb.Booster(model_file=str(folder / f'{name}.txt')), meta
 
 
-def exit_matrix(data, rows, states):
-    names, parts = None, []
-    for (sym, p), st in zip(rows, states):
-        t, raw = data.load(sym)
-        names, m = features.compute(t, raw, p, data.ref['btc'], data.ref['eth'])
-        parts.append(np.hstack([m, st]))
-    return names, parts
+def load_long(tag):
+    return load_booster(LONG / tag)
+
+
+def working(tag):
+    """The recipe's newest working model: (booster, meta) or None. meta: names, fit_end (last decision it learned)."""
+    got = load_booster((LONG if tag in dict((t, d) for t, d, _ in LONG_VARIANTS) else RECIPE_MODELS) / tag)
+    if got and 'fit_end' not in got[1]:
+        got[1]['fit_end'] = got[1].get('train_end', 0)   # long models of PR #94/#95
+    return got
 
 
 def save(entry, exit_, meta):
@@ -243,7 +342,8 @@ def save(entry, exit_, meta):
     entry.save_model(str(folder / 'entry.txt'))
     if exit_ is not None:
         exit_.save_model(str(folder / 'exit.txt'))
-    (folder / 'meta.json').write_text(json.dumps({**meta, 'id': stamp}, ensure_ascii=False, indent=1), encoding='utf8')
+    (folder / 'meta.json').write_text(json.dumps({**meta, 'id': stamp}, ensure_ascii=False, indent=1, default=str),
+                                      encoding='utf8')
     return stamp
 
 
@@ -256,49 +356,195 @@ def load(model_id):
     return entry, exit_, meta
 
 
-def champion_id():
+def champion_info():
     p = MODELS / 'champion.json'
-    return json.loads(p.read_text(encoding='utf8')).get('id') if p.exists() else None
+    try:
+        return json.loads(p.read_text(encoding='utf8')) if p.exists() else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def champion_id():
+    return champion_info().get('id')
 
 
 def set_champion(model_id, info):
     MODELS.mkdir(parents=True, exist_ok=True)
-    p, since = MODELS / 'champion.json', time.time()
-    if p.exists():
-        old = json.loads(p.read_text(encoding='utf8'))
-        since = old.get('since', since) if old.get('id') == model_id else since
-        if old.get('id') == model_id:
-            info = {**old, **{k: v for k, v in info.items() if k not in ('entry', 'exit')}}
+    old, since = champion_info(), time.time()
+    if old.get('recipe') and old.get('recipe') == info.get('recipe'):
+        since = old.get('since', since)
     tmp = MODELS / 'champion.tmp'
     tmp.write_text(json.dumps({**info, 'id': model_id, 'since': since}, ensure_ascii=False), encoding='utf8')
     tmp.replace(MODELS / 'champion.json')
 
 
-def evaluate_exit(model, parts, test):
-    """Sum over the test trades (% of notional, before costs, which every trade pays once anyway) when the trade is
-    closed at the first check where the exit AI expects holding to lose more than the threshold, else by the rule.
-    The threshold is chosen from EXIT_THRESHOLDS on this test; model None = rule only."""
-    _, _, tid, now, rule = test
-    ok = np.isfinite(rule)
-    base = dict(total=round(float(rule[ok].sum()), 3), trades=int(ok.sum()), closes=0)
-    if model is None or not parts:
-        return base
-    pred = model.predict(np.vstack(parts), num_threads=threads())
-    best = None
-    for th in EXIT_THRESHOLDS:
-        res = rule.copy()
-        flag = np.flatnonzero(pred < -th)
-        if len(flag):
-            first, at = np.unique(tid[flag], return_index=True)   # rows are in time order inside each trade
-            res[first] = now[flag[at]]
-        else:
-            first = []
-        r = dict(total=round(float(res[ok].sum()), 3), trades=int(ok.sum()), closes=int(len(first)), threshold=th)
-        if best is None or r['total'] > best['total']:
-            best = r
+def prune(keep_id):
+    """Hourly champion folders older than the last KEEP_MODELS (the working one is always kept)."""
+    stamps = sorted(p.name for p in MODELS.iterdir() if p.is_dir() and p.name[:8].isdigit() and '-' in p.name)
+    for name in stamps[:-KEEP_MODELS]:
+        if name != keep_id:
+            shutil.rmtree(MODELS / name, ignore_errors=True)
+
+
+# ------------------------------------------------------------------ forward test of the working models
+def read_ledger():
+    try:
+        return json.loads(LEDGER.read_text(encoding='utf8'))
+    except (OSError, ValueError):
+        return {}
+
+
+def update_ledger(ledger, data, upto, settings, tags):
+    """Score each recipe's working model on the decisions after it was trained and not scored yet (up to `upto`)."""
+    keep_from = upto - settings.ledger_hours * 3600
+    for tag in tags:
+        got = working(tag)
+        if got is None:
+            continue
+        model, meta = got
+        book = ledger.setdefault(tag, dict(until=0, entries=[]))
+        lo = max(float(meta['fit_end']), float(book.get('until', 0)))
+        mask = (data.time > lo) & (data.time <= upto)
+        if mask.any():
+            lam = meta.get('lam', settings.hold_cost_pct_per_h)
+            r = evaluate_entry(model, meta['names'], data, mask, settings, lam)
+            if r.get('total') is not None:
+                book['entries'].append(dict(lo=lo, hi=upto, model=meta.get('trained'), **{k: r[k] for k in (
+                    'total', 'trades', 'value', 'long', 'short', 'long_total', 'short_total')}))
+            book['until'] = upto
+        book['entries'] = [e for e in book['entries'] if e['hi'] > keep_from]
+    return ledger
+
+
+def ledger_score(book):
+    """Forward result per 24 h over the kept hours, and the hours covered."""
+    entries = book.get('entries', []) if book else []
+    hours = sum(e['hi'] - e['lo'] for e in entries) / 3600
+    if not hours:
+        return None, 0.0
+    return round(sum(e['total'] for e in entries) / hours * 24, 3), round(hours, 1)
+
+
+def pick(scores, current, margin):
+    """Best recipe by score; the current one stays unless another beats it by `margin`."""
+    have = {k: v for k, v in scores.items() if v is not None}
+    if not have:
+        return None
+    best = max(have, key=lambda k: (have[k], k == current))
+    if current in have and best != current and have[best] < have[current] + margin:
+        return current
     return best
 
 
+# ------------------------------------------------------------------ exit AI
+def exit_picks(data, model, model_names, mask, settings, rng):
+    """Trades for the exit AI: the entries the entry AI likes most (top 30 % of its scores), or random candidates
+    when there is no entry AI. Yields (symbol, minutes, filled rows, (entry minute, side, stop %))."""
+    for sym, at, offset in data.x_parts:
+        sel = np.flatnonzero(mask[offset:offset + len(at)])
+        if not len(sel):
+            continue
+        use = offset + sel
+        pred = entry_predict(model, model_names, data.names, data.matrix[use]) if model is not None else None
+        if pred is not None:
+            side, level, value, _ = choose(pred, settings)
+            pick_ = np.flatnonzero(value >= np.quantile(value, 0.7))
+        else:
+            side = rng.choice([1, -1], size=len(use))
+            level = rng.integers(0, len(STOP_GRID_PCT), size=len(use))
+            pick_ = np.arange(len(use))
+        if not len(pick_):
+            continue
+        t, raw = data.load(sym)
+        yield sym, t, fill(raw), (at[sel[pick_]], side[pick_].astype(float), np.asarray(STOP_GRID_PCT)[level[pick_]])
+
+
+def exit_dataset(data, model, model_names, mask, settings, rng):
+    """Training rows for the exit AI: per coin (symbol, minute rows), position states, targets."""
+    out_rows, states, targets = [], [], []
+    for sym, t, x, trades in exit_picks(data, model, model_names, mask, settings, rng):
+        p, st, _, tg = labels.exit_rows(t, x, trades, settings, checkpoints=4, rng=rng)
+        if len(p):
+            out_rows.append((sym, p))
+            states.append(st)
+            targets.append(tg)
+    return out_rows, states, targets
+
+
+def exit_test(data, model, model_names, mask, settings, rng):
+    """Whole test trades, checked every EXIT_STEP minutes like the bot does. Returns (rows, states, trade number per
+    row, result if closed there per row, rule result per trade, rule minutes per trade, entry time per trade)."""
+    rows, states, tids, nows, rules, mins, starts = [], [], [], [], [], [], []
+    for sym, t, x, trades in exit_picks(data, model, model_names, mask, settings, rng):
+        p, st, tid, now, rule, m = labels.exit_paths(t, x, trades, settings, step=EXIT_STEP)
+        base = sum(len(r) for r in rules)
+        rules.append(rule)
+        mins.append(m)
+        starts.append(t[trades[0]])
+        if len(p):
+            rows.append((sym, p))
+            states.append(st)
+            tids.append(tid + base)
+            nows.append(now)
+    if not rules:
+        return [], [], np.empty(0, np.int64), np.empty(0), np.empty(0), np.empty(0), np.empty(0)
+    cat = lambda v, dt: np.concatenate(v) if v else np.empty(0, dt)
+    return (rows, states, cat(tids, np.int64), cat(nows, float), np.concatenate(rules), np.concatenate(mins),
+            np.concatenate(starts))
+
+
+def exit_matrix(data, rows, states):
+    names, parts = None, []
+    for (sym, p), st in zip(rows, states):
+        t, raw = data.load(sym)
+        names, m = features.compute(t, raw, p, data.ref['btc'], data.ref['eth'])
+        parts.append(np.hstack([m, st]))
+    return (names or []) + STATE, parts
+
+
+def evaluate_exit(pred, test, part, settings, threshold=None):
+    """Sum over the test trades in `part` (% of notional before costs, which every trade pays once anyway; value =
+    sum minus the time cost) for the given threshold, or the best threshold by value. pred None = stop / BE only."""
+    _, states, tid, now, rule, mins, _ = test
+    lam = settings.hold_cost_pct_per_h
+    ok = part & np.isfinite(rule)
+    pos_hours = np.vstack(states)[:, STATE.index('pos_hours')] if states else np.empty(0)
+
+    def score(th):
+        res, hours = rule.copy(), mins / 60
+        closes = 0
+        if pred is not None and len(tid) and th is not None:
+            flag = np.flatnonzero(pred < -th)
+            if len(flag):
+                first, at = np.unique(tid[flag], return_index=True)
+                res, hours = res.copy(), hours.copy()
+                res[first] = now[flag[at]]
+                hours[first] = pos_hours[flag[at]]
+                closes = int(ok[first].sum())
+        return dict(total=round(float(res[ok].sum()), 3), value=round(float((res[ok] - lam * hours[ok]).sum()), 3),
+                    trades=int(ok.sum()), closes=closes, hours=round(float(hours[ok].mean()), 2) if ok.any() else None,
+                    threshold=th)
+
+    if pred is None:
+        return score(None)
+    if threshold is not None:
+        return score(threshold)
+    return max((score(th) for th in EXIT_THRESHOLDS), key=lambda r: r['value'])
+
+
+def train_exit(X, y, names):
+    import lightgbm as lgb
+    return lgb.train({**PARAMS, 'num_threads': threads()}, lgb.Dataset(X, y, feature_name=names), 200)
+
+
+def exit_predict(booster, model_names, names, parts):
+    cols = columns(names, model_names)
+    if cols is None or not parts:
+        return None
+    return booster.predict(np.vstack(parts)[:, cols], num_threads=threads())
+
+
+# ------------------------------------------------------------------ hourly run
 def run(settings=None, store=None, now=None, universe=None):
     settings = settings or Settings()
     store = store or BarStore()
@@ -308,106 +554,144 @@ def run(settings=None, store=None, now=None, universe=None):
     last = max((store.last_minute(s) or 0) for s in symbols[:5]) if symbols else 0
     end_data = (now or last + 60)
     horizon = settings.label_horizon_min * 60
-    test_end = end_data - horizon
+    complete = end_data - horizon                 # decisions up to here have their whole label
+    test_end = complete
     test_start = test_end - settings.test_hours * 3600
-    train_end = test_start - horizon
-    longest = max(d for _, d in VARIANTS)
-    data = Dataset(store, symbols, train_end - longest * 86400, test_end, settings)
+    train_end = test_start - horizon              # evaluation models: labels end before the test
+    longest = max(d for _, d, _ in VARIANTS)
+    data = Dataset(store, symbols, train_end - longest * 86400, complete, settings)
     report = dict(started=started, symbols=len(symbols), rows=int(len(data.time)), features=len(data.names or []),
-                  test=[test_start, test_end], train_end=train_end, variants={})
+                  test=[test_start, test_end], train_end=train_end, fit_end=complete, variants={}, kind='hourly')
     if not len(data.time):
         report['error'] = 'no data'
         return finish(report)
+    info = champion_info()
+    current = info.get('recipe')
+    if not current and info.get('id'):
+        try:
+            current = load(info['id'])[2].get('entry_variant')
+        except Exception:
+            current = None
+    champ = None
+    if info.get('id'):
+        try:
+            champ = load(info['id'])
+        except Exception:
+            champ = None
+    report['champion_before'] = info.get('id')
+    report['recipe_before'] = current
+    report['champion_trained'] = champ[2].get('trained') if champ else None
     test = (data.time >= test_start) & (data.time < test_end)
-    current = champion_id()
-    champ = load(current) if current else None
-    report['champion_trained'] = champ[2].get('trained') if champ else None   # shown in the panel next to «текущая модель»
-    scores = {}
-    if champ:
-        names_ok = champ[2].get('names') == data.names + EXTRA_ENTRY
-        scores['champion'] = evaluate_entry(champ[0], data, test, settings) if names_ok else dict(total=-np.inf, trades=0,
-                                                                                                note='other features')
-    models = {}
-    for tag, days in VARIANTS:
-        mask = (data.time < train_end - 0) & (data.time >= train_end - days * 86400)
-        # labels of these rows end before the test window starts
-        mask &= data.time + horizon <= test_start
-        X, y = data.entry_training(mask, rng)
+    report['baselines'] = baselines(data, test, settings, rng)
+    # forward test of last hour's working models (before they are replaced)
+    ledger = update_ledger(read_ledger(), data, complete, settings, [t for t, _, _ in VARIANTS + LONG_VARIANTS])
+    evals, scores = {}, {}
+    for tag, days, lam in VARIANTS:
+        lam = settings.hold_cost_pct_per_h if lam is None else lam
+        mask = (data.time >= train_end - days * 86400) & (data.time + horizon <= test_start)
+        X, y, names = data.entry_training(mask, rng, lam)
         if len(y) < 5000:
             report['variants'][tag] = dict(skipped=f'{len(y)} rows')
             continue
-        model = train_entry(X, y, data.names + EXTRA_ENTRY)
-        models[tag] = model
-        scores[tag] = evaluate_entry(model, data, test, settings)
-        report['variants'][tag] = dict(rows=int(len(y)), **scores[tag])
-    for tag, days in LONG_VARIANTS:
-        cand = load_long(tag)
-        if cand is None:
+        model = train_entry(X, y, names)
+        del X, y
+        evals[tag] = (model, names)
+        scores[tag] = evaluate_entry(model, names, data, test, settings, lam)
+        # working model: the same recipe on everything with complete labels
+        fit = data.time >= complete - days * 86400
+        X, y, wnames = data.entry_training(fit, rng, lam)
+        work = train_entry(X, y, wnames)
+        del X, y
+        save_booster(work, RECIPE_MODELS / tag, dict(names=wnames, tag=tag, days=days, lam=lam, fit_end=complete,
+                                                     rows=int(fit.sum()), trained=time.time()))
+        report['variants'][tag] = dict(rows=int(mask.sum()), lam=lam, **scores[tag])
+    for tag, days, lam in LONG_VARIANTS:
+        got = working(tag)
+        if got is None:
             continue
-        model, meta = cand
-        if meta.get('names') != data.names + EXTRA_ENTRY:
-            report['variants'][tag] = dict(skipped='other features')
-            continue
-        if meta['train_end'] + horizon > test_start:   # never test on what it has seen
-            report['variants'][tag] = dict(skipped='saw the test window')
-            continue
-        models[tag] = model
-        scores[tag] = evaluate_entry(model, data, test, settings)
-        report['variants'][tag] = dict(rows=meta.get('rows'), trained=meta.get('trained'), **scores[tag])
-    report['champion_before'] = current
-    report['scores'] = {k: {kk: (None if isinstance(vv, float) and not np.isfinite(vv) else vv) for kk, vv in v.items()} for k, v in scores.items()}
-    best = max(scores, key=lambda k: (scores[k]['total'], k == 'champion')) if scores else None
+        model, meta = got
+        if meta['fit_end'] + horizon <= test_start:   # it has not seen the test hours
+            r = evaluate_entry(model, meta['names'], data, test, settings, meta.get('lam'))
+            if r.get('total') is not None:
+                scores[tag] = r
+                evals[tag] = (model, meta['names'])
+                report['variants'][tag] = dict(rows=meta.get('rows'), trained=meta.get('trained'), **r)
+                continue
+        report['variants'][tag] = dict(rows=meta.get('rows'), trained=meta.get('trained'), note='forward test only')
+    report['scores'] = scores
+    # comparison: forward test once enough recipes have it, else the 48 h test
+    forward = {}
+    for tag in [t for t, _, _ in VARIANTS + LONG_VARIANTS]:
+        per_day, hours = ledger_score(ledger.get(tag))
+        if per_day is not None:
+            forward[tag] = dict(per_day=per_day, hours=hours, entries=len(ledger[tag]['entries']))
+    report['forward'] = forward
+    ready = {k: v['per_day'] for k, v in forward.items() if v['hours'] >= settings.ledger_min_hours}
+    if len(ready) >= 2:
+        basis, basis_scores = 'forward', ready
+    else:
+        basis, basis_scores = 'test', {k: v['total'] for k, v in scores.items()}
+    report['basis'] = basis
+    available = {k: v for k, v in basis_scores.items() if working(k) is not None}
+    best = pick(available, current, settings.switch_margin_pct)
     if best is None:
         report['error'] = 'too little data'
+        LEDGER.write_text(json.dumps(ledger, default=str), encoding='utf8')
         return finish(report)
-    entry_model = champ[0] if best == 'champion' else models[best]
-    # exit AI on trades the chosen entry AI would take
-    ex_rows, ex_states, ex_targets, st_names = exit_dataset(
-        data, entry_model, data.time + horizon + settings.exit_horizon_min * 60 <= test_start, settings, rng)
-    ex_test = exit_test(data, entry_model, test, settings, rng)
-    exit_model, exit_scores = None, {}
-    if ex_rows and ex_test[0]:
+    entry_model, entry_meta = working(best)
+    entry_names = entry_meta['names']
+    # exit AI on trades the chosen recipe would take (its evaluation model where it has one: it did not see the test)
+    pm, pnames = evals.get(best, (entry_model, entry_names))
+    ex_rows, ex_states, ex_targets = exit_dataset(data, pm, pnames, data.time <= complete, settings, rng)
+    # test trades whose whole life (up to exit_trade_min) is in the data
+    ex_test = exit_test(data, pm, pnames, test & (data.time + settings.exit_trade_min * 60 <= end_data), settings, rng)
+    exit_model, exit_names, threshold, exit_scores = None, None, None, {}
+    if ex_rows:
         names, parts = exit_matrix(data, ex_rows, ex_states)
-        tnames, tparts = exit_matrix(data, ex_test[0], ex_test[1])
         X, y = np.vstack(parts), np.clip(np.concatenate(ex_targets), -10, 10)
-        import lightgbm as lgb
-        exit_names = names + st_names
-        exit_model = lgb.train({**PARAMS, 'num_threads': threads()}, lgb.Dataset(X, y, feature_name=exit_names), 200)
-        exit_scores['rule'] = evaluate_exit(None, tparts, ex_test)
-        exit_scores['new'] = evaluate_exit(exit_model, tparts, ex_test)
-        if champ and champ[1] is not None and champ[2].get('exit_names') == exit_names:
-            exit_scores['champion'] = evaluate_exit(champ[1], tparts, ex_test)
-        report['exit_scores'] = exit_scores
-    # Owner 26.10: the exit AI always works and retrains; "no exit AI" is only reported, never chosen.
-    ai = [k for k in ('new', 'champion') if k in exit_scores]
-    if ai:
-        exit_best = max(ai, key=lambda k: (exit_scores[k]['total'], k == 'champion'))
-    else:
-        exit_best = 'champion' if champ and champ[1] is not None else 'rule'
-    chosen_exit = dict(new=exit_model, champion=champ[1] if champ else None).get(exit_best)
-    threshold = exit_scores.get(exit_best, {}).get('threshold')
-    if best == 'champion' and exit_best in ('champion',):
-        set_champion(current, dict(entry='champion', exit='champion', exit_threshold=threshold))
-        report['result'] = f'champion kept (exit threshold {threshold})'
-        return finish(report)
-    meta = dict(names=data.names + EXTRA_ENTRY, exit_names=(names + st_names) if chosen_exit is not None else None,
-                entry_variant=best if best != 'champion' else champ[2].get('entry_variant'),
-                entry_from=current if best == 'champion' else None, exit_mode='AI' if chosen_exit is not None else 'RULE',
-                test=report['test'], scores=report['scores'], exit_scores=exit_scores, exit_threshold=threshold,
-                trained=time.time(), settings=settings.model_dump())
-    model_id = save(entry_model, chosen_exit, meta)
-    set_champion(model_id, dict(entry=best, exit=exit_best, exit_threshold=threshold))
-    report['result'] = f'champion {model_id} (entry {best}, exit {exit_best}, threshold {threshold})'
+        rows_t = np.concatenate([data_time_of(data, p) for _, p in ex_rows])
+        before = rows_t + settings.exit_horizon_min * 60 <= test_start
+        use = select(names, X[before] if before.any() else X, rng)
+        use = [n for n in use if n not in STATE] + STATE
+        cols = columns(names, use)
+        if ex_test[0] and before.sum() >= 2000:
+            ev = train_exit(X[before][:, cols], y[before], use)
+            _, tparts = exit_matrix(data, ex_test[0], ex_test[1])
+            pred = exit_predict(ev, use, names, tparts)
+            order = np.argsort(ex_test[6], kind='stable')
+            first = np.zeros(len(ex_test[4]), bool)
+            first[order[:len(order) // 2]] = True
+            pick_ = evaluate_exit(pred, ex_test, first, settings)
+            threshold = pick_['threshold']
+            exit_scores = dict(choice=pick_, check=evaluate_exit(pred, ex_test, ~first, settings, threshold),
+                               rule=evaluate_exit(None, ex_test, ~first, settings))
+        exit_model = train_exit(X[:, cols], y, use)
+        exit_names = use
+        del X, y
+    if exit_model is None and champ and champ[1] is not None:
+        exit_model, exit_names = champ[1], champ[2].get('exit_names')   # never without exit AI
+    if threshold is None:
+        threshold = info.get('exit_threshold') or settings.exit_margin_pct
+    report['exit_scores'] = exit_scores
+    LEDGER.write_text(json.dumps(ledger, default=str), encoding='utf8')
+    meta = dict(names=entry_names, exit_names=exit_names, entry_variant=best, recipe=best, lam=entry_meta.get('lam'),
+                fit_end=entry_meta['fit_end'], exit_mode='AI' if exit_model is not None else 'RULE', basis=basis,
+                test=report['test'], scores=scores, forward=forward, exit_scores=exit_scores,
+                exit_threshold=threshold, trained=time.time(), settings=settings.model_dump())
+    model_id = save(entry_model, exit_model, meta)
+    set_champion(model_id, dict(recipe=best, entry=best, exit='AI' if exit_model is not None else 'RULE',
+                                exit_threshold=threshold))
+    prune(model_id)
+    kept = best == current
+    report['recipe'] = best
+    report['result'] = (f'recipe {best} kept, retrained' if kept else f'recipe {best} replaces {current}') + \
+        f' (model {model_id}, basis {basis}, exit threshold {threshold})'
     return finish(report)
 
 
-def load_long(tag):
-    import lightgbm as lgb
-    folder = LONG / tag
-    if not (folder / 'meta.json').exists() or not (folder / 'entry.txt').exists():
-        return None
-    meta = json.loads((folder / 'meta.json').read_text(encoding='utf8'))
-    return lgb.Booster(model_file=str(folder / 'entry.txt')), meta
+def data_time_of(data, minutes_rows):
+    """Decision time (end of the minute) of exit rows given as minute indices of a coin's grid from data.load()."""
+    return data.span[0] // 60 * 60 + (np.asarray(minutes_rows) + 1) * 60
 
 
 def long_report():
@@ -419,7 +703,8 @@ def long_report():
 
 
 def run_long(settings=None, store=None, now=None, universe=None, depth=0):
-    """Train the 90 / 180 day entry variants on the same split as the hourly run and save them as candidates."""
+    """Working models of the long variants on everything with complete labels; the hourly run scores them on the
+    hours that come after (forward test) and on its 48 h test while they have not seen it."""
     settings = settings or Settings()
     store = store or BarStore()
     rng = np.random.default_rng(int(time.time()))
@@ -427,41 +712,34 @@ def run_long(settings=None, store=None, now=None, universe=None, depth=0):
     symbols = universe or current_universe(store)
     last = max((store.last_minute(s) or 0) for s in symbols[:5]) if symbols else 0
     horizon = settings.label_horizon_min * 60
-    test_end = (now or last + 60) - horizon
-    test_start = test_end - settings.test_hours * 3600
-    train_end = test_start - horizon
+    complete = (now or last + 60) - horizon
     # only as far back as the history reaches (no need to load a year of empty days)
-    longest = min(max(d for _, d in LONG_VARIANTS), max(60, depth + 7)) if depth else max(d for _, d in LONG_VARIANTS)
-    data = Dataset(store, symbols, train_end - longest * 86400, test_end, settings,
-                   sparse_before=train_end - settings.train_days * 86400)
+    deepest = max(d for _, d, _ in LONG_VARIANTS)
+    longest = min(deepest, max(60, depth + 7)) if depth else deepest
+    data = Dataset(store, symbols, complete - longest * 86400, complete, settings,
+                   sparse_before=complete - settings.train_days * 86400)
     report = dict(started=started, symbols=len(symbols), rows=int(len(data.time)), features=len(data.names or []),
-                  test=[test_start, test_end], train_end=train_end, variants={}, depth=depth)
+                  fit_end=complete, variants={}, depth=depth)
     if not len(data.time):
         report['error'] = 'no data'
     else:
-        test = (data.time >= test_start) & (data.time < test_end)
         first = float(data.time.min())
-        for tag, days in LONG_VARIANTS:
-            mask = (data.time >= train_end - days * 86400) & (data.time + horizon <= test_start)
+        for tag, days, lam in LONG_VARIANTS:
+            lam = settings.hold_cost_pct_per_h if lam is None else lam
+            mask = data.time >= complete - days * 86400
             # history does not reach back that far yet (for 90 % of the coins, or at all)
-            if (depth and days > depth + 7) or first > train_end - days * 86400 + 7 * 86400:
+            if (depth and days > depth + 7) or first > complete - days * 86400 + 7 * 86400:
                 report['variants'][tag] = dict(skipped='history too short')
                 continue
-            X, y = data.entry_training(mask, rng, limit=LONG_ROWS)
+            X, y, names = data.entry_training(mask, rng, lam, limit=LONG_ROWS)
             if len(y) < 5000:
                 report['variants'][tag] = dict(skipped=f'{len(y)} rows')
                 continue
-            model = train_entry(X, y, data.names + EXTRA_ENTRY)
+            model = train_entry(X, y, names)
             del X, y
-            score = evaluate_entry(model, data, test, settings)
-            folder = LONG / tag
-            folder.mkdir(parents=True, exist_ok=True)
-            model.save_model(str(folder / 'entry.tmp'))
-            os.replace(folder / 'entry.tmp', folder / 'entry.txt')
-            meta = dict(names=data.names + EXTRA_ENTRY, tag=tag, days=days, rows=int(mask.sum()), train_end=train_end,
-                        test=report['test'], score=score, trained=time.time())
-            (folder / 'meta.json').write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding='utf8')
-            report['variants'][tag] = dict(rows=int(mask.sum()), **score)
+            save_booster(model, LONG / tag, dict(names=names, tag=tag, days=days, lam=lam, rows=int(mask.sum()),
+                                                 fit_end=complete, trained=time.time()))
+            report['variants'][tag] = dict(rows=int(mask.sum()), features=len(names) - len(EXTRA_ENTRY))
     report['seconds'] = round(time.time() - started, 1)
     HOME.mkdir(parents=True, exist_ok=True)
     LONG_REPORT.write_text(json.dumps(report, ensure_ascii=False, indent=1, default=str), encoding='utf8')

@@ -57,13 +57,17 @@ const px=v=>{if(v==null||isNaN(v))return '—';const x=Math.abs(v),d=x>=100?2:x>
 const coin=s=>String(s||'').replace(/USDT$/,'');
 const side=s=>s==='LONG'?'<span class="up">лонг</span>':'<span class="down">шорт</span>';
 const REASON={STOP:'стоп',BREAKEVEN:'безубыток',AI_EXIT:'решение ИИ выхода',LIQUIDATION:'ликвидация'};
-const VARIANT=new Proxy({},{get:(o,k)=>typeof k==='string'&&/^d\d+$/.test(k)?k.slice(1)+' дней':undefined});
+// recipe tags: d14 = 14 days, d14_t0 = 14 days without time cost, d14_t15 = 14 days, 0.15 % per hour held
+const VARIANT=new Proxy({},{get:(o,k)=>{const m=typeof k==='string'&&k.match(/^d(\d+)(?:_t(\d+))?$/);
+  return m?m[1]+' дней'+(m[2]==null?'':m[2]==='0'?', без штрафа за время':', штраф '+(m[2]/100).toLocaleString('ru-RU')+' %/ч'):undefined}});
 const ERR={model:'Загрузка модели',decide:'Выбор входа',exit:'ИИ выхода',train:'Обучение',universe:'Список монет',status:'Отчёт о состоянии',flush:'Сохранение истории'};
 // owner 26.10: short — accepted or rejected, details are in the test table below
 function trainText(r){
   if(!r)return 'ещё не было';
   if(r.error)return r.error==='too little data'?'мало данных, модель пока не создана':`<span class="down">ошибка</span>`;
-  return String(r.result||'').startsWith('champion kept')?`<span class="down">отклонена</span> — оставлена текущая`:`<span class="up">принята</span> — включена новая`;
+  const res=String(r.result||'');
+  if(res.startsWith('recipe'))return res.includes(' kept')?`версия «${VARIANT[r.recipe]||r.recipe}» оставлена и <span class="up">переобучена на свежих данных</span>`:`<span class="up">включена версия «${VARIANT[r.recipe]||r.recipe}»</span>`;
+  return res.startsWith('champion kept')?`<span class="down">отклонена</span> — оставлена текущая`:`<span class="up">принята</span> — включена новая`;
 }
 const NUM=v=>(+v).toLocaleString('ru-RU',{maximumFractionDigits:2});
 const modelText=(m,fmt)=>m?`вход и выход от ${fmt(m.trained)} · <span class="up">в работе</span>`:'ещё нет';
@@ -116,12 +120,16 @@ function training(s){
     <span>Последнее обучение</span><b>${r?time(r.started)+' · '+trainText(r):'ещё не было'}</b>
     <span>Следующее</span><b>${next}</b></div>`;
   if(!r||!r.scores){$('training').innerHTML=head+'<div class="muted">Первое обучение начнётся, когда загрузится история всех монет.</div>';return}
-  const sc=r.scores,kept=String(r.result||'').startsWith('champion kept'),ct=kept&&m?m.trained:r.champion_trained;
-  const best=Object.keys(sc).reduce((a,k)=>a==null||sc[k].total>sc[a].total||sc[k].total===sc[a].total&&k==='champion'?k:a,null);
-  const name=k=>k==='champion'?`${kept||!best||best==='champion'?'текущая модель':'прежняя модель'}${ct?' ('+time(ct)+')':''}`:VARIANT[k]||k;
-  $('training').innerHTML=head+`<h3 class="sub" title="Новые версии обучаются на истории за 7, 14 и 30 дней, которая заканчивается до этих ${set.test_hours||6} часов. Потом все версии, вместе с текущей, «торгуют» эти часы на истории; включается лучшая по сумме.">Проверка на последних ${set.test_hours||6} часах</h3>
-   <div class="scroll"><table><tr><th>Модель (обучена на)</th><th>Сделок в проверке</th><th>Сумма, %</th><th>В среднем, %</th><th>В плюс</th></tr>
-   ${Object.entries(sc).map(([k,v])=>`<tr${k===best?' class="best"':''}><td>${name(k)}${k===best?' ✓':''}</td><td>${v.trades}</td><td>${sgn(v.total)}</td><td>${sgn(v.mean,3)}</td><td>${v.win==null?'—':n(100*v.win,0)+' %'}</td></tr>`).join('')}</table></div>`;
+  const sc=r.scores,fw=r.forward||{},bl=r.baselines||{},hours=set.test_hours||48;
+  const lsh=v=>v.long==null?'—':`${v.long} / ${v.short}`;
+  const rows=Object.entries(sc).map(([k,v])=>`<tr${k===r.recipe?' class="best"':''}><td>${VARIANT[k]||k}${k===r.recipe?' ✓':''}</td><td>${v.trades}</td><td>${lsh(v)}</td><td>${sgn(v.total)}</td><td>${sgn(v.mean,3)}</td><td>${v.win==null?'—':n(100*v.win,0)+' %'}</td><td>${fw[k]?sgn(fw[k].per_day)+' ('+n(fw[k].hours,0)+' ч)':'—'}</td></tr>`);
+  Object.entries(fw).filter(([k])=>!sc[k]).forEach(([k,f])=>rows.push(`<tr${k===r.recipe?' class="best"':''}><td>${VARIANT[k]||k}${k===r.recipe?' ✓':''}</td><td colspan="5" class="muted">видела эти часы при обучении</td><td>${sgn(f.per_day)} (${n(f.hours,0)} ч)</td></tr>`));
+  const base=[['all_long','все в лонг'],['all_short','все в шорт']].filter(([k])=>bl[k]).map(([k,t])=>`<tr class="muted"><td>для сравнения: ${t}</td><td>${bl[k].trades}</td><td>—</td><td>${sgn(bl[k].total)}</td><td>${sgn(bl[k].mean,3)}</td><td>${bl[k].win==null?'—':n(100*bl[k].win,0)+' %'}</td><td>—</td></tr>`);
+  const ex=r.exit_scores&&r.exit_scores.check,rule=r.exit_scores&&r.exit_scores.rule;
+  $('training').innerHTML=head+`<h3 class="sub" title="Каждая версия обучается на днях до этих ${hours} часов и «торгует» их на истории, как бот: не больше 10 сделок сразу, одна на монету. «Вперёд» — что делали рабочие модели этой версии в часы после своего обучения (за последние 72 ч), в пересчёте на сутки. Когда это накопится за сутки, версии сравниваются по нему. Новая версия включается, только если заметно лучше текущей. Модель в работе всегда переобучена до «сейчас − 6 ч».">Проверка на последних ${hours} часах ${r.basis==='forward'?'· выбор по результату «вперёд»':''}</h3>
+   <div class="scroll"><table><tr><th>Версия (обучена на)</th><th>Сделок</th><th>Лонг / шорт</th><th>Сумма, %</th><th>В среднем, %</th><th>В плюс</th><th>Вперёд, % в сутки</th></tr>
+   ${rows.join('')}${base.join('')}</table></div>
+   ${ex?`<div class="muted" title="Порог ИИ выхода подобран на первой половине сделок проверки, здесь — вторая половина, которую подбор не видел">ИИ выхода на отдельных сделках: ${sgn(ex.total)} % за ${ex.trades} сделок (закрыл ${ex.closes}, держал в среднем ${n(ex.hours,1)} ч) · без ИИ выхода: ${sgn(rule.total)} % (${n(rule.hours,1)} ч)</div>`:''}`;
 }
 const CHART_COLORS={up:'up',down:'down',acc:'acc'},CHART_REASON=REASON;
 // + : chart of a trade under its row (Binance USDT-M candles, loaded by this window directly from Binance).

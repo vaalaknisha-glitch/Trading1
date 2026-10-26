@@ -143,7 +143,10 @@ class Engine:
             if not self.universe:
                 await asyncio.sleep(5)
                 continue
-            todo = [x for x in self.universe if x not in self.ready] + sorted(self.paper.open_symbols() - self.ready)
+            # open paper and real positions too (a coin can drop out of the top 100 while a trade is open: the exit AI
+            # still needs its history)
+            held = self.paper.open_symbols() | set(self.real.state.get('positions', {}))
+            todo = [x for x in self.universe if x not in self.ready] + sorted(held - self.ready - set(self.universe))
             # BTC / ETH first: every coin's features use them, entries wait until both are loaded (26.10: ~25 min)
             todo.sort(key=lambda x: x not in ('BTCUSDT', 'ETHUSDT'))
             self.backfill.update(total=len(self.universe), done=len(self.ready & set(self.universe)))
@@ -339,11 +342,11 @@ class Engine:
         matrix = np.vstack([r[1] for _, r in got])
         names, matrix = features.cross_section(names, matrix, np.full(len(matrix), boundary))
         meta = self.model['meta']
-        if names + train.EXTRA_ENTRY != meta['names']:
+        # the model uses part of the computed features (those known in its training rows), found by name
+        pred = train.entry_predict(self.model['entry'], meta['names'], names, matrix)
+        if pred is None:
             self.last_round = dict(t=boundary, candidates=[], opened=[], note='модель обучена на других признаках: ждём переобучения')
             return
-        X = train.candidates(names, matrix)
-        pred = self.model['entry'].predict(X).reshape(len(matrix), -1)
         now = self.feed.now()
         table, opened, real_wanted = [], [], []
         real_lev = self.real.limits.leverage
@@ -414,8 +417,8 @@ class Engine:
             if r is None:
                 continue
             names, vec, _, _ = r
-            if names + ['pos_unrealized', 'pos_best', 'pos_hours', 'pos_stop_pct', 'pos_to_stop', 'pos_be_on', 'pos_side'] \
-                    != self.model['meta'].get('exit_names'):
+            cols = train.columns(names + train.STATE, self.model['meta'].get('exit_names') or [])
+            if cols is None:
                 continue
             q = self.feed.quotes.get(sym)
             if not q or now - q['t'] > 10:
@@ -426,7 +429,7 @@ class Engine:
                 if not p or p.get('closing'):
                     continue
                 price = q['bid'] if p['side'] == 'LONG' else q['ask']
-                x = np.concatenate([vec, np.array(self.position_state(p, price), dtype=np.float32)])[None, :]
+                x = np.concatenate([vec, np.array(self.position_state(p, price), dtype=np.float32)])[None, cols]
                 hold = float(self.model['exit'].predict(x)[0])
                 p['exit_ai_pct'] = round(hold, 3)
                 # checked like in training: on whole minutes EXIT_STEP after the entry (entries are on 5m boundaries)

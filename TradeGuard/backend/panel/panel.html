@@ -248,7 +248,9 @@ const VAR=v=>/^d\d+$/.test(v||'')?'последних '+v.slice(1)+' днях':(
 function trainText(r){
   if(!r)return 'ещё не было';
   if(r.error)return r.error==='too little data'?'мало данных, модель пока не создана':`<span class="neg">ошибка</span>`;
-  return String(r.result||'').startsWith('champion kept')?`<span class="neg">отклонена</span> — оставлена текущая`:`<span class="pos">принята</span> — включена новая`;
+  const res=String(r.result||'');
+  if(res.startsWith('recipe'))return res.includes(' kept')?`версия «${r.recipe}» оставлена, <span class="pos">переобучена на свежих данных</span>`:`<span class="pos">включена версия «${r.recipe}»</span>`;
+  return res.startsWith('champion kept')?`<span class="neg">отклонена</span> — оставлена текущая`:`<span class="pos">принята</span> — включена новая`;
 }
 const NUM=v=>(+v).toLocaleString('ru-RU',{maximumFractionDigits:2});
 const modelText=(m,fmt)=>m?`вход и выход от ${fmt(m.trained)} · <span class="pos">в работе</span>`:'ещё нет';

@@ -85,6 +85,7 @@ class Feed:
         self.book: dict = {}            # latest depth20 levels
         self.bands: dict = {}           # latest deep-book bands (REST)
         self.mark: dict = {}            # markPrice stream
+        self.settled: dict = {}         # last settled funding (minute, rate) per coin, written into that minute's row
         self.deriv: dict = {}           # oi value, ratios (REST every 5 min)
         self.liq = defaultdict(lambda: [0.0, 0.0])   # current minute liquidations (long, short USDT)
         self.ws_state = {'public': 'INIT', 'market': 'INIT'}
@@ -285,11 +286,15 @@ class Feed:
             row.update({k2: v for k2, v in d.items() if k2 != 'observed'})
         m = self.mark.get(symbol)
         if m and self.now() - m['t'] < 10:
-            row['funding_rate'] = m['r']
             row['premium'] = m['p'] / m['i'] - 1 if m['i'] else np.nan
         dv = self.deriv.get(symbol)
         if dv and self.now() - dv['observed'] < 600:
             row.update({k2: v for k2, v in dv.items() if k2 != 'observed'})
+        # funding only at the settlement minute, with the paid rate (as in the history from /fapi/v1/fundingRate);
+        # before 26.10 the predicted rate was stored every minute
+        st = self.settled.get(symbol)
+        if st and st[0] == int(k['t']) // 1000:
+            row['funding_rate'] = st[1]
         long_liq, short_liq = self.liq.pop(symbol, [0.0, 0.0])
         row['liq_long_usdt'], row['liq_short_usdt'] = long_liq, short_liq
         return int(k['t']) // 1000, np.array([row[c] for c in COLS])
@@ -312,8 +317,10 @@ class Feed:
             old = self.mark.get(s)
             m = dict(p=float(data['p']), i=float(data['i']), r=float(data['r']), T=int(data['T']) // 1000, t=now)
             # funding is settled at T: the rate known right before it is the one paid
-            if old and old['T'] < m['T'] and old['T'] <= now and self.on_funding:
-                self.on_funding(s, old['r'], old['p'], old['T'])
+            if old and old['T'] < m['T'] and old['T'] <= now:
+                self.settled[s] = (old['T'] // 60 * 60, old['r'])
+                if self.on_funding:
+                    self.on_funding(s, old['r'], old['p'], old['T'])
             self.mark[s] = m
         elif e == 'forceOrder':
             o = data['o']
