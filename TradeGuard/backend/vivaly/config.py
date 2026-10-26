@@ -78,7 +78,7 @@ class Settings(BaseModel):
     # day (and after every new 30 days) and compete with 7/14/30 every hour.
     long_days: int = 365
     long_every_s: int = 86400
-    deep_parallel: int = 6               # coins downloaded at once for the long history (one at a time took ~30 s/step)
+    deep_parallel: int = 16              # coins downloaded at once for the long history (owner 27.10: 16; 1 took ~30 s/step)
     deep_retry_s: int = 900              # a coin whose download failed (connection, DNS) is tried again after 15 min
 
     def round_trip_cost(self) -> float:
