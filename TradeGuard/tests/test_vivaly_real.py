@@ -191,3 +191,24 @@ def test_real_buttons_only_from_this_pc():
     assert TestClient(app, base_url='http://evil.example:8800').post('/api/real/arm', json={'on': True}).status_code == 403
     pre = c.options('/api/real/arm', headers={'Origin': 'http://127.0.0.1:8790', 'Access-Control-Request-Method': 'POST'})
     assert pre.status_code == 204 and pre.headers['access-control-allow-origin'] == 'http://127.0.0.1:8790'
+
+
+def test_margin_mode_and_stop_after_stop(setup):
+    """Owner 26.10: cross margin on request; «после стопа: остановить бота» switches entries off after a losing stop."""
+    r, fake = setup
+
+    async def go():
+        await r.configure(dict(margin_usdt=10, leverage=1, active_bots=1, margin_mode='CROSSED', stop_after_stop=True))
+        await r.connect('k', 's')
+        await r.arm(True)
+        assert await r.enter('ABCUSDT', 'LONG', 2.0, {})
+        assert ('POST', '/fapi/v1/marginType', {'symbol': 'ABCUSDT', 'marginType': 'CROSSED'}) in fake.calls
+        fake.price = 97.9                         # the exchange stop fires
+        await fake.call('POST', '/fapi/v1/order', dict(symbol='ABCUSDT', side='SELL', quantity='0.1',
+                                                       positionSide='BOTH', newClientOrderId='stop1'))
+        fake.algos.clear()
+        await r.reconcile()
+        (t,) = r.store.trades('REAL')
+        assert t['reason'] == 'STOP' and t['pnl'] < 0
+        assert not r.armed and 'после стопа' in r.note
+    run(go())

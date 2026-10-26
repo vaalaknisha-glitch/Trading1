@@ -11,11 +11,15 @@ Safety, as in the old real module (the old scanner's binance_live.py; its Binanc
 - entries need an account without foreign positions/orders (the API key belongs to the bot only);
 - one-way and hedge position mode both work (hedge: orders carry positionSide instead of reduceOnly);
 - every market order is written down (intent) before it is sent; an unknown result is resolved by its client ID, never resent;
-- settings change only with entries stopped and no open position.
+- settings change only with entries stopped and no open position;
+- margin mode is the owner's choice (isolated by default, or cross); the liquidation check stays the isolated one, which
+  is the stricter of the two;
+- «после стопа: остановить» (owner 26.10, off by default): a losing stop switches new entries off until «Запустить».
 """
 import asyncio
 import time
 import uuid
+from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 from .binance import Client, LiveError, quantize
 from . import keystore
@@ -42,6 +46,8 @@ class RealSettings(BaseModel):
     margin_usdt: float = Field(10, gt=0, le=100000)
     leverage: int = Field(1, ge=1, le=125, strict=True)
     active_bots: int = Field(1, ge=1, le=10, strict=True)
+    margin_mode: Literal['ISOLATED', 'CROSSED'] = 'ISOLATED'
+    stop_after_stop: bool = Field(False, strict=True)
 
 
 class Real:
@@ -249,9 +255,9 @@ class Real:
         if float(qty) < float(lot['minQty']) or float(qty) * price < minimum:
             raise Skip('BELOW_EXCHANGE_MINIMUM')
         try:
-            await self.client.call('POST', '/fapi/v1/marginType', {'symbol': symbol, 'marginType': 'ISOLATED'})
+            await self.client.call('POST', '/fapi/v1/marginType', {'symbol': symbol, 'marginType': self.limits.margin_mode})
         except LiveError as exc:
-            if exc.code != -4046:          # already isolated
+            if exc.code != -4046:          # already in this mode
                 raise
         try:
             confirmed = await self.client.call('POST', '/fapi/v1/leverage', {'symbol': symbol, 'leverage': lev})
@@ -520,6 +526,10 @@ class Real:
         if pnl < 0:
             self.state['pauses'][p['symbol']] = now + PAUSE_AFTER_LOSS_S
         self.state['pauses'] = {s: u for s, u in self.state['pauses'].items() if u > now}
+        if reason == 'STOP' and pnl < 0 and self.limits.stop_after_stop and self.armed:
+            self.armed = False
+            self.note = f'Остановлено после стопа по {p["symbol"].removesuffix("USDT")} (ваша настройка). Нажмите «Запустить», чтобы продолжить'
+            self.store.event('REAL_STOPPED_AFTER_STOP', dict(symbol=p['symbol'], pnl=pnl))
         self.save()
         self.store.event('REAL_CLOSE', dict(symbol=p['symbol'], reason=reason, pnl=pnl))
 
