@@ -212,3 +212,29 @@ def test_margin_mode_and_stop_after_stop(setup):
         assert t['reason'] == 'STOP' and t['pnl'] < 0
         assert not r.armed and 'после стопа' in r.note
     run(go())
+
+
+def test_breakeven_already_passed_closes_instead_of_keeping_initial_stop(setup):
+    """+1R touched, then price falls below break-even before the new stop is placed: Binance answers -2021."""
+    r, fake = setup
+    real_call = fake.call
+
+    async def call(method, path, params=None, signed=True):
+        if path == '/fapi/v1/algoOrder' and method == 'POST' and fake.algos:
+            raise LiveError(-2021)
+        return await real_call(method, path, params, signed)
+
+    fake.call = call
+
+    async def go():
+        await r.connect('k', 's')
+        await r.arm(True)
+        assert await r.enter('ABCUSDT', 'LONG', 2.0, {'model': 'm'})
+        fake.price = 100.05                     # below break-even (entry + fees)
+        r.on_quote('ABCUSDT', 102.1, 102.1, 1.0)
+        await asyncio.gather(*list(r.be_tasks.values()))
+        assert fake.amt == 0                    # closed at market, not left on the initial 98 stop
+        await r.reconcile()
+        (t,) = r.store.trades('REAL')
+        assert t['reason'] == 'BREAKEVEN' and not fake.algos
+    run(go())

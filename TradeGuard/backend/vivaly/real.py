@@ -367,7 +367,9 @@ class Real:
             created = await self.client.call('POST', '/fapi/v1/algoOrder', params)
         except LiveError as exc:
             if exc.code == -2021:          # the stop would trigger at once: price is already there
-                if not p.get('guard'):
+                # also when moving to break-even: price fell back past it before the new stop was placed; leaving
+                # the old stop would keep the initial risk while the bot shows break-even (audit 26.10)
+                if not p.get('guard') or p['be_on']:
                     await self.close_position(p['symbol'], 'BREAKEVEN' if p['be_on'] else 'STOP')
                 return
             raise
