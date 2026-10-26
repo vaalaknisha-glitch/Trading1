@@ -3,6 +3,7 @@ open interest, long/short ratios, liquidations. Assembles one bars.COLS row per 
 import asyncio
 import calendar
 import io
+import re
 import json
 import time
 import zipfile
@@ -16,6 +17,7 @@ REST = 'https://fapi.binance.com'
 ARCHIVE = 'https://data.binance.vision/data/futures/um/daily/metrics'
 KLINES_ARCHIVE = 'https://data.binance.vision/data/futures/um/daily/klines'
 KLINES_MONTHLY = 'https://data.binance.vision/data/futures/um/monthly/klines'
+ARCHIVE_LIST = 'https://s3-ap-northeast-1.amazonaws.com/data.binance.vision'
 CANDLE_COLS = ('open', 'high', 'low', 'close', 'volume', 'quote_volume', 'trades', 'taker_buy_base', 'taker_buy_quote')
 # Binance shares 2400 weight/min per IP between all bots on the PC; this bot keeps itself well below half of it.
 WEIGHT_PER_MIN = 900
@@ -137,6 +139,49 @@ class Feed:
                 continue
             ok[r['symbol']] = int(r.get('onboardDate', 0) // 86400000)
         return ok
+
+    async def archive_list(self, prefix):
+        """Names under a prefix of the public Binance archive (S3 listing, 1000 per page)."""
+        out, marker = [], ''
+        async with httpx.AsyncClient(timeout=60, trust_env=False) as c:
+            for _ in range(50):
+                r = await c.get(ARCHIVE_LIST, params=dict(delimiter='/', prefix=prefix, marker=marker))
+                r.raise_for_status()
+                names = re.findall(r'<(?:Prefix|Key)>' + re.escape(prefix) + r'([^<]+)</(?:Prefix|Key)>', r.text)
+                names = [n.rstrip('/') for n in names if n]
+                out += names
+                if '<IsTruncated>true</IsTruncated>' not in r.text or not names:
+                    return out
+                nxt = re.search(r'<NextMarker>([^<]+)</NextMarker>', r.text)
+                marker = nxt.group(1) if nxt else prefix + names[-1] + ('/' if f'<Prefix>{prefix}{names[-1]}/' in r.text else '')
+        return out
+
+    async def archive_symbols(self):
+        """Every USDT-M perpetual in the archive, also the ones Binance has delisted (not in exchangeInfo)."""
+        names = await self.archive_list('data/futures/um/monthly/klines/')
+        return [n for n in names if n.endswith('USDT') and '_' not in n]
+
+    async def archive_daily(self, symbol, first_day):
+        """1d klines (rows like the REST ones) from the monthly archive, months from first_day on."""
+        files = await self.archive_list(f'data/futures/um/monthly/klines/{symbol}/1d/')
+        first = time.strftime('%Y-%m', time.gmtime(first_day * 86400))
+        rows = []
+        async with httpx.AsyncClient(timeout=60, trust_env=False) as c:
+            for f in sorted(files):
+                if not f.endswith('.zip') or f[-11:-4] < first:
+                    continue
+                r = await c.get(f'{KLINES_MONTHLY}/{symbol}/1d/{f}')
+                if r.status_code != 200:
+                    continue
+                z = zipfile.ZipFile(io.BytesIO(r.content))
+                for line in z.read(z.namelist()[0]).decode().splitlines():
+                    p = line.split(',')
+                    try:
+                        ts = int(p[0])
+                        rows.append([ts if ts < 10**14 else ts // 1000] + [float(v) for v in p[1:11]])
+                    except (ValueError, IndexError):
+                        continue
+        return sorted(rows)
 
     async def daily_klines(self, symbol, days):
         return await self.get('/fapi/v1/klines', weight=2 if days < 500 else 5, symbol=symbol, interval='1d',
