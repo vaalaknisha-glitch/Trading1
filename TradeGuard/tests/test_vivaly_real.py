@@ -238,3 +238,39 @@ def test_breakeven_already_passed_closes_instead_of_keeping_initial_stop(setup):
         (t,) = r.store.trades('REAL')
         assert t['reason'] == 'BREAKEVEN' and not fake.algos
     run(go())
+
+
+def test_rejected_entry_pauses_coin_and_keeps_real_on(setup):
+    r, fake = setup
+    real_call = fake.call
+
+    async def call(method, path, params=None, signed=True):
+        if path == '/fapi/v1/order' and method == 'POST':
+            raise LiveError(-2019)              # margin is insufficient
+        return await real_call(method, path, params, signed)
+
+    fake.call = call
+
+    async def go():
+        await r.connect('k', 's')
+        await r.arm(True)
+        assert not await r.enter('ABCUSDT', 'LONG', 2.0, {'model': 'm'})
+        assert r.armed and not r.state['intents'] and not r.state['positions']
+        assert r.state['pauses']['ABCUSDT'] > 0
+        assert r.skipped[-1]['reason'] == real_mod.TEXT['ORDER_REJECTED']
+    run(go())
+
+
+def test_reconcile_puts_exchange_stop_back_in_line_with_breakeven(setup):
+    r, fake = setup
+
+    async def go():
+        await r.connect('k', 's')
+        await r.arm(True)
+        assert await r.enter('ABCUSDT', 'LONG', 2.0, {'model': 'm'})
+        p = r.state['positions']['ABCUSDT']
+        p['stop'], p['be_on'] = p['be_stop'], True      # e.g. state saved before the exchange confirmed
+        await r.reconcile()
+        (stop,) = fake.algos.values()
+        assert float(stop['triggerPrice']) > 100
+    run(go())
