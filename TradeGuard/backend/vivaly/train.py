@@ -60,6 +60,8 @@ BIAS_PRIOR = 50              # level_bias: a level's correction is shrunk as if 
 # Owner 26.10: also long history so the AI sees other market regimes: 60, 90 ... 360 days, each as soon as the
 # background download reaches it; decisions every 15 min for the last 30 days and every 60 min before that (memory).
 LONG_VARIANTS = tuple((f'd{d}', d, None) for d in range(60, 361, 30))
+# owner 27.10: the other entry targets learn from the long history too
+LONG_VARIANTS += tuple((f'{t}_d{d}', d, 0.0) for t in ('goal', 'fast') for d in (90, 180, 360))
 LONG = MODELS / 'long'
 LONG_REPORT = HOME / 'training_long.json'
 LONG_ROWS = 400_000          # at most this many decision rows per long variant (x2 sides) to fit in memory
@@ -994,9 +996,15 @@ def run(settings=None, store=None, now=None, universe=None):
         if got is None:
             continue
         model, meta = got
-        if meta['fit_end'] + horizon <= test_start:   # it has not seen the test hours
-            r = evaluate_entry(model, meta['names'], data, test, settings, meta.get('lam'))
+        target = meta.get('target') or target_of(tag)
+        h_t = scored_horizon_min(target, settings) * 60
+        t_end = min(complete, end_data - h_t)
+        t_start = t_end - settings.test_hours * 3600
+        if meta['fit_end'] + h_t <= t_start:   # it has not seen the test hours
+            test_t = (data.time >= t_start) & (data.time < t_end)
+            r = evaluate_entry(model, meta['names'], data, test_t, settings, meta.get('lam'), target=target)
             if r.get('total') is not None:
+                r.update(target=target, test=[t_start, t_end])
                 scores[tag] = r
                 evals[tag] = (model, meta['names'])
                 report['variants'][tag] = dict(rows=meta.get('rows'), trained=meta.get('trained'), **r)
@@ -1150,7 +1158,7 @@ def run_long(settings=None, store=None, now=None, universe=None, depth=0):
     deepest = max(d for _, d, _ in LONG_VARIANTS)
     longest = min(deepest, max(60, depth + 7)) if depth else deepest
     data = Dataset(store, symbols, complete - longest * 86400, complete, settings,
-                   sparse_before=complete - settings.train_days * 86400, members=members)
+                   sparse_before=complete - settings.train_days * 86400, members=members, targets=TARGETS)
     report = dict(started=started, symbols=len(symbols), rows=int(len(data.time)), features=len(data.names or []),
                   fit_end=complete, variants={}, depth=depth)
     if not len(data.time):
@@ -1159,19 +1167,23 @@ def run_long(settings=None, store=None, now=None, universe=None, depth=0):
         first = float(data.time.min())
         for tag, days, lam in LONG_VARIANTS:
             lam = settings.hold_cost_pct_per_h if lam is None else lam
-            mask = data.time >= complete - days * 86400
+            target = target_of(tag)
+            # a longer label (goal: 12 h) is complete only that much earlier
+            fit_end = (now or last + 60) - scored_horizon_min(target, settings) * 60
+            fit_end = min(complete, fit_end)
+            mask = (data.time >= fit_end - days * 86400) & (data.time <= fit_end)
             # history does not reach back that far yet (for 90 % of the coins, or at all)
             if (depth and days > depth + 7) or first > complete - days * 86400 + 7 * 86400:
                 report['variants'][tag] = dict(skipped='history too short')
                 continue
-            X, y, names = data.entry_training(mask, rng, lam, limit=LONG_ROWS)
+            X, y, names = data.entry_training(mask, rng, lam, limit=LONG_ROWS, target=target)
             if len(y) < 5000:
                 report['variants'][tag] = dict(skipped=f'{len(y)} rows')
                 continue
             model = train_entry(X, y, names)
             del X, y
             save_booster(model, LONG / tag, dict(names=names, tag=tag, days=days, lam=lam, rows=int(mask.sum()),
-                                                 fit_end=complete, trained=time.time()))
+                                                 fit_end=fit_end, trained=time.time(), target=target))
             report['variants'][tag] = dict(rows=int(mask.sum()), features=len(names) - len(EXTRA_ENTRY))
     report['seconds'] = round(time.time() - started, 1)
     HOME.mkdir(parents=True, exist_ok=True)

@@ -716,7 +716,7 @@ def test_hourly_training_end_to_end(tmp_path, monkeypatch):
     monkeypatch.setattr(train, 'VARIANTS', (('d3', 3, None), ('d4_t0', 4, 0.0), ('d3_g', 3, None),
                                             ('goal_d3', 3, 0.0), ('fast_d3', 3, 0.0)))
     monkeypatch.setattr(train, 'GATED', {'d3_g': 'd3'})
-    monkeypatch.setattr(train, 'LONG_VARIANTS', (('d5', 5, None),))
+    monkeypatch.setattr(train, 'LONG_VARIANTS', (('d5', 5, None), ('goal_d5', 5, 0.0)))
     s = Settings(history_days=2, label_horizon_min=120, test_hours=12, exit_trade_min=180, exit_horizon_min=60,
                  min_edge_pct=-5.0, ledger_min_hours=1, goal_horizon_min=240, fast_horizon_min=15)
     first = train.run(s, store, now=end - 3600, universe=syms)
@@ -750,6 +750,10 @@ def test_hourly_training_end_to_end(tmp_path, monkeypatch):
     assert not any(n.startswith('book_') or n.startswith('liq_') for n in m['names'])   # never recorded here
     long = train.run_long(s, store, now=end - 3600, universe=syms)
     assert long['variants']['d5'].get('rows'), long
+    # the goal target learns from the long history too, up to where its 4 h labels are complete
+    assert long['variants']['goal_d5'].get('rows'), long
+    assert train.working('goal_d5')[1]['target'] == 'goal'
+    assert train.working('goal_d5')[1]['fit_end'] == end - 3600 - 240 * 60
     second = train.run(s, store, now=end, universe=syms)
     assert 'error' not in second, second
     ledger = json.loads((home / 'ledger.json').read_text())
@@ -758,6 +762,7 @@ def test_hourly_training_end_to_end(tmp_path, monkeypatch):
     champ2 = json.loads((home / 'models' / 'champion.json').read_text())
     assert champ2['version'] == ('v1.1' if second['recipe'] == first['recipe'] else 'v2.0')
     assert ledger['d5']['entries']                                    # long model: forward test after its training
+    assert ledger['goal_d5']['until'] == end - 240 * 60
     assert second['forward']['d3']['hours'] == pytest.approx(1.0)
 
 
