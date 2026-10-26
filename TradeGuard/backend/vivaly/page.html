@@ -131,6 +131,7 @@ function training(s){
    <div class="scroll"><table><tr><th>Версия (обучена на)</th><th>Сделок</th><th>Лонг / шорт</th><th>Сумма, %</th><th>В среднем, %</th><th>В плюс</th><th>Вперёд, % в сутки</th></tr>
    ${rows.join('')}${base.join('')}</table></div>
    ${ex?`<div class="muted" title="Порог ИИ выхода подобран на первой половине сделок проверки, здесь — вторая половина, которую подбор не видел">ИИ выхода на отдельных сделках: ${sgn(ex.total)} % за ${ex.trades} сделок (закрыл ${ex.closes}, держал в среднем ${n(ex.hours,1)} ч) · без ИИ выхода: ${sgn(rule.total)} % (${n(rule.hours,1)} ч)</div>`:''}
+   ${sc[r.recipe]&&sc[r.recipe].slots1?`<div class="muted" title="Те же входы выбранной версии, но открыто не больше 1 или 3 сделок сразу — как в реальной торговле с 1 или 3 ботами">Если сделок сразу не больше 1 (как реал с 1 ботом): ${sgn(sc[r.recipe].slots1.total)} % за ${sc[r.recipe].slots1.trades} сделок · не больше 3: ${sgn(sc[r.recipe].slots3.total)} % за ${sc[r.recipe].slots3.trades}</div>`:''}
    ${r.side_check&&r.side_check.warning?`<div class="muted" title="Выбранная версия на проверке почти всё взяла в одну сторону. За одно окно в 48 ч так бывает, когда рынок шёл в одну сторону. Надёжнее смотреть на результат «вперёд».">Внимание: на проверке ${r.side_check.warning.startsWith('LONG')?'лонги':'шорты'} — ${r.side_check.warning.split(' ')[1]} % сделок выбранной версии</div>`:''}`;
 }
 const CHART_COLORS={up:'up',down:'down',acc:'acc'},CHART_REASON=REASON;

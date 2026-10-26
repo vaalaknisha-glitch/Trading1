@@ -593,6 +593,7 @@ def test_hourly_training_end_to_end(tmp_path, monkeypatch):
     first = train.run(s, store, now=end - 3600, universe=syms)
     assert 'error' not in first, first
     assert set(first['scores']) == {'d3', 'd4_t0'} and first['basis'] == 'test'
+    assert first['scores']['d3']['slots1']['trades'] <= first['scores']['d3']['trades']
     assert first['side_check']['recipe'] == first['recipe'] and 0 <= first['side_check']['long_share'] <= 1
     assert first['scores']['d3']['trades'] <= len(syms) * 12 * 4
     meta = json.loads((home / 'models' / 'champion.json').read_text())

@@ -52,6 +52,7 @@ EXIT_STEP = 5
 EXIT_THRESHOLDS = (0.0, 0.1, 0.2, 0.3, 0.5, 0.75, 1.0, 1.5, 2.0)
 MAX_POSITIONS = 10
 KEEP_MODELS = 72             # champion folders kept (one per hour = 3 days); older ones are removed
+FEW_SLOTS = (1, 3)           # evaluate_entry also reports the portfolio with this many slots (real: 1 bot)
 SIDE_LIMIT = 0.85            # side_check: one side above this share of the chosen recipe's test trades is flagged
 PARAMS = dict(objective='huber', alpha=1.0, learning_rate=0.05, num_leaves=31, min_data_in_leaf=200,
               feature_fraction=0.5, bagging_fraction=0.7, bagging_freq=1, lambda_l2=10.0, verbose=-1)
@@ -319,6 +320,10 @@ def evaluate_entry(model, model_names, data, mask, settings, lam=None):
     held = np.where(side == 1, data.held['LONG'][idx, level], data.held['SHORT'][idx, level]).astype(np.float64)
     out = portfolio(data.time[idx], data.symbol[idx], value, take, res, held, side=side, lam=lam)
     out['above_edge'] = int(take.sum())
+    # real trading runs 1 bot (owner's setting) or a few: the same trades with fewer slots
+    for n in FEW_SLOTS:
+        few = portfolio(data.time[idx], data.symbol[idx], value, take, res, held, slots=n, side=side, lam=lam)
+        out[f'slots{n}'] = {k: few[k] for k in ('total', 'trades', 'mean', 'win', 'hours', 'long', 'short')}
     return out
 
 

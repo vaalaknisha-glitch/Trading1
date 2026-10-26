@@ -71,6 +71,7 @@ class Engine:
         self.feed.on_funding = self.on_funding
         self.universe: list[str] = []
         self.members: dict[str, set] = {}       # coin -> days it was in the list (universe.py), for training
+        self.past_failed: dict[str, float] = {}
         self.rings: dict[str, Ring] = {}
         self.ready: set[str] = set()
         self.buffer: dict[str, list] = {}
@@ -175,7 +176,8 @@ class Engine:
             # BTC / ETH first: every coin's features use them, entries wait until both are loaded (26.10: ~25 min)
             live.sort(key=lambda x: x not in ('BTCUSDT', 'ETHUSDT'))
             # then coins of the past lists in the training window (no live minutes, no memory ring)
-            past = [x for x in self.training_coins(s.train_days + 2) if x not in self.ready and x not in held]
+            past = [x for x in self.training_coins(s.train_days + 2) if x not in self.ready and x not in held
+                    and time.time() - self.past_failed.get(x, 0) > 3600]
             self.backfill.update(total=len(self.universe), done=len(self.ready & set(self.universe)),
                                  past=len(past))
             if not live and not past:
@@ -193,6 +195,8 @@ class Engine:
                     self.errors.pop('history ' + sym, None)
                 except Exception as exc:
                     self.errors['history ' + sym] = type(exc).__name__ + ': ' + str(exc)[:120]
+                    if sym in past:
+                        self.past_failed[sym] = time.time()      # retried hourly, the live coins go on
                 self.backfill['done'] = len(self.ready & set(self.universe))
                 if all(x in self.ready for x in live):
                     self.backfill['state'] = 'READY'      # training may start while coins of past lists load
