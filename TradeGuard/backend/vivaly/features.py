@@ -11,6 +11,7 @@ import numpy as np
 from .bars import C, fill
 from .config import TIMEFRAMES
 from . import indicators as ind
+from .labels import settlements
 
 NAN = np.nan
 
@@ -146,6 +147,10 @@ def _profile(c, qv, i, n=1440, bins=48):
 def compute(times, rows, at, btc=None, eth=None):
     """Features of one coin at minute indices `at`. rows: raw minute bars (bars.COLS); btc/eth: their close
     prices on the same minute grid (optional). Returns (names, float32 matrix len(at) x F)."""
+    # funding: only the settled rates (history and live then mean the same: the last paid rate), carried forward
+    rows = rows.copy()
+    fr = rows[:, C['funding_rate']]
+    fr[~settlements(times, fr)] = NAN
     x = fill(rows)
     at = np.asarray(at, dtype=np.int64)
     out = {}
@@ -185,18 +190,23 @@ def minute_features(times, x, raw, at, btc, eth):
     c, qv = x[:, C['close']], x[:, C['quote_volume']]
     with np.errstate(all='ignore'):
         # --- order book and resting limit volume
-        f['book_spread_bps'] = x[:, C['spread_bps']]
-        f['book_spread_mean_60'] = ind.rmean(np.nan_to_num(x[:, C['spread_bps']], nan=0), 60)
+        # history from the Binance archive has no book, premium or liquidations: these features stay NaN there
+        # (never 0), so training uses them only where they were recorded
+        seen = lambda col, n: ind.rmax(np.isfinite(col).astype(float), n) > 0
+        sp = x[:, C['spread_bps']]
+        f['book_spread_bps'] = sp
+        f['book_spread_mean_60'] = np.where(seen(sp, 60), ind.rmean(np.nan_to_num(sp, nan=0), 60), NAN)
         qv60 = ind.rmean(qv, 60)
         for w in ('top5', 'top20', '50', '100'):
             b, a = x[:, C[f'bid_{w}']], x[:, C[f'ask_{w}']]
             f[f'book_imb_{w}'] = ind.safe_div(b - a, b + a)
             f[f'book_depth_{w}_rel'] = ind.safe_div(b + a, qv60)
-        imb = np.nan_to_num(f['book_imb_top20'], nan=0)
-        f['book_imb_top20_mean_5'] = ind.rmean(imb, 5)
-        f['book_imb_top20_mean_30'] = ind.rmean(imb, 30)
-        f['book_imb_top20_chg_5'] = f['book_imb_top20'] - ind.shift(f['book_imb_top20'], 5)
-        f['book_imb_top5_mean_5'] = ind.rmean(np.nan_to_num(f['book_imb_top5'], nan=0), 5)
+        b20, b5 = f['book_imb_top20'], f['book_imb_top5']
+        imb = np.nan_to_num(b20, nan=0)
+        f['book_imb_top20_mean_5'] = np.where(seen(b20, 5), ind.rmean(imb, 5), NAN)
+        f['book_imb_top20_mean_30'] = np.where(seen(b20, 30), ind.rmean(imb, 30), NAN)
+        f['book_imb_top20_chg_5'] = b20 - ind.shift(b20, 5)
+        f['book_imb_top5_mean_5'] = np.where(seen(b5, 5), ind.rmean(np.nan_to_num(b5, nan=0), 5), NAN)
         dep = x[:, C['bid_50']] + x[:, C['ask_50']]
         f['book_depth_50_chg_15'] = ind.safe_div(dep, ind.shift(dep, 15)) - 1
         f['book_wall_bid_bps'] = x[:, C['wall_bid_bps']]
@@ -208,7 +218,8 @@ def minute_features(times, x, raw, at, btc, eth):
         f['funding_rate'] = fr * 1e4
         f['funding_z_7d'] = ind.safe_div(fr - ind.rmean(np.nan_to_num(fr), 10080), ind.rstd(np.nan_to_num(fr), 10080))
         f['premium_bps'] = x[:, C['premium']] * 1e4
-        f['premium_mean_60'] = ind.rmean(np.nan_to_num(x[:, C['premium']]), 60) * 1e4
+        pm = x[:, C['premium']]
+        f['premium_mean_60'] = np.where(seen(pm, 60), ind.rmean(np.nan_to_num(pm), 60) * 1e4, NAN)
         oi = x[:, C['oi_value']]
         for n in (5, 60, 240, 1440):
             f[f'oi_chg_{n}'] = np.log(oi / ind.shift(oi, n))
@@ -222,9 +233,10 @@ def minute_features(times, x, raw, at, btc, eth):
         known_liq = np.isfinite(raw[:, C['liq_long_usdt']]) | np.isfinite(raw[:, C['liq_short_usdt']])
         for n in (5, 60):
             s_l, s_s = ind.rsum(ll, n), ind.rsum(ls, n)
-            f[f'liq_long_{n}'] = ind.safe_div(s_l, ind.rsum(qv, n))
-            f[f'liq_short_{n}'] = ind.safe_div(s_s, ind.rsum(qv, n))
-            f[f'liq_imb_{n}'] = ind.safe_div(s_l - s_s, s_l + s_s)
+            rec = ind.rmax(known_liq.astype(float), n) > 0
+            f[f'liq_long_{n}'] = np.where(rec, ind.safe_div(s_l, ind.rsum(qv, n)), NAN)
+            f[f'liq_short_{n}'] = np.where(rec, ind.safe_div(s_s, ind.rsum(qv, n)), NAN)
+            f[f'liq_imb_{n}'] = np.where(rec, ind.safe_div(s_l - s_s, s_l + s_s), NAN)
         f['liq_known'] = ind.rmax(known_liq.astype(float), 60)
         # --- liquidity / dead market
         f['qv_log_60'] = np.log1p(ind.rsum(qv, 60))

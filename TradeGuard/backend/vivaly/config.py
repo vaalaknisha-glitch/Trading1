@@ -45,9 +45,20 @@ class Settings(BaseModel):
     exit_margin_pct: float = 0.3         # closing threshold until training has picked one (champion.json exit_threshold)
     label_horizon_min: int = 360         # entry labels: hold with stop/BE up to 6 h (labelling only, not a trade limit)
     exit_horizon_min: int = 240          # exit labels: value of holding 4 h more
+    # Owner 26.10 (audit): a fast big result is good, a long hold to break-even is bad, a long hold is not good just
+    # because it ends in a big result. Training values every trade as net result minus this much per hour held (the
+    # slot could have been used for other trades); recipes with other values compete, the statistics decide.
+    hold_cost_pct_per_h: float = 0.05
+    exit_trade_min: int = 720            # exit AI learns and is checked on trades up to 12 h old (entry labels: 6 h)
     train_every_s: int = 3600
     train_days: int = 30
-    test_hours: int = 6                  # champion vs challenger on the last 6 h the challenger did not see
+    # Owner 26.10 (audit): not one 6 h window. Recipes are compared on the last 48 h none of them saw (portfolio of at
+    # most 10 positions, one per coin) and, once they have 24 h of it, on what their deployed models did in the hours
+    # after they were trained (last 72 h). The winner is retrained up to now - 6 h before it trades.
+    test_hours: int = 48
+    ledger_hours: int = 72
+    ledger_min_hours: int = 24
+    switch_margin_pct: float = 1.0       # a recipe replaces the current one only when better by this many % (sum)
     history_days: int = 21               # minutes kept in memory per coin (4h indicators need ~9 days)
     # Owner 26.10: also train on long history (other market regimes): a year is downloaded in the background in
     # 30-day steps after the normal history; variants 60 ... 360 days join as their history arrives, retrain once a

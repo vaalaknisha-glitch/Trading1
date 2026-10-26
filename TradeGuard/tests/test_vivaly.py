@@ -1,3 +1,4 @@
+import json
 import numpy as np
 import pytest
 from backend.vivaly.bars import BarStore, COLS, C, fill
@@ -76,7 +77,8 @@ def test_simulate_stop_breakeven_horizon():
 
 def test_funding_sign():
     t = np.arange(0, 600, 60) + 28800 - 120
-    rate = np.full(len(t), 0.001)
+    rate = np.full(len(t), np.nan)
+    rate[2] = 0.001                      # settled at 08:00 (the paid rate, as /fapi/v1/fundingRate gives it)
     paid_long = labels.funding_paid(t, rate, np.array([0]), np.array([5]), 1.0)
     assert paid_long[0] == pytest.approx(0.001)
     assert labels.funding_paid(t, rate, np.array([0]), np.array([5]), -1.0)[0] == pytest.approx(-0.001)
@@ -185,8 +187,8 @@ def test_exit_paths_and_first_close():
     t, x = walk(3000, seed=3)
     s = Settings()
     trades = (np.array([100, 900, 2000]), np.array([1.0, -1.0, 1.0]), np.array([0.6, 2.0, 1.3]))
-    p, st, tid, now, rule = labels.exit_paths(t, x, trades, s, step=5)
-    assert len(rule) == 3 and np.isfinite(rule).all()
+    p, st, tid, now, rule, mins = labels.exit_paths(t, x, trades, s, step=5)
+    assert len(rule) == 3 and np.isfinite(rule).all() and (mins > 0).all()
     for n in range(3):
         k = p[tid == n] - trades[0][n]
         assert (k % 5 == 0).all() and (np.diff(k) > 0).all() and k.min() == 5
@@ -200,12 +202,16 @@ def test_exit_paths_and_first_close():
         def predict(self, X, num_threads=1):
             return np.full(len(X), self.v)
 
-    parts = [st]
-    hold = train.evaluate_exit(Always(5.0), parts, (None, None, tid, now, rule))
+    test = ([], [st], tid, now, rule, mins, trades[0])
+    every = np.ones(3, bool)
+    hold = train.evaluate_exit(np.full(len(tid), 5.0), test, every, s, threshold=0.5)
     assert hold['closes'] == 0 and hold['total'] == pytest.approx(rule.sum(), abs=1e-3)
-    cut = train.evaluate_exit(Always(-5.0), parts, (None, None, tid, now, rule))
+    cut = train.evaluate_exit(np.full(len(tid), -5.0), test, every, s, threshold=0.5)
     first = [now[np.flatnonzero(tid == n)[0]] for n in range(3)]
     assert cut['closes'] == 3 and cut['total'] == pytest.approx(sum(first), abs=1e-3)
+    # closing at the first check frees the slot: the time cost is only 5 minutes per trade
+    assert cut['value'] == pytest.approx(sum(first) - 3 * s.hold_cost_pct_per_h * 5 / 60, abs=1e-3)
+    assert train.evaluate_exit(None, test, every, s)['total'] == pytest.approx(rule.sum(), abs=1e-3)
 
 
 def test_history_gaps_are_filled_even_after_live_minutes(tmp_path):
@@ -258,13 +264,14 @@ def test_long_history_dataset_chunked_and_sparse(tmp_path):
     data = train.Dataset(store, ['XUSDT'], start, end, s)
     tt, raw = data.load('XUSDT')
     at = data.x_parts[0][1]
-    names, m, lab = data.chunked(tt, raw, at, s, chunk_days=2)
+    names, m, lab, held = data.chunked(tt, raw, at, s, chunk_days=2)
     full = one.matrix[:, :len(names)]
     close = np.isclose(m, full, rtol=1e-3, atol=1e-6, equal_nan=True)
     # only indicators longer than the warm-up (history_days, as in the live ring) may differ
     short = [j for j, n in enumerate(names) if n.startswith('m1_')]
     assert close[:, short].mean() > 0.99
     assert np.allclose(lab['LONG'], one.labels['LONG'], equal_nan=True)
+    assert (held['LONG'] == one.held['LONG']).all()
     sparse = train.Dataset(store, ['XUSDT'], start, end, s, sparse_before=start + 3 * 86400)
     old = sparse.time < start + 3 * 86400
     assert old.any() and (sparse.time[old] % 3600 == 0).all()
@@ -328,3 +335,142 @@ def test_deep_history_grows_30_days_for_all_coins(tmp_path, monkeypatch):
     assert len(set(xs)) == len(xs) and len(calls) - len(set(calls)) <= 1   # once (the listing month maybe twice)
     t, x = store.load('XUSDT', target * 86400, (today - 53) * 86400)
     assert np.isfinite(x[:, C['close']]).all()
+
+
+def test_stop_fills_at_open_when_the_minute_gaps_through_it():
+    """Audit 26.10 #9: a minute that opens beyond the stop fills at its open, not at the stop price."""
+    o = np.array([100.0, 100.0, 97.0, 97.0])
+    h, l, c = o + 0.1, o - 0.1, o
+    m, price, reason = labels.simulate(h, l, c, np.array([0]), [100], [99], [101], [100.2], [1], 3, o)
+    assert reason[0] == 1 and m[0] == 2 and price[0] == pytest.approx(97.0)
+    _, price, _ = labels.simulate(h, l, c, np.array([0]), [100], [99], [101], [100.2], [1], 3)
+    assert price[0] == pytest.approx(99.0)        # without opens: the old (optimistic) fill
+
+
+def test_labels_dropped_where_minutes_are_missing():
+    """Audit #14: flat filled candles are not a market, labels over long holes are NaN."""
+    t, x = walk(3000)
+    raw = x.copy()
+    raw[500:560] = np.nan
+    lab, held = labels.entry_labels(t, fill(raw), np.array([300, 1500]), STOP_GRID_PCT, Settings(), raw)
+    assert np.isnan(lab['LONG'][0]).all() and (held['LONG'][0] == -1).all()
+    assert np.isfinite(lab['LONG'][1]).all()
+
+
+def test_funding_only_at_settlements():
+    """Audit #8: the predicted rate stored every minute is not paid; settlements every 4 h are all paid."""
+    t = 1_790_000_000 // 86400 * 86400 + 60 * np.arange(1440)
+    live = np.full(1440, 0.001)                  # predicted rate every minute (live feed before 26.10)
+    assert labels.settlements(t, live).sum() == 0
+    four = np.full(1440, np.nan)
+    four[::240] = 0.001                           # coin with 4 h funding
+    assert labels.funding_paid(t, four, np.array([0]), np.array([1439]), 1.0)[0] == pytest.approx(0.005)
+    tt, x = walk(1440)
+    x[:, C['funding_rate']] = live
+    names, m = features.compute(tt, x, [1439])
+    assert np.isnan(m[0, names.index('funding_rate')])           # history and live: only the paid rate
+    x[:, C['funding_rate']] = np.nan
+    x[600, C['funding_rate']] = 0.0003
+    names, m = features.compute(tt, x, [1000])
+    assert m[0, names.index('funding_rate')] == pytest.approx(3.0)
+
+
+def synthetic_store(tmp_path, coins=12, days=8, drift=-0.0002):
+    """Coins that all fall together plus their own noise: a market where "short everything" looks good."""
+    store = BarStore(tmp_path)
+    n = days * 1440
+    rng = np.random.default_rng(11)
+    market = np.cumsum(rng.normal(drift, 0.0008, n))
+    syms = [f'C{i}USDT' for i in range(coins)]
+    for k, sym in enumerate(['BTCUSDT', 'ETHUSDT'] + syms):
+        t, x = walk(n, seed=20 + k)
+        own = np.log(x[:, C['close']] / 100)
+        c = 100 * np.exp(market + own)
+        o = np.r_[c[0], c[:-1]]
+        x[:, C['open']], x[:, C['close']] = o, c
+        x[:, C['high']], x[:, C['low']] = np.maximum(o, c) * 1.0004, np.minimum(o, c) * 0.9996
+        x[:, C['funding_rate']] = np.where(t % 28800 == 0, 0.0001, np.nan)
+        store.write(sym, t, x)
+    return store, syms, int(t[-1]) + 60
+
+
+def test_relative_target_removes_the_market_move(tmp_path):
+    """Audit #2: the target is the coin against the average coin at that moment, so a falling market does not teach
+    "short is good everywhere"."""
+    from backend.vivaly import train
+    store, syms, end = synthetic_store(tmp_path, days=5)
+    s = Settings(history_days=2, label_horizon_min=120)
+    data = train.Dataset(store, syms, end - 2 * 86400, end - 3 * 3600, s)
+    idx = np.arange(len(data.time))
+    lv = np.full(len(idx), 4)
+    short_abs = np.nanmean(data.labels['SHORT'][idx, 4])
+    # the typical (median) coin is worth only the costs on both sides
+    short_rel = np.nanmedian(data.target('SHORT', idx, lv, 0.0))
+    long_rel = np.nanmedian(data.target('LONG', idx, lv, 0.0))
+    cost = 100 * s.round_trip_cost()
+    assert short_abs > long_rel + 0.1                           # the raw label favours shorts
+    assert short_rel == pytest.approx(-cost, abs=0.02) and long_rel == pytest.approx(-cost, abs=0.02)
+    # time cost: the longer a trade is held, the lower its value
+    slow = np.nanmedian(data.target('SHORT', idx, lv, 1.0))
+    assert abs(slow - short_rel) < 1.0                          # relative: the average coin pays it too
+    g = train.group_mean(np.array([1, 1, 2, 2, 2]), np.array([[1.0], [3.0], [np.nan], [5.0], [7.0]]), min_count=2)
+    assert g[:, 0] == pytest.approx([2, 2, 6, 6, 6])
+    # median: one pumping coin does not make every other long look bad
+    m = train.group_median(np.zeros(11), np.r_[np.zeros(10), 30.0][:, None], min_count=10)
+    assert (m == 0).all()
+
+
+def test_portfolio_one_trade_per_coin_and_ten_slots():
+    """Audit #1: in the test a coin is held once at a time and at most 10 positions are open."""
+    from backend.vivaly import train
+    times = np.repeat(np.arange(4) * 900, 15).astype(float)
+    syms = np.tile(np.array([f'S{i}' for i in range(15)]), 4)
+    value = np.tile(np.arange(15, 0, -1), 4).astype(float)
+    res = np.ones(60)
+    held = np.full(60, 120.0)                      # 2 h: still open at the next decisions
+    out = train.portfolio(times, syms, value, np.ones(60, bool), res, held)
+    assert out['trades'] == 10 and out['total'] == 10
+    held[:] = 10                                   # 10 min: free again 15 min later
+    assert train.portfolio(times, syms, value, np.ones(60, bool), res, held)['trades'] == 40
+
+
+def test_recipe_switch_needs_a_clear_margin():
+    from backend.vivaly import train
+    assert train.pick({'d7': 5.0, 'd14': 5.5}, 'd7', 1.0) == 'd7'
+    assert train.pick({'d7': 5.0, 'd14': 6.5}, 'd7', 1.0) == 'd14'
+    assert train.pick({'d7': 5.0, 'd14': 4.0}, None, 1.0) == 'd7'
+    assert train.pick({}, 'd7', 1.0) is None
+
+
+def test_hourly_training_end_to_end(tmp_path, monkeypatch):
+    """Two hourly runs on a small synthetic market: recipes, 48 h style test, working models up to now - horizon,
+    forward test of last hour's models, exit AI with a threshold chosen on other trades, no *_known features."""
+    from backend.vivaly import train
+    store, syms, end = synthetic_store(tmp_path / 'bars', days=8)
+    home = tmp_path / 'home'
+    for name, value in dict(HOME=home, MODELS=home / 'models', RECIPE_MODELS=home / 'models' / 'recipes',
+                            REPORT=home / 'training.json', HISTORY=home / 'h.jsonl', LEDGER=home / 'ledger.json',
+                            LONG=home / 'models' / 'long', LONG_REPORT=home / 'long.json').items():
+        monkeypatch.setattr(train, name, value)
+    monkeypatch.setattr(train, 'VARIANTS', (('d3', 3, None), ('d4_t0', 4, 0.0)))
+    monkeypatch.setattr(train, 'LONG_VARIANTS', (('d5', 5, None),))
+    s = Settings(history_days=2, label_horizon_min=120, test_hours=12, exit_trade_min=180, exit_horizon_min=60,
+                 min_edge_pct=-5.0, ledger_min_hours=1)
+    first = train.run(s, store, now=end - 3600, universe=syms)
+    assert 'error' not in first, first
+    assert set(first['scores']) == {'d3', 'd4_t0'} and first['basis'] == 'test'
+    assert first['scores']['d3']['trades'] <= len(syms) * 12 * 4
+    meta = json.loads((home / 'models' / 'champion.json').read_text())
+    entry, exit_, m = train.load(meta['id'])
+    assert exit_ is not None and m['exit_mode'] == 'AI'
+    assert m['fit_end'] == end - 3600 - 120 * 60                       # trained up to now - label horizon
+    assert not any(n.endswith('_known') for n in m['names'] + m['exit_names'])
+    assert not any(n.startswith('book_') or n.startswith('liq_') for n in m['names'])   # never recorded here
+    long = train.run_long(s, store, now=end - 3600, universe=syms)
+    assert long['variants']['d5'].get('rows'), long
+    second = train.run(s, store, now=end, universe=syms)
+    assert 'error' not in second, second
+    ledger = json.loads((home / 'ledger.json').read_text())
+    assert ledger['d3']['entries'] and ledger['d3']['entries'][-1]['hi'] == end - 120 * 60
+    assert ledger['d5']['entries']                                    # long model: forward test after its training
+    assert second['forward']['d3']['hours'] == pytest.approx(1.0)

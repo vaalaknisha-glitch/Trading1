@@ -2,12 +2,15 @@
 
 simulate() walks minute highs/lows: exchange stop, break-even move after +1R, end of the labelling horizon.
 Inside one minute the stop is checked first (conservative) and break-even becomes active from the next minute.
+A stop fills at its price, or at the minute open when the minute already opens beyond it (gap), like on the exchange.
 """
 import numpy as np
 from .bars import C
 
+MAX_MISSING = 30     # labels with more unknown minutes than this inside the horizon are dropped
 
-def simulate(high, low, close, start, entry, stop, be_trigger, be_stop, d, horizon):
+
+def simulate(high, low, close, start, entry, stop, be_trigger, be_stop, d, horizon, open_=None):
     """Vectorized over rows. start: index of the minute after which the trade is held; prices are absolute.
     be_trigger NaN = break-even already active or not used. Returns (minutes held, exit price, reason code)
     reason: 0 horizon, 1 stop, 2 break-even stop. Rows whose path runs past the data get minutes = -1."""
@@ -18,6 +21,7 @@ def simulate(high, low, close, start, entry, stop, be_trigger, be_stop, d, horiz
     inside = idx[:, -1] < n
     idx = np.minimum(idx, n - 1)
     hi, lo = high[idx], low[idx]
+    op = open_[idx] if open_ is not None else None
     d = np.asarray(d, dtype=np.float64)[:, None] * np.ones((1, 1))
     stop, entry = np.asarray(stop, dtype=np.float64)[:, None], np.asarray(entry, dtype=np.float64)[:, None]
     be_trigger, be_stop = np.asarray(be_trigger, dtype=np.float64)[:, None], np.asarray(be_stop, dtype=np.float64)[:, None]
@@ -38,30 +42,55 @@ def simulate(high, low, close, start, entry, stop, be_trigger, be_stop, d, horiz
     stop_rows = (~be_first) & (s < horizon)
     minutes[stop_rows] = s[stop_rows] + 1
     price[stop_rows] = stop[stop_rows, 0]
+    if op is not None:
+        o = op[stop_rows, s[stop_rows]]
+        dd = d[stop_rows, 0]
+        price[stop_rows] = np.where(dd * o < dd * price[stop_rows], o, price[stop_rows])
     reason[stop_rows] = 1
     be_rows = be_first & (e < horizon)
     minutes[be_rows] = e[be_rows] + 1
     price[be_rows] = be_stop[be_rows, 0]
+    if op is not None:
+        o = op[be_rows, e[be_rows]]
+        dd = d[be_rows, 0]
+        price[be_rows] = np.where(dd * o < dd * price[be_rows], o, price[be_rows])
     reason[be_rows] = 2
     minutes[~inside & (reason == 0)] = -1
     return minutes, price, reason
 
 
+def settlements(times, raw_rate):
+    """Minutes with a settled funding rate: Binance writes the paid rate at the settlement minute (a full hour; every
+    8, 4 or 1 h depending on the coin), a single value between unknown minutes. Runs of minute values (the predicted rate the live feed stored before 26.10)
+    are not settlements."""
+    rate = np.asarray(raw_rate, dtype=np.float64)
+    ok = np.isfinite(rate)
+    prev, nxt = np.r_[False, ok[:-1]], np.r_[ok[1:], False]
+    return ok & ~prev & ~nxt & (np.asarray(times) % 3600 == 0)
+
+
 def funding_paid(times, rate, start, minutes, d):
-    """Funding the position pays (fraction of notional): longs pay a positive rate at 00/08/16 UTC."""
-    at_funding = (times % 28800 == 0) & np.isfinite(rate)
+    """Funding the position pays (fraction of notional): longs pay a positive settled rate. rate: raw minute column
+    (NaN except at settlements)."""
+    at_funding = settlements(times, rate)
     cum = np.concatenate([[0.0], np.cumsum(np.where(at_funding, rate, 0.0))])
     end = np.minimum(start + np.maximum(minutes, 0), len(times) - 1)
     return d * (cum[end + 1] - cum[start + 1])
 
 
-def entry_labels(times, x, at, grid_pct, settings):
+def entry_labels(times, x, at, grid_pct, settings, raw=None):
     """Net result (% of notional, after fees, slippage, spread and funding) of LONG and SHORT entries at the close of
-    minute `at` for every stop level. Returns dict side -> (len(at) x len(grid)) array, NaN where the path is too short."""
-    high, low, close = x[:, C['high']], x[:, C['low']], x[:, C['close']]
+    minute `at` for every stop level, and the minutes held. Returns (side -> (len(at) x len(grid)) result, side -> minutes),
+    NaN / -1 where the path is too short or has more than MAX_MISSING unknown minutes (flat filled candles).
+    raw: the minute rows before fill() (funding settlements, missing minutes); x itself when not given."""
+    raw = x if raw is None else raw
+    high, low, close, open_ = x[:, C['high']], x[:, C['low']], x[:, C['close']], x[:, C['open']]
+    gap = np.concatenate([[0], np.cumsum(np.isnan(raw[:, C['close']]))])
     spread = np.nan_to_num(x[:, C['spread_bps']], nan=2.0) / 1e4
     cost = settings.round_trip_cost()
     at = np.asarray(at, dtype=np.int64)
+    hz = settings.label_horizon_min
+    holes = gap[np.minimum(at + hz + 1, len(close))] - gap[np.minimum(at + 1, len(close))] > MAX_MISSING
     out, held = {}, {}
     for side, sign in (('LONG', 1.0), ('SHORT', -1.0)):
         c0 = close[at]
@@ -74,19 +103,22 @@ def entry_labels(times, x, at, grid_pct, settings):
             stop = entry * (1 - sign * dist)
             trigger = entry * (1 + sign * dist * settings.be_at_r)
             be = entry * (1 + sign * cost)
-            m, price, _ = simulate(high, low, close, at, entry, stop, trigger, be, d, settings.label_horizon_min)
+            m, price, _ = simulate(high, low, close, at, entry, stop, trigger, be, d, hz, open_)
             gross = sign * (price / entry - 1)
-            net = gross - cost - funding_paid(times, x[:, C['funding_rate']], at, m, sign)
-            res[:, j] = np.where(m >= 0, net * 100, np.nan)
-            mins[:, j] = m
+            net = gross - cost - funding_paid(times, raw[:, C['funding_rate']], at, m, sign)
+            bad = (m < 0) | holes
+            res[:, j] = np.where(bad, np.nan, net * 100)
+            mins[:, j] = np.where(bad, -1, m)
         out[side], held[side] = res, mins
     return out, held
 
 
 def exit_rows(times, x, trades, settings, checkpoints=8, rng=None):
     """Rows for the exit AI. trades: arrays (entry index, sign, stop pct). For random moments while the trade is still
-    open under the stop/break-even rule, the target is the change of the result if held up to exit_horizon minutes more
-    (positive = holding pays). Returns (row minute indices, state matrix, state names, target %)."""
+    open under the stop/break-even rule (trades live up to exit_trade_min, longer than the entry labels, so the AI also
+    learns old positions), the target is the change of the result if held up to exit_horizon minutes more, minus the
+    time it keeps the slot busy (hold_cost_pct_per_h per hour; positive = holding pays).
+    Returns (row minute indices, state matrix, state names, target %)."""
     names = ['pos_unrealized', 'pos_best', 'pos_hours', 'pos_stop_pct', 'pos_to_stop', 'pos_be_on', 'pos_side']
     rng = rng or np.random.default_rng(0)
     high, low, close = x[:, C['high']], x[:, C['low']], x[:, C['close']]
@@ -99,8 +131,9 @@ def exit_rows(times, x, trades, settings, checkpoints=8, rng=None):
     entry = close[i]
     dist = pct / 100
     stop0, trig, be = entry * (1 - sign * dist), entry * (1 + sign * dist * settings.be_at_r), entry * (1 + sign * cost)
-    m, _, _ = simulate(high, low, close, i, entry, stop0, trig, be, sign, settings.label_horizon_min)
-    life = np.where(m == 0, settings.label_horizon_min, m)
+    open_ = x[:, C['open']]
+    m, _, _ = simulate(high, low, close, i, entry, stop0, trig, be, sign, settings.exit_trade_min, open_)
+    life = np.where(m <= 0, settings.exit_trade_min, m)
     # checkpoints: random minutes inside the trade's life (the trade is still open there)
     k = rng.integers(1, np.maximum(life, 2)[:, None], size=(len(i), checkpoints))
     trade = np.repeat(np.arange(len(i)), checkpoints)
@@ -120,30 +153,33 @@ def exit_rows(times, x, trades, settings, checkpoints=8, rng=None):
     be_on = best >= dist[trade] * settings.be_at_r
     stop = np.where(be_on, be[trade], stop0[trade])
     now = s * (close[p] / e - 1)
-    _, price, _ = simulate(high, low, close, p, e, stop, np.where(be_on, np.nan, trig[trade]), be[trade], s,
-                           settings.exit_horizon_min)
+    more, price, _ = simulate(high, low, close, p, e, stop, np.where(be_on, np.nan, trig[trade]), be[trade], s,
+                              settings.exit_horizon_min, open_)
     final = s * (price / e - 1)
+    more = np.where(more < 0, settings.exit_horizon_min, more)
     state = np.column_stack([now * 100, best * 100, k / 60, pct[trade], s * (close[p] / stop - 1) * 100, be_on, s])
-    return p, state.astype(np.float32), names, (final - now) * 100
+    return p, state.astype(np.float32), names, (final - now) * 100 - settings.hold_cost_pct_per_h * more / 60
 
 
 def exit_paths(times, x, trades, settings, step=5):
     """Whole test trades for checking the exit AI the way the bot uses it: every `step` minutes from minute `step`
     while the trade is still open under the stop/break-even rule. Returns (row minute indices, state matrix, trade
-    number per row, result in % if closed at that row, result in % of the rule exit per trade). Costs are left out:
+    number per row, result in % if closed at that row, result in % of the rule exit per trade, minutes of the rule exit
+    per trade). Trades live up to exit_trade_min; ones whose path runs past the data are left out. Costs are left out:
     a trade pays them once whichever way it ends."""
     names = ['pos_unrealized', 'pos_best', 'pos_hours', 'pos_stop_pct', 'pos_to_stop', 'pos_be_on', 'pos_side']
     high, low, close = x[:, C['high']], x[:, C['low']], x[:, C['close']]
     cost = settings.round_trip_cost()
     i, sign, pct = (np.asarray(v, dtype=np.float64) for v in trades)
-    empty = (np.empty(0, np.int64), np.empty((0, len(names)), np.float32), np.empty(0, np.int64), np.empty(0), np.empty(0))
+    empty = (np.empty(0, np.int64), np.empty((0, len(names)), np.float32), np.empty(0, np.int64), np.empty(0), np.empty(0),
+             np.empty(0))
     if not len(i):
         return empty
     i = i.astype(np.int64)
     entry = close[i]
     dist = pct / 100
     stop0, trig, be = entry * (1 - sign * dist), entry * (1 + sign * dist * settings.be_at_r), entry * (1 + sign * cost)
-    m, price, _ = simulate(high, low, close, i, entry, stop0, trig, be, sign, settings.label_horizon_min)
+    m, price, _ = simulate(high, low, close, i, entry, stop0, trig, be, sign, settings.exit_trade_min, x[:, C['open']])
     rule = sign * (price / entry - 1) * 100
     rows, states, tid, now = [], [], [], []
     for n in np.flatnonzero(m > 0):
@@ -165,5 +201,6 @@ def exit_paths(times, x, trades, settings, step=5):
         now.append(cur * 100)
     rule = np.where(m > 0, rule, np.nan)
     if not rows:
-        return empty[:4] + (rule,)
-    return np.concatenate(rows), np.vstack(states).astype(np.float32), np.concatenate(tid), np.concatenate(now), rule
+        return empty[:4] + (rule, m.astype(np.float64))
+    return (np.concatenate(rows), np.vstack(states).astype(np.float32), np.concatenate(tid), np.concatenate(now), rule,
+            m.astype(np.float64))
