@@ -144,6 +144,8 @@ class Engine:
                 await asyncio.sleep(5)
                 continue
             todo = [x for x in self.universe if x not in self.ready] + sorted(self.paper.open_symbols() - self.ready)
+            # BTC / ETH first: every coin's features use them, entries wait until both are loaded (26.10: ~25 min)
+            todo.sort(key=lambda x: x not in ('BTCUSDT', 'ETHUSDT'))
             self.backfill.update(total=len(self.universe), done=len(self.ready & set(self.universe)))
             if not todo:
                 self.backfill['state'] = 'READY'
