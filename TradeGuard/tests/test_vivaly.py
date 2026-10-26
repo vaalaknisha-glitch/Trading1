@@ -206,3 +206,40 @@ def test_exit_paths_and_first_close():
     cut = train.evaluate_exit(Always(-5.0), parts, (None, None, tid, now, rule))
     first = [now[np.flatnonzero(tid == n)[0]] for n in range(3)]
     assert cut['closes'] == 3 and cut['total'] == pytest.approx(sum(first), abs=1e-3)
+
+
+def test_history_gaps_are_filled_even_after_live_minutes(tmp_path):
+    """Live minutes written first must not hide missing history (26.10: 93 of 102 coins had no past candles)."""
+    import asyncio
+    from backend.vivaly import engine as engine_mod
+    store = BarStore(tmp_path)
+    now = 1_790_000_000 // 86400 * 86400 + 3600
+    start = now - 3 * 86400
+    t, x = walk(4 * 1440, seed=5)
+    t = t - t[0] + start // 86400 * 86400
+    live = (t >= now - 600) & (t < now)
+    store.write('XUSDT', t[live], x[live])           # only the last 10 minutes are known
+
+    calls = []
+
+    class Feed:
+        async def backfill_klines_archive(self, sym, day):
+            calls.append(('archive', day))
+            m = t // 86400 == day
+            store.write(sym, t[m], x[m])
+            return True
+
+        async def backfill(self, sym, a, b):
+            calls.append(('rest', a, b))
+            m = (t >= a) & (t < b)
+            store.write(sym, t[m], x[m])
+
+    e = engine_mod.Engine.__new__(engine_mod.Engine)
+    e.bars, e.feed = store, Feed()
+    asyncio.run(e.fill_candle_gaps('XUSDT', start, now))
+    _, got = store.load('XUSDT', start, now - 120)
+    assert np.isfinite(got[:, C['close']]).all()
+    assert sum(1 for c in calls if c[0] == 'archive') == 3     # three whole past days
+    calls.clear()
+    asyncio.run(e.fill_candle_gaps('XUSDT', start, now))
+    assert not calls                                          # nothing missing: no requests
