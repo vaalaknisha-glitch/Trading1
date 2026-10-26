@@ -220,13 +220,13 @@ function applySort(tb){const st=SORT[sortKey(tb)],head=tb.querySelector('tr');if
 // Pages and coin search under long tables (owner 26.10): <div class="pager" data-for="tableId"> after the table.
 const PG={};
 function pgState(id){return PG[id]||(PG[id]={page:0,size:10,q:'',f:{}});}  // owner: 10 per page on open
-// filters next to the coin search, found by column title; the choices of side and close reason come from the rows themselves
+// filters next to the coin search, found by column title
 const PG_F=[['side','Сторона','Сторона'],['reason','Закрыта по','Закрыта'],['res','Итог','Итог']];
 function pgCols(tb){const h=[...((tb.querySelector('tr')||{}).cells||[])].map(c=>c.textContent.trim()),o={};PG_F.forEach(([k,t])=>{const i=h.findIndex(x=>x.startsWith(t));if(i>=0)o[k]=i;});return o;}
 function pgPass(r,cols,f){for(const k in f){const v=f[k];if(!v||cols[k]==null)continue;const td=r.cells[cols[k]];
   if(k==='res'){const x=cellVal(td);if(v==='+'?!(x>0):!(x<0))return false;}else if(cellText(td)!==v)return false;}return true;}
 function pgFilters(rows,cols,f){return PG_F.filter(([k])=>cols[k]!=null).map(([k,,label])=>{
-  const opts=k==='res'?[['+','в плюс'],['-','в минус']]:[...new Set(rows.map(r=>cellText(r.cells[cols[k]])).concat(f[k]?[f[k]]:[]))].filter(Boolean).sort().map(v=>[v,v]);
+  const opts=k==='res'?[['+','в плюс'],['-','в минус']]:[...new Set((k==='side'?['лонг','шорт']:Object.values(CHART_REASON)).concat(rows.map(r=>cellText(r.cells[cols[k]])),f[k]?[f[k]]:[]))].filter(Boolean).map(v=>[v,v]);  // owner: every choice is always listed, even with no such trades yet
   return `<select data-f="${k}"${f[k]?' class="on"':''}><option value="">${label}: все</option>${opts.map(([v,t])=>`<option value="${v}"${v===f[k]?' selected':''}>${label}: ${t}</option>`).join('')}</select>`;}).join('');}
 function pageTable(tb){const box=tb.id&&document.querySelector(`.pager[data-for="${tb.id}"]`);if(!box)return;const st=pgState(tb.id);
   if(!box.dataset.ready){box.dataset.ready=1;
