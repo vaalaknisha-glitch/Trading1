@@ -93,6 +93,7 @@ pre{background:var(--card);border:1px solid var(--line);border-radius:8px;paddin
 .btn:disabled{opacity:.45;cursor:default}
 .rc-set{display:flex;flex-wrap:wrap;align-items:end;gap:10px 14px;margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
 .rc-set label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}.rc-set input{width:130px;padding:7px 9px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--text);font:inherit}
+.rc-set select{width:150px;padding:7px 9px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--text);font:inherit;cursor:pointer}.rc-set select:disabled{cursor:default;opacity:.6}
 .rc-calc{flex:1;min-width:200px;font-size:13px;color:var(--muted);padding-bottom:8px}.rc-msg{font-size:13px;margin-top:8px;min-height:1px}.rc-msg.bad{color:var(--bad)}.rc-msg.ok{color:var(--ok)}
 .rc-kv{margin-bottom:4px}.rc-det{margin-top:16px}.rc-det summary{cursor:pointer;color:var(--muted);font-size:14px;margin-bottom:8px}
 .rc-key{display:flex;flex-wrap:wrap;gap:10px;align-items:end}.rc-key label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}.rc-key input[type=password]{width:300px;max-width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--text);font:inherit}
@@ -141,6 +142,8 @@ nav .bell{position:relative}
         <label>Маржа на сделку, USDT<input type="number" id="rcMargin" min="1" step="1"></label>
         <label>Плечо<input type="number" id="rcLev" min="1" max="125" step="1"></label>
         <label>Сделок одновременно<input type="number" id="rcBots" min="1" max="10" step="1"></label>
+        <label>Маржа<select id="rcMode"><option value="ISOLATED">изолированная</option><option value="CROSSED">кросс</option></select></label>
+        <label>После стопа<select id="rcAfter"><option value="0">продолжать</option><option value="1">остановить бота</option></select></label>
         <div class="rc-calc" id="rcCalc"></div>
         <button class="btn" id="rcSave" disabled>Сохранить</button>
       </div>
@@ -291,7 +294,8 @@ function renderSum(){
     row('Свободно на счёте',usd(R&&R.available_usdt)),R?null:'Сканер не отвечает')
    +card('Параметры реала',null,null,
     row('Маржа на сделку',rs.margin_usdt==null?'—':num(rs.margin_usdt,2)+' USDT')+
-    row('Плечо',rs.leverage==null?'—':rs.leverage+'x, изолированная')+
+    row('Плечо',rs.leverage==null?'—':rs.leverage+'x, '+(rs.margin_mode==='CROSSED'?'кросс':'изолированная'))+
+    row('После стопа',rs.stop_after_stop?'остановить бота':'продолжать')+
     row('Сделок одновременно',rs.active_bots??'—')+
     row('Вход и выход','ИИ сканера, стоп на бирже, безубыток после +1R'));
   // AI and training
@@ -456,7 +460,7 @@ async function loadReal(){
 }
 function rCalc(){const m=+$('#rcMargin').value,l=+$('#rcLev').value,b=+$('#rcBots').value;
   $('#rcCalc').textContent=m>0&&l>0&&b>0?`Позиция ${num(m*l,0)} USDT на сделку · всего в работе до ${num(m*b,0)} USDT маржи`:'';}
-['#rcMargin','#rcLev','#rcBots'].forEach(id=>$(id).oninput=rCalc);
+['#rcMargin','#rcLev','#rcBots','#rcMode','#rcAfter'].forEach(id=>$(id).oninput=()=>{rCalc();if(rv)$('#rcSave').disabled=!!(rv.armed||(rv.positions||[]).length||rv.pending)||!rDirty();});
 function renderReal(){
   const R=rv, card=$('#rcCard');
   if(!R){$('#rcState').textContent='Сканер не отвечает';$('#rcNote').textContent='Запустите «Vivaly BOT» на рабочем столе.';
@@ -468,8 +472,9 @@ function renderReal(){
   const arm=$('#rcArm'); arm.disabled=!R.connected&&!R.armed; arm.textContent=R.armed?'Остановить':'Запустить'; arm.classList.toggle('stop',!!R.armed);
   $('#rcClose').disabled=!P.length;
   if(!rFilled||document.activeElement?.closest?.('.rc-set')==null&&!R.armed&&!P.length&&!rDirty()){
-    $('#rcMargin').value=S.margin_usdt??10; $('#rcLev').value=S.leverage??1; $('#rcBots').value=S.active_bots??1; rFilled=true;}
-  ['#rcMargin','#rcLev','#rcBots'].forEach(i=>$(i).disabled=!!busy); $('#rcSave').disabled=!!busy||!rDirty(); rCalc();
+    $('#rcMargin').value=S.margin_usdt??10; $('#rcLev').value=S.leverage??1; $('#rcBots').value=S.active_bots??1;
+    $('#rcMode').value=S.margin_mode||'ISOLATED'; $('#rcAfter').value=S.stop_after_stop?'1':'0'; rFilled=true;}
+  ['#rcMargin','#rcLev','#rcBots','#rcMode','#rcAfter'].forEach(i=>$(i).disabled=!!busy); $('#rcSave').disabled=!!busy||!rDirty(); rCalc();
   $('#rcSave').title=busy?'Параметры меняются, когда торговля остановлена и открытых сделок нет':'';
   // stats
   const A=(R.summary||{}).all||{}, T=(R.summary||{}).today||{}, tr=R.trades||[];
@@ -505,13 +510,13 @@ function renderReal(){
     $('#rcConn').onclick=async()=>{const key=$('#rcK').value.trim(),secret=$('#rcS').value.trim();if(!key||!secret)return rMsg(RERR.KEY_AND_SECRET_TOGETHER,'bad');
       if(await rPost('/connect',{key,secret,remember:$('#rcRem').checked},'Ключ подключён. Торговля выключена до кнопки «Запустить».')){$('#rcK').value='';$('#rcS').value='';}};}
 }
-function rDirty(){const S=(rv||{}).settings||{};return rFilled&&(+$('#rcMargin').value!==S.margin_usdt||+$('#rcLev').value!==S.leverage||+$('#rcBots').value!==S.active_bots);}
+function rDirty(){const S=(rv||{}).settings||{};return rFilled&&(+$('#rcMargin').value!==S.margin_usdt||+$('#rcLev').value!==S.leverage||+$('#rcBots').value!==S.active_bots||$('#rcMode').value!==(S.margin_mode||'ISOLATED')||($('#rcAfter').value==='1')!==!!S.stop_after_stop);}
 $('#rcArm').onclick=()=>{if(!rv)return;
   if(rv.armed) return rPost('/arm',{on:false},'Новые входы остановлены. Открытые сделки ведутся до закрытия, стопы стоят на бирже.');
   const S=rv.settings||{};
-  if(confirm(`Запустить РЕАЛЬНУЮ торговлю на настоящие деньги?\n\nМаржа ${S.margin_usdt} USDT × плечо ${S.leverage}x, до ${S.active_bots} сделок одновременно.`)) rPost('/arm',{on:true},'Реальная торговля включена.');};
+  if(confirm(`Запустить РЕАЛЬНУЮ торговлю на настоящие деньги?\n\nМаржа ${S.margin_usdt} USDT × плечо ${S.leverage}x (${S.margin_mode==='CROSSED'?'кросс':'изолированная'}), до ${S.active_bots} сделок одновременно.${S.stop_after_stop?'\nПосле стопа бот остановится.':''}`)) rPost('/arm',{on:true},'Реальная торговля включена.');};
 $('#rcClose').onclick=()=>{if(confirm('Закрыть ВСЕ сделки бота по рынку и остановить новые входы?'))rPost('/close_all',{},'Сделки закрыты, новые входы остановлены.');};
-$('#rcSave').onclick=()=>{const v={margin_usdt:+$('#rcMargin').value,leverage:Math.round(+$('#rcLev').value),active_bots:Math.round(+$('#rcBots').value)};
+$('#rcSave').onclick=()=>{const v={margin_usdt:+$('#rcMargin').value,leverage:Math.round(+$('#rcLev').value),active_bots:Math.round(+$('#rcBots').value),margin_mode:$('#rcMode').value,stop_after_stop:$('#rcAfter').value==='1'};
   if(!(v.margin_usdt>0&&v.leverage>=1&&v.leverage<=125&&v.active_bots>=1&&v.active_bots<=10))return rMsg('Проверьте значения: маржа больше 0, плечо 1–125, сделок 1–10.','bad');
   rPost('/settings',v,'Параметры сохранены.').then(ok=>{if(ok){rFilled=false;renderReal();}});};
 loadReal(); setInterval(()=>{if(!document.hidden)loadReal();},5000);
