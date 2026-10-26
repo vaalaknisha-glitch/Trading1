@@ -5,8 +5,8 @@ different coins). Default 10 USDT, 1x, 1. The AI never lowers leverage or margin
 liquidation is skipped. Every position has a stop on the exchange from the first second (the AI stop); at +1R it is
 moved to break-even (entry + both fees). The exit AI may close earlier. After a losing trade the coin is paused 1 h.
 
-Safety, as in the old real module (multi_market/binance_live.py, whose Binance client is reused):
-- the key lives in memory (optionally DPAPI-saved on this PC by the old module's keystore); it is never logged or returned;
+Safety, as in the old real module (the old scanner's binance_live.py; its Binance client now lives in binance.py):
+- the key lives in memory (optionally DPAPI-saved on this PC, keystore.py); it is never logged or returned;
 - connecting never enables entries: only the owner's «Запустить» does;
 - entries need an account without foreign positions/orders (the API key belongs to the bot only);
 - one-way and hedge position mode both work (hedge: orders carry positionSide instead of reduceOnly);
@@ -17,8 +17,8 @@ import asyncio
 import time
 import uuid
 from pydantic import BaseModel, ConfigDict, Field
-from backend.multi_market.binance_live import Client, LiveError, quantize
-from backend.multi_market import keystore
+from .binance import Client, LiveError, quantize
+from . import keystore
 from .config import HOME, Settings
 from .paper import Store
 

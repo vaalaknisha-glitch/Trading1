@@ -46,14 +46,14 @@ _lock = threading.RLock()
 # ---------- storage ----------
 
 def _protect(data: bytes) -> bytes:
-    from backend.multi_market import keystore
+    from backend.vivaly import keystore
     if not keystore.available():
         raise OSError("DPAPI is only available on Windows")
     return keystore._call("CryptProtectData", data)  # same DPAPI scheme as the Binance key
 
 
 def _unprotect(blob: bytes) -> bytes:
-    from backend.multi_market import keystore
+    from backend.vivaly import keystore
     if not keystore.available():
         raise OSError("DPAPI is only available on Windows")
     return keystore._call("CryptUnprotectData", blob)

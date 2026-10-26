@@ -2,35 +2,30 @@
 
 Запуск: Backup-Project.bat (или python scripts\\backup_project.py).
 Архив кладётся в C:\\Trading\\_backups\\, хранятся последние KEEP архивов.
-Что НЕ попадает в архив: база сканера state.sqlite (~6 ГБ, пересобирается),
-записи потока data\\flow, старые эксперименты (ada_bot, shadow_*, strategy_lab,
-opportunity_miner, market\\evidence, папки исследований сканера), .venv,
-node_modules, данные _research, ключи .secrets и любые файлы больше 25 МБ.
+Копия последних CLOUD_KEEP архивов кладётся в OneDrive (папка Vivaly-Backups), если OneDrive есть на ПК:
+так бекап переживёт поломку диска (решение владельца 26.10.2026).
+Что НЕ попадает в архив: сырые записи потока data\\flow, .venv, node_modules, данные _research,
+ключи .secrets и любые файлы больше 25 МБ. Минутные данные нового ИИ (data\\vivaly\\bars) попадают:
+их нельзя скачать заново.
 Базы *.sqlite копируются через sqlite3 backup (целый снимок, даже пока бот пишет), -wal/-shm не нужны.
+Заодно удаляются резервные копии правок в _backups (папки *_before*, *_patch) старше KEEP_DAYS дней.
 """
-import os, sqlite3, sys, tempfile, time, zipfile
+import os, shutil, sqlite3, sys, tempfile, time, zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT/'_backups'
 KEEP = 5
+CLOUD_KEEP = 2
+KEEP_DAYS = 14
 MAX_FILE = 25*1024*1024
 SKIP_NAMES = {'.venv', 'node_modules', '__pycache__', '.pytest_cache', '.git', '_backups', '.secrets'}
 SKIP_DIRS = {
     '_research/data', '_research/csv', '_research/binance_flow', '_research/flow5m', '_research/flow5m2',
     '_research/binance_all', '_research/bybit_funding',
-    'TradeGuard/data/flow', 'TradeGuard/data/ada_bot', 'TradeGuard/data/strategy_lab',
-    'TradeGuard/data/opportunity_miner', 'TradeGuard/data/market/evidence',
-    'TradeGuard/data/shadow_research', 'TradeGuard/data/shadow_replay_8da2',
-    'TradeGuard/data/shadow_replay_60d', 'TradeGuard/data/shadow_replay_validation',
-    'TradeGuard/data/multi_market/sequential_entry', 'TradeGuard/data/multi_market/sequential_exit_v1',
-    'TradeGuard/data/multi_market/sequential_exit_v2', 'TradeGuard/data/multi_market/sequential_exit_cycles',
-    'TradeGuard/data/multi_market/extended_features_v1', 'TradeGuard/data/multi_market/extended_features_v1_smoke',
-    'TradeGuard/data/multi_market/aligned_entry_v1', 'TradeGuard/data/multi_market/lightgbm_forecast',
-    'TradeGuard/data/multi_market/candles',
+    'TradeGuard/data/flow',
 }
-SKIP_FILES = {'TradeGuard/data/multi_market/state.sqlite', 'TradeGuard/data/multi_market/state.sqlite-wal',
-              'TradeGuard/data/multi_market/state.sqlite-shm', '_research/bybit_funding_pack.tgz'}
+SKIP_FILES = {'_research/bybit_funding_pack.tgz'}
 
 
 def files():
@@ -101,9 +96,39 @@ def main():
         raise
     for old in sorted(OUT.glob('Trading_backup_*.zip'))[:-KEEP]:
         old.unlink()
+    prune_edit_backups()
+    cloud = cloud_copy(name)
     print(f'{name} — {n} файлов, {size/1e6:.1f} МБ исходных, архив {name.stat().st_size/1e6:.1f} МБ')
+    print(cloud)
     if skipped:
         print('Не прочитались:', *skipped, sep='\n  ')
+
+
+def prune_edit_backups():
+    """Folders _backups/prNN_before_*, *_patch, ... older than KEEP_DAYS days: copies of files before an edit."""
+    old = time.time() - KEEP_DAYS * 86400
+    for d in OUT.iterdir():
+        if d.is_dir() and ('_before' in d.name or d.name.endswith('_patch')) and d.stat().st_mtime < old:
+            shutil.rmtree(d, ignore_errors=True)
+
+
+def cloud_copy(name):
+    """Copies the new archive to OneDrive/Vivaly-Backups (last CLOUD_KEEP kept). Returns a line for the log."""
+    root = os.environ.get('OneDrive') or os.environ.get('OneDriveConsumer')
+    root = Path(root) if root else Path.home() / 'OneDrive'
+    if not root.is_dir():
+        return 'OneDrive не найден: копия вне ПК не сделана'
+    dest = root / 'Vivaly-Backups'
+    try:
+        dest.mkdir(exist_ok=True)
+        tmp = dest / (name.name + '.tmp')
+        shutil.copyfile(name, tmp)
+        tmp.replace(dest / name.name)
+        for old in sorted(dest.glob('Trading_backup_*.zip'))[:-CLOUD_KEEP]:
+            old.unlink()
+    except OSError as exc:
+        return f'копия в OneDrive не удалась: {exc}'
+    return f'копия в OneDrive: {dest / name.name}'
 
 
 if __name__ == '__main__':

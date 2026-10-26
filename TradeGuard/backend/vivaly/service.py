@@ -5,7 +5,7 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
-from backend.multi_market.binance_live import LiveError
+from .binance import LiveError
 from .config import PORT
 from .engine import Engine
 from .store_json import safe

@@ -4,7 +4,7 @@ title Vivaly BOT
 rem Vivaly BOT: one launcher for everything (owner's request 25.10.2026).
 rem Starts what is not running yet: restart helper + watchdog, scanner = new AI (port 8800: paper accounts A/B
 rem and real trading), market data recorder, panel (port 8790) and opens the panel window.
-rem The old scanner (port 8780) is conserved since 26.10.2026 and is not started.
+rem The old scanner (port 8780) was removed on 26.10.2026.
 rem Real trading always starts OFF: new real trades only after the owner presses «Запустить» in the panel.
 rem Nothing that already runs is stopped or restarted, so it is safe to run it twice.
 cd /d "%~dp0TradeGuard"

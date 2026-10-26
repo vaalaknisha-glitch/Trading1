@@ -1,7 +1,7 @@
 import asyncio
 import pytest
 from fastapi.testclient import TestClient
-from backend.multi_market.binance_live import LiveError
+from backend.vivaly.binance import LiveError
 from backend.vivaly import real as real_mod
 from backend.vivaly.config import Settings
 

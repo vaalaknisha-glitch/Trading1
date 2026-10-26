@@ -9,33 +9,30 @@
 | `..\Vivaly BOT.bat` | главная кнопка: запускает всё, что ещё не запущено (сторож, новый ИИ, запись данных, пульт) |
 | `Restart-Panel.bat` | перезапустить пульт |
 | `Start-Vivaly.bat` / `Restart-Vivaly.bat` | новый ИИ-бот (сканер, порт 8800: бумажные счета и реальная торговля) |
-| `Start-Multi-Market.bat` / `Restart-Multi-Market.cmd` / `Stop-Scanner.bat` | старый сканер 5m (порт 8780), законсервирован 26.10.2026, обычно не нужен |
 | `Restart-Flow-Recorder.bat` | перезапустить запись потока сделок (Bybit) |
 | `Install-Restart-Helper.bat` | установить помощник перезапуска и сторожа |
 | `Health-Check.bat` | проверка здоровья всех ботов |
-| `Backup-Project.bat` | бекап проекта в `C:\Trading\_backups` |
+| `Backup-Project.bat` | бекап проекта в `C:\Trading\_backups` и копия в OneDrive (сторож и так делает его каждую ночь) |
+| `..\Setup-Git.bat` | один раз: связать `C:\Trading` с GitHub (файлы не меняет) |
 
 ## Рабочий код (`backend/`)
 | Папка | Что это |
 |---|---|
-| `vivaly/` | новый ИИ-бот (с 26.10.2026): 100 монет, 500+ признаков, ИИ входа выбирает сторону и стоп, ИИ выхода, обучение каждый час, бумажные счета A и B |
-| `multi_market/` | старый сканер 5m, законсервирован 26.10.2026; новый ИИ берёт отсюда клиент Binance (`binance_live.py`) и хранилище ключа (`keystore.py`) |
+| `vivaly/` | новый ИИ-бот (с 26.10.2026): 100 монет, сотни признаков, ИИ входа выбирает сторону и стоп, ИИ выхода, обучение каждый час, бумажные счета A и B, реальная торговля Binance. Описание — `docs/VIVALY.md` |
 | `flow_recorder/` | запись потока сделок и стакана Bybit |
 | `panel/` | пульт «Vivaly T-BOT» |
-| `ada_bot/`, `strategy_lab/`, `structure/`, `patterns/`, `indicators/`, `market/`, `orderflow/`, `derivatives/` | общие признаки и расчёты, которые использует модель сканера |
+| `market/`, `orderflow/`, `derivatives/` | разбор данных Bybit для записи потока (остались только нужные ей файлы) |
 
-Пути модулей в `backend/` не переносить: сохранённые модели (`data/multi_market/**/*.joblib`) ссылаются на
-`backend.multi_market.action_learning`, а проверка версии признаков выхода (`sequential_exit_training.py`)
-считает отпечаток по путям файлов признаков. Перенос сломает загрузку моделей.
+Пути модулей в `backend/` не переносить без нужды: на них ссылаются задачи Windows, сторож и сохранённые модели.
 
-Боты «Капитуляция» и «Ротация» удалены 26.10.2026 (решение владельца); их код остался на GitHub:
-ветка `archive/capitulation-rotation`.
+Удалены (код есть в истории git): старый сканер `multi_market` и код Codex (`ada_bot`, `strategy_lab`, `structure`,
+`patterns`, `indicators`) — 26.10.2026; боты «Капитуляция» и «Ротация» — 26.10.2026 (ветка `archive/capitulation-rotation`).
 
 ## Остальное
 | Папка | Что это |
 |---|---|
 | `scripts/` | помощник перезапуска и сторож, проверка здоровья, бекап, установка задач Windows |
-| `tests/` | тесты рабочего кода (`python -m pytest tests -q`, `node --test tests/*.cjs`) |
+| `tests/` | тесты рабочего кода (`python -m pytest tests -q`) |
 | `docs/` | описания работающих частей |
 | `data/` | базы, модели, отчёты ботов (не в git) |
 | `.secrets/`, `.venv/` | ключи и Python (не в git) |
