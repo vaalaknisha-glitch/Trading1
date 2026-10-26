@@ -41,8 +41,8 @@ class Settings(BaseModel):
     be_at_r: float = 1.0                  # break-even after +1R (R = distance to the AI stop)
     pause_after_stop_s: int = 3600       # coin pause after a losing stop
     decision_every_s: int = 300          # entry decisions on closed 5m boundaries
-    exit_every_s: int = 60               # exit AI every minute
-    exit_margin_pct: float = 0.03        # close when the exit AI expects the rest of the trade to lose more than this
+    exit_every_s: int = 60               # exit loop every minute; the exit AI decides every train.EXIT_STEP minutes
+    exit_margin_pct: float = 0.3         # closing threshold until training has picked one (champion.json exit_threshold)
     label_horizon_min: int = 360         # entry labels: hold with stop/BE up to 6 h (labelling only, not a trade limit)
     exit_horizon_min: int = 240          # exit labels: value of holding 4 h more
     train_every_s: int = 3600

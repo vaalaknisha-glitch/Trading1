@@ -178,3 +178,31 @@ def test_metrics_row_with_empty_field_is_skipped(tmp_path, monkeypatch):
     assert asyncio.run(f.backfill_metrics('XUSDT', day))
     _, x = store.load('XUSDT', day * 86400, (day + 1) * 86400)
     assert np.isfinite(x[:, C['oi_value']]).sum() == 287
+
+
+def test_exit_paths_and_first_close():
+    from backend.vivaly import train
+    t, x = walk(3000, seed=3)
+    s = Settings()
+    trades = (np.array([100, 900, 2000]), np.array([1.0, -1.0, 1.0]), np.array([0.6, 2.0, 1.3]))
+    p, st, tid, now, rule = labels.exit_paths(t, x, trades, s, step=5)
+    assert len(rule) == 3 and np.isfinite(rule).all()
+    for n in range(3):
+        k = p[tid == n] - trades[0][n]
+        assert (k % 5 == 0).all() and (np.diff(k) > 0).all() and k.min() == 5
+        e = x[trades[0][n], C['close']]
+        assert now[tid == n] == pytest.approx(trades[1][n] * (x[p[tid == n], C['close']] / e - 1) * 100)
+
+    class Always:
+        def __init__(self, v):
+            self.v = v
+
+        def predict(self, X, num_threads=1):
+            return np.full(len(X), self.v)
+
+    parts = [st]
+    hold = train.evaluate_exit(Always(5.0), parts, (None, None, tid, now, rule))
+    assert hold['closes'] == 0 and hold['total'] == pytest.approx(rule.sum(), abs=1e-3)
+    cut = train.evaluate_exit(Always(-5.0), parts, (None, None, tid, now, rule))
+    first = [now[np.flatnonzero(tid == n)[0]] for n in range(3)]
+    assert cut['closes'] == 3 and cut['total'] == pytest.approx(sum(first), abs=1e-3)
