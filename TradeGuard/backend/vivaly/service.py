@@ -6,6 +6,7 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
+from . import forward as forward_check
 from .binance import LiveError
 from .config import HOME, PORT
 from .engine import Engine
@@ -116,6 +117,12 @@ async def act(request, action):
 @app.get('/api/status')
 async def status():
     return JSONResponse(safe(engine.status()))
+
+
+@app.get('/api/forward')
+async def forward():
+    # the working AI on the hours after its training (forward.py): the line «Проверка вперёд» and the panel's sound
+    return JSONResponse(safe(forward_check.summary()))
 
 
 @app.get('/api/trades')

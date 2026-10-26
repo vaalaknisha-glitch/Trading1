@@ -9,6 +9,7 @@ What it watches (new rows only, by id):
   real  close  data/vivaly/real.sqlite    trades (closed real trade written)
   paper entry  data/vivaly/vivaly.sqlite  events kind OPEN (accounts A and B of the new AI)
   paper close  data/vivaly/vivaly.sqlite  trades
+  forward      http://127.0.0.1:8800/api/forward  once a minute; one sound when the AI's forward check turns «в минусе»
 (new AI bot since 26.10.2026; the old scanner's live.sqlite / state.sqlite are no longer watched)
 
 Where things live (outside git):
@@ -28,6 +29,7 @@ import sqlite3
 import struct
 import threading
 import time
+import urllib.request
 import wave
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -35,15 +37,19 @@ DIR = ROOT / "data" / "sound"
 LIVE_DB = ROOT / "data" / "vivaly" / "real.sqlite"
 PAPER_DB = ROOT / "data" / "vivaly" / "vivaly.sqlite"
 POLL_S = 3
+FORWARD_URL = "http://127.0.0.1:8800/api/forward"
+FORWARD_EVERY_S = 60
 STALE_S = 600  # after a long panel downtime old events are skipped silently instead of beeping for them now
 RATE = 22050
 SOUNDS = {"bell": "Колокольчик", "chime": "Дзинь-дзинь", "coin": "Монетка", "up": "Три ноты вверх",
           "down": "Три ноты вниз", "beeps": "Три писка", "alarm": "Тревога (громко)", "gong": "Гонг"}
 EVENTS = {"real_entry": "Реальная сделка открыта", "real_exit": "Реальная сделка закрыта",
-          "paper_entry": "Виртуальная сделка прежнего сканера открыта", "paper_exit": "Виртуальная сделка прежнего сканера закрыта"}
+          "paper_entry": "Виртуальная сделка прежнего сканера открыта", "paper_exit": "Виртуальная сделка прежнего сканера закрыта",
+          "forward_bad": "ИИ в минусе на новых часах (проверка вперёд)"}
 DEFAULTS = {"enabled": True, "volume": 70, "repeat": 2,
             "events": {"real_entry": {"on": True, "sound": "bell"}, "real_exit": {"on": True, "sound": "coin"},
-                       "paper_entry": {"on": False, "sound": "chime"}, "paper_exit": {"on": False, "sound": "beeps"}}}
+                       "paper_entry": {"on": False, "sound": "chime"}, "paper_exit": {"on": False, "sound": "beeps"},
+                       "forward_bad": {"on": True, "sound": "alarm"}}}
 _lock = threading.RLock()
 _play: queue.Queue = queue.Queue(maxsize=8)
 _recent: list[dict] = []  # last signals, newest first, shown in the panel
@@ -344,10 +350,38 @@ def _text(event: str, t: dict) -> str:
     return txt
 
 
+_forward_at = 0.0
+
+
+def _forward(s: dict, st: dict) -> bool:
+    """One sound when the new AI's forward check (vivaly/forward.py) turns to a warning; True if `st` changed."""
+    global _forward_at
+    if time.time() - _forward_at < FORWARD_EVERY_S:
+        return False
+    _forward_at = time.time()
+    try:
+        with urllib.request.urlopen(FORWARD_URL, timeout=5) as r:
+            f = json.loads(r.read().decode("utf-8"))
+    except (OSError, ValueError):
+        return False  # the bot is down or restarting: the health check reports that
+    alert = bool(f.get("alert"))
+    if alert == bool(st.get("forward_alert")):
+        return False
+    st["forward_alert"] = alert
+    cfg = s["events"]["forward_bad"]
+    if alert and s["enabled"] and cfg["on"]:
+        w = (f.get("windows") or {}).get("24") or {}
+        _recent.insert(0, {"at": datetime.now().strftime("%d.%m %H:%M:%S"),
+                           "text": f"{EVENTS['forward_bad']}: {w.get('mean')} % на сделку за сутки, {w.get('trades')} сделок"})
+        del _recent[20:]
+        play(cfg["sound"], s["volume"], s["repeat"])
+    return True
+
+
 def tick() -> None:
     s, st = settings(), _read("state.json")
-    changed = False
-    for key, (path, sql_max, sql_new, event, tfield) in SOURCES.items():
+    changed = _forward(s, st)
+    for key, (path, sql_max, sql_new, event, tfield) in SOURCES.items():  # trades
         cfg = s["events"][event]
         if not (s["enabled"] and cfg["on"]):
             if key in st:  # switched off: forget the position, start from "now" when switched on again

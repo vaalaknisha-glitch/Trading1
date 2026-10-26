@@ -609,3 +609,41 @@ def test_hourly_training_end_to_end(tmp_path, monkeypatch):
     assert ledger['d3']['entries'] and ledger['d3']['entries'][-1]['hi'] == end - 120 * 60
     assert ledger['d5']['entries']                                    # long model: forward test after its training
     assert second['forward']['d3']['hours'] == pytest.approx(1.0)
+
+
+def test_forward_summary_windows_and_alert(tmp_path, monkeypatch):
+    """forward.summary(): the kept hours of the working recipe split into 24 h / 72 h, warning only on real losses."""
+    from backend.vivaly import forward
+
+    def book(entries):
+        return dict(entries=entries)
+
+    def entry(hi, total, trades, long=1, short=0):
+        return dict(lo=hi - 3600, hi=hi, total=total, trades=trades, value=total, long=long, short=short,
+                    long_total=total, short_total=0.0)
+
+    now = 1_793_000_000
+    # 40 hours, 3 trades an hour: the last 24 h lose, the older ones win
+    old = [entry(now - h * 3600, +0.6, 3) for h in range(39, 23, -1)]
+    new = [entry(now - h * 3600, -0.6, 3) for h in range(23, -1, -1)]
+    f = forward.summary(book(old + new), recipe='d14')
+    assert f['recipe'] == 'd14' and f['until'] == now
+    w24, w72 = f['windows'][24], f['windows'][72]
+    assert w24['trades'] == 72 and w24['mean'] == pytest.approx(-0.2) and w24['state'] == 'bad' and f['alert']
+    assert w72['trades'] == 120 and w72['hours'] == pytest.approx(40.0) and w72['state'] == 'ok'
+    # too little: no verdict, no alert
+    short = forward.summary(book([entry(now, -5.0, 2)]), recipe='d7')
+    assert short['windows'][24]['state'] == 'collecting' and not short['alert']
+    # nothing at all
+    assert forward.summary(None, recipe='d7')['windows'] == {} and not forward.summary(None, recipe='d7')['alert']
+
+
+def test_forward_reads_the_ledger_once(tmp_path, monkeypatch):
+    from backend.vivaly import forward, train
+    path = tmp_path / 'ledger.json'
+    path.write_text(json.dumps({'d7': {'entries': [{'lo': 0, 'hi': 3600, 'total': 1.0, 'trades': 2}]}}))
+    monkeypatch.setattr(train, 'LEDGER', path)
+    monkeypatch.setattr(forward, '_cache', dict(key=None, ledger={}))
+    assert forward.ledger()['d7']['entries']
+    path.unlink()
+    assert forward.ledger()['d7']['entries']        # kept from the cache while the file does not change
