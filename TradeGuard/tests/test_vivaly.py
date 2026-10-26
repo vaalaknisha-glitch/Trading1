@@ -271,12 +271,16 @@ def test_long_history_dataset_chunked_and_sparse(tmp_path):
     assert (sparse.time[~old] % 900 == 0).all() and (sparse.time[~old] % 3600 != 0).any()
 
 
-def test_deep_history_uses_month_files(tmp_path, monkeypatch):
-    """Long history: one month file per finished month, day files only for the recent days without a month file."""
+def test_deep_history_grows_30_days_for_all_coins(tmp_path, monkeypatch):
+    """Long history (owner 26.10: a year, 30 days at a time): the coin with the shortest history goes next, month
+    files only, a coin stops at its listing."""
     import asyncio
+    import calendar
     from backend.vivaly import engine as engine_mod
-    store = BarStore(tmp_path)
+    monkeypatch.setattr(engine_mod, 'HOME', tmp_path)
+    store = BarStore(tmp_path / 'bars')
     today = 1_790_000_000 // 86400
+    listed = {'XUSDT': today - 1000, 'YUSDT': today - 130}
     calls = []
 
     class Feed:
@@ -284,25 +288,43 @@ def test_deep_history_uses_month_files(tmp_path, monkeypatch):
             return today * 86400 + 3600
 
         async def backfill_klines_month(self, sym, y, m):
-            calls.append(('month', y, m))
-            return (y, m) != gap      # one month file missing although the coin traded before and after
-
-        async def backfill_klines_archive(self, sym, day):
-            calls.append(('day', day))
+            calls.append((sym, y, m))
+            a = calendar.timegm((y, m, 1, 0, 0, 0)) // 86400
+            b = calendar.timegm((y + m // 12, m % 12 + 1, 1, 0, 0, 0)) // 86400
+            a = max(a, listed[sym])
+            if a >= b:
+                return False
+            t = np.arange(a * 86400, b * 86400, 60)
+            x = np.full((len(t), len(COLS)), np.nan)
+            x[:, C['close']] = 1.0
+            store.write(sym, t, x)
+            return True
 
         async def backfill_metrics(self, sym, day):
-            calls.append(('metrics', day))
+            pass
 
-        async def backfill_funding(self, sym, start):
-            calls.append(('funding', start))
+        async def backfill_funding(self, sym, start, end=None):
+            pass
 
     e = engine_mod.Engine.__new__(engine_mod.Engine)
     e.bars, e.feed, e.settings = store, Feed(), Settings()
-    first = today - 204
-    gap = engine_mod.time.gmtime((today - 120) * 86400)[:2]
-    asyncio.run(e.load_deep('XUSDT', first))
-    months = [c for c in calls if c[0] == 'month']
-    assert len(months) == len(set(months)) and 4 <= len(months) <= 6   # 204 - 53 days of normal history
-    days = [c[1] for c in calls if c[0] == 'day']
-    assert days and all(engine_mod.time.gmtime(d * 86400)[:2] == gap for d in days)
-    assert ('funding', first * 86400) in calls
+    e.universe, e.deep, e.deep_failed, e.errors = ['XUSDT', 'YUSDT'], {}, {}, {}
+    order, load = [], e.load_deep
+
+    async def logged(sym, first, last):
+        order.append((sym, last - first))
+        return await load(sym, first, last)
+
+    e.load_deep = logged
+    while asyncio.run(e.deepen()):
+        assert len(order) < 40
+    done = e.deep_done()
+    target = today - (365 + 21 + 3)
+    assert done['XUSDT'] == target and done['YUSDT'] == target       # Y stopped at its listing
+    assert e.deep['state'] == 'READY'
+    assert {o[0] for o in order[:2]} == {'XUSDT', 'YUSDT'}                # both grow before either goes further
+    assert all(n <= 30 for _, n in order)
+    xs = [c for c in calls if c[0] == 'XUSDT']
+    assert len(set(xs)) == len(xs) and len(calls) - len(set(calls)) <= 1   # once (the listing month maybe twice)
+    t, x = store.load('XUSDT', target * 86400, (today - 53) * 86400)
+    assert np.isfinite(x[:, C['close']]).all()

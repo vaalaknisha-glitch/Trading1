@@ -24,10 +24,11 @@ HISTORY = HOME / 'training_history.jsonl'
 LOCK = HOME / 'train.lock'
 EXTRA_ENTRY = ['side', 'stop_pct', 'stop_to_atr_5', 'stop_to_atr_60']
 VARIANTS = (('d7', 7), ('d14', 14), ('d30', 30))
-# Owner 26.10: also 90 and 180 days so the AI sees other market regimes. Trained once a day (python -m
-# backend.vivaly.train --long) on decisions every 15 min for the last 30 days and every 60 min before that (memory),
-# kept in models/long/<tag> and compared with the others on every hourly test.
-LONG_VARIANTS = (('d90', 90), ('d180', 180))
+# Owner 26.10: also long history so the AI sees other market regimes: 60, 90 ... 360 days, each as soon as the
+# background download reaches it. Trained once a day and after every new 30 days (python -m backend.vivaly.train
+# --long) on decisions every 15 min for the last 30 days and every 60 min before that (memory), kept in
+# models/long/<tag> and compared with the others on every hourly test.
+LONG_VARIANTS = tuple((f'd{d}', d) for d in range(60, 361, 30))
 LONG = MODELS / 'long'
 LONG_REPORT = HOME / 'training_long.json'
 LONG_ROWS = 400_000          # at most this many decision rows per long variant (x2 sides) to fit in memory
@@ -409,15 +410,15 @@ def load_long(tag):
     return lgb.Booster(model_file=str(folder / 'entry.txt')), meta
 
 
-def long_trained():
-    """When the long variants were last trained (0 = never), for the service's once-a-day start."""
+def long_report():
+    """Last long training (started, depth = days of history it had), {} = never; for the service's start."""
     try:
-        return json.loads(LONG_REPORT.read_text(encoding='utf8')).get('started', 0)
+        return json.loads(LONG_REPORT.read_text(encoding='utf8'))
     except (OSError, ValueError):
-        return 0
+        return {}
 
 
-def run_long(settings=None, store=None, now=None, universe=None):
+def run_long(settings=None, store=None, now=None, universe=None, depth=0):
     """Train the 90 / 180 day entry variants on the same split as the hourly run and save them as candidates."""
     settings = settings or Settings()
     store = store or BarStore()
@@ -429,11 +430,12 @@ def run_long(settings=None, store=None, now=None, universe=None):
     test_end = (now or last + 60) - horizon
     test_start = test_end - settings.test_hours * 3600
     train_end = test_start - horizon
-    longest = max(d for _, d in LONG_VARIANTS)
+    # only as far back as the history reaches (no need to load a year of empty days)
+    longest = min(max(d for _, d in LONG_VARIANTS), max(60, depth + 7)) if depth else max(d for _, d in LONG_VARIANTS)
     data = Dataset(store, symbols, train_end - longest * 86400, test_end, settings,
                    sparse_before=train_end - settings.train_days * 86400)
     report = dict(started=started, symbols=len(symbols), rows=int(len(data.time)), features=len(data.names or []),
-                  test=[test_start, test_end], train_end=train_end, variants={})
+                  test=[test_start, test_end], train_end=train_end, variants={}, depth=depth)
     if not len(data.time):
         report['error'] = 'no data'
     else:
@@ -441,7 +443,8 @@ def run_long(settings=None, store=None, now=None, universe=None):
         first = float(data.time.min())
         for tag, days in LONG_VARIANTS:
             mask = (data.time >= train_end - days * 86400) & (data.time + horizon <= test_start)
-            if first > train_end - days * 86400 + 7 * 86400:   # history does not reach back that far yet
+            # history does not reach back that far yet (for 90 % of the coins, or at all)
+            if (depth and days > depth + 7) or first > train_end - days * 86400 + 7 * 86400:
                 report['variants'][tag] = dict(skipped='history too short')
                 continue
             X, y = data.entry_training(mask, rng, limit=LONG_ROWS)
@@ -492,7 +495,11 @@ def main():
         fd = os.open(LOCK, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     os.close(fd)
     try:
-        report = run_long() if '--long' in sys.argv else run()
+        if '--long' in sys.argv:
+            i = sys.argv.index('--long')
+            report = run_long(depth=int(sys.argv[i + 1]) if len(sys.argv) > i + 1 else 0)
+        else:
+            report = run()
         print(json.dumps(report, ensure_ascii=False, default=str)[:2000])
     finally:
         LOCK.unlink(missing_ok=True)
