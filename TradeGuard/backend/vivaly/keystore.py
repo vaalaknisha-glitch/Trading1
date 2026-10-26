@@ -4,6 +4,8 @@ The key is encrypted with Windows DPAPI for the current Windows user (CryptProte
 on another PC or under another Windows account. It lives in TradeGuard/.secrets/ (excluded from git and backups),
 is written only when the owner ticks the checkbox and is deleted by "Забыть ключ". Restoring the key only
 connects; real entries stay off until the owner presses Start. The key is never logged or returned by the API.
+Moved from backend/multi_market on 26.10.2026: file path and ENTROPY must stay the same, or the saved key and the
+Telegram token (same DPAPI scheme) can no longer be read.
 """
 import ctypes
 import json

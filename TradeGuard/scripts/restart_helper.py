@@ -1,25 +1,21 @@
 """Restart helper: lets Claude run a short whitelist of PAPER-bot actions by dropping a flag file.
 
 Runs hidden (pythonw) at Windows logon. Every 15 s it looks into data/control/:
-  multi_market.restart  -> scripts/restart_multi_market.ps1 -Yes  (all its safety checks stay: no restart while
-                           real trading is armed / a real position or order is open)
-  multi_market.stop     -> scripts/stop_multi_market.ps1          (same safety checks, nothing started afterwards)
-  multi_market.start    -> starts the scanner unless port 8780 is already taken
-  vivaly.restart        -> stops the new AI bot (PAPER, port 8800) and starts it again
+  vivaly.restart        -> stops the new AI bot (port 8800) and starts it again (real entries stay off until «Запустить»)
 The flag is deleted before acting; the outcome is appended to data/control/restart.log (over 5 MB -> restart.log.1).
 Nothing else can be triggered: unknown files are ignored.
 
 Watchdog (owner's decision 15.10.2026), every 2 minutes; writes data/control/health.json, logs only changes:
-  - scanner (port 8780) down on two checks in a row -> started, unless data/control/scanner.disabled exists
-    (written when the scanner is stopped on purpose: Stop-Scanner.bat or multi_market.stop).
-    A started scanner reconnects with the saved API key, but new real entries stay off until the owner
-    presses «Запустить». A running scanner is never stopped or restarted here.
   - panel server (port 8790) down -> started (read-only viewer).
-  - new AI bot (port 8800, PAPER) down on two checks in a row -> started.
+  - new AI bot (port 8800) down on two checks in a row -> started (real entries stay off until «Запустить»).
   - flow recorder: its lock file is free (process gone) -> started via its Windows task (direct start as a fallback).
   - at most 3 automatic starts per service per hour.
   - free disk space < 30 GB -> log line.
-  - once a day after 04:00 -> scripts/backup_project.py (zip without large databases, last 5 kept).
+  - once a day after 04:00 -> scripts/backup_project.py (zip without large databases, last 5 kept)
+    and raw flow recordings older than FLOW_KEEP_DAYS are deleted (data/flow/YYYY-MM-DD, owner's decision 26.10.2026);
+    if the C:/Trading folder is a git copy (Setup-Git.bat), git learns the current GitHub version (fetch + reset --mixed:
+    files on disk are never changed, only git's index), so differences between this PC and GitHub are visible.
+The old scanner (port 8780, backend.multi_market) was removed on 26.10.2026.
 Bots are started with CREATE_BREAKAWAY_FROM_JOB when Windows allows it: stopping the helper's task does not kill them.
 """
 import datetime as dt
@@ -43,7 +39,6 @@ BACKUPS = ROOT.parent / "_backups"  # same folder as scripts/backup_project.py
 PS = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass"]
 PYW = str(ROOT / ".venv" / "Scripts" / "pythonw.exe")
 PY = str(ROOT / ".venv" / "Scripts" / "python.exe")
-SCANNER_OFF = CTRL / "scanner.disabled"  # the owner stopped the scanner on purpose: the watchdog leaves it off
 
 VIVALY = ("$p = Get-NetTCPConnection -LocalPort 8800 -State Listen -ErrorAction SilentlyContinue | "
           "Select-Object -ExpandProperty OwningProcess -Unique; $p | ForEach-Object { Stop-Process -Id $_ -Force }; "
@@ -71,18 +66,7 @@ def start_vivaly() -> str:
     return f"started pid {p.pid}"
 
 
-def start_scanner() -> str:
-    SCANNER_OFF.unlink(missing_ok=True)
-    if port_open(8780):
-        return "already running (port 8780 busy), nothing started"
-    p = spawn([PYW, "-m", "backend.multi_market"])
-    return f"started pid {p.pid}"
-
-
 JOBS = {
-    "multi_market.restart": (PS + ["-File", str(ROOT / "scripts" / "restart_multi_market.ps1"), "-Yes"], 180),
-    "multi_market.stop": (PS + ["-File", str(ROOT / "scripts" / "stop_multi_market.ps1")], 180),
-    "multi_market.start": (start_scanner, 0),
     "vivaly.restart": (PS + ["-Command", VIVALY], 60),
 }
 
@@ -107,8 +91,6 @@ def run(name: str) -> None:
                        creationflags=NOWIN)
     out = " ".join((r.stdout + " " + r.stderr).split())[:400]
     log(f"{name}: exit {r.returncode} {out}")
-    if name == "multi_market.restart" and r.returncode == 0:
-        SCANNER_OFF.unlink(missing_ok=True)
     if name == "vivaly.restart":
         time.sleep(3)
         log(f"{name}: {start_vivaly()}")
@@ -118,6 +100,8 @@ def run(name: str) -> None:
 WATCH_EVERY = 120
 DISK_MIN_GB = 30
 BACKUP_AFTER_HOUR = 4
+FLOW = ROOT / "data" / "flow"
+FLOW_KEEP_DAYS = 14
 HEALTH = CTRL / "health.json"
 SERVICES = {  # name: (lock file held by the running bot, Windows task, module)
     "flow": (ROOT / "data" / "flow" / "recorder.lock", "TradeGuard-Flow-Recorder", "backend.flow_recorder"),
@@ -143,10 +127,41 @@ def lock_free(path: Path) -> bool:
         return False  # cannot tell: do nothing
 
 
+def flow_cleanup(today: dt.date | None = None) -> None:
+    """Deletes raw flow recordings (data/flow/YYYY-MM-DD) older than FLOW_KEEP_DAYS days; other files are kept."""
+    cutoff = (today or dt.date.today()) - dt.timedelta(days=FLOW_KEEP_DAYS)
+    gone = []
+    for d in sorted(FLOW.glob("????-??-??")):
+        try:
+            day = dt.date.fromisoformat(d.name)
+        except ValueError:
+            continue
+        if d.is_dir() and day < cutoff:
+            shutil.rmtree(d, ignore_errors=True)
+            gone.append(d.name)
+    if gone:
+        log(f"watchdog: flow recordings older than {FLOW_KEEP_DAYS} days deleted: {gone[0]}..{gone[-1]} ({len(gone)} days)")
+
+
+def git_sync() -> None:
+    if not (ROOT.parent / ".git").is_dir():
+        return
+    git = shutil.which("git") or r"C:\Program Files\Git\cmd\git.exe"
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}  # never pop up a login window
+    out = []
+    for args in (["fetch", "-q", "origin", "main"], ["reset", "-q", "--mixed", "origin/main"]):
+        r = subprocess.run([git, *args], cwd=ROOT.parent, capture_output=True, encoding="utf-8", errors="replace",
+                           env=env, timeout=120, creationflags=NOWIN)
+        out.append(f"{args[0]} {r.returncode}")
+        if r.returncode:
+            out.append(" ".join(r.stderr.split())[:200])
+            break
+    log("watchdog: git sync " + "; ".join(out))
+
+
 class Watchdog:
     def __init__(self) -> None:
         self.state: dict = {}
-        self.down = 0
         self.vivaly_down = 0
         self.starts: dict[str, list[float]] = {}
         try:
@@ -171,23 +186,6 @@ class Watchdog:
             return False
         recent.append(now)
         return True
-
-    def scanner(self) -> None:
-        if SCANNER_OFF.exists():
-            self.down = 0
-            self.note("scanner", "stopped by the owner, left off (Start-Multi-Market.bat starts it)")
-            return
-        if port_open(8780):
-            self.down = 0
-            self.note("scanner", "ok")
-            return
-        self.down += 1
-        if self.down < 2:  # it may be starting up or restarting right now
-            return
-        if self.may_start("scanner"):
-            self.down = 0
-            log(f"watchdog: scanner was down, {start_scanner()}; new real entries stay off until «Запустить» is pressed")
-            self.state["scanner"] = "started by watchdog"
 
     def panel(self) -> None:
         if port_open(8790):
@@ -230,10 +228,8 @@ class Watchdog:
 
     def disk(self) -> dict:
         free = shutil.disk_usage(ROOT).free / 1e9
-        db = ROOT / "data" / "multi_market" / "state.sqlite"
-        size = db.stat().st_size / 1e9 if db.exists() else 0
-        self.note("disk", "ok" if free >= DISK_MIN_GB else f"LOW: {free:.0f} GB free (scanner DB {size:.1f} GB)")
-        return {"disk_free_gb": round(free, 1), "scanner_db_gb": round(size, 2)}
+        self.note("disk", "ok" if free >= DISK_MIN_GB else f"LOW: {free:.0f} GB free")
+        return {"disk_free_gb": round(free, 1)}
 
     def backup(self) -> None:
         today = dt.date.today().isoformat()
@@ -245,10 +241,12 @@ class Watchdog:
                            timeout=1800, creationflags=NOWIN)
         out = " ".join((r.stdout + " " + r.stderr).split())[:300]
         log(f"watchdog: daily backup exit {r.returncode} {out}")
+        flow_cleanup()
+        git_sync()
 
     def check(self) -> None:
         extra = {}
-        steps = [("scanner", self.scanner), ("panel", self.panel),
+        steps = [("panel", self.panel),
                  ("vivaly", self.vivaly), ("flow", lambda: self.service("flow")),
                  ("backup", self.backup)]
         for name, step in steps:

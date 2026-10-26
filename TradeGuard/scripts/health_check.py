@@ -2,10 +2,10 @@
 
 Запуск: Health-Check.bat (или python scripts\\health_check.py).
 Пишет data\\control\\health_check.json (health.json — файл сторожа, его не трогаем) и печатает короткий отчёт:
-  - сканер (порт 8780, ответ /api/status, жив ли цикл сделок), пульт (порт 8790);
-  - новый ИИ (порт 8800); запись потока: держит ли она свой файл блокировки (значит, процесс жив);
+  - новый ИИ (порт 8800) и его реальная торговля (/api/real), пульт (порт 8790);
+  - запись потока: держит ли она свой файл блокировки (значит, процесс жив);
   - свежесть данных: запись потока;
-  - свободное место на диске и размер базы сканера;
+  - свободное место на диске;
   - дата последнего бекапа в _backups.
 """
 import datetime as dt
@@ -22,7 +22,6 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
 CTRL = DATA / "control"
 DISK_MIN_GB = 30
-EXECUTION_STALE_S = 60
 
 
 def port_open(port: int) -> bool:
@@ -31,9 +30,9 @@ def port_open(port: int) -> bool:
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 
-def scanner_status():
+def real_status():
     try:
-        with urllib.request.urlopen("http://127.0.0.1:8780/api/status", timeout=10) as r:
+        with urllib.request.urlopen("http://127.0.0.1:8800/api/real", timeout=10) as r:
             return json.loads(r.read())
     except Exception:
         return None
@@ -64,28 +63,14 @@ def age_min(path: Path):
 
 def check() -> dict:
     h = {"checked": dt.datetime.now().isoformat(timespec="seconds"), "problems": []}
-    st = scanner_status() if port_open(8780) else None
-    h["scanner"] = "ok" if st else ("порт открыт, но не отвечает" if port_open(8780) else "не запущен")
-    if st:
-        real = st.get("real") or {}
-        h["real_trading"] = "ВКЛЮЧЕНА" if real.get("armed") else ("ключ подключён, входы выключены" if real.get("connected") else "выключена (ключ не введён)")
-        h["real_position"] = bool(real.get("position"))
-        # Процесс отвечает, но цикл сделок мог упасть или зависнуть: тогда стопы и цели не сопровождаются.
-        tick = st.get("last_execution_tick")
-        lag = round(st["now"] - tick) if tick and st.get("now") else None
-        h["scanner_execution_lag_s"] = lag
-        if st.get("state") == "DEGRADED":
-            h["scanner"] = "сбой цикла: " + str(st.get("error") or "")[:200]
-            h["problems"].append("сканер: " + h["scanner"])
-        elif lag is not None and lag > EXECUTION_STALE_S:
-            h["scanner"] = f"цикл сделок не обновлялся {lag} с"
-            h["problems"].append("сканер: " + h["scanner"])
-    else:
-        h["problems"].append("сканер: " + h["scanner"])
     h["panel"] = "ok" if port_open(8790) else "не запущен"
     h["vivaly"] = "ok" if port_open(8800) else "не запущен"
     if h["vivaly"] != "ok":
         h["problems"].append("новый ИИ: не запущен")
+    real = real_status() if h["vivaly"] == "ok" else None
+    if real:
+        h["real_trading"] = "ВКЛЮЧЕНА" if real.get("armed") else ("ключ подключён, входы выключены" if real.get("connected") else "выключена (ключ не подключён)")
+        h["real_positions"] = len(real.get("positions") or [])
     for name, lock in (("flow", DATA / "flow" / "recorder.lock"),):
         held = lock_held(lock)
         h[name] = "ok" if held else ("не запущен" if held is False else "неизвестно")
@@ -95,9 +80,7 @@ def check() -> dict:
     if (h["flow_status_age_min"] or 0) > 10:
         h["problems"].append(f"запись потока не обновлялась {h['flow_status_age_min']} мин")
     free = shutil.disk_usage(ROOT).free / 1e9
-    db = DATA / "multi_market" / "state.sqlite"
     h["disk_free_gb"] = round(free, 1)
-    h["scanner_db_gb"] = round(db.stat().st_size / 1e9, 2) if db.exists() else 0
     if free < DISK_MIN_GB:
         h["problems"].append(f"мало места на диске: {free:.0f} ГБ")
     backups = sorted((ROOT.parent / "_backups").glob("Trading_backup_*.zip"))

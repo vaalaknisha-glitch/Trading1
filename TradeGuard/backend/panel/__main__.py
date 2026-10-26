@@ -20,35 +20,20 @@ import os
 from pathlib import Path
 import shutil
 import socket
-import sqlite3
 import subprocess
 import sys
 import time
 import urllib.parse
 import webbrowser
 
-from backend.panel import scanner_trades, sound_alerts, telegram_trades
+from backend.panel import sound_alerts, telegram_trades
 
 PORT = 8790
 URL = f"http://127.0.0.1:{PORT}/"
-SCANNER = "http://127.0.0.1:8780"
-SCANNER_ORIGINS = (SCANNER, "http://localhost:8780")
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data"
 CTRL = DATA / "control"
-LIVE_DB = DATA / "multi_market" / "live.sqlite"
-RESTART = {"vivaly": "vivaly.restart"}  # the old scanner (8780) is conserved since 26.10.2026
-# Real trading statistics in the panel start from 26.10.2026 00:00 MSK (owner 25.10: new start with the new AI).
-# Older real trades stay in live.sqlite and in Telegram; the real tab can still show them on request.
-REAL_SINCE = 1792962000
-
-
-def _ro(path: Path) -> sqlite3.Connection | None:
-    if not path.exists():
-        return None
-    db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=5)
-    db.row_factory = sqlite3.Row
-    return db
+RESTART = {"vivaly": "vivaly.restart"}
 
 
 def _age(ms: float | None) -> float | None:
@@ -61,28 +46,6 @@ def health() -> dict:
         return json.loads((CTRL / "health.json").read_text(encoding="utf-8"))
     except Exception:
         return {}
-
-
-def real_trades() -> dict:
-    """All closed real trades of the bot (live.sqlite, read-only), newest first; fills folded into the exit price."""
-    db = _ro(LIVE_DB)
-    if db is None:
-        return {"trades": []}
-    out = []
-    try:
-        for row in db.execute("SELECT body FROM trades ORDER BY id DESC"):
-            t = json.loads(row[0])
-            fills = t.pop("fills", None) or []
-            ex = [f for f in fills if f.get("orderId") != t.get("entry_order_id")]
-            qty = sum(float(f["qty"]) for f in ex)
-            t["exit"] = sum(float(f["price"]) * float(f["qty"]) for f in ex) / qty if qty else None
-            t["entry_values_r"] = scanner_trades._entry_values(t)
-            for k in ("decision", "exit_decision"):
-                t.pop(k, None)
-            out.append(t)
-    finally:
-        db.close()
-    return {"trades": out, "since": REAL_SINCE}
 
 
 def restart_log(lines: int = 200, tail: int = 64 * 1024) -> list[str]:
@@ -120,8 +83,6 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Cache-Control", "no-store")
-        if self.headers.get("Origin") in SCANNER_ORIGINS and self.path.startswith(("/api/scanner-trades", "/api/real-trades")):
-            self.send_header("Access-Control-Allow-Origin", self.headers["Origin"])  # scanner page reads its stats
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -146,23 +107,6 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(telegram_trades.status())
         if path == "/api/sound":
             return self._json(sound_alerts.status())
-        if path == "/api/real-trades":
-            try:
-                return self._json(real_trades())
-            except Exception as e:
-                return self._json({"error": f"{type(e).__name__}: {e}"}, 500)
-        if path == "/api/scanner-trades":
-            q = dict(urllib.parse.parse_qsl(self.path.partition("?")[2]))
-            try:
-                num = lambda k, d, lo, hi: min(hi, max(lo, float(q.get(k, d))))
-                return self._json(scanner_trades.report(
-                    mode="scanner" if q.get("mode") == "scanner" else "sim",
-                    deposit=num("deposit", 20, 1, 1e6), margin=num("margin", 20, 0.1, 1e6) if q.get("margin") else None,
-                    leverage=num("leverage", 10, 1, 100), fee=num("fee", 0.055, 0, 1),
-                    fee_maker=num("fee_maker", 0.02, 0, 1) if q.get("fee_maker") else None, mmr=num("mmr", 0.5, 0, 5),
-                    since=num("since", 0, 0, 1e10), clean_only=q.get("clean") == "1"))
-            except Exception as e:
-                return self._json({"error": f"{type(e).__name__}: {e}"}, 500)
         self._json({"error": "not found"}, 404)
 
     def do_POST(self):
