@@ -15,6 +15,7 @@ from .bars import C, COLS, BarStore
 REST = 'https://fapi.binance.com'
 ARCHIVE = 'https://data.binance.vision/data/futures/um/daily/metrics'
 KLINES_ARCHIVE = 'https://data.binance.vision/data/futures/um/daily/klines'
+KLINES_MONTHLY = 'https://data.binance.vision/data/futures/um/monthly/klines'
 CANDLE_COLS = ('open', 'high', 'low', 'close', 'volume', 'quote_volume', 'trades', 'taker_buy_base', 'taker_buy_quote')
 # Binance shares 2400 weight/min per IP between all bots on the PC; this bot keeps itself well below half of it.
 WEIGHT_PER_MIN = 900
@@ -172,8 +173,15 @@ class Feed:
     async def backfill_klines_archive(self, symbol, day):
         """1m candles of one past UTC day from the public Binance archive (no REST weight). False if not published."""
         name = time.strftime('%Y-%m-%d', time.gmtime(day * 86400))
-        async with httpx.AsyncClient(timeout=30, trust_env=False) as c:
-            r = await c.get(f'{KLINES_ARCHIVE}/{symbol}/1m/{symbol}-1m-{name}.zip')
+        return await self.klines_zip(symbol, f'{KLINES_ARCHIVE}/{symbol}/1m/{symbol}-1m-{name}.zip')
+
+    async def backfill_klines_month(self, symbol, year, month):
+        """1m candles of one finished month (one file instead of ~30 daily ones), for the long training history."""
+        return await self.klines_zip(symbol, f'{KLINES_MONTHLY}/{symbol}/1m/{symbol}-1m-{year:04d}-{month:02d}.zip')
+
+    async def klines_zip(self, symbol, url):
+        async with httpx.AsyncClient(timeout=120, trust_env=False) as c:
+            r = await c.get(url)
         if r.status_code != 200:
             return False
         z = zipfile.ZipFile(io.BytesIO(r.content))
@@ -192,10 +200,15 @@ class Feed:
         return bool(t)
 
     async def backfill_funding(self, symbol, start):
-        rows = await self.get('/fapi/v1/fundingRate', weight=1, symbol=symbol, startTime=start * 1000, limit=1000)
-        if rows:
+        for _ in range(10):   # 1000 rows per page; coins with 1 h funding need several pages for half a year
+            rows = await self.get('/fapi/v1/fundingRate', weight=1, symbol=symbol, startTime=start * 1000, limit=1000)
+            if not rows:
+                return
             t = np.array([int(r['fundingTime']) // 60000 * 60 for r in rows])
             self.store.write(symbol, t, np.array([[float(r['fundingRate'])] for r in rows]), ('funding_rate',))
+            if len(rows) < 1000:
+                return
+            start = int(t[-1]) + 60
 
     async def backfill_metrics(self, symbol, day):
         """Open interest and long/short ratios for one UTC day from the public Binance archive (5-minute rows)."""
