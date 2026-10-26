@@ -8,14 +8,15 @@
 устарела и сохранена в истории git.
 
 ## Текущее состояние (кратко)
-- Все боты работают в режиме PAPER (виртуальные сделки, данные Binance, без ключей и ордеров):
-  - `backend/vivaly` — новый ИИ-бот (порт 8800): 100 монет, ИИ входа и выхода, обучение каждый час;
-  - `backend/multi_market` — сканер 5m (порт 8780), обучаемые входы/выходы; доказанного преимущества пока нет,
-    работает в PAPER ради сбора сделок;
+- Запуск всего — `C:\Trading\Vivaly BOT.bat` (запускает только то, что ещё не работает).
+  - `backend/vivaly` — новый ИИ-бот (порт 8800): 100 монет, ИИ входа и выхода, обучение каждый час, бумажные счета
+    A и B; реальная торговля Binance (`real.py`) включается только кнопкой владельца «Запустить»;
+  - `backend/multi_market` — старый сканер 5m (порт 8780), законсервирован 26.10.2026 и не запускается;
+    его `binance_live.py` и `keystore.py` использует новый ИИ;
   - `backend/flow_recorder` — запись потока сделок Bybit;
-  - `backend/panel` — панель «Vivaly T-BOT» (`Trading-Panel.bat`).
+  - `backend/panel` — панель «Vivaly T-BOT» (порт 8790, `Restart-Panel.bat`).
 - «Капитуляция» и «Ротация» удалены 26.10.2026, код на GitHub (ветка `archive/capitulation-rotation`).
-- Перезапуск ботов: `Restart-Vivaly.bat`, `Restart-Multi-Market.cmd`, `Stop-Scanner.bat` или флажок в `data\control\`
+- Перезапуск ботов: `Restart-Vivaly.bat` или флажок в `data\control\`
   (помощник `scripts\restart_helper.py`, только разрешённые действия). Панель перезапускается вручную: `Restart-Panel.bat`.
 
 ## Где что лежит
