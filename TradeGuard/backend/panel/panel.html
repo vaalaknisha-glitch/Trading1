@@ -3,7 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Vivaly T-BOT</title>
+<title>Vivaly T-Bot</title>
+<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="icon" href="/brand/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/brand/icon-512.png">
 <style>
 :root{--bg:#f7f6f2;--card:#fff;--text:#1d1d1b;--muted:#6b6a65;--line:#e4e2dc;--accent:#2f5bd3;--ok:#1a7f4b;--bad:#b42318;--warn:#b45309}
 @media (prefers-color-scheme:dark){:root{--bg:#141413;--card:#1e1e1c;--text:#ecebe6;--muted:#a3a29b;--line:#33322f;--accent:#7c9cff;--ok:#4cc38a;--bad:#f07a6e;--warn:#fbbf24}}
@@ -12,6 +15,7 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:15px/
 body{display:flex;flex-direction:column}
 nav{display:flex;gap:4px;align-items:center;padding:8px 12px;background:var(--card);border-bottom:1px solid var(--line);flex-wrap:wrap}
 nav b{margin-right:12px}
+nav .brand{display:flex;align-items:center;gap:0;margin-right:14px;font-size:15px;white-space:nowrap}nav .brand img{width:24px;height:24px;margin-right:8px}nav .brand span{color:var(--muted);font-weight:500;margin-right:4px}nav .brand b{margin:0;font-weight:800}
 nav button{border:0;background:none;color:var(--muted);padding:7px 12px;border-radius:6px;font:inherit;cursor:pointer}
 nav button.on{background:var(--accent);color:#fff!important}
 nav .sub{margin-left:auto;color:var(--muted);font-size:12px}
@@ -112,6 +116,7 @@ nav .bell{position:relative}
 </head>
 <body>
 <nav>
+  <div class="brand"><img src="/brand/icon.svg" alt=""><span>Vivaly</span><b>T-Bot</b></div>
   <button data-tab="sum" class="on">Сводка</button>
   <button data-tab="ai">Сканер</button>
   <button data-tab="real" style="color:#f59e0b">Реальная торговля</button>

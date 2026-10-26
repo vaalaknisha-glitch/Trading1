@@ -34,6 +34,8 @@ ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data"
 CTRL = DATA / "control"
 RESTART = {"vivaly": "vivaly.restart"}
+BRAND_DIR = Path(__file__).with_name("brand")  # Vivaly T-Bot logo, style: docs/BRAND.md
+BRAND = {"favicon.ico": "image/x-icon", "icon.svg": "image/svg+xml", "icon-512.png": "image/png"}
 
 
 def _age(ms: float | None) -> float | None:
@@ -99,6 +101,10 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if path == "/":
             return self._send(200, (Path(__file__).with_name("panel.html")).read_bytes(), "text/html; charset=utf-8")
+        if path == "/favicon.ico" or path.startswith("/brand/"):  # logo and window/taskbar icon
+            name = "favicon.ico" if path == "/favicon.ico" else path.removeprefix("/brand/")
+            if name in BRAND:
+                return self._send(200, (BRAND_DIR / name).read_bytes(), BRAND[name])
         if path == "/api/summary":
             return self._json(summary())
         if path == "/api/telegram/avatar.png":  # to save and set as the bot's photo in @BotFather

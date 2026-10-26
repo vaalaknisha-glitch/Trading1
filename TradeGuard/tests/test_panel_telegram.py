@@ -239,3 +239,10 @@ def test_new_ai_trade_and_switch_of_database(env):
     tg._write("state.json", st)
     tg.tick()
     assert tg._read("state.json")["last_id"] == 1 and tg._read("state.json")["source"] == tg.SOURCE
+
+
+def test_brand_files_exist():
+    from backend.panel import __main__ as panel
+    for name in panel.BRAND:
+        assert (panel.BRAND_DIR / name).stat().st_size > 0
+    assert (panel.BRAND_DIR / "vivaly-tbot.ico").read_bytes()[:4] == b"\x00\x00\x01\x00"

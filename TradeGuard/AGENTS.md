@@ -12,7 +12,7 @@
   - `backend/vivaly` — новый ИИ-бот (порт 8800): 100 монет, ИИ входа и выхода, обучение каждый час, бумажные счета
     A и B; реальная торговля Binance (`real.py`) включается только кнопкой владельца «Запустить»;
   - `backend/flow_recorder` — запись потока сделок Bybit;
-  - `backend/panel` — панель «Vivaly T-BOT» (порт 8790, `Restart-Panel.bat`).
+  - `backend/panel` — панель «Vivaly T-Bot» (порт 8790, `Restart-Panel.bat`).
 - Старый сканер `multi_market` и код Codex удалены 26.10.2026 (история git); «Капитуляция» и «Ротация» — тоже
   (ветка `archive/capitulation-rotation`). Описание нового ИИ — `docs/VIVALY.md`.
 - `C:\Trading` — копия git (`Setup-Git.bat`): сторож раз в сутки делает `fetch` + `reset --mixed origin/main`,
