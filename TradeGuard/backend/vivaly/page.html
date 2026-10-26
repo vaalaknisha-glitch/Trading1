@@ -85,7 +85,7 @@ function accounts(s){
 }
 function openTable(s){
   const rows=((s.accounts||{}).A||{positions:[]}).positions.map(p=>({...p,name:'A'}));  // owner: tables show strategy A only, B is in its card
-  $('open').innerHTML='<tr><th>Монета</th><th>Сторона</th><th>Цена входа</th><th>Стоп, %</th><th>Безубыток</th><th>Сейчас, USDT</th><th title="Прогноз ИИ входа в момент входа: сколько заработает вся сделка, % от цены после комиссий, если держать до стопа или безубытка (горизонт до 6 ч)">Прогноз на входе, %</th><th title="Прогноз ИИ выхода сейчас, раз в 5 минут: сколько ещё даст сделка от текущей цены за следующие 4 ч, % от цены. Если ниже −0,03 % — ИИ закрывает сделку">Прогноз на остаток, %</th><th>Открыта</th></tr>'+
+  $('open').innerHTML='<tr><th>Монета</th><th>Сторона</th><th>Цена входа</th><th>Стоп, %</th><th>Безубыток</th><th>Сейчас, USDT</th><th title="Прогноз ИИ входа в момент входа: сколько заработает вся сделка, % от цены после комиссий, если держать до стопа или безубытка (горизонт до 6 ч)">Прогноз на входе, %</th><th title="Прогноз ИИ выхода сейчас, раз в 5 минут: сколько ещё даст сделка от текущей цены за следующие 4 ч, % от цены. Если ниже минус порога, который подбирает обучение (виден в разделе «Обучение»), ИИ закрывает сделку">Прогноз на остаток, %</th><th>Открыта</th></tr>'+
     (rows.length?rows.map(p=>`<tr data-k="${key(p)}"><td>${plus(p,false)}${coin(p.symbol)}</td><td>${side(p.side)}</td><td>${px(p.entry)}</td><td>${n(p.stop_pct,1)}</td><td>${p.be_on?'да':'нет'}</td><td>${sgn(p.unrealized)}</td><td>${sgn(p.decision&&p.decision.expected_pct,2)}</td><td>${sgn(p.exit_ai_pct,2)}</td><td>${time(p.opened)}</td></tr>`).join(''):'<tr><td colspan="9" class="muted">открытых сделок нет</td></tr>');
 }
 function tradesTable(s){
@@ -97,7 +97,7 @@ function training(s){
   const t=s.training||{},r=t.last_report,set=s.settings||{},m=s.model;
   const every=Math.round((set.train_every_s||3600)/60);
   const head=`<div class="kv" style="max-width:640px;margin-bottom:8px"><span>Расписание</span><b>каждые ${every} мин, данные за ${set.train_days||30} дней</b>
-    <span>Текущая модель</span><b>${m?'от '+time(m.trained)+(m.exit_mode==='AI'?', выход — ИИ':', выход — по стопу и безубытку'):'ещё нет'}</b>
+    <span>Текущая модель</span><b>${m?'от '+time(m.trained)+(m.exit_mode==='AI'?', выход — ИИ (раз в 5 мин, закрывает при прогнозе ниже −'+m.exit_threshold+' %)':', выход — по стопу и безубытку'):'ещё нет'}</b>
     <span>Последнее обучение</span><b>${r?time(r.started)+(r.seconds?` (${Math.round(r.seconds/60)} мин)`:''):'ещё не было'}</b>
     <span>Результат</span><b>${t.running?'идёт обучение…':trainText(r)}</b>
     <span>Следующее</span><b>${t.running?'—':t.last_start?'около '+hm(t.last_start+(set.train_every_s||3600)):'после загрузки истории'}</b></div>`;

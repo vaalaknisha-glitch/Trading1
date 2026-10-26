@@ -279,7 +279,7 @@ function renderSum(){
   const every=Math.round((set.train_every_s||3600)/60);
   const next=tr.running?'идёт сейчас':tr.last_start?'около '+hm(tr.last_start+(set.train_every_s||3600)):bf.state==='READY'?'скоро':'после загрузки истории';
   $('#sumAi').innerHTML=card('Модель ИИ','ai',v?!!m:false,
-    (m?row('Текущая модель',`от ${dtm(m.trained)}`)+row('Училась на',VAR(m.entry_variant))+row('Выход из сделок',m.exit_mode==='AI'?'ИИ выхода (каждую минуту)':'по стопу и безубытку — ИИ выхода пока не лучше')+row('Признаков рынка',m.features)
+    (m?row('Текущая модель',`от ${dtm(m.trained)}`)+row('Училась на',VAR(m.entry_variant))+row('Выход из сделок',m.exit_mode==='AI'?`ИИ выхода (раз в 5 минут, закрывает при прогнозе ниже −${m.exit_threshold} %)`:'по стопу и безубытку — ИИ выхода пока не лучше')+row('Признаков рынка',m.features)
       :row('Состояние',v?'ещё не обучен — первое обучение после загрузки истории':'сканер не отвечает'))
     +(v&&v.last_round&&v.last_round.t?row('Последний выбор входа',`${hm(v.last_round.t)} · кандидатов выше порога ${v.last_round.above_edge??0}, открыто ${(v.last_round.opened||[]).length}`):''))
    +card('Обучение по расписанию','ai',v?!(rep&&rep.error&&rep.error!=='too little data'):false,
@@ -410,7 +410,7 @@ const RERR={ALREADY_CONNECTED:'Ключ уже подключён.',CONNECT_KEY_
   NETWORK:'Нет связи с Binance.',INVALID_KEY:'Binance не принял ключ.',IP_NOT_ALLOWED:'Ключ привязан к другому IP.'};
 const rErr=e=>{const k=Object.keys(RERR).find(k=>String(e).includes(k));return k?RERR[k]:String(e||'Ошибка');};
 const PH_IN='Прогноз ИИ входа в момент входа: сколько заработает вся сделка, % от цены после комиссий, если держать до стопа или безубытка (горизонт до 6 ч)',
-  PH_LEFT='Прогноз ИИ выхода сейчас, раз в 5 минут: сколько ещё даст сделка от текущей цены за следующие 4 ч, % от цены. Если ниже −0,03 % — ИИ закрывает сделку';
+  PH_LEFT='Прогноз ИИ выхода сейчас, раз в 5 минут: сколько ещё даст сделка от текущей цены за следующие 4 ч, % от цены. Если ниже минус порога, который подбирает обучение (виден в разделе «Обучение»), ИИ закрывает сделку';
 const RREASON={STOP:'стоп',BREAKEVEN:'безубыток',AI_EXIT:'ИИ выхода',MANUAL_CLOSE:'вашей кнопкой',PROTECTION_FAILURE:'биржа не подтвердила стоп'};
 const coin=s=>esc(String(s||'').replace(/USDT$/,''));
 const sideTag=s=>`<span class="tag ${s==='LONG'?'long':'short'}">${s==='LONG'?'лонг':'шорт'}</span>`;

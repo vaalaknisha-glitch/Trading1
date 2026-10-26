@@ -199,9 +199,11 @@ class Engine:
         if stamp == self.model_stamp:
             return
         try:
-            cid = json.loads(p.read_text(encoding='utf8'))['id']
+            info = json.loads(p.read_text(encoding='utf8'))
+            cid = info['id']
             entry, exit_, meta = train.load(cid)
-            self.model = dict(id=cid, entry=entry, exit=exit_, meta=meta)
+            threshold = info.get('exit_threshold') or meta.get('exit_threshold') or self.settings.exit_margin_pct
+            self.model = dict(id=cid, entry=entry, exit=exit_, meta=meta, exit_threshold=float(threshold))
             self.model_stamp = stamp
             self.store.event('MODEL', dict(id=cid, exit_mode=meta.get('exit_mode')))
         except Exception as exc:
@@ -306,7 +308,7 @@ class Engine:
         return [d * (price / p['entry'] - 1) * 100, best * 100, (self.feed.now() - p['opened']) / 3600, p['stop_pct'],
                 d * (price / p['stop'] - 1) * 100, float(p['be_on']), d]
 
-    async def exits(self):
+    async def exits(self, boundary=None):
         self.load_model()
         if not self.model or self.model['exit'] is None:
             self.last_exit = dict(t=self.feed.now(), decisions=[], note='выход по стопу и безубытку (ИИ выхода не лучше правила)')
@@ -316,6 +318,7 @@ class Engine:
         rows = await asyncio.gather(*(loop.run_in_executor(self.pool, self.market_row, s) for s in symbols))
         decisions = []
         now = self.feed.now()
+        threshold = self.model['exit_threshold']
         for sym, r in zip(symbols, rows):
             if r is None:
                 continue
@@ -335,7 +338,9 @@ class Engine:
                 x = np.concatenate([vec, np.array(self.position_state(p, price), dtype=np.float32)])[None, :]
                 hold = float(self.model['exit'].predict(x)[0])
                 p['exit_ai_pct'] = round(hold, 3)
-                close = hold < -self.settings.exit_margin_pct and now - p['opened'] >= 300
+                # checked like in training: on whole minutes EXIT_STEP after the entry (entries are on 5m boundaries)
+                due = boundary is None or round((boundary - p['opened']) / 60) % train.EXIT_STEP == 0
+                close = due and hold < -threshold and now - p['opened'] >= 300
                 decisions.append(dict(account=account, symbol=sym, hold_value_pct=round(hold, 3), action='CLOSE' if close else 'HOLD'))
                 if close and account == 'REAL':
                     try:
@@ -356,7 +361,7 @@ class Engine:
             await asyncio.sleep(max(0.5, nxt + 4 - now))
             boundary = nxt
             try:
-                await self.exits()
+                await self.exits(boundary)
             except Exception as exc:
                 self.errors['exit'] = type(exc).__name__ + ': ' + str(exc)[:160]
             if boundary % self.settings.decision_every_s == 0:
@@ -423,7 +428,8 @@ class Engine:
                     backfill=self.backfill, ws=self.feed.ws_state, ws_messages=dict(self.feed.counts),
                     ws_errors=self.feed.last_error, ws_url=self.feed.ws_url, feed_errors=dict(self.feed.errors), errors=self.errors,
                     model=dict(id=m['id'], exit_mode=m['meta'].get('exit_mode'), entry_variant=m['meta'].get('entry_variant'),
-                               trained=m['meta'].get('trained'), features=len(m['meta']['names'])) if m else None,
+                               trained=m['meta'].get('trained'), features=len(m['meta']['names']),
+                               exit_threshold=m.get('exit_threshold')) if m else None,
                     training=self.training, accounts=accounts,
                     real=dict(connected=self.real.client is not None, armed=self.real.armed, note=self.real.note,
                               positions=len(self.real.state['positions']), settings=self.real.limits.model_dump()), last_round=self.last_round, last_exit=self.last_exit,
