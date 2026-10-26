@@ -57,6 +57,13 @@ LONG_ROWS = 400_000          # at most this many decision rows per long variant 
 # Exit AI is checked every EXIT_STEP minutes (owner 26.10: checked every minute it closed 193 of 199 paper trades
 # after a median 6 minutes); it closes when it expects holding (minus the time cost) to lose more than a threshold.
 EXIT_STEP = 5
+# Exit AI loss functions that compete every hour (same trades, threshold picked on the first half of the test, the
+# better value there wins, the second half is the reported check). huber (alpha 1) learns roughly the MEDIAN of
+# "hold on": for scalping trades that is below zero even when the mean is not (most trades drift a little against,
+# a few run far), so it closes winners early; l2 learns the MEAN, which is what the money follows.
+EXIT_OBJECTIVES = ('l2', 'huber')
+EXIT_ROWS = 300_000          # about this many checkpoints of whole trades for the exit AI (memory / time)
+EXIT_ROWS_PER_TRADE = 100    # checkpoints per trade on the owner's data 26.10 (~98), to pick the share of trades
 EXIT_THRESHOLDS = (0.0, 0.1, 0.2, 0.3, 0.5, 0.75, 1.0, 1.5, 2.0)
 MAX_POSITIONS = 10
 KEEP_MODELS = 72             # champion folders kept (one per hour = 3 days); older ones are removed
@@ -592,9 +599,10 @@ def pick(scores, current, margin):
 
 
 # ------------------------------------------------------------------ exit AI
-def exit_picks(data, model, model_names, mask, settings, rng):
+def exit_picks(data, model, model_names, mask, settings, rng, share=1.0):
     """Trades for the exit AI: the entries the entry AI likes most (top 30 % of its scores), or random candidates
-    when there is no entry AI. Yields (symbol, minutes, filled rows, (entry minute, side, stop %))."""
+    when there is no entry AI; a random `share` of them. Yields (symbol, minutes, filled rows, (entry minute, side,
+    stop %))."""
     for sym, at, offset in data.x_parts:
         sel = np.flatnonzero(mask[offset:offset + len(at)])
         if not len(sel):
@@ -608,29 +616,20 @@ def exit_picks(data, model, model_names, mask, settings, rng):
             side = rng.choice([1, -1], size=len(use))
             level = rng.integers(0, len(STOP_GRID_PCT), size=len(use))
             pick_ = np.arange(len(use))
+        if share < 1:
+            pick_ = pick_[rng.random(len(pick_)) < share]
         if not len(pick_):
             continue
         t, raw = data.load(sym)
         yield sym, t, fill(raw), (at[sel[pick_]], side[pick_].astype(float), np.asarray(STOP_GRID_PCT)[level[pick_]])
 
 
-def exit_dataset(data, model, model_names, mask, settings, rng, lam=None):
-    """Training rows for the exit AI: per coin (symbol, minute rows), position states, targets (time cost lam)."""
-    out_rows, states, targets = [], [], []
-    for sym, t, x, trades in exit_picks(data, model, model_names, mask, settings, rng):
-        p, st, _, tg = labels.exit_rows(t, x, trades, settings, checkpoints=4, rng=rng, lam=lam)
-        if len(p):
-            out_rows.append((sym, p))
-            states.append(st)
-            targets.append(tg)
-    return out_rows, states, targets
-
-
-def exit_test(data, model, model_names, mask, settings, rng):
-    """Whole test trades, checked every EXIT_STEP minutes like the bot does. Returns (rows, states, trade number per
-    row, result if closed there per row, rule result per trade, rule minutes per trade, entry time per trade)."""
+def exit_test(data, model, model_names, mask, settings, rng, share=1.0):
+    """Whole trades, checked every EXIT_STEP minutes like the bot does: the test trades, and the training trades of
+    the exit AI (see exit_targets; a random `share` of them). Returns (rows, states, trade number per row, result if
+    closed there per row, rule result per trade, rule minutes per trade, entry time per trade)."""
     rows, states, tids, nows, rules, mins, starts = [], [], [], [], [], [], []
-    for sym, t, x, trades in exit_picks(data, model, model_names, mask, settings, rng):
+    for sym, t, x, trades in exit_picks(data, model, model_names, mask, settings, rng, share):
         p, st, tid, now, rule, m = labels.exit_paths(t, x, trades, settings, step=EXIT_STEP)
         base = sum(len(r) for r in rules)
         rules.append(rule)
@@ -646,6 +645,21 @@ def exit_test(data, model, model_names, mask, settings, rng):
     cat = lambda v, dt: np.concatenate(v) if v else np.empty(0, dt)
     return (rows, states, cat(tids, np.int64), cat(nows, float), np.concatenate(rules), np.concatenate(mins),
             np.concatenate(starts))
+
+
+def exit_targets(paths, lam=0.0):
+    """Target of every checkpoint of whole trades (exit_test output): what holding on to the end of the trade (stop /
+    break-even, at most exit_trade_min) adds to the result compared with closing now (%), minus the time cost lam % per
+    hour until then. Owner 26.10: the old target was "hold 4 h more" from random moments, learned with huber (about the
+    median); it said "close" for almost every trade at the first check (paper A: 180 of 224 AI closes after 6 min, the
+    hold value about -0.86 - 0.5 x the open profit). On the owner's 26.10 data (2591 test trades, second half of the
+    48 h test, before costs) stop/break-even only made -715 %, the old exit AI -526 %, this target with l2 -252 %.
+    Re-fitting it on the AI's own later closes (Longstaff-Schwartz rounds) was unstable there (-289 ... -705 %)."""
+    _, states, tid, now, rule, mins, _ = paths
+    if not len(tid):
+        return np.empty(0)
+    hours = np.vstack(states)[:, STATE.index('pos_hours')]
+    return rule[tid] - now - lam * (mins[tid] / 60 - hours)
 
 
 def exit_matrix(data, rows, states):
@@ -688,9 +702,10 @@ def evaluate_exit(pred, test, part, settings, threshold=None, lam=None):
     return max((score(th) for th in EXIT_THRESHOLDS), key=lambda r: r['value'])
 
 
-def train_exit(X, y, names):
+def train_exit(X, y, names, objective='huber'):
     import lightgbm as lgb
-    return lgb.train({**PARAMS, 'num_threads': threads()}, lgb.Dataset(X, y, feature_name=names), 200)
+    params = {**PARAMS, 'objective': objective, 'num_threads': threads()}
+    return lgb.train(params, lgb.Dataset(X, y, feature_name=names), 200)
 
 
 def exit_predict(booster, model_names, names, parts):
@@ -836,34 +851,51 @@ def run(settings=None, store=None, now=None, universe=None):
     report['side_check'] = side_check(scores.get(best), best)
     # exit AI on trades the chosen recipe would take (its evaluation model where it has one: it did not see the test)
     pm, pnames = evals.get(best, (entry_model, entry_names))
-    ex_rows, ex_states, ex_targets = exit_dataset(data, pm, pnames, data.time <= complete, settings, rng, lam)
+    # whole trades of the recipe (up to exit_trade_min); the evaluation model learns on the ones that end before the
+    # test. About EXIT_ROWS checkpoints (a share of the trades) to bound the time and memory of the features.
+    whole = data.time + settings.exit_trade_min * 60 <= end_data
+    picked = int(0.3 * (whole & (data.time <= complete)).sum())   # exit_picks: top 30 % of the entry scores
+    share = min(1.0, EXIT_ROWS / max(1, picked * EXIT_ROWS_PER_TRADE))
+    ex_train = exit_test(data, pm, pnames, whole & (data.time <= complete), settings, rng, share)
     # test trades whose whole life (up to exit_trade_min) is in the data
-    ex_test = exit_test(data, pm, pnames, test & (data.time + settings.exit_trade_min * 60 <= end_data), settings, rng)
-    exit_model, exit_names, threshold, exit_scores = None, None, None, {}
-    if ex_rows:
-        names, parts = exit_matrix(data, ex_rows, ex_states)
-        X, y = np.vstack(parts), np.clip(np.concatenate(ex_targets), -10, 10)
-        rows_t = np.concatenate([data_time_of(data, p) for _, p in ex_rows])
-        before = rows_t + settings.exit_horizon_min * 60 <= test_start
+    ex_test = exit_test(data, pm, pnames, test & whole, settings, rng)
+    exit_model, exit_names, threshold, exit_scores, objective = None, None, None, {}, None
+    if ex_train[0]:
+        names, parts = exit_matrix(data, ex_train[0], ex_train[1])
+        X, y = np.vstack(parts), np.clip(exit_targets(ex_train, lam), -10, 10)
+        del parts
+        tid = ex_train[2]
+        ends = ex_train[6] + ex_train[5] * 60       # entry time + minutes to the stop / break-even / limit
+        before = ends[tid] <= test_start
         use = select(names, X[before] if before.any() else X, rng)
         use = [n for n in use if n not in STATE] + STATE
         cols = columns(names, use)
+        objective = (champ[2].get('exit_objective') if champ else None) or EXIT_OBJECTIVES[0]
+        report['exit_rows'] = dict(rows=int(len(y)), before_test=int(before.sum()), trades=int(len(ex_train[4])),
+                                   share=round(share, 3))
         if ex_test[0] and before.sum() >= 2000:
-            ev = train_exit(X[before][:, cols], y[before], use)
             _, tparts = exit_matrix(data, ex_test[0], ex_test[1])
-            pred = exit_predict(ev, use, names, tparts)
             order = np.argsort(ex_test[6], kind='stable')
             first = np.zeros(len(ex_test[4]), bool)
             first[order[:len(order) // 2]] = True
-            pick_ = evaluate_exit(pred, ex_test, first, settings, lam=lam)
-            threshold = pick_['threshold']
-            exit_scores = dict(choice=pick_, check=evaluate_exit(pred, ex_test, ~first, settings, threshold, lam),
-                               rule=evaluate_exit(None, ex_test, ~first, settings, lam=lam), lam=lam)
-        exit_model = train_exit(X[:, cols], y, use)
+            tried = {}
+            for obj in EXIT_OBJECTIVES:
+                ev = train_exit(X[before][:, cols], y[before], use, obj)
+                pred = exit_predict(ev, use, names, tparts)
+                choice = evaluate_exit(pred, ex_test, first, settings, lam=lam)
+                tried[obj] = dict(choice=choice,
+                                  check=evaluate_exit(pred, ex_test, ~first, settings, choice['threshold'], lam))
+            objective = max(tried, key=lambda o: tried[o]['choice']['value'])
+            threshold = tried[objective]['choice']['threshold']
+            exit_scores = dict(choice=tried[objective]['choice'], check=tried[objective]['check'],
+                               rule=evaluate_exit(None, ex_test, ~first, settings, lam=lam), lam=lam,
+                               objective=objective, objectives=tried, target='whole_trade')
+        exit_model = train_exit(X[:, cols], y, use, objective)
         exit_names = use
         del X, y
     if exit_model is None and champ and champ[1] is not None:
         exit_model, exit_names = champ[1], champ[2].get('exit_names')   # never without exit AI
+        objective = champ[2].get('exit_objective')
     if threshold is None:
         threshold = info.get('exit_threshold') or settings.exit_margin_pct
     report['exit_scores'] = exit_scores
@@ -873,7 +905,7 @@ def run(settings=None, store=None, now=None, universe=None):
                 gate_names=gate[1] if gate else None, level_bias=entry_meta.get('level_bias'),
                 fit_end=entry_meta['fit_end'], exit_mode='AI' if exit_model is not None else 'RULE', basis=basis,
                 test=report['test'], scores=scores, forward=forward, exit_scores=exit_scores,
-                exit_threshold=threshold, trained=time.time(), settings=settings.model_dump())
+                exit_threshold=threshold, exit_objective=objective, trained=time.time(), settings=settings.model_dump())
     model_id = save(entry_model, exit_model, meta, gate=gate[0] if gate else None)
     set_champion(model_id, dict(recipe=best, entry=best, exit='AI' if exit_model is not None else 'RULE',
                                 exit_threshold=threshold))
