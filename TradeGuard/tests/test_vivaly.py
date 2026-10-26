@@ -659,6 +659,39 @@ def test_level_bias_shrinks_optimistic_levels(tmp_path):
     assert shrunk[3] < 1e-3
 
 
+def test_entry_test_can_close_by_the_exit_ai(tmp_path):
+    """evaluate_entry(exit_ai=...): the trades taken are closed like the bot (first check where the exit AI says
+    close); an exit AI that never closes leaves the stop / break-even result."""
+    from backend.vivaly import train
+
+    class Fixed:
+        def __init__(self, v):
+            self.v = v
+
+        def predict(self, X, num_threads=1):
+            return np.full(len(X), self.v)
+
+    store, syms, end = synthetic_store(tmp_path, days=4)
+    s = Settings(history_days=2, label_horizon_min=120, min_edge_pct=0.0, stop_floor_atr15=0)
+    data = train.Dataset(store, syms, end - 2 * 86400, end - 3 * 3600, s)
+    mask = np.isfinite(data.labels['LONG'][:, 3])
+    fake = np.full((mask.sum(), 16), -9.0)
+    fake[:, 3] = 5.0                                            # always LONG level 3
+    names = list(train.STATE)                                   # the exit AI may use any computed columns
+    orig = train.entry_predict
+    train.entry_predict = lambda *a, **k: fake
+    try:
+        rule = train.evaluate_entry(object(), [], data, mask, s, 0.0)
+        hold = train.evaluate_entry(object(), [], data, mask, s, 0.0, exit_ai=(Fixed(5.0), names, 0.3))
+        cut = train.evaluate_entry(object(), [], data, mask, s, 0.0, exit_ai=(Fixed(-5.0), names, 0.3))
+    finally:
+        train.entry_predict = orig
+    assert rule['exit'] == 'rule' and hold['exit'] == 'AI'
+    assert hold['total'] == pytest.approx(rule['total']) and hold['trades'] == rule['trades']
+    # closing at the first check (5 minutes) frees slots: more trades, each held 5 minutes
+    assert cut['trades'] > rule['trades'] and cut['hours'] <= 5 / 60 + 1e-6 and cut['replayed'] == 1.0
+
+
 def test_recipe_switch_needs_a_clear_margin():
     from backend.vivaly import train
     assert train.pick({'d7': 5.0, 'd14': 5.5}, 'd7', 1.0) == 'd7'

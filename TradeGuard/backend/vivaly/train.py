@@ -68,6 +68,7 @@ EXIT_THRESHOLDS = (0.0, 0.1, 0.2, 0.3, 0.5, 0.75, 1.0, 1.5, 2.0)
 MAX_POSITIONS = 10
 KEEP_MODELS = 72             # champion folders kept (one per hour = 3 days); older ones are removed
 STOP_FLOOR_CHECK = (0.0, 1.0, 1.5, 2.0, 3.0)   # evaluate_entry also reports the test with these stop floors (x ATR15)
+REPLAY_ROUNDS = 12          # evaluate_entry with the exit AI: replay rounds of newly taken trades (see there)
 FEW_SLOTS = (1, 3)           # evaluate_entry also reports the portfolio with this many slots (real: 1 bot)
 SIDE_LIMIT = 0.85            # side_check: one side above this share of the chosen recipe's test trades is flagged
 PARAMS = dict(objective='huber', alpha=1.0, learning_rate=0.05, num_leaves=31, min_data_in_leaf=200,
@@ -309,11 +310,13 @@ def choose(pred, settings, stop_ok=None, gate=None):
     return side, level, value, value >= settings.min_edge_pct
 
 
-def portfolio(times, symbols, value, take, result, held, slots=MAX_POSITIONS, side=None, lam=0.0, carry=None):
+def portfolio(times, symbols, value, take, result, held, slots=MAX_POSITIONS, side=None, lam=0.0, carry=None,
+              picked_out=None):
     """Trade the rows like the bot: decisions in time order, best value first, at most `slots` open positions and one
     per coin, each open until its exit (minutes held). Returns the summary (results in % of notional after costs).
     carry: {'ends': [...], 'busy': {symbol: end}} positions still open from the previous stretch of hours (forward
-    ledger: without it every hourly piece started empty and refilled all slots, 26.10 ~1300 %/day); updated in place."""
+    ledger: without it every hourly piece started empty and refilled all slots, 26.10 ~1300 %/day); updated in place.
+    picked_out: a list that receives the positions (in the given rows) of the trades taken."""
     ok = take & np.isfinite(result) & (held > 0)
     idx = np.flatnonzero(ok)
     idx = idx[np.lexsort((-value[idx], times[idx]))]
@@ -334,6 +337,8 @@ def portfolio(times, symbols, value, take, result, held, slots=MAX_POSITIONS, si
         carry['ends'] = [float(e) for e in ends if e > last]
         carry['busy'] = {str(k): float(v) for k, v in busy.items() if v > last}
     picked = np.asarray(picked, dtype=np.int64)
+    if picked_out is not None:
+        picked_out.extend(int(i) for i in picked)
     out = dict(total=0.0, trades=0, mean=None, win=None, hours=None, long=0, short=0, long_total=0.0, short_total=0.0,
                value=0.0)
     if not len(picked):
@@ -393,9 +398,55 @@ def level_bias(model, model_names, data, mask, settings, lam, gate=None, prior=B
     return out
 
 
-def evaluate_entry(model, model_names, data, mask, settings, lam=None, carry=None, gate=None, bias=None, floors=False):
+def exit_replay(data, rows, side, level, exit_ai, settings):
+    """Result (% after costs) and minutes held of the entries at data rows `rows` when the exit AI closes them like the
+    bot: checked every EXIT_STEP minutes, closed at the first check where it expects holding on to lose more than its
+    threshold, else the stop / break-even label. Paths up to the entry label horizon (like the labels). Closed by the
+    AI: result at that minute's close minus fees, slippage and half the spread at entry (funding left out, small over
+    such holds)."""
+    booster, names, threshold = exit_ai
+    res = np.where(side == 1, data.labels['LONG'][rows, level], data.labels['SHORT'][rows, level]).astype(np.float64)
+    held = np.where(side == 1, data.held['LONG'][rows, level], data.held['SHORT'][rows, level]).astype(np.float64)
+    hz = settings.model_copy(update=dict(exit_trade_min=settings.label_horizon_min))
+    cost = settings.round_trip_cost() * 100
+    where = {}
+    for sym, at, offset in data.x_parts:
+        where[sym] = (at, offset)
+    sym_of = data.symbol[rows]
+    for sym in np.unique(sym_of):
+        sel = np.flatnonzero((sym_of == sym) & np.isfinite(res) & (held > 0))
+        if not len(sel):
+            continue
+        at, offset = where[sym]
+        minute = at[rows[sel] - offset]
+        t, raw = data.load(sym)
+        x = fill(raw)
+        trades = (minute, side[sel].astype(float), np.asarray(STOP_GRID_PCT)[level[sel]])
+        p, st, tid, now, _, _ = labels.exit_paths(t, x, trades, hz, step=EXIT_STEP)
+        if not len(p):
+            continue
+        fnames, m = features.compute(t, raw, p, data.ref['btc'], data.ref['eth'])
+        cols = columns(fnames + STATE, names)
+        if cols is None:
+            continue
+        pred = booster.predict(np.hstack([m, st])[:, cols], num_threads=threads())
+        flag = np.flatnonzero(pred < -threshold)
+        if not len(flag):
+            continue
+        first, pos = np.unique(tid[flag], return_index=True)
+        k = flag[pos]
+        spread = np.nan_to_num(raw[minute[first], C['spread_bps']], nan=2.0) / 100
+        res[sel[first]] = now[k] - cost - spread / 2
+        held[sel[first]] = st[k, STATE.index('pos_hours')] * 60
+    return res, held
+
+
+def evaluate_entry(model, model_names, data, mask, settings, lam=None, carry=None, gate=None, bias=None, floors=False,
+                   exit_ai=None):
     """Portfolio trading of the rows in mask: best side / level per market when the AI expects >= min_edge.
     carry: open positions from the previous hours (forward ledger, see portfolio); gate, bias: see predictions.
+    exit_ai: (booster, names, threshold) - the trades taken are closed by this exit AI like in the bot (exit_replay),
+    otherwise by the stop / break-even only (labels).
     Stop levels under settings.stop_floor_atr15 are not allowed; floors=True also reports the result with each
     STOP_FLOOR_CHECK floor (same predictions), out['floors']."""
     lam = settings.hold_cost_pct_per_h if lam is None else lam
@@ -412,8 +463,31 @@ def evaluate_entry(model, model_names, data, mask, settings, lam=None, carry=Non
         return side, level, value, take, res, held
 
     side, level, value, take, res, held = chosen(settings.stop_floor_atr15)
+    replayed = None
+    if exit_ai is not None:
+        # the exit AI changes how long trades hold slots, so which trades are taken: replay the taken ones until the
+        # set no longer changes (copy of carry: the real one is updated once, by the final pass)
+        replayed = np.zeros(len(idx), bool)
+        for _ in range(REPLAY_ROUNDS):
+            got = []
+            c = None if carry is None else json.loads(json.dumps(carry))
+            portfolio(data.time[idx], data.symbol[idx], value, take, res, held, side=side, lam=lam, carry=c,
+                      picked_out=got)
+            new = np.asarray([i for i in got if not replayed[i]], dtype=np.int64)
+            if not len(new):
+                break
+            r, h = exit_replay(data, idx[new], side[new], level[new], exit_ai, settings)
+            res, held = res.copy(), held.copy()
+            res[new], held[new] = r, h
+            replayed[new] = True
     out = portfolio(data.time[idx], data.symbol[idx], value, take, res, held, side=side, lam=lam, carry=carry)
     out['above_edge'] = int(take.sum())
+    out['exit'] = 'AI' if exit_ai is not None else 'rule'
+    if replayed is not None:
+        got = []
+        portfolio(data.time[idx], data.symbol[idx], value, take, res, held, picked_out=got,
+                  carry=None if carry is None else json.loads(json.dumps(carry)))
+        out['replayed'] = round(float(replayed[got].mean()), 3) if got else None   # share of taken trades replayed
     # real trading runs 1 bot (owner's setting) or a few: the same trades with fewer slots
     for n in FEW_SLOTS:
         few = portfolio(data.time[idx], data.symbol[idx], value, take, res, held, slots=n, side=side, lam=lam)
@@ -542,8 +616,9 @@ def read_ledger():
         return {}
 
 
-def update_ledger(ledger, data, upto, settings, tags):
-    """Score each recipe's working model on the decisions after it was trained and not scored yet (up to `upto`)."""
+def update_ledger(ledger, data, upto, settings, tags, exit_ai=None):
+    """Score each recipe's working model on the decisions after it was trained and not scored yet (up to `upto`),
+    closed by exit_ai (the champion's exit AI: trained before these hours) like the bot, see evaluate_entry."""
     keep_from = upto - settings.ledger_hours * 3600
     for tag in tags:
         got = working(tag)
@@ -560,9 +635,9 @@ def update_ledger(ledger, data, upto, settings, tags):
             carry['ends'] = [e for e in carry.get('ends', []) if e > lo]
             carry['busy'] = {k: v for k, v in carry.get('busy', {}).items() if v > lo}
             r = evaluate_entry(model, meta['names'], data, mask, settings, lam, carry=carry,
-                               gate=gate_of(tag, meta), bias=meta.get('level_bias'))
+                               gate=gate_of(tag, meta), bias=meta.get('level_bias'), exit_ai=exit_ai)
             if r.get('total') is not None:
-                book['entries'].append(dict(lo=lo, hi=upto, model=meta.get('trained'), **{k: r[k] for k in (
+                book['entries'].append(dict(lo=lo, hi=upto, model=meta.get('trained'), exit=r.get('exit'), **{k: r[k] for k in (
                     'total', 'trades', 'value', 'long', 'short', 'long_total', 'short_total')}))
             book['until'] = upto
         book['entries'] = [e for e in book['entries'] if e['hi'] > keep_from]
@@ -754,8 +829,14 @@ def run(settings=None, store=None, now=None, universe=None):
     report['champion_trained'] = champ[2].get('trained') if champ else None
     test = (data.time >= test_start) & (data.time < test_end)
     report['baselines'] = baselines(data, test, settings, rng)
-    # forward test of last hour's working models (before they are replaced)
-    ledger = update_ledger(read_ledger(), data, complete, settings, [t for t, _, _ in VARIANTS + LONG_VARIANTS])
+    # forward test of last hour's working models (before they are replaced), closed by the champion's exit AI like
+    # the bot (it was trained before these hours)
+    champ_exit = None
+    if champ and champ[1] is not None and champ[2].get('exit_names'):
+        champ_exit = (champ[1], champ[2]['exit_names'],
+                      float(info.get('exit_threshold') or champ[2].get('exit_threshold') or settings.exit_margin_pct))
+    ledger = update_ledger(read_ledger(), data, complete, settings, [t for t, _, _ in VARIANTS + LONG_VARIANTS],
+                           exit_ai=champ_exit)
     evals, scores, works = {}, {}, {}
     for tag, days, lam in VARIANTS:
         lam = settings.hold_cost_pct_per_h if lam is None else lam
