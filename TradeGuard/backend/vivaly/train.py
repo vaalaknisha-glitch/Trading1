@@ -2,8 +2,8 @@
 
 Every hour: several variants (training window 7 / 14 / 30 days) are trained on decisions that end before the test
 window; each one and the current champion trade the last `test_hours` of decisions none of them saw. The variant with
-the larger total result after costs becomes the champion. Exit AI: the same, against "no exit AI" (hold with the
-stop and break-even only).
+the larger total result after costs becomes the champion. Exit AI: always on (owner 26.10): the new exit AI
+against the current one; "no exit AI" (stop and break-even only) is reported for comparison.
 
 Run: python -m backend.vivaly.train   (the service starts it every hour, below normal priority)
 """
@@ -286,7 +286,12 @@ def run(settings=None, store=None, now=None, universe=None):
         if champ and champ[1] is not None and champ[2].get('exit_names') == exit_names:
             exit_scores['champion'] = evaluate_exit(champ[1], exit_names, tparts, ex_test[2], settings)
         report['exit_scores'] = exit_scores
-    exit_best = max(exit_scores, key=lambda k: (exit_scores[k]['total'], k == 'rule')) if exit_scores else 'rule'
+    # Owner 26.10: the exit AI always works and retrains; "no exit AI" is only reported, never chosen.
+    ai = [k for k in ('new', 'champion') if k in exit_scores]
+    if ai:
+        exit_best = max(ai, key=lambda k: (exit_scores[k]['total'], k == 'champion'))
+    else:
+        exit_best = 'champion' if champ and champ[1] is not None else 'rule'
     chosen_exit = dict(new=exit_model, champion=champ[1] if champ else None).get(exit_best)
     if best == 'champion' and exit_best in ('champion',):
         report['result'] = 'champion kept'
