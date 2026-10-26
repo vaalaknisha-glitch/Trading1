@@ -31,6 +31,8 @@ LIVE_DB = ROOT / "data" / "vivaly" / "real.sqlite"   # real trades of the new AI
 SOURCE = "vivaly"
 API = "https://api.telegram.org/bot{token}/{method}"
 KLINES = "https://fapi.binance.com/fapi/v1/klines"
+FORWARD_URL = "http://127.0.0.1:8800/api/forward"   # the AI's forward check (vivaly/forward.py)
+FORWARD_EVERY_S = 300
 POLL_S = 20
 WAIT_PNL_S = 600   # the bot fills in fees a little later when they were paid in BNB; wait up to 10 min for the final PNL
 AFTER_EXIT_S = 180  # post 3 min after the close, so the picture also shows where the price went after the exit
@@ -585,6 +587,38 @@ def _daily_tick(s: dict, st: dict) -> None:
     _write("state.json", st)
 
 
+# ---------- forward check of the AI ----------
+
+def _forward_tick(s: dict, st: dict) -> None:
+    """Post once when the AI's forward check turns to a warning, and once when it recovers. Nothing is stopped:
+    the owner decides about real trading (26.10 decision)."""
+    if time.time() - st.get("forward_at", 0) < FORWARD_EVERY_S:
+        return
+    st["forward_at"] = time.time()
+    try:
+        with urllib.request.urlopen(FORWARD_URL, timeout=5) as r:
+            f = json.loads(r.read().decode("utf-8"))
+    except (OSError, ValueError):
+        return                      # the bot is down or restarting: the health check reports that
+    alert = bool(f.get("alert"))
+    if alert == bool(st.get("forward_alert")):
+        return
+    w = (f.get("windows") or {}).get("24") or {}
+    text = ("⚠️ <b>ИИ в минусе на новых часах</b>\nПроверка вперёд за сутки: "
+            f"{num(w.get('mean') or 0, 3, True)} % на сделку после комиссий, сделок {w.get('trades')}, "
+            f"лонг/шорт {w.get('long')}/{w.get('short')}.\nБот продолжает работать, решение по реалу за вами."
+            if alert else
+            "✅ <b>ИИ снова в норме на новых часах</b>\nПроверка вперёд за сутки: "
+            f"{num(w.get('mean') or 0, 3, True)} % на сделку, сделок {w.get('trades')}.")
+    try:
+        call(_token(), "sendMessage", {"chat_id": s["chat_id"], "text": text, "parse_mode": "HTML"})
+    except Exception as e:
+        log(f"forward alert failed: {type(e).__name__}: {e}")
+        return
+    st["forward_alert"] = alert
+    log(f"forward alert sent: alert={alert}")
+
+
 # ---------- background sender ----------
 
 def tick() -> None:
@@ -597,6 +631,8 @@ def tick() -> None:
         _write("state.json", st)
         return
     _daily_tick(s, st)
+    _forward_tick(s, st)
+    _write("state.json", st)
     db = _ro()
     if db is None:
         return

@@ -246,3 +246,86 @@ def test_brand_files_exist():
     for name in panel.BRAND:
         assert (panel.BRAND_DIR / name).stat().st_size > 0
     assert (panel.BRAND_DIR / "vivaly-tbot.ico").read_bytes()[:4] == b"\x00\x00\x01\x00"
+
+
+def test_forward_alert_posts_once_on_each_change(env, monkeypatch):
+    """The AI's forward check: one message when it turns bad, one when it recovers, nothing while it stays the same."""
+    tg.save("123:abc", "-1001", "My group", True, False)
+    state = {"alert": False}
+    monkeypatch.setattr(tg, "urlopen_forward", None, raising=False)
+
+    class Fake:
+        def __init__(self, body):
+            self.body = body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return json.dumps(self.body).encode()
+
+    def urlopen(url, timeout=5):
+        assert url == tg.FORWARD_URL
+        return Fake({"alert": state["alert"], "recipe": "d14",
+                     "windows": {"24": {"mean": -0.21, "trades": 55, "long": 40, "short": 15}}})
+
+    monkeypatch.setattr(tg.urllib.request, "urlopen", urlopen)
+    tg.tick()                      # first run only remembers the newest trade id
+    tg.tick()
+    assert env["sent"] == []       # check is fine: nothing posted
+    state["alert"] = True
+    monkeypatch.setattr(tg, "FORWARD_EVERY_S", 0)
+    tg.tick()
+    assert [m for m, _ in env["sent"]] == ["sendMessage"] and "в минусе" in env["sent"][0][1]["text"]
+    tg.tick()
+    assert len(env["sent"]) == 1   # still bad: no second message
+    state["alert"] = False
+    tg.tick()
+    assert len(env["sent"]) == 2 and "в норме" in env["sent"][1][1]["text"]
+
+
+def test_forward_alert_silent_when_the_bot_does_not_answer(env, monkeypatch):
+    tg.save("123:abc", "-1001", "My group", True, False)
+    monkeypatch.setattr(tg, "FORWARD_EVERY_S", 0)
+
+    def boom(url, timeout=5):
+        raise OSError("connection refused")
+
+    monkeypatch.setattr(tg.urllib.request, "urlopen", boom)
+    tg.tick()
+    tg.tick()
+    assert env["sent"] == []
+
+
+def test_sound_plays_once_when_the_forward_check_turns_bad(tmp_path, monkeypatch):
+    from backend.panel import sound_alerts as sa
+    monkeypatch.setattr(sa, "DIR", tmp_path / "sound")
+    monkeypatch.setattr(sa, "LIVE_DB", tmp_path / "none1.sqlite")
+    monkeypatch.setattr(sa, "PAPER_DB", tmp_path / "none2.sqlite")
+    monkeypatch.setattr(sa, "FORWARD_EVERY_S", 0)
+    played = []
+    monkeypatch.setattr(sa, "play", lambda *a: played.append(a))
+    state = {"alert": False}
+
+    class Fake:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return json.dumps({"alert": state["alert"], "windows": {"24": {"mean": -0.3, "trades": 44}}}).encode()
+
+    monkeypatch.setattr(sa.urllib.request, "urlopen", lambda url, timeout=5: Fake())
+    sa.tick()
+    assert played == []
+    state["alert"] = True
+    sa.tick()
+    assert len(played) == 1 and played[0][0] == "alarm"
+    sa.tick()
+    assert len(played) == 1                       # still bad: no second sound
+    assert "ИИ в минусе" in sa.status()["recent"][0]["text"]

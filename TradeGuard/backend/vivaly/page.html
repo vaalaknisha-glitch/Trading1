@@ -42,6 +42,7 @@ html{color-scheme:light dark;scrollbar-width:thin;scrollbar-color:var(--line) tr
 <main>
   <div class="card" id="problems" style="display:none;border-color:var(--down)"><h2 style="color:var(--down)">Есть проблемы</h2><div id="problemList"></div></div>
   <div class="grid" id="accounts"></div>
+  <div class="card" id="fwCard"><h2 title="Каждый час обучение проверяет рабочую модель на часах после её обучения, которых она не видела, как торговлю бота (не больше 10 сделок сразу, одна на монету, с комиссиями и проскальзыванием). Это честная проверка: по ней видно, работает ли ИИ на свежем рынке. Данные отстают от «сейчас» примерно на 6 ч: сделка учитывается, когда вся её жизнь уже в истории. Торговлю это не останавливает, только предупреждает.">Проверка вперёд: ИИ на новых часах</h2><div id="forward" class="muted">загрузка…</div></div>
   <div class="card"><h2>Открытые сделки</h2><div class="scroll"><table id="open"></table></div></div>
   <div class="card"><h2>Закрытые сделки</h2><div class="scroll"><table id="trades"></table></div><div class="pager" data-for="trades"></div></div>
   <div class="card"><h2>Обучение по расписанию</h2><div id="training"></div></div>
@@ -270,7 +271,19 @@ async function tick(){
   try{const s=await (await fetch('/api/status')).json();await loadTA(s);chips(s);problems(s);accounts(s);openTable(s);tradesTable(s);restoreCharts();training(s);
   }catch(e){$('chips').innerHTML='<span class="chip down">Нет связи со сканером</span>'}
 }
-tick();setInterval(tick,5000);
+// forward check (/api/forward, forward.py): the working recipe on hours it has not seen, 24 h and 72 h
+function forwardView(f){
+  const w=f.windows||{},L=f.limits||{};
+  if(!f.recipe||!w['24']){$('forward').innerHTML='Пока нет данных: первая запись появится через час после обучения.';return}
+  const row=(h,x)=>{const st=x.state==='bad'?'<b class="down">в минусе</b>':x.state==='ok'?'<b class="up">в норме</b>':`<span class="muted">копим (нужно ≥${L.min_hours} ч и ≥${L.min_trades} сделок)</span>`;
+    return `<tr><td>${h} ч</td><td>${n(x.hours,0)} ч</td><td>${x.trades}</td><td>${sgn(x.mean,3)}</td><td>${x.mean==null?'—':sgn(5*x.mean,2)}</td><td>${sgn(x.total)}</td><td>${x.long} / ${x.short}</td><td>${sgn(x.long_total)} / ${sgn(x.short_total)}</td><td>${st}</td></tr>`};
+  $('forward').classList.remove('muted');
+  $('forward').innerHTML=(f.alert?`<div class="down" style="margin-bottom:6px"><b>Внимание:</b> за последние сутки ИИ на новых часах в среднем ${n(w['24'].mean,3)} % на сделку после комиссий (порог ${n(L.alert_mean_pct,2)} %). Решение о реале за вами: бот сам не останавливается.</div>`:'')+
+    `<div class="scroll"><table><tr><th>Окно</th><th>Проверено</th><th>Сделок</th><th title="Средний итог сделки, % от цены, после комиссий и проскальзывания">На сделку, %</th><th title="То же в % на маржу при плече 5x">На маржу при 5x, %</th><th title="Сумма % всех сделок окна">Сумма, %</th><th>Лонг / шорт</th><th>Сумма лонгов / шортов, %</th><th>Итог</th></tr>${row(24,w['24'])}${w['72']?row(72,w['72']):''}</table></div>
+    <div class="muted">Версия ${VARIANT[f.recipe]||f.recipe} · проверено до ${time(f.until)}</div>`;
+}
+async function forwardTick(){try{const r=await fetch('/api/forward');if(r.ok)forwardView(await r.json())}catch(e){}}
+tick();setInterval(tick,5000);forwardTick();setInterval(forwardTick,60000);
 </script>
 </body>
 </html>
