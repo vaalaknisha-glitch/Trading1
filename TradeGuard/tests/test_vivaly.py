@@ -125,7 +125,8 @@ def test_paper_breakeven_is_zero_after_costs(paper):
     paper.tick('YUSDT', p['be_trigger'] + 0.01, p['be_trigger'] + 0.02, 10)
     assert paper.positions['A']['YUSDT']['be_on']
     t = paper.tick('YUSDT', p['be_stop'] - 1e-9, p['be_stop'], 20)[0]
-    assert t['reason'] == 'BREAKEVEN' and abs(t['pnl']) < 0.03  # within 0.03 % of 100 USDT
+    # within one slippage (+0.01) of 0 on 100 USDT: the break-even stop also covers the entry slippage again
+    assert t['reason'] == 'BREAKEVEN' and abs(t['pnl']) < 100 * paper.settings.slippage + 0.01
 
 
 def test_paper_limits_and_liquidation(paper):
@@ -596,12 +597,59 @@ def test_ledger_trades_mean():
     assert train.ledger_trades(None) == (0, None)
 
 
+def test_gate_blocks_choices_that_lose_in_plain_money():
+    """Owner 26.10: "better than the typical coin" is not enough, the plain net estimate must be >= min_net_pct."""
+    from backend.vivaly import train
+    s = Settings(min_edge_pct=0.1, min_net_pct=0.0)
+    pred = np.full((2, 16), -1.0)
+    pred[:, 3] = 0.5            # LONG level 3 best relative choice
+    pred[:, 8 + 5] = 0.3        # SHORT level 5 second
+    gate = np.full((2, 16), -0.2)
+    gate[1, 8 + 5] = 0.1        # row 1: only the short makes money in plain terms
+    side, level, value, take = train.choose(pred, s, gate=gate)
+    assert not take[0]
+    assert take[1] and side[1] == -1 and level[1] == 5
+    side, level, value, take = train.choose(pred, s)
+    assert take.all() and (side == 1).all()
+
+
+def test_level_bias_shrinks_optimistic_levels(tmp_path):
+    """Option A (owner 26.10): per side x level, how much the chosen estimates exceeded the real target on the test,
+    shrunk by BIAS_PRIOR trades and never negative."""
+    from backend.vivaly import train
+
+    class Const:
+        def __init__(self, v):
+            self.v = v
+
+    store, syms, end = synthetic_store(tmp_path, days=4)
+    s = Settings(history_days=2, label_horizon_min=120, min_edge_pct=0.0)
+    data = train.Dataset(store, syms, end - 2 * 86400, end - 3 * 3600, s)
+    mask = np.isfinite(data.labels['LONG'][:, 3])
+    fake = np.full((mask.sum(), 16), -9.0)
+    fake[:, 3] = 5.0                                            # always LONG level 3, very optimistic
+    orig = train.entry_predict
+    train.entry_predict = lambda *a, **k: fake
+    try:
+        bias = train.level_bias(object(), [], data, mask, s, 0.0, prior=0)
+        shrunk = train.level_bias(object(), [], data, mask, s, 0.0, prior=10 ** 9)
+    finally:
+        train.entry_predict = orig
+    real = np.nanmean(data.target('LONG', np.flatnonzero(mask), np.full(mask.sum(), 3), 0.0))
+    assert bias[3] == pytest.approx(5.0 - real, abs=1e-3)
+    assert all(b == 0 for j, b in enumerate(bias) if j != 3)
+    assert shrunk[3] < 1e-3
+
+
 def test_recipe_switch_needs_a_clear_margin():
     from backend.vivaly import train
     assert train.pick({'d7': 5.0, 'd14': 5.5}, 'd7', 1.0) == 'd7'
     assert train.pick({'d7': 5.0, 'd14': 6.5}, 'd7', 1.0) == 'd14'
     assert train.pick({'d7': 5.0, 'd14': 4.0}, None, 1.0) == 'd7'
     assert train.pick({}, 'd7', 1.0) is None
+    # owner 26.10: mean per trade, switch when better by 0.1 %
+    assert train.pick({'d7': 0.10, 'd14': 0.15}, 'd7', 0.1) == 'd7'
+    assert train.pick({'d7': 0.10, 'd14': 0.25}, 'd7', 0.1) == 'd14'
 
 
 def test_hourly_training_end_to_end(tmp_path, monkeypatch):
@@ -614,13 +662,19 @@ def test_hourly_training_end_to_end(tmp_path, monkeypatch):
                             REPORT=home / 'training.json', HISTORY=home / 'h.jsonl', LEDGER=home / 'ledger.json',
                             LONG=home / 'models' / 'long', LONG_REPORT=home / 'long.json').items():
         monkeypatch.setattr(train, name, value)
-    monkeypatch.setattr(train, 'VARIANTS', (('d3', 3, None), ('d4_t0', 4, 0.0)))
+    monkeypatch.setattr(train, 'VARIANTS', (('d3', 3, None), ('d4_t0', 4, 0.0), ('d3_g', 3, None)))
+    monkeypatch.setattr(train, 'GATED', {'d3_g': 'd3'})
     monkeypatch.setattr(train, 'LONG_VARIANTS', (('d5', 5, None),))
     s = Settings(history_days=2, label_horizon_min=120, test_hours=12, exit_trade_min=180, exit_horizon_min=60,
                  min_edge_pct=-5.0, ledger_min_hours=1)
     first = train.run(s, store, now=end - 3600, universe=syms)
     assert 'error' not in first, first
-    assert set(first['scores']) == {'d3', 'd4_t0'} and first['basis'] == 'test'
+    assert set(first['scores']) == {'d3', 'd4_t0', 'd3_g'} and first['basis'] in ('test', 'test_sum')
+    assert first['variants']['d3_g']['gated'] and len(first['variants']['d3']['level_bias']) == 16
+    assert min(first['variants']['d3']['level_bias']) >= 0
+    work = train.working('d3_g')
+    assert work is not None and train.gate_of('d3_g', work[1]) is not None    # gate saved with the working model
+    assert train.gate_of('d3', train.working('d3')[1]) is None
     assert first['scores']['d3']['slots1']['trades'] <= first['scores']['d3']['trades']
     assert first['side_check']['recipe'] == first['recipe'] and 0 <= first['side_check']['long_share'] <= 1
     assert first['scores']['d3']['trades'] <= len(syms) * 12 * 4

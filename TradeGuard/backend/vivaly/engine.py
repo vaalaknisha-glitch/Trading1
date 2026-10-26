@@ -17,6 +17,13 @@ from . import features, train, universe
 MINUTE = 60
 
 
+
+def net_of(gate_row, side, level):
+    """Plain net result the gate model expects for the chosen side / level (None without a gate)."""
+    if gate_row is None:
+        return None
+    return round(float(gate_row[0, level + (0 if side == 1 else len(STOP_GRID_PCT))]), 3)
+
 class Ring:
     """Last `size` minutes of one coin, contiguous minute grid (NaN rows fill holes)."""
 
@@ -339,7 +346,8 @@ class Engine:
             cid = info['id']
             entry, exit_, meta = train.load(cid)
             threshold = info.get('exit_threshold') or meta.get('exit_threshold') or self.settings.exit_margin_pct
-            self.model = dict(id=cid, entry=entry, exit=exit_, meta=meta, exit_threshold=float(threshold))
+            self.model = dict(id=cid, entry=entry, exit=exit_, meta=meta, exit_threshold=float(threshold),
+                              gate=train.gate_of(train.MODELS / cid, meta))
             self.model_stamp = stamp
             self.store.event('MODEL', dict(id=cid, exit_mode=meta.get('exit_mode')))
         except Exception as exc:
@@ -386,9 +394,13 @@ class Engine:
         meta = self.model['meta']
         # the model uses part of the computed features (those known in its training rows), found by name
         pred = train.entry_predict(self.model['entry'], meta['names'], names, matrix)
-        if pred is None:
+        gate = self.model.get('gate')
+        gp = train.entry_predict(gate[0], gate[1], names, matrix) if gate else None
+        if pred is None or (gate and gp is None):
             self.last_round = dict(t=boundary, candidates=[], opened=[], note='модель обучена на других признаках: ждём переобучения')
             return
+        if meta.get('level_bias'):
+            pred = pred - np.asarray(meta['level_bias'], dtype=np.float64)
         now = self.feed.now()
         table, opened, real_wanted = [], [], []
         real_lev = self.real.limits.leverage
@@ -404,24 +416,29 @@ class Engine:
                        expected_pct=round(float(pred[i, best]), 3),
                        long_best=round(float(pred[i, :len(STOP_GRID_PCT)].max()), 3),
                        short_best=round(float(pred[i, len(STOP_GRID_PCT):].max()), 3))
+            g = gp[i:i + 1] if gp is not None else None
+            if g is not None:
+                row['net_pct'] = round(float(g[0, best]), 3)
             table.append(row)
             if not q or now - q['t'] > 10:
                 continue
             if self.real.armed:
-                side_i, level, value, take = train.choose(pred[i:i + 1], self.settings, real_allowed)
+                side_i, level, value, take = train.choose(pred[i:i + 1], self.settings, real_allowed, g)
                 if take[0]:
                     real_wanted.append((float(value[0]), sym, 'LONG' if side_i[0] == 1 else 'SHORT', STOP_GRID_PCT[level[0]],
                                         dict(model=self.model['id'], expected_pct=float(value[0]), stop_pct=STOP_GRID_PCT[level[0]],
-                                             long=row['long_best'], short=row['short_best'], t=boundary)))
+                                             long=row['long_best'], short=row['short_best'], t=boundary,
+                                             net_pct=net_of(g, side_i[0], level[0]))))
             for name, acc in self.paper.accounts.items():
                 liq = liquidation_distance(acc.leverage, self.settings.maintenance_margin) if acc.leverage > 1 else 1.0
                 allowed = np.array([p / 100 + self.settings.round_trip_cost() < liq for p in STOP_GRID_PCT])
-                side_i, level, value, take = train.choose(pred[i:i + 1], self.settings, allowed)
+                side_i, level, value, take = train.choose(pred[i:i + 1], self.settings, allowed, g)
                 if not take[0]:
                     continue
                 s_name = 'LONG' if side_i[0] == 1 else 'SHORT'
                 decision = dict(model=self.model['id'], expected_pct=float(value[0]), stop_pct=STOP_GRID_PCT[level[0]],
-                                long=row['long_best'], short=row['short_best'], t=boundary)
+                                long=row['long_best'], short=row['short_best'], t=boundary,
+                                net_pct=net_of(g, side_i[0], level[0]))
                 p = self.paper.open(name, sym, s_name, q['bid'], q['ask'], STOP_GRID_PCT[level[0]], now, decision)
                 if p:
                     opened.append(dict(account=name, symbol=sym, side=s_name, stop_pct=p['stop_pct'],
