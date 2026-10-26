@@ -52,6 +52,7 @@ EXIT_STEP = 5
 EXIT_THRESHOLDS = (0.0, 0.1, 0.2, 0.3, 0.5, 0.75, 1.0, 1.5, 2.0)
 MAX_POSITIONS = 10
 KEEP_MODELS = 72             # champion folders kept (one per hour = 3 days); older ones are removed
+SIDE_LIMIT = 0.85            # side_check: one side above this share of the chosen recipe's test trades is flagged
 PARAMS = dict(objective='huber', alpha=1.0, learning_rate=0.05, num_leaves=31, min_data_in_leaf=200,
               feature_fraction=0.5, bagging_fraction=0.7, bagging_freq=1, lambda_l2=10.0, verbose=-1)
 
@@ -483,11 +484,11 @@ def exit_picks(data, model, model_names, mask, settings, rng):
         yield sym, t, fill(raw), (at[sel[pick_]], side[pick_].astype(float), np.asarray(STOP_GRID_PCT)[level[pick_]])
 
 
-def exit_dataset(data, model, model_names, mask, settings, rng):
-    """Training rows for the exit AI: per coin (symbol, minute rows), position states, targets."""
+def exit_dataset(data, model, model_names, mask, settings, rng, lam=None):
+    """Training rows for the exit AI: per coin (symbol, minute rows), position states, targets (time cost lam)."""
     out_rows, states, targets = [], [], []
     for sym, t, x, trades in exit_picks(data, model, model_names, mask, settings, rng):
-        p, st, _, tg = labels.exit_rows(t, x, trades, settings, checkpoints=4, rng=rng)
+        p, st, _, tg = labels.exit_rows(t, x, trades, settings, checkpoints=4, rng=rng, lam=lam)
         if len(p):
             out_rows.append((sym, p))
             states.append(st)
@@ -526,11 +527,12 @@ def exit_matrix(data, rows, states):
     return (names or []) + STATE, parts
 
 
-def evaluate_exit(pred, test, part, settings, threshold=None):
+def evaluate_exit(pred, test, part, settings, threshold=None, lam=None):
     """Sum over the test trades in `part` (% of notional before costs, which every trade pays once anyway; value =
-    sum minus the time cost) for the given threshold, or the best threshold by value. pred None = stop / BE only."""
+    sum minus the time cost lam, the entry recipe's) for the given threshold, or the best threshold by value.
+    pred None = stop / BE only."""
     _, states, tid, now, rule, mins, _ = test
-    lam = settings.hold_cost_pct_per_h
+    lam = settings.hold_cost_pct_per_h if lam is None else lam
     ok = part & np.isfinite(rule)
     pos_hours = np.vstack(states)[:, STATE.index('pos_hours')] if states else np.empty(0)
 
@@ -664,9 +666,12 @@ def run(settings=None, store=None, now=None, universe=None):
         return finish(report)
     entry_model, entry_meta = working(best)
     entry_names = entry_meta['names']
+    lam = entry_meta.get('lam')
+    lam = settings.hold_cost_pct_per_h if lam is None else lam   # the exit AI weighs time like the chosen entry recipe
+    report['side_check'] = side_check(scores.get(best), best)
     # exit AI on trades the chosen recipe would take (its evaluation model where it has one: it did not see the test)
     pm, pnames = evals.get(best, (entry_model, entry_names))
-    ex_rows, ex_states, ex_targets = exit_dataset(data, pm, pnames, data.time <= complete, settings, rng)
+    ex_rows, ex_states, ex_targets = exit_dataset(data, pm, pnames, data.time <= complete, settings, rng, lam)
     # test trades whose whole life (up to exit_trade_min) is in the data
     ex_test = exit_test(data, pm, pnames, test & (data.time + settings.exit_trade_min * 60 <= end_data), settings, rng)
     exit_model, exit_names, threshold, exit_scores = None, None, None, {}
@@ -685,10 +690,10 @@ def run(settings=None, store=None, now=None, universe=None):
             order = np.argsort(ex_test[6], kind='stable')
             first = np.zeros(len(ex_test[4]), bool)
             first[order[:len(order) // 2]] = True
-            pick_ = evaluate_exit(pred, ex_test, first, settings)
+            pick_ = evaluate_exit(pred, ex_test, first, settings, lam=lam)
             threshold = pick_['threshold']
-            exit_scores = dict(choice=pick_, check=evaluate_exit(pred, ex_test, ~first, settings, threshold),
-                               rule=evaluate_exit(None, ex_test, ~first, settings))
+            exit_scores = dict(choice=pick_, check=evaluate_exit(pred, ex_test, ~first, settings, threshold, lam),
+                               rule=evaluate_exit(None, ex_test, ~first, settings, lam=lam), lam=lam)
         exit_model = train_exit(X[:, cols], y, use)
         exit_names = use
         del X, y
@@ -711,6 +716,18 @@ def run(settings=None, store=None, now=None, universe=None):
     report['result'] = (f'recipe {best} kept, retrained' if kept else f'recipe {best} replaces {current}') + \
         f' (model {model_id}, basis {basis}, exit threshold {threshold})'
     return finish(report)
+
+
+def side_check(score, recipe, limit=SIDE_LIMIT):
+    """Share of longs of the chosen recipe on the test; a warning when one side took more than `limit` of the trades
+    (one 48 h window favours one side: the forward test shows whether the recipe really picks coins)."""
+    if not score or not score.get('trades') or score.get('long') is None:
+        return None
+    share = score['long'] / score['trades']
+    out = dict(recipe=recipe, long_share=round(share, 3), trades=score['trades'])
+    if max(share, 1 - share) > limit:
+        out['warning'] = ('LONG' if share > 0.5 else 'SHORT') + f' {round(100 * max(share, 1 - share))} %'
+    return out
 
 
 def data_time_of(data, minutes_rows):

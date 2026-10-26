@@ -201,16 +201,27 @@ class Feed:
         return bool(t)
 
     async def backfill_funding(self, symbol, start, end=None):
+        """Settled funding rates in [start, end) from REST, written at their settlement minutes. Other funding values in
+        the covered span are removed: until 26.10 the live feed stored the predicted rate every minute, and next to such
+        a run a settlement is not recognisable (labels.settlements), so a coin had no funding feature or label there."""
+        first, stop, seen, done = start, (end if end else int(self.now())), [], False
         for _ in range(10):   # 1000 rows per page; coins with 1 h funding need several pages for half a year
             extra = dict(endTime=end * 1000) if end else {}
             rows = await self.get('/fapi/v1/fundingRate', weight=1, symbol=symbol, startTime=start * 1000, limit=1000, **extra)
             if not rows:
-                return
+                done = True
+                break
             t = np.array([int(r['fundingTime']) // 60000 * 60 for r in rows])
             self.store.write(symbol, t, np.array([[float(r['fundingRate'])] for r in rows]), ('funding_rate',))
+            seen.extend(int(v) for v in t)
             if len(rows) < 1000:
-                return
+                done = True
+                break
             start = int(t[-1]) + 60
+        if seen:
+            # the last 10 minutes stay: the live feed writes a settlement there before REST may show it
+            upto = min(stop, int(self.now()) - 600) if done else seen[-1] + 60
+            self.store.blank(symbol, 'funding_rate', first, upto, seen)
 
     async def backfill_metrics(self, symbol, day):
         """Open interest and long/short ratios for one UTC day from the public Binance archive (5-minute rows)."""

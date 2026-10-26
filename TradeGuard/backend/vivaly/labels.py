@@ -113,13 +113,15 @@ def entry_labels(times, x, at, grid_pct, settings, raw=None):
     return out, held
 
 
-def exit_rows(times, x, trades, settings, checkpoints=8, rng=None):
+def exit_rows(times, x, trades, settings, checkpoints=8, rng=None, lam=None):
     """Rows for the exit AI. trades: arrays (entry index, sign, stop pct). For random moments while the trade is still
     open under the stop/break-even rule (trades live up to exit_trade_min, longer than the entry labels, so the AI also
     learns old positions), the target is the change of the result if held up to exit_horizon minutes more, minus the
-    time it keeps the slot busy (hold_cost_pct_per_h per hour; positive = holding pays).
+    time it keeps the slot busy (lam % per hour, the entry recipe's time cost; default hold_cost_pct_per_h;
+    positive = holding pays).
     Returns (row minute indices, state matrix, state names, target %)."""
     names = ['pos_unrealized', 'pos_best', 'pos_hours', 'pos_stop_pct', 'pos_to_stop', 'pos_be_on', 'pos_side']
+    lam = settings.hold_cost_pct_per_h if lam is None else lam
     rng = rng or np.random.default_rng(0)
     high, low, close = x[:, C['high']], x[:, C['low']], x[:, C['close']]
     cost = settings.round_trip_cost()
@@ -158,7 +160,7 @@ def exit_rows(times, x, trades, settings, checkpoints=8, rng=None):
     final = s * (price / e - 1)
     more = np.where(more < 0, settings.exit_horizon_min, more)
     state = np.column_stack([now * 100, best * 100, k / 60, pct[trade], s * (close[p] / stop - 1) * 100, be_on, s])
-    return p, state.astype(np.float32), names, (final - now) * 100 - settings.hold_cost_pct_per_h * more / 60
+    return p, state.astype(np.float32), names, (final - now) * 100 - lam * more / 60
 
 
 def exit_paths(times, x, trades, settings, step=5):

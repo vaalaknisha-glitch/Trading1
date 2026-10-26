@@ -386,6 +386,55 @@ def test_funding_only_at_settlements():
     assert m[0, names.index('funding_rate')] == pytest.approx(3.0)
 
 
+def test_backfill_funding_removes_the_old_predicted_rate(tmp_path):
+    """Audit 2 #3: minutes of the predicted rate (live feed before 26.10) hid the settlements next to them; the backfill
+    writes the paid rates and clears the rest, so 00:00 and 08:00 are settlements again."""
+    import asyncio
+    from backend.vivaly import feed as feed_mod
+    day = 1_790_000_000 // 86400
+    t = day * 86400 + 60 * np.arange(1440)
+    store = BarStore(tmp_path)
+    x = np.full((1440, len(COLS)), np.nan)
+    x[:, C['funding_rate']] = 0.0007                       # predicted rate every minute
+    store.write('XUSDT', t, x)
+    paid = [day * 86400, day * 86400 + 28800, day * 86400 + 57600]
+
+    class F(feed_mod.Feed):
+        def __init__(self):
+            self.store = store
+
+        def now(self):
+            return day * 86400 + 86400 + 3600
+
+        async def get(self, path, weight=1, **params):
+            return [dict(fundingTime=v * 1000, fundingRate='0.0001') for v in paid]
+
+    asyncio.run(F().backfill_funding('XUSDT', day * 86400))
+    tt, raw = store.load('XUSDT', day * 86400, day * 86400 + 86400)
+    rate = raw[:, C['funding_rate']]
+    assert np.isfinite(rate).sum() == 3
+    assert labels.settlements(tt, rate).sum() == 3
+    assert labels.funding_paid(tt, rate, np.array([0]), np.array([1439]), 1.0)[0] == pytest.approx(0.0002)
+
+
+def test_exit_target_uses_the_recipe_time_cost():
+    """Audit 2 #4: the exit AI weighs time like the chosen entry recipe (lam), not the default."""
+    t, x = walk(3000)
+    s = Settings()
+    trades = (np.array([100, 400]), np.array([1.0, -1.0]), np.array([2.0, 2.0]))
+    p0, _, _, y0 = labels.exit_rows(t, x, trades, s, checkpoints=3, rng=np.random.default_rng(1), lam=0.0)
+    p1, _, _, y1 = labels.exit_rows(t, x, trades, s, checkpoints=3, rng=np.random.default_rng(1), lam=0.15)
+    assert len(p0) and (p0 == p1).all()
+    assert (y1 <= y0 + 1e-9).all() and (y1 < y0).any()
+
+
+def test_side_check_flags_one_sided_tests():
+    from backend.vivaly import train
+    assert train.side_check(dict(trades=428, long=406, short=22), 'd14_t15')['warning'] == 'LONG 95 %'
+    assert 'warning' not in train.side_check(dict(trades=100, long=53, short=47), 'd7')
+    assert train.side_check(None, 'd7') is None
+
+
 def synthetic_store(tmp_path, coins=12, days=8, drift=-0.0002):
     """Coins that all fall together plus their own noise: a market where "short everything" looks good."""
     store = BarStore(tmp_path)
@@ -470,6 +519,7 @@ def test_hourly_training_end_to_end(tmp_path, monkeypatch):
     first = train.run(s, store, now=end - 3600, universe=syms)
     assert 'error' not in first, first
     assert set(first['scores']) == {'d3', 'd4_t0'} and first['basis'] == 'test'
+    assert first['side_check']['recipe'] == first['recipe'] and 0 <= first['side_check']['long_share'] <= 1
     assert first['scores']['d3']['trades'] <= len(syms) * 12 * 4
     meta = json.loads((home / 'models' / 'champion.json').read_text())
     entry, exit_, m = train.load(meta['id'])

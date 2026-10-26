@@ -61,6 +61,29 @@ class BarStore:
                 np.save(f, data.astype(np.float32))
             tmp.replace(p)
 
+    def blank(self, symbol: str, column: str, start: int, end: int, keep) -> int:
+        """Set `column` to NaN in [start, end) except at the minutes in `keep` (seconds); only day files that change are
+        rewritten. Returns the number of values removed."""
+        start, end = start // 60 * 60, end // 60 * 60
+        keep = set(int(k) // 60 * 60 for k in keep)
+        j, removed = C[column], 0
+        for day in range(start // DAY, (end - 1) // DAY + 1) if end > start else ():
+            p = self.path(symbol, day)
+            if not p.exists():
+                continue
+            data = self.read_day(symbol, day)
+            times = day * DAY + 60 * np.arange(len(data))
+            drop = np.isfinite(data[:, j]) & (times >= start) & (times < end) & ~np.isin(times, list(keep))
+            if not drop.any():
+                continue
+            data[drop, j] = np.nan
+            removed += int(drop.sum())
+            tmp = p.with_suffix('.tmp')
+            with tmp.open('wb') as f:
+                np.save(f, data.astype(np.float32))
+            tmp.replace(p)
+        return removed
+
     def load(self, symbol: str, start: int, end: int) -> tuple[np.ndarray, np.ndarray]:
         """Contiguous minute grid [start, end) (seconds, multiples of 60): times and rows (NaN where unknown)."""
         start, end = start // 60 * 60, end // 60 * 60
