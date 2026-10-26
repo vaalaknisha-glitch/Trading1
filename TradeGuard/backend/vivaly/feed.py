@@ -199,9 +199,10 @@ class Feed:
             self.store.write(symbol, np.array(t), np.array(vals), CANDLE_COLS)
         return bool(t)
 
-    async def backfill_funding(self, symbol, start):
+    async def backfill_funding(self, symbol, start, end=None):
         for _ in range(10):   # 1000 rows per page; coins with 1 h funding need several pages for half a year
-            rows = await self.get('/fapi/v1/fundingRate', weight=1, symbol=symbol, startTime=start * 1000, limit=1000)
+            extra = dict(endTime=end * 1000) if end else {}
+            rows = await self.get('/fapi/v1/fundingRate', weight=1, symbol=symbol, startTime=start * 1000, limit=1000, **extra)
             if not rows:
                 return
             t = np.array([int(r['fundingTime']) // 60000 * 60 for r in rows])

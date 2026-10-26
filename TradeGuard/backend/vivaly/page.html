@@ -57,7 +57,7 @@ const px=v=>{if(v==null||isNaN(v))return '—';const x=Math.abs(v),d=x>=100?2:x>
 const coin=s=>String(s||'').replace(/USDT$/,'');
 const side=s=>s==='LONG'?'<span class="up">лонг</span>':'<span class="down">шорт</span>';
 const REASON={STOP:'стоп',BREAKEVEN:'безубыток',AI_EXIT:'решение ИИ выхода',LIQUIDATION:'ликвидация'};
-const VARIANT={d7:'7 дней',d14:'14 дней',d30:'30 дней',d90:'90 дней',d180:'180 дней'};
+const VARIANT=new Proxy({},{get:(o,k)=>typeof k==='string'&&/^d\d+$/.test(k)?k.slice(1)+' дней':undefined});
 const ERR={model:'Загрузка модели',decide:'Выбор входа',exit:'ИИ выхода',train:'Обучение',universe:'Список монет',status:'Отчёт о состоянии',flush:'Сохранение истории'};
 // owner 26.10: short — accepted or rejected, details are in the test table below
 function trainText(r){

@@ -49,9 +49,10 @@ class Settings(BaseModel):
     train_days: int = 30
     test_hours: int = 6                  # champion vs challenger on the last 6 h the challenger did not see
     history_days: int = 21               # minutes kept in memory per coin (4h indicators need ~9 days)
-    # Owner 26.10: also train on 90 and 180 days (other market regimes). Older history is downloaded in the background
-    # after the 30 days are ready; the long variants retrain once a day and compete with 7/14/30 every hour.
-    long_days: int = 180
+    # Owner 26.10: also train on long history (other market regimes): a year is downloaded in the background in
+    # 30-day steps after the normal history; variants 60 ... 360 days join as their history arrives, retrain once a
+    # day (and after every new 30 days) and compete with 7/14/30 every hour.
+    long_days: int = 365
     long_every_s: int = 86400
 
     def round_trip_cost(self) -> float:

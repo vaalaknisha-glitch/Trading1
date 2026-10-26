@@ -172,22 +172,31 @@ class Engine:
             return {}
 
     async def deepen(self):
-        """One coin of the long history per call (the normal history of new coins goes first). False when all done."""
+        """30 more days back for the coin with the shortest history, so all coins grow together month by month
+        (owner 26.10: a year in 30-day steps, each step joins the training). False when all done."""
+        s = self.settings
+        today = int(self.feed.now()) // 86400
+        target = today - (s.long_days + s.history_days + 3)
+        normal = today - (s.train_days + s.history_days + 2)
         done = self.deep_done()
-        first = int(self.feed.now()) // 86400 - (self.settings.long_days + self.settings.history_days + 3)
-        todo = [x for x in self.universe if done.get(x, 1e9) > first
-                and time.time() - self.deep_failed.get(x, 0) > 3600]
-        self.deep.update(total=len(self.universe), done=sum(1 for x in self.universe if done.get(x, 1e9) <= first))
+        reach = {x: min(done.get(x, normal), normal) for x in self.universe}
+        if not reach:
+            return False
+        depth = sorted(today - v for v in reach.values())[len(reach) // 10]   # history of 90 % of the coins
+        todo = [x for x in self.universe if reach[x] > target and time.time() - self.deep_failed.get(x, 0) > 3600]
+        self.deep.update(total=len(self.universe), done=sum(1 for v in reach.values() if v <= target),
+                         days=s.long_days, days_ready=max(0, depth - s.history_days - 3))
         if not todo:
             # a coin whose archive keeps failing (retried hourly) does not hold back the long training
             self.deep.update(state='READY' if self.deep['done'] >= 0.9 * self.deep['total'] else 'LOADING', current=None)
             return False
-        sym = todo[0]
+        sym = max(todo, key=lambda x: (reach[x], x in ('BTCUSDT', 'ETHUSDT')))
+        start = max(target, reach[sym] - 30)
         self.deep.update(state='LOADING', current=sym)
         try:
-            await self.load_deep(sym, first)
+            got = await self.load_deep(sym, start, reach[sym])
             done = self.deep_done()
-            done[sym] = first
+            done[sym] = start if got else target       # nothing at all: the coin was not listed yet, stop going back
             tmp = HOME / 'deep_history.tmp'
             tmp.write_text(json.dumps(done), encoding='utf8')
             tmp.replace(HOME / 'deep_history.json')
@@ -198,38 +207,27 @@ class Engine:
         self.deep['current'] = None
         return True
 
-    async def load_deep(self, sym, first):
-        """Days [first, start of the normal history) from the Binance archive: whole finished months as one file,
-        the rest day by day. Days before the coin's listing simply stay empty."""
-        s = self.settings
-        today = int(self.feed.now()) // 86400
-        last = today - (s.train_days + s.history_days + 2)
+    async def load_deep(self, sym, first, last):
+        """Days [first, last) from the Binance archive (whole months as one file; a month is published a few days
+        after it ends, and these days are older than the normal history). Returns whether any candle is there."""
         if last <= first:
-            return
+            return True
 
-        def missing():
+        def have():
             t, x = self.bars.load(sym, first * 86400, last * 86400)
-            have = np.isfinite(x[:, C['close']]).reshape(-1, 1440).sum(1)
-            return [first + i for i, n in enumerate(have) if n < 1435]
+            return x, np.isfinite(x[:, C['close']]).reshape(-1, 1440).sum(1)
 
+        x, close = have()
         month = lambda d: time.gmtime(d * 86400)[:2]
-        this_month = month(today)
-        tried = {}
-        for d in missing():
-            ym = month(d)
-            if ym not in tried and ym != this_month:
-                tried[ym] = await self.feed.backfill_klines_month(sym, *ym)
-        for d in missing():
-            # no month file: day files only when the coin already traded before that month (else it was not listed)
-            ym = month(d)
-            if not tried.get(ym) and (ym == this_month or any(v for k, v in tried.items() if k < ym)):
-                await self.feed.backfill_klines_archive(sym, d)
-        t, x = self.bars.load(sym, first * 86400, last * 86400)
-        close = np.isfinite(x[:, C['close']]).reshape(-1, 1440).sum(1)
+        for ym in sorted({month(first + int(i)) for i in np.flatnonzero(close < 1435)}, reverse=True):
+            await self.feed.backfill_klines_month(sym, *ym)
+        x, close = have()
         oi = np.isfinite(x[:, C['oi_value']]).reshape(-1, 1440).sum(1)
         for i in np.flatnonzero((close > 0) & (oi < 100)):
             await self.feed.backfill_metrics(sym, first + int(i))
-        await self.feed.backfill_funding(sym, first * 86400)
+        if close.any():
+            await self.feed.backfill_funding(sym, first * 86400, last * 86400)
+        return bool(close.any())
 
     async def load_symbol(self, sym, days):
         now = int(self.feed.now()) // MINUTE * MINUTE
@@ -470,13 +468,18 @@ class Engine:
                 self.training['running'] = running
                 due = not self.training['last_start'] or time.time() - self.training['last_start'] >= self.settings.train_every_s
                 # 90 / 180 days: once a day when the long history is loaded (one attempt per 6 h if it fails)
-                long_due = (self.deep['state'] == 'READY' and time.time() - train.long_trained() >= self.settings.long_every_s
-                            and time.time() - self.training.get('long_last_start', 0) >= 6 * 3600)
+                # long variants (60 ... 360 days): once a day, and as soon as another 30 days of history are loaded
+                # for 90 % of the coins (one attempt per 6 h at most)
+                last_long = train.long_report()
+                ready = self.deep.get('days_ready', 0)
+                long_due = (ready >= 60 and time.time() - self.training.get('long_last_start', 0) >= 6 * 3600
+                            and (time.time() - last_long.get('started', 0) >= self.settings.long_every_s
+                                 or ready // 30 > last_long.get('depth', 0) // 30))
                 if not running and (due or long_due) and self.backfill['state'] == 'READY':
                     self.flush()
                     log = open(HOME / 'train.log', 'a', encoding='utf8')
                     flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0) | getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0)
-                    args = [sys.executable, '-m', 'backend.vivaly.train'] + (['--long'] if long_due else [])
+                    args = [sys.executable, '-m', 'backend.vivaly.train'] + (['--long', str(ready)] if long_due else [])
                     self.trainer = subprocess.Popen(args, cwd=str(ROOT), stdout=log, stderr=log, creationflags=flags)
                     self.training['long_last_start' if long_due else 'last_start'] = time.time()
                     self.training['kind'] = 'long' if long_due else 'hourly'
