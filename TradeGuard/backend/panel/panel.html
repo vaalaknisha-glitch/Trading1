@@ -241,13 +241,20 @@ async function load(){
 
 // ---- Сводка ----
 const VAR=v=>({d7:'последних 7 днях',d14:'последних 14 днях',d30:'последних 30 днях'}[v]||v||'—');
-function trainText(r){
-  if(!r) return 'ещё не было';
-  if(r.error) return {'no data':'не хватило данных','too little data':'мало данных, модель пока не создана'}[r.error]||('ошибка: '+r.error);
-  if(r.result==='champion kept') return 'новые версии не лучше — оставлена текущая модель';
-  if(String(r.result||'').startsWith('champion')) return 'новая модель оказалась лучше и включена';
-  return r.result||'—';
+function trainText(r,m,fmt,h){  // result of the last training in words: which model is on now and how it did on the test hours
+  if(!r)return 'ещё не было';
+  if(r.error)return {'no data':'не хватило данных','too little data':'мало данных, модель пока не создана'}[r.error]||'ошибка: '+r.error;
+  const sc=r.scores||{},res=String(r.result||''),pc=v=>v==null?'—':(v>0?'+':v<0?'−':'')+NUM(Math.abs(v))+' %',D={d7:'7 дней',d14:'14 дней',d30:'30 дней'};
+  const top=Object.keys(sc).filter(k=>k!=='champion').sort((a,b)=>sc[b].total-sc[a].total)[0],was=sc.champion?` против ${pc(sc.champion.total)} у прежней`:'';
+  if(res.startsWith('champion kept'))return `оставлена текущая модель: новые версии в проверке на последних ${h} ч не лучше`+(top&&sc.champion?` (лучшая новая, на данных за ${D[top]||top}: ${pc(sc[top].total)} против ${pc(sc.champion.total)})`:'');
+  const k=/entry (\w+), exit (\w+)/.exec(res);if(!k)return res||'—';
+  const on=m&&m.trained?`модель от ${fmt(m.trained)}`:'новая модель';
+  if(k[1]==='champion')return `включена ${on}: вход прежний, а переобученный ИИ выхода в проверке на последних ${h} ч оказался лучше`;
+  return `включена ${on}, обученная на данных за ${D[k[1]]||k[1]}: в проверке на последних ${h} ч ${pc((sc[k[1]]||{}).total)}${was}`+(k[2]==='new'?'; ИИ выхода тоже новый':'');
 }
+const NUM=v=>(+v).toLocaleString('ru-RU',{maximumFractionDigits:2});
+// owner 26.10: the exit threshold is not a stop, say so where it is shown
+const exitText=m=>!m?'—':m.exit_mode==='AI'?`ИИ проверяет сделку каждые 5 минут и закрывает её, если ждёт, что дальше она потеряет больше ${NUM(m.exit_threshold)} % цены. Это не стоп: стоп работает отдельно, его ставит ИИ входа`:'по стопу и безубытку';
 function renderSum(){
   const d=lastSum, h=d.health||{}, R=rv, v=viv;
   const ok=x=>x==='ok';
@@ -294,15 +301,15 @@ function renderSum(){
   // AI and training
   const tr=v&&v.training||{}, rep=tr.last_report, set=v&&v.settings||{};
   const every=Math.round((set.train_every_s||3600)/60);
-  const next=tr.running?'идёт сейчас':tr.last_start?'около '+hm(tr.last_start+(set.train_every_s||3600)):bf.state==='READY'?'скоро':'после загрузки истории';
+  const next=tr.running?'идёт сейчас':tr.last_start?'около '+hm(tr.last_start+(set.train_every_s||3600)):bf.state==='READY'?'начнётся в течение минуты':'начнётся сразу после загрузки истории монет';
   $('#sumAi').innerHTML=card('Модель ИИ','ai',v?!!m:false,
-    (m?row('Текущая модель',`от ${dtm(m.trained)}`)+row('Училась на',VAR(m.entry_variant))+row('Выход из сделок',m.exit_mode==='AI'?`ИИ выхода (раз в 5 минут, закрывает при прогнозе ниже −${m.exit_threshold} %)`:'по стопу и безубытку — ИИ выхода пока не лучше')+row('Признаков рынка',m.features)
+    (m?row('Текущая модель',`от ${dtm(m.trained)}`)+row('Училась на',VAR(m.entry_variant))+row('Выход из сделок',exitText(m))+row('Признаков рынка',m.features)
       :row('Состояние',v?'ещё не обучен — первое обучение после загрузки истории':'сканер не отвечает'))
     +(v&&v.last_round&&v.last_round.t?row('Последний выбор входа',`${hm(v.last_round.t)} · кандидатов выше порога ${v.last_round.above_edge??0}, открыто ${(v.last_round.opened||[]).length}`):''))
    +card('Обучение по расписанию','ai',v?!(rep&&rep.error&&rep.error!=='too little data'):false,
-    row('Расписание',`каждые ${every===60?'60 минут':every+' мин'}, на данных за ${set.train_days||30} дней`)+
-    row('Последнее',rep?`${dtm(rep.started)}${rep.seconds?` (${Math.round(rep.seconds/60)} мин)`:''}`:'ещё не было')+
-    row('Результат',trainText(rep))+row('Следующее',next));
+    row('Расписание',`каждые ${every} минут`)+
+    row('Последнее',rep?`${dtm(rep.started)}${rep.seconds?`, шло ${Math.max(1,Math.round(rep.seconds/60))} мин`:''} — ${trainText(rep,m,dtm,set.test_hours||6)}`:'ещё не было')+
+    row('Следующее',next));
   // settings of the scanner
   const S=set, f=x=>num(x*100,3).replace(/0+$/,'').replace(/,$/,'');
   const it=(k,v)=>`<div><span>${k}</span><b style="font-size:14px;font-weight:500">${v}</b></div>`;
@@ -312,7 +319,7 @@ function renderSum(){
     it('Порог входа',`от +${num(S.min_edge_pct,2)} % после комиссий`),
     it('Стоп','выбирает ИИ: 0,4–7 %'),
     it('Безубыток',`после +${num(S.be_at_r,0)}R`),
-    it('Выход','ИИ, каждую минуту'),
+    it('Выход','ИИ, каждые 5 минут'),
     it('Пауза монеты',`${Math.round(S.pause_after_stop_s/60)} мин после стопа`),
     it('Комиссии',`${f(S.taker_fee)} % / ${f(S.maker_fee)} %`),
   ].join(''):'<div class="fn">Сканер не отвечает.</div>';
