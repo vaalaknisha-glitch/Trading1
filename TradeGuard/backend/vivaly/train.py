@@ -988,6 +988,11 @@ def trail_goals(X, names, cols, use, before, ex_train, win_train, ex_test, win_t
     return out
 
 
+def first_set(*values):
+    """First value that is not None (an exit threshold of 0.0 is a real choice, not "missing")."""
+    return next((v for v in values if v is not None), None)
+
+
 def past_exit_checks(runs=EXIT_PICK_RUNS - 1, path=None):
     """{goal: [check value, ...]} of the exit goals in the last `runs` hourly trainings that compared them (each
     check is on trades its model and threshold did not see)."""
@@ -1126,7 +1131,7 @@ def run(settings=None, store=None, now=None, universe=None):
     champ_exit = None
     if champ and champ[1] is not None and champ[2].get('exit_names'):
         champ_exit = (champ[1], champ[2]['exit_names'],
-                      float(info.get('exit_threshold') or champ[2].get('exit_threshold') or settings.exit_margin_pct))
+                      float(first_set(info.get('exit_threshold'), champ[2].get('exit_threshold'), settings.exit_margin_pct)))
     ledger = update_ledger(read_ledger(), data, complete, settings, [t for t, _, _ in VARIANTS + LONG_VARIANTS],
                            exit_ai=champ_exit, end_data=end_data)
     evals, scores, works = {}, {}, {}
@@ -1306,7 +1311,7 @@ def run(settings=None, store=None, now=None, universe=None):
         exit_model, exit_names = champ[1], champ[2].get('exit_names')   # never without exit AI
         objective, goal = champ[2].get('exit_objective'), champ[2].get('exit_goal')
     if threshold is None:
-        threshold = info.get('exit_threshold') or settings.exit_margin_pct
+        threshold = first_set(info.get('exit_threshold'), settings.exit_margin_pct)
     report['exit_scores'] = exit_scores
     LEDGER.write_text(json.dumps(ledger, default=str), encoding='utf8')
     gate = gate_of(best, entry_meta)

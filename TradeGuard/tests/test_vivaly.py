@@ -269,6 +269,8 @@ def test_live_exit_goal_is_the_best_mean_check(tmp_path):
     assert pick['goal'] == 'whole' and pick['runs'] == 2
     assert pick['mean'] == {'whole': 100.0, 'h15': -20.0}
     assert train.past_exit_checks(path=tmp_path / 'none.jsonl') == {}
+    # a threshold of 0.0 is a choice, not "missing" (it fell back to the 0.3 default)
+    assert train.first_set(None, 0.0, 0.3) == 0.0 and train.first_set(None, None) is None
 
 
 def test_trailing_stop_replay_matches_the_rule_and_locks_profit():
