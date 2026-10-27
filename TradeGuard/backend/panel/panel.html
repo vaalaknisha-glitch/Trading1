@@ -268,11 +268,14 @@ const card=(title,tab,ok,body,err)=>`<div class="card"><h3><span><span class="do
 const dtm=t=>t?new Date(t*1000).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'—';
 const hm=t=>t?new Date(t*1000).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}):'—';
 
+var booted=false;   // the first show() runs before the loaders have their state: they are started below anyway
 function show(tab){
   $$('nav button[data-tab]').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab));
   $$('main section').forEach(s=>s.classList.toggle('on',s.id===tab));
   const f=$('#'+tab+' iframe'); if(f&&!f.src) f.src=f.dataset.src;
   try{localStorage.setItem('tab',tab)}catch(e){}
+  if(booted&&(tab==='sum'||tab==='svc')) load();
+  if(booted&&(tab==='sum'||tab==='real')) loadReal();
 }
 $$('nav button[data-tab]').forEach(b=>b.onclick=()=>show(b.dataset.tab));
 document.addEventListener('click',e=>{const g=e.target.closest('[data-go]'); if(g) show(g.dataset.go);});
@@ -293,26 +296,35 @@ async function load(){
 }
 
 // ---- Сводка ----
-const VAR=v=>/^d\d+$/.test(v||'')?'последних '+v.slice(1)+' днях':(v||'—');
+// owner 27.10: no code names in the panel — a recipe is said as its goal and the days it learned on
+const SUM_GOAL={rel:'цель 1: лучше средней монеты',goal:'цель 2: чистый плюс',fast:'цель 3: +1 % быстро'};
+const SUM_EXIT={whole:'цель 1: до конца сделки',h60:'цель 2: ближайший час',h15:'цель 3: ближайшие 15 минут'};
+function recipeText(r){const m=/^(?:(rel|goal|fast)_)?d(\d+)$/.exec(r||'');
+  return m?`${SUM_GOAL[m[1]||'rel']}, на ${m[2]} днях`:(r?esc(r):'—');}
 // owner 26.10: short — accepted or rejected, details are in the test table below
 function trainText(r){
   if(!r)return 'ещё не было';
   if(r.error)return r.error==='too little data'?'мало данных, модель пока не создана':`<span class="neg">ошибка</span>`;
   const res=String(r.result||'');
-  if(res.startsWith('recipe'))return res.includes(' kept')?`версия «${r.recipe}» оставлена, <span class="pos">переобучена на свежих данных</span>`:`<span class="pos">включена версия «${r.recipe}»</span>`;
+  if(res.startsWith('recipe'))return res.includes(' kept')?`${recipeText(r.recipe)} — оставлена, <span class="pos">переобучена на свежих данных</span>`:`<span class="pos">включена: ${recipeText(r.recipe)}</span>`;
   return res.startsWith('champion kept')?`<span class="neg">отклонена</span> — оставлена текущая`:`<span class="pos">принята</span> — включена новая`;
 }
 const NUM=v=>(+v).toLocaleString('ru-RU',{maximumFractionDigits:2});
 // owner 26.10: short version name (vN.M) + recipe + target of the working model
-const modelText=(m,fmt)=>m?`<b>${m.version||'—'}</b> · ${m.recipe||m.entry_variant||''}${m.target_title?' · '+m.target_title:''} · обучена ${fmt(m.trained)} · <span class="pos">в работе</span>`:'ещё нет';
-const stopText='ставит ИИ входа: 0,4–7 % от цены';
-const exitText=m=>m&&m.exit_mode==='AI'?`каждые 5 минут, закрывает, если ждёт ещё −${NUM(m.exit_threshold)} %`:'выключен — сделку закрывают стоп и безубыток';
+const modelText=(m,fmt)=>m?`<b>${m.version||'—'}</b> · ${recipeText(m.recipe||m.entry_variant)} · обучена ${fmt(m.trained)} · <span class="pos">в работе</span>`:'ещё нет';
+// owner 26.10 stop floor (PR #105): the AI may not put the stop closer than stop_floor_atr15 15-minute ATRs
+const stopText=S=>'ставит ИИ входа: 0,4–7 % от цены'+(S&&S.stop_floor_atr15?`, но не ближе ${num(S.stop_floor_atr15,0)} ATR(15м)`:'');
+// owner 27.10: the exit threshold is 0 now (PR #127), so «ждёт ещё −0,00 %» had to go; the live exit goal is shown
+const exitText=m=>{if(!m||m.exit_mode!=='AI')return 'выключен — сделку закрывают стоп и безубыток';
+  const goal=m.exit_goal?` · ${SUM_EXIT[m.exit_goal]||esc(m.exit_goal)} <a data-go="aiout">подробнее →</a>`:'';
+  return (m.exit_threshold>0?`каждые 5 минут, закрывает, если ждёт ещё −${NUM(m.exit_threshold)} %`
+    :'каждые 5 минут, закрывает, как только ИИ ждёт дальше минус')+goal;};
 function renderSum(){
   const d=lastSum, h=d.health||{}, R=rv, v=viv;
   const ok=x=>x==='ok';
   // what works
   const bf=v&&v.backfill||{}, m=v&&v.model;
-  const scanState=!v?'не отвечает — запустите «Vivaly BOT.bat»':bf.state!=='READY'?`загружает историю монет: ${bf.done||0} из ${bf.total||v.universe||'…'}`:!m?'история загружена, ждёт первого обучения':`торгует, монет на связи ${v.ready} из ${v.universe}`;
+  const scanState=!v?'не отвечает — запустите «Vivaly BOT.bat»':bf.state!=='READY'?`загружает историю монет: ${bf.done||0} из ${bf.total||v.universe||'…'}`:!m?'история загружена, ждёт первого обучения':`торгует, монет на связи ${bf.done??v.ready} из ${bf.total||v.universe}`;
   const tile=(on,name,txt)=>`<div><b><span class="dot ${on==null?'':on?'ok':'bad'}"></span>${name}</b><small>${txt}</small></div>`;
   const tg=d.telegram||{}, snd=d.sound||{}, sndOn=snd.enabled&&Object.values(snd.events||{}).some(e=>e.on);
   const checked=h.checked?new Date(h.checked):null, dogAge=checked?(Date.now()-checked)/1000:null;
@@ -356,7 +368,7 @@ function renderSum(){
   const every=Math.round((set.train_every_s||3600)/60);
   const next=tr.running?'идёт сейчас':tr.last_start?'около '+hm(tr.last_start+(set.train_every_s||3600)):bf.state==='READY'?'в течение минуты':'после загрузки истории монет';
   $('#sumAi').innerHTML=card('Модель ИИ','aiin',v?!!m:false,
-    (m?row('Текущая модель',modelText(m,dtm))+row('Стоп',stopText)+row('Выход ИИ',exitText(m))
+    (m?row('Текущая модель',modelText(m,dtm))+row('Стоп',stopText(set))+row('Выход ИИ',exitText(m))
       :row('Состояние',v?'ещё не обучен — первое обучение после загрузки истории':'сканер не отвечает'))
     +(v&&v.last_round&&v.last_round.t?row('Последний выбор входа',`${hm(v.last_round.t)} · кандидатов выше порога ${v.last_round.above_edge??0}, открыто ${(v.last_round.opened||[]).length}`):''))
    +card('Обучение по расписанию','aiin',v?!(rep&&rep.error&&rep.error!=='too little data'):false,
@@ -367,10 +379,10 @@ function renderSum(){
   const S=set, f=x=>num(x*100,3).replace(/0+$/,'').replace(/,$/,'');
   const it=(k,v)=>`<div><span>${k}</span><b style="font-size:14px;font-weight:500">${v}</b></div>`;
   $('#sumSet').innerHTML=v?[
-    it('Монеты',`топ-${S.universe_size} Binance по обороту`),
-    it('Вход','ИИ, каждые 5 минут'),
+    it('Монеты',`топ-${S.universe_size} по волатильности${S.min_turnover_usdt?`, оборот от ${num(S.min_turnover_usdt/1e6,0)} млн USDT в сутки`:''}`),
+    it('Вход',`ИИ, каждые ${Math.round((S.decision_every_s||300)/60)} минут`),
     it('Порог входа',`от +${num(S.min_edge_pct,2)} % после комиссий`),
-    it('Стоп','выбирает ИИ: 0,4–7 %'),
+    it('Стоп',`выбирает ИИ: 0,4–7 %${S.stop_floor_atr15?`, не ближе ${num(S.stop_floor_atr15,0)} ATR(15м)`:''}`),
     it('Безубыток',`после +${num(S.be_at_r,0)}R`),
     it('Выход','ИИ, каждые 5 минут'),
     it('Пауза монеты',`${Math.round(S.pause_after_stop_s/60)} мин после стопа`),
@@ -478,7 +490,8 @@ $('#sndNav').onclick=()=>{show('svc');$('#snd').scrollIntoView({behavior:'smooth
 sndLoad();setInterval(()=>sndLoad(false),20000);
 
 try{const t=localStorage.getItem('tab'); if(t&&$('#'+t)) show(t);}catch(e){}
-load(); setInterval(load,15000);
+const tabOn=t=>$('#'+t)&&$('#'+t).classList.contains('on');
+load(); setInterval(()=>{if(!document.hidden&&(tabOn('sum')||tabOn('svc')))load();},15000);
 
 // ---- Реальная торговля (новый ИИ, порт 8800) ----
 const RAPI='http://127.0.0.1:8800/api/real';
@@ -597,7 +610,8 @@ $('#rcClose').onclick=()=>{if(confirm('Закрыть ВСЕ сделки бот
 $('#rcSave').onclick=()=>{const v={margin_usdt:+$('#rcMargin').value,leverage:Math.round(+$('#rcLev').value),active_bots:Math.round(+$('#rcBots').value),margin_mode:$('#rcMode').value,stop_after_stop:$('#rcAfter').value==='1'};
   if(!(v.margin_usdt>0&&v.leverage>=1&&v.leverage<=125&&v.active_bots>=1&&v.active_bots<=10))return rMsg('Проверьте значения: маржа больше 0, плечо 1–125, сделок 1–10.','bad');
   rPost('/settings',v,'Параметры сохранены.').then(ok=>{if(ok){rFilled=false;renderReal();}});};
-loadReal(); setInterval(()=>{if(!document.hidden)loadReal();},5000);
+loadReal(); setInterval(()=>{if(!document.hidden&&(tabOn('real')||tabOn('sum')))loadReal();},5000);
+booted=true;
 const CHART_COLORS={up:'ok',down:'bad',acc:'accent'},CHART_REASON=RREASON;
 // + : chart of a trade under its row (Binance USDT-M candles, loaded by this window directly from Binance).
 // Like Binance: wheel = zoom, drag = move, drag on the price scale = stretch, double click = back to the trade.
