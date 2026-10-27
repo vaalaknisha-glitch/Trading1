@@ -8,15 +8,15 @@ rem 2) Microsoft Sysinternals Autologon (official Microsoft tool): the owner typ
 rem    it is stored encrypted by Windows (LSA secret), never in a file and never seen by Claude.
 rem Undo: run this file again and press "Disable" in the Autologon window.
 cd /d "%~dp0"
-echo 1) Отключаю сон компьютера при работе от сети (экран может гаснуть, бот - нет)...
+echo 1. Отключаю сон компьютера при работе от сети (экран может гаснуть, бот - нет)...
 powercfg /change standby-timeout-ac 0
 powercfg /change hibernate-timeout-ac 0
 echo.
 set "AL=%~dp0TradeGuard\tools\Autologon64.exe"
 if not exist "%~dp0TradeGuard\tools" mkdir "%~dp0TradeGuard\tools"
-rem 27.10.2026: the single PowerShell download failed on the owner's PC -> three ways, then the official zip.
+rem 27.10.2026: no ")" inside echo in ( ) blocks - it ends the block and cmd quits. The single PowerShell download failed on the owner's PC -> three ways, then the official zip.
 if not exist "%AL%" (
-  echo 2) Скачиваю Autologon с сайта Microsoft Sysinternals...
+  echo 2. Скачиваю Autologon с сайта Microsoft Sysinternals...
   curl.exe -L -s -o "%AL%" https://live.sysinternals.com/Autologon64.exe
 )
 if not exist "%AL%" powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol='Tls12'; Invoke-WebRequest -UseBasicParsing 'https://live.sysinternals.com/Autologon64.exe' -OutFile $env:AL"
@@ -34,7 +34,7 @@ powershell -NoProfile -Command "Unblock-File -Path $env:AL" >nul 2>&1
 echo.
 echo Сейчас откроется окно Autologon:
 echo   Username и Domain уже заполнены - проверьте,
-echo   в поле Password введите пароль от Windows (или от учётной записи Microsoft),
+echo   в поле Password введите пароль от Windows - или от учётной записи Microsoft,
 echo   нажмите Enable. Пароль хранится зашифрованным в самой Windows.
 echo.
 start "" /wait "%AL%" -accepteula
