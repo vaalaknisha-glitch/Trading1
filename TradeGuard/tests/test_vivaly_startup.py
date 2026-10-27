@@ -39,7 +39,6 @@ def engine(tmp_path, monkeypatch, symbols, held=()):
             store.write(sym, tt, np.ones((len(tt), 4)), ('open', 'high', 'low', 'close'))
 
         async def backfill_funding(self, sym, start, end=None):
-            log['order'].append(sym)
             log['running'] += 1
             log['most'] = max(log['most'], log['running'])
             await asyncio.sleep(0.01)                          # waits on the network
@@ -64,6 +63,12 @@ def engine(tmp_path, monkeypatch, symbols, held=()):
     async def deepen():
         raise Done
     e.deepen = deepen
+    load = e.load_symbol
+
+    async def logged(sym, *a, **k):
+        log['order'].append(sym)                 # the order coins get a loading slot
+        return await load(sym, *a, **k)
+    e.load_symbol = logged
     return e, log, days
 
 
