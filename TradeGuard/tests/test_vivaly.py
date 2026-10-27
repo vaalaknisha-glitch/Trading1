@@ -318,6 +318,31 @@ def test_trailing_stop_replay_matches_the_rule_and_locks_profit():
     assert end[0] == 5 and res[0] == pytest.approx(up[4])
 
 
+def test_exit_ai_checks_every_minute_first_and_fills_a_late_trail_at_the_close():
+    """Owner 27.10 (GRASS: +2.2 % in the first 5 minutes, the 5-minute check then set a 0.3 % trail already past the
+    price and the bot closed at -0.42 %): checkpoints every minute up to EXIT_FAST, then every EXIT_STEP; a trailing
+    stop moved past the minute's close is filled at that close (at market, like the bot), not at its level."""
+    from backend.vivaly import train
+    k = labels.checkpoint_minutes(48, 5, 30)
+    assert list(k) == list(range(1, 30)) + [30, 35, 40, 45]
+    assert list(labels.checkpoint_index(k, 5, 30)) == list(range(len(k)))
+    assert list(labels.checkpoint_minutes(23, 5)) == [5, 10, 15, 20]
+    assert list(labels.checkpoint_index(np.array([5, 10, 15]), 5)) == [0, 1, 2]
+    assert labels.is_checkpoint(7, 5, 30) and not labels.is_checkpoint(32, 5, 30) and labels.is_checkpoint(35, 5, 30)
+    assert train.EXIT_FAST >= train.EXIT_STEP and train.EXIT_FAST % train.EXIT_STEP == 0
+    # a short: +2.2 % by minute 3, back to -0.4 % at minute 5, then on down to -2 %
+    path = np.r_[0.008, 0.016, 0.022, 0.01, -0.004, np.linspace(-0.006, -0.02, 55)]
+    w = np.zeros((1, 60, 3), np.float32)
+    w[0, :, 0], w[0, :, 1], w[0, :, 2] = path + 0.0005, path - 0.0005, path
+    trail = lambda live, m: (np.zeros(len(live), bool), np.full(len(live), 0.003))
+    run = lambda fast: labels.trail_sim(w, np.array([0]), np.array([0]), np.array([-np.inf]), np.array([-0.03]),
+                                        0.05, 0.002, np.inf, False, trail, 5, fast)
+    res, end = run(0)                  # first decision at minute 5: the stop lands above the price -> the close
+    assert end[0] == 5 and res[0] == pytest.approx(-0.004, abs=1e-6)
+    res, end = run(30)                 # every minute: trailing from minute 1, the stop follows the peak
+    assert end[0] == 4 and res[0] == pytest.approx(0.0225 - 0.003, abs=1e-6)
+
+
 def test_history_gaps_are_filled_even_after_live_minutes(tmp_path):
     """Live minutes written first must not hide missing history (26.10: 93 of 102 coins had no past candles)."""
     import asyncio
@@ -1059,8 +1084,8 @@ def test_stale_train_lock_of_a_gone_process_is_taken_over(tmp_path, monkeypatch)
 
 
 def test_trailing_exit_goal_moves_the_paper_stop(paper):
-    """Owner 27.10 (step 2): with a trailing goal live the exit AI picks the distance of its best hold value every
-    EXIT_STEP minutes; every minute the stop follows the best price (only tighter, after_profit: from break-even on),
+    """Owner 27.10 (step 2): with a trailing goal live the exit AI picks the distance of its best hold value at the
+    check minutes; every minute the stop follows the best price (only tighter, after_profit: from break-even on),
     break-even never loosens it, and a hit is booked as TRAIL."""
     import asyncio
     from types import SimpleNamespace
@@ -1091,7 +1116,7 @@ def test_trailing_exit_goal_moves_the_paper_stop(paper):
     assert p['trail'] == pytest.approx(0.003) and not p.get('trailed') and p['stop'] < 100
     paper.mark(p, 101.0)
     now[0] = quotes['XUSDT']['t'] = t0 + 360
-    asyncio.run(e.exits(t0 + 360))                                # not a check minute: the stop still follows
+    asyncio.run(e.exits(t0 + 360))                                # minute 6 (checked every minute up to EXIT_FAST)
     assert p['trailed'] and p['stop'] == pytest.approx(100.0 * (1 + (101.0 / 100.0 - 1) - 0.003), rel=1e-6)
     assert e.last_exit['decisions'][0]['action'] == 'TRAIL'
     stop = p['stop']

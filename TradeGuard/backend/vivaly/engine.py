@@ -12,7 +12,7 @@ from .config import HOME, ROOT, STOP_GRID_PCT, Settings, liquidation_distance
 from .feed import Feed
 from .paper import Paper, Store
 from .real import Real
-from . import features, train, universe
+from . import features, labels, train, universe
 
 MINUTE = 60
 
@@ -728,13 +728,13 @@ class Engine:
                     x = np.concatenate([vec, np.array(state, dtype=np.float32)])[None, cols]
                     hold, dist = float(self.model['exit'].predict(x)[0]), None
                 p['exit_ai_pct'] = round(hold, 3)
-                # checked like in training: on whole minutes EXIT_STEP after the entry (entries are on 5m boundaries),
-                # first at minute EXIT_STEP. Counted from the round's boundary: the trade opens 5-25 s after it (the
-                # round takes that long), so until 27.10 "now - opened >= 300" failed at minute 5 and the first check
-                # was at minute 10.
+                # checked like in training (labels.checkpoint_minutes): every minute for the first EXIT_FAST minutes
+                # after the entry, then every EXIT_STEP minutes (entries are on 5m boundaries). Counted from the
+                # round's boundary: the trade opens 5-25 s after it (the round takes that long), so until 27.10
+                # "now - opened >= 300" failed at minute 5 and the first check was at minute 10.
                 start = (p.get('decision') or {}).get('t') or p['opened']
                 age = round(((boundary or now) - start) / 60)
-                due = age >= train.EXIT_STEP and age % train.EXIT_STEP == 0
+                due = age >= 1 and labels.is_checkpoint(age, train.EXIT_STEP, train.EXIT_FAST)
                 close = due and hold < -threshold
                 if trail and due and not close and dist:
                     p['trail'], p['trail_goal'] = dist, trail.get('goal')     # the AI's distance until its next check

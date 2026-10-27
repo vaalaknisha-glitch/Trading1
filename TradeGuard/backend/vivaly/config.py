@@ -57,7 +57,7 @@ class Settings(BaseModel):
     # own 1 h pause after a losing trade (real.py).
     pause_after_close_s: int = Field(900, ge=0)
     decision_every_s: int = 300          # entry decisions on closed 5m boundaries
-    exit_every_s: int = 60               # exit loop every minute; the exit AI decides every train.EXIT_STEP minutes
+    exit_every_s: int = 60               # exit loop every minute; the exit AI decides at labels.checkpoint_minutes
     exit_margin_pct: float = 0.3         # closing threshold until training has picked one (champion.json exit_threshold)
     label_horizon_min: int = 360         # entry labels: hold with stop/BE up to 6 h (labelling only, not a trade limit)
     # Owner 26.10 (thread "Choose new AI models and training approaches"): three entry targets compete as recipes.
