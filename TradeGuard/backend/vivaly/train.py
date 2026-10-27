@@ -10,7 +10,7 @@ Owner 26.10 (audit): no choice on one 6 h window, no 18 h old model, no 100 % sh
 - the best recipe trades with its fresh working model; another recipe replaces it only when clearly better;
 - target: net result after costs minus the time cost, relative to the average coin at the same moment (same side and
   stop level), so the AI learns which coins are better rather than "the market fell, short everything".
-Long variants (60 ... 360 days, python -m backend.vivaly.train --long) train a working model once a day and join the
+Long variants (60 ... 360 days, python -m backend.vivaly.train --long) train a working model every 12 h and join the
 comparison through the forward test. Exit AI: always on; its closing threshold is chosen on the first half of the test
 trades and checked on the second half, then it is retrained on everything.
 

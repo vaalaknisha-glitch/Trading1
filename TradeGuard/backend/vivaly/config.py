@@ -85,10 +85,11 @@ class Settings(BaseModel):
     switch_margin_day_pct: float = 0.1
     history_days: int = 21               # minutes kept in memory per coin (4h indicators need ~9 days)
     # Owner 26.10: also train on long history (other market regimes): a year is downloaded in the background in
-    # 30-day steps after the normal history; variants 60 ... 360 days join as their history arrives, retrain once a
-    # day (and after every new 30 days) and compete with 7/14/30 every hour.
+    # 30-day steps after the normal history; variants 60 ... 360 days join as their history arrives, retrain every
+    # 12 h (owner 27.10: a new AI needs it more often than once a day; and after every new 30 days) and compete with
+    # 7/14/30 every hour.
     long_days: int = 365
-    long_every_s: int = 86400
+    long_every_s: int = 43200
     deep_parallel: int = 16              # coins downloaded at once for the long history (owner 27.10: 16; 1 took ~30 s/step)
     deep_retry_s: int = 900              # a coin whose download failed (connection, DNS) is tried again after 15 min
 
