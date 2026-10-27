@@ -17,6 +17,7 @@ trades and checked on the second half, then it is retrained on everything.
 Run: python -m backend.vivaly.train   (the service starts it every hour, below normal priority)
      python -m backend.vivaly.train --long <days of history>
 """
+import collections
 import json
 import os
 import shutil
@@ -96,6 +97,9 @@ TRAIL_GOALS = (('trail_keep_profit', True, (1.0, 1.5), 'atr'), ('trail_keep_entr
                ('trail_keep_profit_pct', True, (0.3, 0.6), 'pct'), ('trail_keep_entry_pct', False, (0.3, 0.6), 'pct'),
                ('trail_run_profit_pct', True, (1.0, 2.0), 'pct'), ('trail_run_entry_pct', False, (1.0, 2.0), 'pct'))
 TRAIL_ROWS = 60_000          # training checkpoints per trailing goal (each copied once per menu distance)
+# owner 27.10: the live exit goal = best MEAN CHECK (the half its threshold did not see) over this and the last
+# EXIT_PICK_RUNS - 1 hourly trainings; the first half alone picked a goal that lost on the check (+1827 vs -5).
+EXIT_PICK_RUNS = 6
 EXIT_MIN_ROWS = 2000         # checkpoints that end before the test, needed to compare the exit goals
 EXIT_ROWS = 300_000          # about this many checkpoints of whole trades for the exit AI (memory / time)
 EXIT_ROWS_PER_TRADE = 100    # checkpoints per trade on the owner's data 26.10 (~98), to pick the share of trades
@@ -984,6 +988,44 @@ def trail_goals(X, names, cols, use, before, ex_train, win_train, ex_test, win_t
     return out
 
 
+def past_exit_checks(runs=EXIT_PICK_RUNS - 1, path=None):
+    """{goal: [check value, ...]} of the exit goals in the last `runs` hourly trainings that compared them (each
+    check is on trades its model and threshold did not see)."""
+    path = path or HISTORY
+    out = {}
+    if not path.exists():
+        return out
+    with path.open(encoding='utf8') as f:
+        lines = list(collections.deque(f, maxlen=8 * runs + 8))
+    found = 0
+    for line in reversed(lines):
+        if found >= runs:
+            break
+        try:
+            objs = (json.loads(line).get('exit_scores') or {}).get('objectives') or {}
+        except ValueError:
+            continue
+        values = {g: (r.get('check') or {}).get('value') for g, r in objs.items() if isinstance(r, dict)}
+        values = {g: v for g, v in values.items() if g in dict(EXIT_GOALS) and v is not None}
+        if values:
+            found += 1
+            for g, v in values.items():
+                out.setdefault(g, []).append(float(v))
+    return out
+
+
+def pick_exit_goal(goals, past):
+    """Live exit goal: best mean check over this training and the past ones (only goals the bot can run)."""
+    means = {}
+    for g, r in goals.items():
+        if r.get('live') and r.get('check') is not None:
+            vals = [r['check']['value']] + past.get(g, [])
+            means[g] = (round(float(np.mean(vals)), 3), len(vals))
+    goal = max(means, key=lambda g: means[g][0])
+    return dict(goal=goal, by='check', runs=max(n for _, n in means.values()),
+                mean={g: m for g, (m, _) in means.items()})
+
+
 def exit_matrix(data, rows, states):
     names, parts = None, []
     for (sym, p), st in zip(rows, states):
@@ -1241,7 +1283,8 @@ def run(settings=None, store=None, now=None, universe=None):
                     tried[(g, obj)] = dict(goal=g, minutes=h, objective=obj, choice=choice, live=True,
                                            check=evaluate_exit(pred, ex_test, ~first, settings, choice['threshold'], lam))
                 goals[g] = max((tried[(g, o)] for o in EXIT_OBJECTIVES), key=lambda r: r['choice']['value'])
-            best_try = max(goals.values(), key=lambda r: r['choice']['value'])
+            pick = pick_exit_goal(goals, past_exit_checks())
+            best_try = goals[pick['goal']]
             goal, objective, threshold = best_try['goal'], best_try['objective'], best_try['choice']['threshold']
             try:        # report only (step 1): an error here never stops the hourly training
                 goals.update(trail_goals(X, names, cols, use, before, ex_train, win_train, ex_test, win_test, tparts,
@@ -1251,7 +1294,7 @@ def run(settings=None, store=None, now=None, universe=None):
             # panel (tab «ИИ выход»): objectives = the competing goals (best loss function of each), objective = winner
             exit_scores = dict(choice=best_try['choice'], check=best_try['check'],
                                rule=evaluate_exit(None, ex_test, ~first, settings, lam=lam), lam=lam,
-                               objective=goal, loss=objective, objectives=goals, goal_titles=EXIT_GOAL_TITLES,
+                               objective=goal, loss=objective, objectives=goals, goal_titles=EXIT_GOAL_TITLES, pick=pick,
                                losses={o: tried[(goal, o)] for o in EXIT_OBJECTIVES},
                                target='whole_trade' if dict(EXIT_GOALS)[goal] is None else f'hold_{dict(EXIT_GOALS)[goal]}m')
         if goal not in ys:
