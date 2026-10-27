@@ -259,28 +259,34 @@ def test_live_exit_goal_is_the_best_mean_check(tmp_path):
     hist = tmp_path / 'training_history.jsonl'
     rows = [dict(exit_scores=dict(objectives=dict(l2=dict(check=dict(value=99.0))))),            # before #122
             dict(result='no exit test'),
-            dict(exit_scores=dict(objectives=dict(whole=dict(check=dict(value=200.0)), h15=dict(check=dict(value=-50.0)),
-                                                  trail_keep_profit=dict(check=dict(value=999.0)))))]
+            dict(exit_scores=dict(objectives=dict(whole=dict(check=dict(value=200.0, trades=100)),
+                                                  h15=dict(check=dict(value=-50.0, trades=100)),
+                                                  trail_keep_profit=dict(check=dict(value=999.0, trades=100)))))]
     hist.write_text('\n'.join(json.dumps(r) for r in rows) + '\n', encoding='utf8')
     past = train.past_exit_checks(path=hist)
-    assert past == {'whole': [200.0], 'h15': [-50.0], 'trail_keep_profit': [999.0]}
-    goals = dict(whole=dict(live=True, check=dict(value=0.0), choice=dict(value=800.0)),
-                 h15=dict(live=True, check=dict(value=10.0), choice=dict(value=1800.0)),
-                 h60=dict(live=False, check=dict(value=5000.0), choice=dict(value=9000.0)))
+    assert past == {'whole': [(200.0, 100)], 'h15': [(-50.0, 100)], 'trail_keep_profit': [(999.0, 100)]}
+    goals = dict(whole=dict(live=True, check=dict(value=0.0, trades=100), choice=dict(value=800.0)),
+                 h15=dict(live=True, check=dict(value=10.0, trades=100), choice=dict(value=1800.0)),
+                 h60=dict(live=False, check=dict(value=5000.0, trades=100), choice=dict(value=9000.0)))
     pick = train.pick_exit_goal(goals, past)
     assert pick['goal'] == 'whole' and pick['runs'] == 2
-    assert pick['mean'] == {'whole': 100.0, 'h15': -20.0}
-    goals['trail_keep_profit'] = dict(live=True, check=dict(value=1.0), choice=dict(value=0.0))
-    assert train.pick_exit_goal(goals, past)['goal'] == 'trail_keep_profit'     # mean (999 + 1) / 2 = 500
+    assert pick['mean'] == {'whole': 1.0, 'h15': -0.2}                         # per check trade: 200 / 200
+    goals['trail_keep_profit'] = dict(live=True, check=dict(value=1.0, trades=100), choice=dict(value=0.0))
+    assert train.pick_exit_goal(goals, past)['goal'] == 'trail_keep_profit'     # (999 + 1) / 200 = 5
     del goals['trail_keep_profit']
+    # audit 27.10: a small check now (bot trades) is not outvoted by a big old one: per trade, not a mean of sums
+    small = dict(whole=dict(live=True, check=dict(value=-20.0, trades=10)), h15=dict(live=True, check=dict(value=30.0, trades=10)))
+    big = {'whole': [(1000.0, 1000)], 'h15': [(900.0, 1000)]}
+    assert train.pick_exit_goal(small, big)['mean'] == {'whole': pytest.approx(0.9703, abs=1e-4), 'h15': pytest.approx(0.9208, abs=1e-4)}
     assert train.past_exit_checks(path=tmp_path / 'none.jsonl') == {}
     # audit P4: the rule (no exit AI) competes with its own check, and wins when its mean check is best
-    rows.append(dict(exit_scores=dict(rule=dict(value=600.0), objectives=dict(whole=dict(check=dict(value=100.0))))))
+    rows.append(dict(exit_scores=dict(rule=dict(value=600.0, trades=100),
+                                      objectives=dict(whole=dict(check=dict(value=100.0, trades=100))))))
     hist.write_text('\n'.join(json.dumps(r) for r in rows) + '\n', encoding='utf8')
     past = train.past_exit_checks(path=hist)
-    assert past['rule'] == [600.0] and past['whole'] == [100.0, 200.0]
-    pick = train.pick_exit_goal(goals, past, rule=dict(value=300.0))
-    assert pick['goal'] == train.RULE_GOAL and pick['mean']['rule'] == 450.0
+    assert past['rule'] == [(600.0, 100)] and past['whole'] == [(100.0, 100), (200.0, 100)]
+    pick = train.pick_exit_goal(goals, past, rule=dict(value=300.0, trades=100))
+    assert pick['goal'] == train.RULE_GOAL and pick['mean']['rule'] == 4.5
     # a threshold of 0.0 is a choice, not "missing" (it fell back to the 0.3 default)
     assert train.first_set(None, 0.0, 0.3) == 0.0 and train.first_set(None, None) is None
 
