@@ -257,3 +257,76 @@ def exit_paths(times, x, trades, settings, step=5):
         return empty[:4] + (rule, m.astype(np.float64))
     return (np.concatenate(rows), np.vstack(states).astype(np.float32), np.concatenate(tid), np.concatenate(now), rule,
             m.astype(np.float64))
+
+
+def trade_windows(x, trades, settings):
+    """Minute path of each trade after its entry minute, as results relative to the entry close in the trade's
+    direction (fractions): favourable extreme, adverse extreme and close of every minute, exit_trade_min minutes.
+    NaN past the data. float32 (trades x minutes x 3)."""
+    i, sign = (np.asarray(v) for v in trades[:2])
+    i = i.astype(np.int64)
+    n, horizon = len(x), settings.exit_trade_min
+    out = np.full((len(i), horizon, 3), np.nan, np.float32)
+    if not len(i):
+        return out
+    idx = i[:, None] + np.arange(1, horizon + 1)[None, :]
+    inside = idx < n
+    idx = np.minimum(idx, n - 1)
+    entry = x[i, C['close']][:, None]
+    s = sign[:, None]
+    high, low, close = x[idx, C['high']], x[idx, C['low']], x[idx, C['close']]
+    fav = np.where(s > 0, high, low)
+    adv = np.where(s > 0, low, high)
+    for j, v in enumerate((fav, adv, close)):
+        out[:, :, j] = np.where(inside, s * (v / entry - 1), np.nan)
+    return out
+
+
+def trail_sim(win, tid, start, best, stop, trig, cost, trail, only_profit, decide=None, step=5):
+    """Rest of trades under the stop / break-even rule plus a trailing stop `trail` (fraction of price) behind the best
+    price, from minute `start` (the minute already passed) to the end of the window. Vectorized over rows: win
+    (trades x minutes x 3) from trade_windows, tid the trade of each row, best / stop the state at `start` (fractions
+    relative to the entry), trig the break-even trigger, cost the break-even stop. only_profit: the trailing stop never
+    goes below break-even (it starts once it would lock in a profit). trail may be a scalar or per row; np.inf = no
+    trailing. decide(rows, minute) -> (close now, new trail) is asked every `step` minutes after the entry for the
+    open rows (the exit AI: close at the minute's close, or set the trailing distance). Inside a minute the stop is
+    checked first, like simulate(). Returns (result fraction, minute of the exit)."""
+    rows = len(tid)
+    horizon = win.shape[1]
+    start = np.asarray(start, np.int64)
+    best, stop = np.array(best, np.float64), np.array(stop, np.float64)
+    trail = np.array(np.broadcast_to(np.asarray(trail, np.float64), (rows,)))
+    trig, cost = np.broadcast_to(np.asarray(trig, np.float64), (rows,)), float(cost)
+    result, minute = np.full(rows, np.nan), np.full(rows, horizon, np.int64)
+    active = start < horizon
+    for m in range(int(start.min()) + 1 if rows else 1, horizon + 1):
+        live = np.flatnonzero(active & (start < m))
+        if not len(live):
+            if not active.any():
+                break
+            continue
+        fav, adv, clo = (win[tid[live], m - 1, j].astype(np.float64) for j in range(3))
+        hit = adv <= stop[live]
+        done = live[hit]
+        result[done], minute[done] = stop[done], m
+        active[done] = False
+        keep = ~hit
+        live, fav, clo = live[keep], fav[keep], clo[keep]
+        b = np.fmax(best[live], fav)
+        best[live] = b
+        s = np.where(b >= trig[live], np.maximum(stop[live], cost), stop[live])
+        level = b - trail[live]
+        if only_profit:
+            level = np.where(level >= cost, level, -np.inf)
+        stop[live] = np.fmax(s, level)
+        end = (m == horizon) | np.isnan(clo)
+        if decide is not None and m % step == 0:
+            ask = ~end
+            if ask.any():
+                close, new = decide(live[ask], m)       # new NaN: keep the trailing distance
+                trail[live[ask]] = np.where(np.isnan(new), trail[live[ask]], new)
+                end[np.flatnonzero(ask)[close]] = True
+        done = live[end]
+        result[done], minute[done] = np.nan_to_num(clo[end], nan=0.0), m
+        active[done] = False
+    return result, minute

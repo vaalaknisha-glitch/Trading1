@@ -250,6 +250,33 @@ def test_exit_target_is_hold_to_the_end_of_the_trade():
         assert y60[j] == pytest.approx(expect)
 
 
+def test_trailing_stop_replay_matches_the_rule_and_locks_profit():
+    """trail_sim(): without a trailing stop it replays the stop / break-even labels; a trailing stop exits at the best
+    price minus the distance; "after profit" never trails below break-even (owner 27.10: AI trailing goals)."""
+    from backend.vivaly import train
+    t, x = walk(4000, seed=5)
+    s = Settings(exit_trade_min=240)
+    trades = (np.array([100, 900, 2000, 3000]), np.array([1.0, -1.0, 1.0, -1.0]), np.array([0.6, 2.0, 1.3, 0.4]))
+    p, st, tid, now, rule, mins = labels.exit_paths(t, x, trades, s, step=5)
+    paths = ([], [st], tid, now, rule, mins, trades[0])
+    win = labels.trade_windows(x, trades, s)
+    assert train.trail_shift(win, paths, s) == pytest.approx(np.zeros(4), abs=1e-6)   # no gaps in walk()
+    # a path that rises 1 % then falls 3 %: trailing 0.4 % exits near +0.6 %, the rule waits for break-even
+    w = np.zeros((1, 60, 3), np.float32)
+    up = np.r_[np.linspace(0, 0.01, 20), np.linspace(0.01, -0.02, 40)]
+    w[0, :, 0], w[0, :, 1], w[0, :, 2] = up + 0.0005, up - 0.0005, up
+    one = lambda trail, only, stop=-0.03: labels.trail_sim(w, np.array([0]), np.array([0]), np.array([-np.inf]),
+                                                         np.array([stop]), 0.05, 0.002, trail, only)[0][0]
+    assert one(0.004, True) == pytest.approx(0.0105 - 0.004, abs=0.0006)
+    assert one(np.inf, False) == pytest.approx(up[-1], abs=1e-6)                  # no trailing: held to the end
+    assert one(0.02, False) == pytest.approx(0.0105 - 0.02, abs=0.0006)          # from the entry: may lock a loss
+    assert one(0.02, True) == pytest.approx(up[-1], abs=1e-6)                     # after profit: never below break-even
+    # the AI closing at its first check closes at that minute's close
+    res, end = labels.trail_sim(w, np.array([0]), np.array([0]), np.array([-np.inf]), np.array([-0.03]), 0.05, 0.002,
+                                np.inf, False, decide=lambda live, m: (np.ones(len(live), bool), np.full(len(live), np.nan)))
+    assert end[0] == 5 and res[0] == pytest.approx(up[4])
+
+
 def test_history_gaps_are_filled_even_after_live_minutes(tmp_path):
     """Live minutes written first must not hide missing history (26.10: 93 of 102 coins had no past candles)."""
     import asyncio
@@ -754,7 +781,10 @@ def test_hourly_training_end_to_end(tmp_path, monkeypatch):
     assert m['exit_objective'] in train.EXIT_OBJECTIVES and first['exit_rows']['rows'] > 0
     assert m['exit_goal'] in dict(train.EXIT_GOALS)
     ex = first['exit_scores']
-    assert set(ex['objectives']) == set(dict(train.EXIT_GOALS)) and ex['objective'] in ex['objectives'], ex
+    live = {g for g, r in ex['objectives'].items() if r.get('live', True)}
+    assert live == set(dict(train.EXIT_GOALS)) and ex['objective'] in live, ex
+    assert 'trail_error' not in first, first.get('trail_error')
+    assert {g[0] for g in train.TRAIL_GOALS} <= set(ex['objectives'])
     assert ex['choice']['value'] == max(g['choice']['value'] for g in ex['objectives'].values())
     assert set(ex['goal_titles']) == set(ex['objectives']) and ex['loss'] in train.EXIT_OBJECTIVES
     assert m['fit_end'] == end - 3600 - 120 * 60                       # trained up to now - label horizon
