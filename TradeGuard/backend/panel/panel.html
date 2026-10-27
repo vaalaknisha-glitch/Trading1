@@ -155,6 +155,8 @@ nav .bell{position:relative}
   <button data-tab="sum" class="on">Сводка</button>
   <button data-tab="ai">Сканер</button>
   <button data-tab="real" style="color:#f59e0b">Реальная торговля</button>
+  <button data-tab="aiin">ИИ вход</button>
+  <button data-tab="aiout">ИИ выход</button>
   <button data-tab="svc">Служебное</button>
   <span class="sub" id="upd"></span>
   <button id="sndNav" class="bell" title="Звук при входе и выходе из сделки — настройки во вкладке «Служебное»"></button>
@@ -167,6 +169,8 @@ nav .bell{position:relative}
     <h3 class="rowh">ИИ и обучение</h3><div class="cards two" id="sumAi"></div>
     <h3 class="rowh">Настройки сканера</h3><div class="card"><div class="kv" id="sumSet"></div></div></div></section>
   <section id="ai" class="frame"><iframe data-src="http://127.0.0.1:8800/"></iframe></section>
+  <section id="aiin" class="frame"><iframe data-src="http://127.0.0.1:8800/?view=entry"></iframe></section>
+  <section id="aiout" class="frame"><iframe data-src="http://127.0.0.1:8800/?view=exit"></iframe></section>
   <section id="real"><div class="pad">
     <div class="card rc" id="rcCard">
       <div class="rc-top"><div class="rc-ico" id="rcIco"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v8"/><path d="M6.3 7.3a8 8 0 1 0 11.4 0"/></svg></div>
@@ -351,11 +355,11 @@ function renderSum(){
   const tr=v&&v.training||{}, rep=tr.last_report, set=v&&v.settings||{};
   const every=Math.round((set.train_every_s||3600)/60);
   const next=tr.running?'идёт сейчас':tr.last_start?'около '+hm(tr.last_start+(set.train_every_s||3600)):bf.state==='READY'?'в течение минуты':'после загрузки истории монет';
-  $('#sumAi').innerHTML=card('Модель ИИ','ai',v?!!m:false,
+  $('#sumAi').innerHTML=card('Модель ИИ','aiin',v?!!m:false,
     (m?row('Текущая модель',modelText(m,dtm))+row('Стоп',stopText)+row('Выход ИИ',exitText(m))
       :row('Состояние',v?'ещё не обучен — первое обучение после загрузки истории':'сканер не отвечает'))
     +(v&&v.last_round&&v.last_round.t?row('Последний выбор входа',`${hm(v.last_round.t)} · кандидатов выше порога ${v.last_round.above_edge??0}, открыто ${(v.last_round.opened||[]).length}`):''))
-   +card('Обучение по расписанию','ai',v?!(rep&&rep.error&&rep.error!=='too little data'):false,
+   +card('Обучение по расписанию','aiin',v?!(rep&&rep.error&&rep.error!=='too little data'):false,
     row('Расписание',`каждые ${every} минут`)+
     row('Последнее',rep?`${dtm(rep.started)} · ${trainText(rep)}`:'ещё не было')+
     row('Следующее',next));
