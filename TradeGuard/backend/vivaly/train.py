@@ -77,7 +77,25 @@ EXIT_OBJECTIVES = ('l2', 'huber')
 # Exit goals that compete every hour like the entry goals (owner 27.10): each answers "hold or close now" for its own
 # horizon; minutes None = to the end of the trade (stop / break-even, at most exit_trade_min).
 EXIT_GOALS = (('whole', None), ('h60', 60), ('h15', 15))
-EXIT_GOAL_TITLES = {'whole': 'Цель 1: до конца сделки', 'h60': 'Цель 2: ближайший час', 'h15': 'Цель 3: ближайшие 15 минут'}
+EXIT_GOAL_TITLES = {'whole': 'Цель 1: до конца сделки', 'h60': 'Цель 2: ближайший час', 'h15': 'Цель 3: ближайшие 15 минут',
+                    'trail_keep_profit': 'Цель 4: держать прибыль, трейлинг 1/1.5 ATR после плюса',
+                    'trail_keep_entry': 'Цель 5: держать прибыль, трейлинг 1/1.5 ATR с входа',
+                    'trail_run_profit': 'Цель 6: дать расти, трейлинг 2/3 ATR после плюса',
+                    'trail_run_entry': 'Цель 7: дать расти, трейлинг 2/3 ATR с входа',
+                    'trail_keep_profit_pct': 'Цель 8: держать прибыль, трейлинг 0.3/0.6 % после плюса',
+                    'trail_keep_entry_pct': 'Цель 9: держать прибыль, трейлинг 0.3/0.6 % с входа',
+                    'trail_run_profit_pct': 'Цель 10: дать расти, трейлинг 1/2 % после плюса',
+                    'trail_run_entry_pct': 'Цель 11: дать расти, трейлинг 1/2 % с входа'}
+# AI trailing stop goals (owner 27.10): every EXIT_STEP minutes the AI picks the trailing distance (in 15-minute ATRs of
+# the coin) from the goal's menu, or closes now. "keep" = short trail (lock the profit in), "run" = long trail (let it
+# grow); "profit" = the trailing stop never goes below break-even, "entry" = it may also cut a loser early. Step 1: they
+# compete in the report only (the bot cannot move a trailing stop yet), the live exit stays one of EXIT_GOALS.
+# Distances: 'atr' = 15-minute ATRs of the coin, 'pct' = % of price (owner 27.10: both compete).
+TRAIL_GOALS = (('trail_keep_profit', True, (1.0, 1.5), 'atr'), ('trail_keep_entry', False, (1.0, 1.5), 'atr'),
+               ('trail_run_profit', True, (2.0, 3.0), 'atr'), ('trail_run_entry', False, (2.0, 3.0), 'atr'),
+               ('trail_keep_profit_pct', True, (0.3, 0.6), 'pct'), ('trail_keep_entry_pct', False, (0.3, 0.6), 'pct'),
+               ('trail_run_profit_pct', True, (1.0, 2.0), 'pct'), ('trail_run_entry_pct', False, (1.0, 2.0), 'pct'))
+TRAIL_ROWS = 60_000          # training checkpoints per trailing goal (each copied once per menu distance)
 EXIT_MIN_ROWS = 2000         # checkpoints that end before the test, needed to compare the exit goals
 EXIT_ROWS = 300_000          # about this many checkpoints of whole trades for the exit AI (memory / time)
 EXIT_ROWS_PER_TRADE = 100    # checkpoints per trade on the owner's data 26.10 (~98), to pick the share of trades
@@ -802,13 +820,15 @@ def exit_picks(data, model, model_names, mask, settings, rng, share=1.0):
         yield sym, t, fill(raw), (at[sel[pick_]], side[pick_].astype(float), np.asarray(STOP_GRID_PCT)[level[pick_]])
 
 
-def exit_test(data, model, model_names, mask, settings, rng, share=1.0):
+def exit_test(data, model, model_names, mask, settings, rng, share=1.0, windows=None):
     """Whole trades, checked every EXIT_STEP minutes like the bot does: the test trades, and the training trades of
     the exit AI (see exit_targets; a random `share` of them). Returns (rows, states, trade number per row, result if
     closed there per row, rule result per trade, rule minutes per trade, entry time per trade)."""
     rows, states, tids, nows, rules, mins, starts = [], [], [], [], [], [], []
     for sym, t, x, trades in exit_picks(data, model, model_names, mask, settings, rng, share):
         p, st, tid, now, rule, m = labels.exit_paths(t, x, trades, settings, step=EXIT_STEP)
+        if windows is not None:                  # minute paths of the trades, same order as the rule results
+            windows.append(labels.trade_windows(x, trades, settings))
         base = sum(len(r) for r in rules)
         rules.append(rule)
         mins.append(m)
@@ -847,6 +867,121 @@ def exit_targets(paths, lam=0.0, horizon=None):
     future = np.where(open_then, now[at], rule[tid])
     held = np.where(open_then, horizon / 60, mins[tid] / 60 - hours)
     return future - now - lam * held
+
+
+def trail_state(paths, settings):
+    """Trade state at every checkpoint for trail_sim (fractions relative to the entry): minute, best, stop, trigger."""
+    _, states, tid, now, rule, mins, _ = paths
+    st = np.vstack(states)
+    pct = st[:, STATE.index('pos_stop_pct')] / 100
+    minute = np.rint(st[:, STATE.index('pos_hours')] * 60).astype(np.int64)
+    best = st[:, STATE.index('pos_best')] / 100
+    stop = np.where(st[:, STATE.index('pos_be_on')] > 0, settings.round_trip_cost(), -pct)
+    return minute, best, stop, pct * settings.be_at_r
+
+
+def row_atr(names, X):
+    """15-minute ATR of the coin at every checkpoint (fraction of price); unknown -> the median."""
+    if 'm15_atr_14' not in names:
+        return np.full(len(X), 0.005)
+    atr = X[:, names.index('m15_atr_14')].astype(np.float64)
+    fill_ = np.nanmedian(atr) if np.isfinite(atr).any() else 0.005
+    return np.where(np.isfinite(atr) & (atr > 0), atr, fill_)
+
+
+def trail_targets(win, paths, rows, atr, mult, only_profit, settings, lam=0.0):
+    """Target of trailing goal rows: the rest of the trade with a trailing stop of mult ATRs from this checkpoint on,
+    minus closing now (%), minus the time cost lam % per hour until it ends."""
+    minute, best, stop, trig = trail_state(paths, settings)
+    tid, now = paths[2], paths[3]
+    res, end = labels.trail_sim(win, tid[rows], minute[rows], best[rows], stop[rows], trig[rows],
+                                settings.round_trip_cost(), mult * atr[rows], only_profit)
+    return res * 100 - now[rows] - lam * (end - minute[rows]) / 60
+
+
+def trail_check(win, paths, part, pred, atr, mults, only_profit, settings, threshold=None, lam=0.0, shift=None):
+    """Test trades in `part` played with the trailing exit AI like the bot would: from the entry under the stop /
+    break-even rule; every EXIT_STEP minutes (while the rule trade is open) it closes when its best hold value is below
+    -threshold, else sets the trailing distance of its best value. pred: (checkpoint rows x distances). shift: per
+    trade correction from this simulation to the rule labels (gap fills at the open), so totals compare with
+    evaluate_exit. Best threshold by value when threshold is None."""
+    _, states, tid, now, rule, mins, _ = paths
+    trades = np.flatnonzero(part & np.isfinite(rule))
+    st = np.vstack(states)
+    pct = st[:, STATE.index('pos_stop_pct')] / 100
+    first = np.full(len(rule), -1, np.int64)        # first checkpoint row of each trade (rows are consecutive)
+    seen, at = np.unique(tid, return_index=True)
+    first[seen] = at
+    stop_pct = np.full(len(rule), np.nan)
+    stop_pct[tid] = pct
+    mults = np.asarray(mults, np.float64)
+    best_val, best_i = pred.max(1), pred.argmax(1)
+    cost = settings.round_trip_cost()
+
+    def play(th):
+        def decide(live, m):
+            n = trades[live]
+            ok = (first[n] >= 0) & (m < mins[n])
+            r = np.where(ok, first[n] + m // EXIT_STEP - 1, 0)
+            close = ok & (best_val[r] < -th)
+            new = np.where(ok, mults[best_i[r]] * atr[r], np.nan)
+            return close, new
+        sp = np.nan_to_num(stop_pct[trades], nan=0.02)
+        res, end = labels.trail_sim(win, trades, np.zeros(len(trades), np.int64), np.full(len(trades), -np.inf),
+                                    -sp, sp * settings.be_at_r, cost, np.inf, only_profit, decide, EXIT_STEP)
+        res = res * 100 + (shift[trades] if shift is not None else 0)
+        hours = end / 60
+        return dict(total=round(float(res.sum()), 3), value=round(float((res - lam * hours).sum()), 3),
+                    trades=int(len(trades)), closes=int((end < mins[trades]).sum()),
+                    hours=round(float(hours.mean()), 2) if len(trades) else None, threshold=th)
+
+    if threshold is not None:
+        return play(threshold)
+    return max((play(th) for th in EXIT_THRESHOLDS), key=lambda r: r['value'])
+
+
+def trail_shift(win, paths, settings):
+    """Per trade: rule label minus this module's rule replay (stop fills at the open on gaps in the labels)."""
+    _, states, tid, now, rule, mins, _ = paths
+    st = np.vstack(states)
+    sp = np.full(len(rule), 0.02)
+    sp[tid] = st[:, STATE.index('pos_stop_pct')] / 100
+    n = np.arange(len(rule))
+    res, _ = labels.trail_sim(win, n, np.zeros(len(n), np.int64), np.full(len(n), -np.inf), -sp,
+                              sp * settings.be_at_r, settings.round_trip_cost(), np.inf, False)
+    return np.nan_to_num(rule - res * 100)
+
+
+def trail_goals(X, names, cols, use, before, ex_train, win_train, ex_test, win_test, tparts, first, settings, lam, rng):
+    """TRAIL_GOALS on the same trades as the other exit goals: a model per goal (l2, the distance in ATRs as one more
+    feature) learns on checkpoints of trades that end before the test; threshold on the first half of the test trades,
+    check on the second, like EXIT_GOALS. live=False: the bot cannot trail yet."""
+    win, twin = np.concatenate(win_train), np.concatenate(win_test)
+    atr = row_atr(names, X)
+    tX = np.vstack(tparts)
+    tatr = row_atr(names, tX)
+    tX = tX[:, cols]
+    rows = np.flatnonzero(before)
+    if len(rows) > TRAIL_ROWS:
+        rows = np.sort(rng.choice(rows, size=TRAIL_ROWS, replace=False))
+    shift = trail_shift(twin, ex_test, settings)
+    out = {}
+    for g, only_profit, mults, unit in TRAIL_GOALS:
+        scale, tscale = (atr, tatr) if unit == 'atr' else (np.full(len(atr), 0.01), np.full(len(tatr), 0.01))
+        Xg = np.vstack([np.hstack([X[rows][:, cols], np.full((len(rows), 1), m, np.float32)]) for m in mults])
+        yg = np.concatenate([np.clip(trail_targets(win, ex_train, rows, scale, m, only_profit, settings, lam), -10, 10)
+                             for m in mults])
+        ok = np.isfinite(yg)
+        ev = train_exit(Xg[ok], yg[ok], use + ['trail_distance'], 'l2')
+        del Xg, yg
+        pred = np.column_stack([ev.predict(np.hstack([tX, np.full((len(tX), 1), m, np.float32)]), num_threads=threads())
+                                for m in mults])
+        choice = trail_check(twin, ex_test, first, pred, tscale, mults, only_profit, settings, lam=lam, shift=shift)
+        check = trail_check(twin, ex_test, ~first, pred, tscale, mults, only_profit, settings, choice['threshold'], lam,
+                            shift)
+        out[g] = dict(goal=g, minutes=None, objective='l2', choice=choice, check=check, live=False,
+                      trail=list(mults), unit=unit, after_profit=only_profit)
+    return out
 
 
 def exit_matrix(data, rows, states):
@@ -1071,9 +1206,10 @@ def run(settings=None, store=None, now=None, universe=None):
     whole = data.time + settings.exit_trade_min * 60 <= end_data
     picked = int(0.3 * (whole & (data.time <= complete)).sum())   # exit_picks: top 30 % of the entry scores
     share = min(1.0, EXIT_ROWS / max(1, picked * EXIT_ROWS_PER_TRADE))
-    ex_train = exit_test(data, pm, pnames, whole & (data.time <= complete), settings, rng, share)
+    win_train, win_test = [], []
+    ex_train = exit_test(data, pm, pnames, whole & (data.time <= complete), settings, rng, share, win_train)
     # test trades whose whole life (up to exit_trade_min) is in the data
-    ex_test = exit_test(data, pm, pnames, test & whole, settings, rng)
+    ex_test = exit_test(data, pm, pnames, test & whole, settings, rng, windows=win_test)
     exit_model, exit_names, threshold, exit_scores, objective, goal = None, None, None, {}, None, None
     if ex_train[0]:
         names, parts = exit_matrix(data, ex_train[0], ex_train[1])
@@ -1102,11 +1238,16 @@ def run(settings=None, store=None, now=None, universe=None):
                     ev = train_exit(X[before][:, cols], ys[g][before], use, obj)
                     pred = exit_predict(ev, use, names, tparts)
                     choice = evaluate_exit(pred, ex_test, first, settings, lam=lam)
-                    tried[(g, obj)] = dict(goal=g, minutes=h, objective=obj, choice=choice,
+                    tried[(g, obj)] = dict(goal=g, minutes=h, objective=obj, choice=choice, live=True,
                                            check=evaluate_exit(pred, ex_test, ~first, settings, choice['threshold'], lam))
                 goals[g] = max((tried[(g, o)] for o in EXIT_OBJECTIVES), key=lambda r: r['choice']['value'])
             best_try = max(goals.values(), key=lambda r: r['choice']['value'])
             goal, objective, threshold = best_try['goal'], best_try['objective'], best_try['choice']['threshold']
+            try:        # report only (step 1): an error here never stops the hourly training
+                goals.update(trail_goals(X, names, cols, use, before, ex_train, win_train, ex_test, win_test, tparts,
+                                         first, settings, lam, rng))
+            except Exception as exc:
+                report['trail_error'] = type(exc).__name__ + ': ' + str(exc)[:200]
             # panel (tab «ИИ выход»): objectives = the competing goals (best loss function of each), objective = winner
             exit_scores = dict(choice=best_try['choice'], check=best_try['check'],
                                rule=evaluate_exit(None, ex_test, ~first, settings, lam=lam), lam=lam,
