@@ -1182,3 +1182,35 @@ def test_exit_labels_play_each_half_with_an_exit_ai_that_did_not_see_it(tmp_path
     assert (held[older & long_] == train.EXIT_LABEL_STEP).mean() > 0.9        # older half: the newer model (closes)
     assert (held[newer & long_] > train.EXIT_LABEL_STEP).mean() > 0.5          # newer half: the older one (holds)
     assert data.test_exit is keep and data.xlab['fast'] is data.xlab['rel']
+
+
+def test_training_started_by_hand_shows_as_running(tmp_path, monkeypatch):
+    """Owner 27.10: a training the scanner did not start (by hand, or left from before a restart) holds train.lock; the
+    page shows it as running and the scanner does not start another one beside it."""
+    import asyncio, os
+    from backend.vivaly import engine, train
+    from backend.vivaly.config import Settings
+    monkeypatch.setattr(train, 'LOCK', tmp_path / 'train.lock')
+    monkeypatch.setattr(train, 'LONG_REPORT', tmp_path / 'long.json')
+    monkeypatch.setattr(train, 'REPORT', tmp_path / 'training.json')
+    eng = object.__new__(engine.Engine)
+    eng.trainer, eng.settings, eng.deep, eng.errors = None, Settings(), {}, {}
+    eng.backfill = dict(state='READY')
+    eng.training = dict(running=False, last_start=None, last_report=None, kind='long')
+    started = []
+    eng.flush = lambda: started.append(1)
+
+    class Stop(Exception):
+        pass
+
+    async def stop(_):
+        raise Stop
+
+    monkeypatch.setattr(engine.asyncio, 'sleep', stop)
+    train.LOCK.write_text(str(os.getpid()), encoding='ascii')
+    try:
+        asyncio.run(eng.trainer_loop())
+    except Stop:
+        pass
+    assert eng.training['running'] and eng.training['outside'] and eng.training['kind'] == 'hourly'
+    assert not started and eng.trainer is None, eng.errors
