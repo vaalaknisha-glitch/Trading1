@@ -983,3 +983,19 @@ def test_trades_remember_the_exit_goal_that_managed_them(paper):
     Engine.mark_exit(fake, None)          # no model yet: nothing changes
     trade = paper.close('A', 'BTCUSDT', 100.5, 'AI_EXIT', 1_790_000_600)
     assert trade['exit_by']['goal'] == 'h60'
+
+
+def test_stale_train_lock_of_a_gone_process_is_taken_over(tmp_path, monkeypatch):
+    import os, subprocess, sys
+    from backend.vivaly import train
+    monkeypatch.setattr(train, 'LOCK', tmp_path / 'train.lock')
+    p = subprocess.Popen([sys.executable, '-c', 'pass']); p.wait()          # a finished process: its PID is gone
+    train.LOCK.write_text(str(p.pid), encoding='ascii')
+    assert not train.lock_holder_alive()
+    train.LOCK.write_text(str(os.getpid()), encoding='ascii')               # this process runs: lock is valid
+    assert train.lock_holder_alive()
+    train.LOCK.write_text('', encoding='ascii')                             # old lock without a PID: valid until 6 h old
+    assert train.lock_holder_alive()
+    old = train.time.time() - 7 * 3600
+    os.utime(train.LOCK, (old, old))
+    assert not train.lock_holder_alive()

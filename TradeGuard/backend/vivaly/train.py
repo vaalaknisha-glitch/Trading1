@@ -1434,16 +1434,54 @@ def current_universe(store):
     return store.symbols()
 
 
+def pid_alive(pid):
+    """True while process `pid` runs. On Windows os.kill(pid, 0) would END the process, so ask the kernel instead."""
+    if pid <= 0:
+        return False
+    if os.name == 'nt':
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        h = k32.OpenProcess(0x1000, False, pid)          # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return False
+        try:
+            code = ctypes.c_ulong()
+            return bool(k32.GetExitCodeProcess(h, ctypes.byref(code))) and code.value == 259   # STILL_ACTIVE
+        finally:
+            k32.CloseHandle(h)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def lock_holder_alive():
+    """The lock holds the trainer's PID (27.10). A lock left by a reboot or a killed trainer (its process is gone) must not
+    refuse every hourly training for 6 h; a lock without a PID (older code) counts as alive until it is 6 h old."""
+    try:
+        if time.time() - LOCK.stat().st_mtime >= 6 * 3600:
+            return False
+        text = LOCK.read_text(encoding='ascii').strip()
+    except (OSError, ValueError):
+        return False
+    return pid_alive(int(text)) if text.isdigit() else True
+
+
 def main():
     HOME.mkdir(parents=True, exist_ok=True)
     try:
         fd = os.open(LOCK, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     except FileExistsError:
-        if time.time() - LOCK.stat().st_mtime < 6 * 3600:
+        if lock_holder_alive():
             print('training already running')
             sys.exit(BUSY)   # the scanner retries a refused long run instead of waiting 6 h (27.10)
+        print('stale train.lock (its training is gone): taken over')
         LOCK.unlink(missing_ok=True)
         fd = os.open(LOCK, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    os.write(fd, str(os.getpid()).encode())
     os.close(fd)
     try:
         if '--long' in sys.argv:
