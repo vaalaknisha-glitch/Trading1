@@ -1283,8 +1283,8 @@ def run(settings=None, store=None, now=None, universe=None):
                     tried[(g, obj)] = dict(goal=g, minutes=h, objective=obj, choice=choice, live=True,
                                            check=evaluate_exit(pred, ex_test, ~first, settings, choice['threshold'], lam))
                 goals[g] = max((tried[(g, o)] for o in EXIT_OBJECTIVES), key=lambda r: r['choice']['value'])
-            pick = pick_exit_goal(goals, past_exit_checks())
-            best_try = goals[pick['goal']]
+            exit_pick = pick_exit_goal(goals, past_exit_checks())
+            best_try = goals[exit_pick['goal']]
             goal, objective, threshold = best_try['goal'], best_try['objective'], best_try['choice']['threshold']
             try:        # report only (step 1): an error here never stops the hourly training
                 goals.update(trail_goals(X, names, cols, use, before, ex_train, win_train, ex_test, win_test, tparts,
@@ -1294,7 +1294,7 @@ def run(settings=None, store=None, now=None, universe=None):
             # panel (tab «ИИ выход»): objectives = the competing goals (best loss function of each), objective = winner
             exit_scores = dict(choice=best_try['choice'], check=best_try['check'],
                                rule=evaluate_exit(None, ex_test, ~first, settings, lam=lam), lam=lam,
-                               objective=goal, loss=objective, objectives=goals, goal_titles=EXIT_GOAL_TITLES, pick=pick,
+                               objective=goal, loss=objective, objectives=goals, goal_titles=EXIT_GOAL_TITLES, pick=exit_pick,
                                losses={o: tried[(goal, o)] for o in EXIT_OBJECTIVES},
                                target='whole_trade' if dict(EXIT_GOALS)[goal] is None else f'hold_{dict(EXIT_GOALS)[goal]}m')
         if goal not in ys:
