@@ -1,4 +1,5 @@
 import asyncio
+import time
 import pytest
 from fastapi.testclient import TestClient
 from backend.vivaly.binance import LiveError
@@ -135,7 +136,26 @@ def test_entry_has_exchange_stop_then_breakeven_then_close_books_trade(setup, he
         assert not r.state['positions'] and not fake.algos
         (t,) = r.store.trades('REAL')
         assert t['reason'] == 'AI_EXIT' and t['pnl'] < 0 and t['funding'] == pytest.approx(-0.01)
-        assert r.state['pauses']['ABCUSDT'] > 0                 # 1 h pause after a loss
+        assert r.state['pauses']['ABCUSDT'] - time.time() > 3500  # 1 h pause after a loss
+        assert not await r.enter('ABCUSDT', 'LONG', 2.0, {})
+        assert r.skipped[-1]['reason'] == real_mod.TEXT['COIN_PAUSED']
+    run(go())
+
+
+def test_profitable_close_still_blocks_the_coin_for_15_minutes(setup):
+    r, fake = setup
+
+    async def go():
+        await r.connect('k', 's')
+        await r.arm(True)
+        assert await r.enter('ABCUSDT', 'LONG', 2.0, {'model': 'm'})
+        fake.price = 101.0
+        await r.ai_close('ABCUSDT')
+        await r.reconcile()
+        (t,) = r.store.trades('REAL')
+        assert t['pnl'] > 0
+        left = r.state['pauses']['ABCUSDT'] - time.time()
+        assert 800 < left <= 900                                 # 15 min after any close
         assert not await r.enter('ABCUSDT', 'LONG', 2.0, {})
         assert r.skipped[-1]['reason'] == real_mod.TEXT['COIN_PAUSED']
     run(go())

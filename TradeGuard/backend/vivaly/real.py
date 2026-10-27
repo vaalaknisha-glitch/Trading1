@@ -36,13 +36,14 @@ from .config import HOME, Settings
 from .paper import Store, stop_reason
 
 PAUSE_AFTER_LOSS_S = 3600
+PAUSE_AFTER_CLOSE_S = 900     # any close blocks the coin 15 min, a losing one 1 h (owner 27.10)
 TRAIL_MIN_MOVE = 0.0002       # real.trail: smaller stop moves (fraction of the entry price) wait for the next minute
 REJECT_PAUSE_S = 900
 FALLBACK_MMR = 0.025
 FINAL = ('FILLED', 'CANCELED', 'EXPIRED', 'REJECTED', 'EXPIRED_IN_MATCH')
 TEXT = {'BELOW_EXCHANGE_MINIMUM': 'объём меньше биржевого минимума', 'STOP_BEYOND_LIQUIDATION': 'стоп ИИ дальше ликвидации',
         'LEVERAGE_NOT_CONFIRMED': 'биржа не подтвердила плечо', 'NOT_ENOUGH_BALANCE': 'не хватает свободного баланса',
-        'SYMBOL_UNAVAILABLE': 'монета не торгуется', 'COIN_PAUSED': 'пауза 1 ч после убытка',
+        'SYMBOL_UNAVAILABLE': 'монета не торгуется', 'COIN_PAUSED': 'пауза по монете: 15 мин после сделки, 1 ч после убытка',
         'EXCHANGE_NOTIONAL_LIMIT': 'объём выше биржевого предела для этого плеча',
         'ORDER_REJECTED': 'биржа отклонила ордер входа, монета пропущена на 15 мин'}
 
@@ -665,8 +666,8 @@ class Real:
                      fills=[{k: r.get(k) for k in ('orderId', 'price', 'qty', 'commission', 'commissionAsset', 'realizedPnl', 'time')} for r in fills])
         self.store.add_trade(trade)
         self.state['positions'].pop(p['symbol'])
-        if pnl < 0:
-            self.state['pauses'][p['symbol']] = now + PAUSE_AFTER_LOSS_S
+        until = now + (PAUSE_AFTER_LOSS_S if pnl < 0 else PAUSE_AFTER_CLOSE_S)
+        self.state['pauses'][p['symbol']] = max(self.state['pauses'].get(p['symbol'], 0), until)
         self.state['pauses'] = {s: u for s, u in self.state['pauses'].items() if u > now}
         # any losing trade the bot closed counts, the exchange stop and the exit AI alike (owner 27.10); also when it was
         # booked right after a restart, before entries came back on
