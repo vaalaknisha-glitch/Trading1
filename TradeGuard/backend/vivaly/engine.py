@@ -679,8 +679,7 @@ class Engine:
                     self.trainer = None
                 self.training['running'] = running
                 due = not self.training['last_start'] or time.time() - self.training['last_start'] >= self.settings.train_every_s
-                # 90 / 180 days: once a day when the long history is loaded (one attempt per 6 h if it fails)
-                # long variants (60 ... 360 days): once a day, and as soon as another 30 days of history are loaded
+                # long variants (60 ... 360 days): every settings.long_every_s (12 h), and as soon as another 30 days of history are loaded
                 # for 90 % of the coins (one attempt per 6 h at most)
                 last_long = train.long_report()
                 ready = self.deep.get('days_ready', 0)
