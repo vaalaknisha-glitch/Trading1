@@ -20,7 +20,7 @@ main{display:grid;gap:12px;padding-top:12px;padding-bottom:24px}
 .big{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums;margin:2px 0 6px}
 .kv{display:grid;grid-template-columns:1fr auto;color:var(--muted)}.kv>*{padding:3px 0;border-bottom:1px dashed var(--line)}.kv b{color:var(--text);text-align:right;font-weight:500}
 table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}th,td{padding:5px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
-th{color:var(--muted);font-weight:500}.train-kv{margin-bottom:8px}.train-kv>span{white-space:nowrap;padding-right:24px}h3.sub{font-size:15px;font-weight:600;margin:14px 0 6px;color:var(--text)}tr.best td{font-weight:600}th.srt{cursor:pointer;user-select:none}th.srt:hover{color:var(--text)}th[data-dir=desc]::after{content:" ▼";font-size:10px}th[data-dir=asc]::after{content:" ▲";font-size:10px}#chips:empty{display:none}td:first-child,th:first-child{text-align:left}.scroll{overflow-x:auto}
+th{color:var(--muted);font-weight:500}.train-kv{margin-bottom:8px}.train-kv>span{white-space:nowrap;padding-right:24px}h3.sub{font-size:15px;font-weight:600;margin:14px 0 6px;color:var(--text)}tr.best td{font-weight:600}.goal{border-top:1px solid var(--line);margin-top:14px;padding-top:2px}.goal.on h3.sub{color:var(--acc)}.goal .tag{font-size:12px;font-weight:600;color:var(--up);border:1px solid var(--up);border-radius:6px;padding:0 6px;margin-left:6px;vertical-align:2px}.about{margin:2px 0 6px;font-size:13px;max-width:900px}.about.rule{color:var(--muted)}.about.rule b{color:var(--text);font-weight:600}th.srt{cursor:pointer;user-select:none}th.srt:hover{color:var(--text)}th[data-dir=desc]::after{content:" ▼";font-size:10px}th[data-dir=asc]::after{content:" ▲";font-size:10px}#chips:empty{display:none}td:first-child,th:first-child{text-align:left}.scroll{overflow-x:auto}
 .up{color:var(--up)}.down{color:var(--down)}.muted{color:var(--muted)}details summary{cursor:pointer;color:var(--muted)}
 .tplus{border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:6px;padding:0 7px;margin-right:6px;font:600 13px/20px system-ui;cursor:pointer}.tplus:hover{border-color:var(--acc);color:var(--acc)}
 tr.tx td{white-space:normal;text-align:left;background:var(--bg)}.tx svg{display:block;width:100%;height:auto;max-height:340px;touch-action:none;user-select:none}.tx .cv{cursor:grab}.tx .cv.drag{cursor:grabbing}.tx .axis{cursor:ns-resize}
@@ -42,7 +42,6 @@ html{color-scheme:light dark;background:var(--bg);scrollbar-color:var(--line) va
 <main>
   <div class="card" id="problems" style="display:none;border-color:var(--down)"><h2 style="color:var(--down)">Есть проблемы</h2><div id="problemList"></div></div>
   <div class="grid" id="accounts"></div>
-  <div class="card" id="fwCard"><h2 title="Каждый час обучение проверяет рабочую модель на часах после её обучения, которых она не видела, как торговлю бота (не больше 10 сделок сразу, одна на монету, с комиссиями и проскальзыванием). Это честная проверка: по ней видно, работает ли ИИ на свежем рынке. Данные отстают от «сейчас» примерно на 6 ч: сделка учитывается, когда вся её жизнь уже в истории. Торговлю это не останавливает, только предупреждает.">Проверка вперёд: ИИ на новых часах</h2><div id="forward" class="muted">загрузка…</div></div>
   <div class="card"><h2>Открытые сделки</h2><div class="scroll"><table id="open"></table></div></div>
   <div class="card"><h2>Закрытые сделки</h2><div class="scroll"><table id="trades"></table></div><div class="pager" data-for="trades"></div></div>
   <div class="card"><h2>Обучение по расписанию</h2><div id="training"></div></div>
@@ -57,7 +56,7 @@ const hm=t=>t?new Date(t*1000).toLocaleTimeString('ru-RU',{hour:'2-digit',minute
 const px=v=>{if(v==null||isNaN(v))return '—';const x=Math.abs(v),d=x>=100?2:x>=1?4:x>=0.01?6:8;return n(v,d)};
 const coin=s=>String(s||'').replace(/USDT$/,'');
 const side=s=>s==='LONG'?'<span class="up">лонг</span>':'<span class="down">шорт</span>';
-const REASON={STOP:'стоп',BREAKEVEN:'безубыток',AI_EXIT:'решение ИИ выхода',LIQUIDATION:'ликвидация',TAKE:'тейк',TIME:'лимит времени'};
+const REASON={STOP:'стоп',BREAKEVEN:'безубыток',AI_EXIT:'решение ИИ выхода',LIQUIDATION:'ликвидация',TAKE:'тейк',TIME:'лимит времени',MANUAL_CLOSE:'закрыта вручную'};
 // recipe tags: d14 = 14 days, d14_t0 = 14 days without time cost, d14_t15 = 14 days, 0.15 % per hour held;
 // goal_d14 / fast_d14: the other entry targets (owner 26.10)
 const TARGET_NAME={goal:'цель «чистый плюс»',fast:'цель «+1 % быстро»'};
@@ -84,14 +83,6 @@ const recipeText=(m)=>{const r=m.recipe||m.entry_variant||'';if(/^(?:(?:goal|fas
 // owner 27.10: how much history the working model learned on, short, in brackets
 const histDays=m=>{const d=(String(m.recipe||m.entry_variant||'').match(/d(\d+)/)||[])[1];return d?` (обучена на истории ${d} ${plural(+d,'дня','дней','дней')})`:'';};
 const modelText=(m,fmt)=>m?`<b>${m.version||'—'}</b>${histDays(m)}${recipeText(m)?' · '+recipeText(m):''}${m.target?' · '+TARGET_TITLE[m.target]:''} · от ${fmt(m.trained)} · <span class="up">в работе</span>`:'ещё нет';
-// owner 27.10: which target got which long history (60 ... 360 days), from the last long run
-const longText=(t)=>{
-  if(t.running&&t.kind==='long')return 'идёт сейчас';
-  const lr=t.long_report;if(!lr||!lr.started)return 'ещё не было';
-  const by={rel:[],goal:[],fast:[]};
-  Object.entries(lr.variants||{}).forEach(([k,v])=>{if(v.skipped)return;const x=k.match(/^(?:(goal|fast)_)?d(\d+)/);if(x)by[x[1]||'rel'].push(+x[2]);});
-  return time(lr.started)+' · '+['rel','goal','fast'].map((g,i)=>`цель ${i+1}: ${by[g].length?by[g].sort((a,b)=>a-b).join(', ')+' дней':'ещё нет'}`).join(' · ');
-};
 const ver=d=>d&&d.version?`<span title="${(VARIANT[d.recipe]||d.recipe||'')+(d.target?' · '+TARGET_TITLE[d.target]:'')}">${d.version}</span>`:'—';
 const stopText='ставит ИИ входа: 0,4–7 % от цены';
 const exitText=m=>m&&m.exit_mode==='AI'?`каждые 5 минут, закрывает, если ждёт ещё −${NUM(m.exit_threshold)} %`:'выключен — сделку закрывают стоп и безубыток';
@@ -131,34 +122,80 @@ function tradesTable(s){
   $('trades').innerHTML='<tr><th>Монета</th><th>Сторона</th><th>Закрыта по</th><th>Ход цены, %</th><th>Итог, USDT</th><th>% от маржи</th><th>Фандинг, USDT</th><th title="Версия модели, которая открыла сделку (наведите: версия обучения и цель)">Модель</th><th>Время</th></tr>'+
     (tA.length?tA.map(t=>`<tr data-k="${key(t)}"><td>${plus(t,true)}${coin(t.symbol)}</td><td>${side(t.side)}</td><td>${REASON[t.reason]||t.reason}</td><td>${sgn(t.move_pct)}</td><td>${sgn(t.pnl,3)}</td><td>${sgn(t.pnl_pct_margin,1)}</td><td>${n(t.funding,4)}</td><td>${ver(t.decision)}</td><td>${time(t.opened)} → ${time(t.closed)}</td></tr>`).join(''):'<tr><td colspan="9" class="muted">пока нет</td></tr>');
 }
+// owner 27.10: the training card is grouped by entry target ("Цель 1 / 2 / 3"): what the target is, which history
+// lengths it learned on and % of the deposit per day of each. A new target = one more entry in GOALS (its recipe tags
+// start with `<key>_`); tags of an unknown target are shown in «Другие версии» until it is added here.
+const GOALS=[
+  {key:'rel',title:'лучше средней монеты',
+   about:s=>`ИИ входа ищет монету и сторону (лонг или шорт), которые за следующие часы дадут больше, чем типичная монета из сотни в это же время. Из результата вычитается плата за время в сделке (обычно ${NUM(s.hold_cost_pct_per_h)} % за час), чтобы бот не держал сделку часами ради копеек. Сделку учит держать до ${NUM(s.label_horizon_min/60)} ч.`},
+  {key:'goal',title:'чистый плюс',
+   about:s=>`ИИ входа учится на чистом результате самой сделки после комиссий, без сравнения с рынком: вход хорош, если сделка заработала. Сделку учит держать до ${NUM(s.goal_horizon_min/60)} ч, за время не штрафует.`},
+  {key:'fast',title:'+1 % быстро',
+   about:s=>`ИИ входа учится находить входы, где цена за ${s.fast_horizon_min} минут уходит на +${NUM(s.fast_take_pct)} % в нашу сторону (после комиссий) раньше, чем дойдёт до стопа. Это только то, чему он учится: торгует он как остальные, без тейка и без лимита времени.`},
+];
+const goalOf=tag=>{const m=String(tag).match(/^([a-z]+)_d\d+/);return m&&m[1]!=='d'?m[1]:'rel';};
+const tagDays=tag=>+((String(tag).match(/d(\d+)/)||[])[1]||0);
+// what a version is, in words: 7 / 14 / 30 days learn every hour; 60 days and more once a day (the long history)
+const variantText=tag=>{const d=tagDays(tag),t=String(tag).match(/_t(\d+)$/);
+  return `${d} ${plural(d,'день','дня','дней')}`+(t?(t[1]==='0'?' · без платы за время':' · плата за время '+(t[1]/100).toLocaleString('ru-RU')+' %/ч'):'')+
+    (/_g$/.test(tag)?' · фильтр «чистый плюс»':'');};
+const variantTip=(tag,s)=>{const t=String(tag).match(/_t(\d+)$/);
+  return /_g$/.test(tag)?`Та же модель, что «14 дней», но входит, только если вторая модель (чистый результат после комиссий, без сравнения с рынком) тоже ждёт плюс не меньше ${NUM(s.min_net_pct)} %`:
+    t?(t[1]==='0'?'Без платы за время в сделке: учится только на результате':`Плата за время в сделке ${(t[1]/100).toLocaleString('ru-RU')} % за час вместо обычных ${NUM(s.hold_cost_pct_per_h)} %`):'';};
+const pctDay=(v,muted)=>v==null?'—':`<span class="${muted?'muted':cls(v)}">${v>0?'+':''}${n(v,2)} %</span>`;
+// the rule that picks the working version (train.py: MIN_TEST_TRADES 20, MIN_FORWARD_TRADES 30, MAX_POSITIONS 10)
+const ruleText=(r,set)=>{const h=set.test_hours||48,lm=set.ledger_min_hours||24;
+  return `Каждый час все версии всех целей сравниваются между собой по <b>% депозита в сутки</b> (депозит поделён на 10 равных сделок). `+
+    `Главное — новые часы: что делала уже работающая модель версии после своего обучения, на рынке, которого она не видела. По ним сравнивают, когда хотя бы у двух версий есть ≥${lm} ч и ≥30 сделок. `+
+    `Пока так не набралось, сравнивают по проверке на последних ${h} ч, и в ней участвуют только версии, у которых за эти ${h} ч ≥20 сделок. `+
+    `Новая версия включается, только если лучше текущей хотя бы на ${NUM(set.switch_margin_day_pct||0.1)} % депозита в сутки. `+
+    `<b>Сейчас выбор ${r.basis==='forward'?'по новым часам':r.basis==='test'?`по проверке на ${h} ч`:`по сумме за ${h} ч (ни у одной версии нет 20 сделок)`}.</b>`;};
+const longLine=t=>{const lr=t.long_report;
+  if(t.running&&t.kind==='long')return 'идёт сейчас';
+  return lr&&lr.started?`раз в сутки · последнее ${time(lr.started)}${lr.seconds?' · заняло '+n(lr.seconds/60,0)+' мин':''}`:'ещё не было';};
 function training(s){
   const t=s.training||{},r=t.last_report,set=s.settings||{},m=s.model;
   const every=Math.round((set.train_every_s||3600)/60);
   const next=t.running?'идёт сейчас':t.last_start?'около '+hm(t.last_start+(set.train_every_s||3600)):(s.backfill||{}).state==='READY'?'в течение минуты':'после загрузки истории монет';
-  const head=`<div class="kv train-kv"><span>Расписание</span><b>каждые ${every} минут</b>
+  const head=`<div class="kv train-kv"><span>Расписание</span><b>7, 14 и 30 дней истории — каждые ${every} минут · 60 дней и больше — ${longLine(t)}</b>
     <span>Текущая модель</span><b>${modelText(m,time)}</b>
-    <span>Стоп</span><b>${stopText}</b>
+    <span>Стоп</span><b>${stopText}, не ближе ${NUM(set.stop_floor_atr15||2)} ATR 15 мин · безубыток после +${NUM(set.be_at_r||1)}R</b>
     <span>Выход ИИ</span><b>${exitText(m)}</b>
+    <span>Вход</span><b>если ИИ ждёт от сделки не меньше +${NUM(set.min_edge_pct||0.1)} % после комиссий</b>
     <span>Последнее обучение</span><b>${r?time(r.started)+' · '+trainText(r):'ещё не было'}</b>
-    <span>Длинное обучение</span><b>${longText(t)}</b>
     <span>Следующее</span><b>${next}</b></div>`;
   if(!r||!r.scores){$('training').innerHTML=head+'<div class="muted">Первое обучение начнётся, когда загрузится история всех монет.</div>';return}
-  const sc=r.scores,fw=r.forward||{},bl=r.baselines||{},hours=set.test_hours||48;
+  const sc=r.scores,fw=r.forward||{},bl=r.baselines||{},hours=set.test_hours||48,days=hours/24,lm=set.ledger_min_hours||24;
   const lsh=v=>v.long==null?'—':`${v.long} / ${v.short}`;
-  // forward: trades and mean per trade; a per-day figure only from 12 h on (from 1-2 h it was x13: "1300 % в сутки")
-  // and as % of a deposit split into 10 equal positions (sum of the trades' % / 10)
-  const fwText=f=>!f?'—':f.trades==null?`${n(f.hours,0)} ч`:!f.trades?`0 сделок (${n(f.hours,0)} ч)`:
-    `${f.trades} сд. · ${sgn(f.mean,3)} % на сделку`+(f.hours>=12?` · ≈${sgn(f.per_day/10,1)} % депозита в сутки`:'')+` (${n(f.hours,0)} ч)`;
-  const rows=Object.entries(sc).map(([k,v])=>`<tr${k===r.recipe?' class="best"':''}><td>${VARIANT[k]||k}${k===r.recipe?' ✓':''}</td><td>${v.trades}</td><td>${lsh(v)}</td><td>${sgn(v.total)}</td><td>${sgn(v.mean,3)}</td><td>${v.win==null?'—':n(100*v.win,0)+' %'}</td><td>${fwText(fw[k])}</td></tr>`);
-  Object.entries(fw).filter(([k])=>!sc[k]).forEach(([k,f])=>rows.push(`<tr${k===r.recipe?' class="best"':''}><td>${VARIANT[k]||k}${k===r.recipe?' ✓':''}</td><td colspan="5" class="muted" title="Длинные версии (60 дней и больше) обучаются раз в сутки на всём до «сейчас − 6 ч», поэтому эти ${hours} часов уже были в их обучении: проверять на них нечестно. Их сравнивают только по часам после обучения (столбец справа).">эти ${hours} ч были в её обучении — смотрим только «вперёд»</td><td>${fwText(f)}</td></tr>`));
-  const base=[['all_long','все в лонг'],['all_short','все в шорт']].filter(([k])=>bl[k]).map(([k,t])=>`<tr class="muted"><td>для сравнения: ${t}</td><td>${bl[k].trades}</td><td>—</td><td>${sgn(bl[k].total)}</td><td>${sgn(bl[k].mean,3)}</td><td>${bl[k].win==null?'—':n(100*bl[k].win,0)+' %'}</td><td>—</td></tr>`);
+  const tags=[...new Set([...Object.keys(sc),...Object.keys(fw),...Object.keys(r.variants||{})])];
+  // forward: % of the deposit per day; under 12 h or few trades it is shown grey (too early to trust)
+  const fwCell=f=>!f?'—':!f.trades?`<span class="muted">0 сд. · ${n(f.hours,0)} ч</span>`:
+    `${pctDay(f.deposit_day_pct,f.hours<12)} <span class="muted">· ${f.trades} сд. · ${n(f.hours,0)} ч</span>`;
+  const testDay=v=>v&&v.total!=null?v.total/days/10:null;
+  const row=k=>{const v=sc[k],f=fw[k],best=k===r.recipe,long=tagDays(k)>=60,tip=variantTip(k,set);
+    const name=`<td style="text-align:left;white-space:normal"${tip?` title="${tip}"`:''}>${variantText(k)}${best?' ✓ в работе':''}${long?' <span class="muted">· раз в сутки</span>':''}</td>`;
+    const test=v?`<td>${v.trades}</td><td>${lsh(v)}</td><td>${sgn(v.total)}</td><td>${sgn(v.mean,3)}</td><td>${v.win==null?'—':n(100*v.win,0)+' %'}</td><td>${pctDay(testDay(v),(v.trades||0)<20)}</td>`:
+      `<td colspan="6" class="muted" style="text-align:center" title="Версии на 60 дней и больше обучаются раз в сутки на всём до «сейчас − 6 ч», поэтому эти ${hours} ч уже были в их обучении: проверять на них нечестно. Их сравнивают только по новым часам (столбец справа).">эти ${hours} ч были в её обучении</td>`;
+    return `<tr${best?' class="best"':''}>${name}${test}<td>${fwCell(f)}</td></tr>`;};
+  const thead=`<tr><th style="text-align:left" title="Сколько последних дней истории видела модель. 7, 14 и 30 дней переобучаются каждый час, 60 дней и больше — раз в сутки">Обучена на истории</th><th>Сделок за ${hours} ч</th><th>Лонг / шорт</th><th title="Сумма % всех сделок, после комиссий">Сумма, %</th><th>В среднем, %</th><th>В плюс</th><th title="Сумма за ${hours} ч / ${days} / 10 сделок депозита. Серым — меньше 20 сделок: в выборе не участвует">${r.basis==='forward'?'':'★ '}Депозита в сутки, ${hours} ч</th><th title="Что делала работающая модель этой версии в часы после своего обучения, за последние ${set.ledger_hours||72} ч. Серым — меньше 12 ч">${r.basis==='forward'?'★ ':''}Депозита в сутки, новые часы</th></tr>`;
+  const known=new Set(GOALS.map(g=>g.key));
+  const sections=GOALS.map((g,i)=>({g,i,list:tags.filter(k=>goalOf(k)===g.key)})).filter(x=>x.list.length).map(({g,i,list})=>{
+    const on=m&&(m.target||goalOf(m.recipe||''))===g.key;
+    list.sort((a,b)=>tagDays(a)-tagDays(b)||a.length-b.length||(a<b?-1:1));
+    const hist=[...new Set(list.map(tagDays))].sort((a,b)=>a-b).join(', ');
+    return `<div class="goal${on?' on':''}"><h3 class="sub">Цель ${i+1}: ${g.title}${on?' <span class="tag">в работе</span>':''}</h3>
+      <p class="about">${g.about(set)}</p><p class="about muted">Обучена на истории: ${hist} дней.</p>
+      <div class="scroll"><table>${thead}${list.map(row).join('')}</table></div></div>`;});
+  const other=tags.filter(k=>!known.has(goalOf(k)));
+  if(other.length)sections.push(`<div class="goal"><h3 class="sub">Другие версии</h3><div class="scroll"><table>${thead}${other.map(row).join('')}</table></div></div>`);
+  const base=[['all_long','все сделки в лонг'],['all_short','все сделки в шорт']].filter(([k])=>bl[k]).map(([k,t])=>`${t}: ${sgn(bl[k].total)} % за ${bl[k].trades} сделок`).join(' · ');
   const ex=r.exit_scores&&r.exit_scores.check,rule=r.exit_scores&&r.exit_scores.rule;
-  $('training').innerHTML=head+`<h3 class="sub" title="Каждая версия обучается на днях до этих ${hours} часов и «торгует» их на истории, как бот: не больше 10 сделок сразу, одна на монету. «Вперёд» — что делали рабочие модели этой версии в часы после своего обучения, которых они не видели (за последние 72 ч): сколько сделок и сколько в среднем на сделку после комиссий; с 12 ч — ещё и примерно % депозита в сутки, если депозит поделён на 10 равных сделок. Когда это накопится за сутки, версии сравниваются по нему: по % депозита в сутки, потому что три цели обучения (лучше средней монеты, чистый плюс, +1 % быстро) торгуют с разной частотой и сроком. Новая версия включается, только если заметно лучше текущей. Модель в работе всегда переобучена до «сейчас − 6 ч».">Проверка на последних ${hours} часах ${r.basis==='forward'?'· выбор по результату «вперёд», % депозита в сутки':'· выбор по % депозита в сутки на этих часах'}</h3>
-   <div class="scroll"><table><tr><th>Версия (обучена на)</th><th>Сделок</th><th>Лонг / шорт</th><th>Сумма, %</th><th>В среднем, %</th><th>В плюс</th><th>Вперёд (новые часы)</th></tr>
-   ${rows.join('')}${base.join('')}</table></div>
+  $('training').innerHTML=head+`<div class="about rule">${ruleText(r,set)}</div>${sections.join('')}
+   <h3 class="sub">Для сравнения и выход</h3>
+   ${base?`<div class="muted" title="Если бы на тех же ${hours} ч бот входил во все монеты в одну сторону">Без ИИ входа за ${hours} ч: ${base}</div>`:''}
    ${ex?`<div class="muted" title="Порог ИИ выхода подобран на первой половине сделок проверки, здесь — вторая половина, которую подбор не видел">ИИ выхода на отдельных сделках: ${sgn(ex.total)} % за ${ex.trades} сделок (закрыл ${ex.closes}, держал в среднем ${n(ex.hours,1)} ч) · без ИИ выхода: ${sgn(rule.total)} % (${n(rule.hours,1)} ч)</div>`:''}
-   ${sc[r.recipe]&&sc[r.recipe].slots1?`<div class="muted" title="Те же входы выбранной версии, но открыто не больше 1 или 3 сделок сразу — как в реальной торговле с 1 или 3 ботами">Если сделок сразу не больше 1 (как реал с 1 ботом): ${sgn(sc[r.recipe].slots1.total)} % за ${sc[r.recipe].slots1.trades} сделок · не больше 3: ${sgn(sc[r.recipe].slots3.total)} % за ${sc[r.recipe].slots3.trades}</div>`:''}
-   ${r.side_check&&r.side_check.warning?`<div class="muted" title="Выбранная версия на проверке почти всё взяла в одну сторону. За одно окно в 48 ч так бывает, когда рынок шёл в одну сторону. Надёжнее смотреть на результат «вперёд».">Внимание: на проверке ${r.side_check.warning.startsWith('LONG')?'лонги':'шорты'} — ${r.side_check.warning.split(' ')[1]} % сделок выбранной версии</div>`:''}`;
+   ${sc[r.recipe]&&sc[r.recipe].slots1?`<div class="muted" title="Те же входы версии в работе, но открыто не больше 1 или 3 сделок сразу — как в реальной торговле с 1 или 3 ботами">Если сделок сразу не больше 1 (как реал с 1 ботом): ${sgn(sc[r.recipe].slots1.total)} % за ${sc[r.recipe].slots1.trades} сделок · не больше 3: ${sgn(sc[r.recipe].slots3.total)} % за ${sc[r.recipe].slots3.trades}</div>`:''}
+   ${r.side_check&&r.side_check.warning?`<div class="muted" title="Версия в работе на проверке почти всё взяла в одну сторону. За одно окно в 48 ч так бывает, когда рынок шёл в одну сторону. Надёжнее смотреть на новые часы.">Внимание: на проверке ${r.side_check.warning.startsWith('LONG')?'лонги':'шорты'} — ${r.side_check.warning.split(' ')[1]} % сделок версии в работе</div>`:''}`;
 }
 const CHART_COLORS={up:'up',down:'down',acc:'acc'},CHART_REASON=REASON;
 // + : chart of a trade under its row (Binance USDT-M candles, loaded by this window directly from Binance).
@@ -297,19 +334,7 @@ async function tick(){
   try{const s=await (await fetch('/api/status')).json();await loadTA(s);chips(s);problems(s);accounts(s);openTable(s);tradesTable(s);restoreCharts();training(s);
   }catch(e){$('chips').innerHTML='<span class="chip down">Нет связи со сканером</span>'}
 }
-// forward check (/api/forward, forward.py): the working recipe on hours it has not seen, 24 h and 72 h
-function forwardView(f){
-  const w=f.windows||{},L=f.limits||{};
-  if(!f.recipe||!w['24']){$('forward').innerHTML='Пока нет данных: первая запись появится через час после обучения.';return}
-  const row=(h,x)=>{const st=x.state==='bad'?'<b class="down">в минусе</b>':x.state==='ok'?'<b class="up">в норме</b>':`<span class="muted">копим (нужно ≥${L.min_hours} ч и ≥${L.min_trades} сделок)</span>`;
-    return `<tr><td>${h} ч</td><td>${n(x.hours,0)} ч</td><td>${x.trades}</td><td>${sgn(x.mean,3)}</td><td>${x.mean==null?'—':sgn(5*x.mean,2)}</td><td>${sgn(x.total)}</td><td>${x.long} / ${x.short}</td><td>${sgn(x.long_total)} / ${sgn(x.short_total)}</td><td>${st}</td></tr>`};
-  $('forward').classList.remove('muted');
-  $('forward').innerHTML=(f.alert?`<div class="down" style="margin-bottom:6px"><b>Внимание:</b> за последние сутки ИИ на новых часах в среднем ${n(w['24'].mean,3)} % на сделку после комиссий (порог ${n(L.alert_mean_pct,2)} %). Решение о реале за вами: бот сам не останавливается.</div>`:'')+
-    `<div class="scroll"><table><tr><th>Окно</th><th>Проверено</th><th>Сделок</th><th title="Средний итог сделки, % от цены, после комиссий и проскальзывания">На сделку, %</th><th title="То же в % на маржу при плече 5x">На маржу при 5x, %</th><th title="Сумма % всех сделок окна">Сумма, %</th><th>Лонг / шорт</th><th>Сумма лонгов / шортов, %</th><th>Итог</th></tr>${row(24,w['24'])}${w['72']?row(72,w['72']):''}</table></div>
-    <div class="muted">Версия ${VARIANT[f.recipe]||f.recipe} · проверено до ${time(f.until)}</div>`;
-}
-async function forwardTick(){try{const r=await fetch('/api/forward');if(r.ok)forwardView(await r.json())}catch(e){}}
-tick();setInterval(tick,5000);forwardTick();setInterval(forwardTick,60000);
+tick();setInterval(tick,5000);
 </script>
 </body>
 </html>
