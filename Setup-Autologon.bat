@@ -14,15 +14,23 @@ powercfg /change hibernate-timeout-ac 0
 echo.
 set "AL=%~dp0TradeGuard\tools\Autologon64.exe"
 if not exist "%~dp0TradeGuard\tools" mkdir "%~dp0TradeGuard\tools"
+rem 27.10.2026: the single PowerShell download failed on the owner's PC -> three ways, then the official zip.
 if not exist "%AL%" (
   echo 2) Скачиваю Autologon с сайта Microsoft Sysinternals...
-  powershell -NoProfile -Command "Invoke-WebRequest -UseBasicParsing 'https://live.sysinternals.com/Autologon64.exe' -OutFile $env:AL"
+  curl.exe -L -s -o "%AL%" https://live.sysinternals.com/Autologon64.exe
 )
+if not exist "%AL%" powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol='Tls12'; Invoke-WebRequest -UseBasicParsing 'https://live.sysinternals.com/Autologon64.exe' -OutFile $env:AL"
+if not exist "%AL%" powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol='Tls12'; $z=Join-Path $env:TEMP 'AutoLogon.zip'; Invoke-WebRequest -UseBasicParsing 'https://download.sysinternals.com/files/AutoLogon.zip' -OutFile $z; Expand-Archive -Force $z (Split-Path $env:AL)"
 if not exist "%AL%" (
-  echo Не скачалось. Скачайте Autologon вручную: https://learn.microsoft.com/sysinternals/downloads/autologon
+  echo.
+  echo Не скачалось. Сейчас откроется страница Microsoft: нажмите "Download Autologon",
+  echo откройте скачанный архив и запустите из него Autologon64.exe.
+  start "" https://learn.microsoft.com/sysinternals/downloads/autologon
   pause
   exit /b 1
 )
+rem Files downloaded from the internet may carry the "blocked" mark; remove it so Windows does not stop the start.
+powershell -NoProfile -Command "Unblock-File -Path $env:AL" >nul 2>&1
 echo.
 echo Сейчас откроется окно Autologon:
 echo   Username и Domain уже заполнены - проверьте,
