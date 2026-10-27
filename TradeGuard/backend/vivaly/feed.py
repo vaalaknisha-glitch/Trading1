@@ -160,8 +160,12 @@ class Feed:
         """Closed 1m candles [start, end) from REST into the bar store."""
         cursor = start // 60 * 60
         while cursor < end:
-            rows = await self.get('/fapi/v1/klines', weight=10, symbol=symbol, interval='1m',
-                                  startTime=cursor * 1000, endTime=end * 1000 - 1, limit=1500)
+            # Binance weight by limit: <100 rows 1, <500 2, <=1000 5, more 10; a restart's hole of a few minutes costs
+            # 1 instead of 10 (until 27.10 always limit 1500: the REST budget held the history load back)
+            limit = int(min(1500, max(1, (end - cursor + 59) // 60)))
+            weight = 1 if limit < 100 else 2 if limit < 500 else 5 if limit <= 1000 else 10
+            rows = await self.get('/fapi/v1/klines', weight=weight, symbol=symbol, interval='1m',
+                                  startTime=cursor * 1000, endTime=end * 1000 - 1, limit=limit)
             rows = [r for r in rows if r[6] < (self.now() - 2) * 1000]
             if not rows:
                 break
