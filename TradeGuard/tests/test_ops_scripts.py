@@ -77,3 +77,40 @@ def test_flow_cleanup_keeps_last_14_days(tmp_path, monkeypatch):
     (tmp_path / "flow" / "recorder.lock").write_bytes(b"")
     rh.flow_cleanup(dt.date(2026, 10, 26))
     assert sorted(p.name for p in (tmp_path / "flow").iterdir()) == ["2026-10-12", "2026-10-13", "2026-10-26", "recorder.lock"]
+
+
+def test_watchdog_reports_hung_scanner_and_late_training(tmp_path, monkeypatch):
+    import os, time
+    rh = _script("restart_helper")
+    monkeypatch.setattr(rh, "LOG", tmp_path / "restart.log")
+    monkeypatch.setattr(rh, "HEALTH", tmp_path / "health.json")
+    monkeypatch.setattr(rh, "BACKUPS", tmp_path)
+    monkeypatch.setattr(rh, "VIVALY_HOME", tmp_path)
+    monkeypatch.setattr(rh, "port_open", lambda port: True)
+    old = time.time() - 4 * 3600
+    for name in ("status.json", "training.json"):
+        (tmp_path / name).write_text("{}", encoding="utf-8")
+        os.utime(tmp_path / name, (old, old))
+    dog = rh.Watchdog()
+    dog.vivaly_fresh()
+    assert dog.state["vivaly_status"].startswith("ВНИМАНИЕ") and dog.state["training"].startswith("ВНИМАНИЕ")
+    (tmp_path / "train.lock").write_text("1", encoding="utf-8")       # a training runs now: not late
+    (tmp_path / "status.json").write_text("{}", encoding="utf-8")
+    dog.vivaly_fresh()
+    assert dog.state["vivaly_status"] == "ok" and dog.state["training"] == "ok"
+
+
+def test_git_sync_runs_hourly_and_logs_only_changes(tmp_path, monkeypatch):
+    rh = _script("restart_helper")
+    monkeypatch.setattr(rh, "LOG", tmp_path / "restart.log")
+    monkeypatch.setattr(rh, "HEALTH", tmp_path / "health.json")
+    monkeypatch.setattr(rh, "BACKUPS", tmp_path)
+    calls = []
+    monkeypatch.setattr(rh, "git_sync", lambda: calls.append(1) or "fetch 0; reset 0")
+    dog = rh.Watchdog()
+    dog.git(); dog.git()
+    assert len(calls) == 1
+    dog.next_git = 0
+    dog.git()
+    assert len(calls) == 2
+    assert (tmp_path / "restart.log").read_text(encoding="utf-8").count("git_sync") == 1

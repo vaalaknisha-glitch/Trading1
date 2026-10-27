@@ -132,17 +132,23 @@ class Engine:
         s = self.settings
         return int(self.feed.now()) // 86400 - (s.long_days + s.history_days + 3)
 
-    async def refresh_universe(self):
+    async def refresh_universe(self, reuse=False):
         """Today's list by volatility (universe.py) and the list of every past day not computed yet, from the 1d
-        klines of all coins (owner 26.10: also coins that were volatile earlier must be in the training)."""
+        klines of all coins (owner 26.10: also coins that were volatile earlier must be in the training).
+        reuse (after a restart): today's list is already saved -> taken as it is. It depends only on whole days before
+        today, so recomputing gives the same list; until 27.10 every restart first fetched the 1d klines of ~500 coins
+        (~2.5 min at the REST budget) before any history was loaded."""
         s = self.settings
+        today = int(self.feed.now()) // 86400
+        first = self.history_span()
+        history = universe.load()
+        if reuse and all(d in history for d in range(first, today + 1)):
+            await self.use_universe(history[today], history, first, today)
+            return
         cache = HOME / 'universe.json'
         old = json.loads(cache.read_text(encoding='utf8')) if cache.exists() else {}
         known = old.get('tradfi', {})
         listed = await self.feed.candidates()
-        today = int(self.feed.now()) // 86400
-        first = self.history_span()
-        history = universe.load()
         missing = [d for d in range(first, today + 1) if d not in history] or [today]
         need = today - min(missing) + s.vol_days + 2
         stats = {}
@@ -156,13 +162,15 @@ class Engine:
                                       s.min_listing_days))
         history = {d: v for d, v in history.items() if d >= first}
         universe.save(history)
-        picked = history[today]
+        cache.write_text(json.dumps(dict(symbols=history[today], tradfi=known, t=time.time())), encoding='utf8')
+        await self.use_universe(history[today], history, first, today)
+
+    async def use_universe(self, picked, history, first, today):
         for sym in set(picked) - set(self.universe):
             if sym not in self.rings:
                 self.ready.discard(sym)          # loaded for training only: reload with its live minutes
         self.universe = picked
         self.members = universe.members(history, first, today)
-        cache.write_text(json.dumps(dict(symbols=picked, tradfi=known, t=time.time())), encoding='utf8')
         await self.feed.subscribe(list(dict.fromkeys(picked + sorted(self.paper.open_symbols() | set(self.real.state['positions'])))))
 
     def training_coins(self, days):
@@ -173,6 +181,28 @@ class Engine:
     async def fill_history(self):
         s = self.settings
         days = s.train_days + s.history_days + 2
+        gate = asyncio.Semaphore(max(1, s.history_parallel))
+        loading = []
+
+        async def one(sym, live):
+            async with gate:
+                loading.append(sym)
+                self.backfill['current'] = ', '.join(loading)
+                try:
+                    await self.load_symbol(sym, days, ring=sym in live)
+                    self.ready.add(sym)
+                    self.errors.pop('history ' + sym, None)
+                except Exception as exc:
+                    self.errors['history ' + sym] = type(exc).__name__ + ': ' + str(exc)[:120]
+                    if sym not in live:
+                        self.past_failed[sym] = time.time()      # retried hourly, the live coins go on
+                finally:
+                    loading.remove(sym)
+                    self.backfill['current'] = ', '.join(loading) or None
+                self.backfill['done'] = len(self.ready & set(self.universe))
+                if all(x in self.ready for x in live):
+                    self.backfill['state'] = 'READY'      # training may start while coins of past lists load
+
         while True:
             if not self.universe:
                 await asyncio.sleep(5)
@@ -181,8 +211,9 @@ class Engine:
             # still needs its history)
             held = self.paper.open_symbols() | set(self.real.state.get('positions', {}))
             live = [x for x in self.universe if x not in self.ready] + sorted(held - self.ready - set(self.universe))
-            # BTC / ETH first: every coin's features use them, entries wait until both are loaded (26.10: ~25 min)
-            live.sort(key=lambda x: x not in ('BTCUSDT', 'ETHUSDT'))
+            # BTC / ETH first: every coin's features use them, entries wait until both are loaded (26.10: ~25 min);
+            # then coins with an open position (the exit AI manages them as soon as their ring is there)
+            live.sort(key=lambda x: (x not in ('BTCUSDT', 'ETHUSDT'), x not in held))
             # then coins of the past lists in the training window (no live minutes, no memory ring)
             past = [x for x in self.training_coins(s.train_days + 2) if x not in self.ready and x not in held
                     and time.time() - self.past_failed.get(x, 0) > 3600]
@@ -195,20 +226,10 @@ class Engine:
                 continue
             if live:
                 self.backfill['state'] = 'LOADING'
-            for sym in live + past:
-                self.backfill['current'] = sym
-                try:
-                    await self.load_symbol(sym, days, ring=sym in live)
-                    self.ready.add(sym)
-                    self.errors.pop('history ' + sym, None)
-                except Exception as exc:
-                    self.errors['history ' + sym] = type(exc).__name__ + ': ' + str(exc)[:120]
-                    if sym in past:
-                        self.past_failed[sym] = time.time()      # retried hourly, the live coins go on
-                self.backfill['done'] = len(self.ready & set(self.universe))
-                if all(x in self.ready for x in live):
-                    self.backfill['state'] = 'READY'      # training may start while coins of past lists load
-            self.backfill['current'] = None
+            # several coins at once (until 27.10 one at a time, ~5 min after each restart): the coins wait mostly on
+            # the network, file reads run in worker threads; today's coins first, then the past lists
+            await asyncio.gather(*(one(x, live) for x in live))
+            await asyncio.gather(*(one(x, live) for x in past))
 
     def deep_done(self):
         p = HOME / 'deep_history.json'
@@ -305,35 +326,58 @@ class Engine:
         return bool(close.any())
 
     async def load_symbol(self, sym, days, ring=True):
+        # the day files are read once (until 27.10 four times, in the event loop) and in a worker thread
         now = int(self.feed.now()) // MINUTE * MINUTE
         start = now - days * 86400
-        await self.fill_candle_gaps(sym, start, now)
-        await self.feed.backfill_funding(sym, start)
+        t, x = await asyncio.to_thread(self.bars.load, sym, start, now)
+        await self.fill_candle_gaps(sym, start, now, (t, x))
+        await self.backfill_funding(sym, start)
         today = now // 86400
-        t, x = self.bars.load(sym, start, now)
-        for day in range(start // 86400, today):
+        for day in range(start // 86400, today):      # candles written above do not touch these columns
             a, b = (day * 86400 - start) // MINUTE, ((day + 1) * 86400 - start) // MINUTE
             if a >= 0 and np.isfinite(x[a:b, C['oi_value']]).sum() < 100:
                 await self.feed.backfill_metrics(sym, day)
-        self.flush(sym)
+        rows = self.buffer.pop(sym, [])
+        if rows:
+            await asyncio.to_thread(self.bars.write, sym, np.array([r[0] for r in rows]), np.vstack([r[1] for r in rows]))
         if not ring:
             return
-        t, x = self.bars.load(sym, now - self.settings.history_days * 86400, now + MINUTE)
+        t, x = await asyncio.to_thread(self.bars.load, sym, now - self.settings.history_days * 86400, now + MINUTE)
         self.rings[sym] = Ring(self.settings.history_days * 1440, t, x)
         for bt, row in self.buffer.get(sym, [])[-30:]:
             self.rings[sym].append(bt, row)
 
-    async def fill_candle_gaps(self, sym, start, now):
+    async def backfill_funding(self, sym, start):
+        """Settled funding from REST since the last check of the coin (one day overlap), not the whole 53 days on
+        every restart (until 27.10: ~53 day files rewritten per coin each time)."""
+        p = HOME / 'funding_checked.json'
+        try:
+            done = json.loads(p.read_text(encoding='utf8')) if p.exists() else {}
+        except ValueError:
+            done = {}
+        t0 = int(self.feed.now())
+        await self.feed.backfill_funding(sym, max(start, int(done.get(sym, 0)) - 86400))
+        # no await from here to the file write: coins loading at the same time don't overwrite each other
+        done = json.loads(p.read_text(encoding='utf8')) if p.exists() else {}
+        done[sym] = t0
+        tmp = HOME / 'funding_checked.tmp'
+        tmp.write_text(json.dumps(done), encoding='utf8')
+        tmp.replace(p)
+
+    async def fill_candle_gaps(self, sym, start, now, loaded=None):
         """Every minute without a candle in [start, now - 2 min): whole past days from the Binance archive first, the
         rest (today, unpublished days, short holes) from REST. Live minutes are written from the first second of the
-        service, so a fresh minute says nothing about the history before it (until 26.10 that hid 93 coins' history)."""
-        t, x = self.bars.load(sym, start, now)
+        service, so a fresh minute says nothing about the history before it (until 26.10 that hid 93 coins' history).
+        loaded: (t, x) of [start, now) already read by the caller."""
+        t, x = loaded if loaded is not None else await asyncio.to_thread(self.bars.load, sym, start, now)
         missing = ~np.isfinite(x[:, C['close']])
+        got = False
         for day in range(start // 86400, now // 86400):
             a, b = max(0, (day * 86400 - start) // MINUTE), ((day + 1) * 86400 - start) // MINUTE
             if missing[a:b].sum() > 5:
-                await self.feed.backfill_klines_archive(sym, day)
-        t, x = self.bars.load(sym, start, now)
+                got = await self.feed.backfill_klines_archive(sym, day) or got
+        if got:
+            t, x = await asyncio.to_thread(self.bars.load, sym, start, now)
         missing = ~np.isfinite(x[:, C['close']])
         missing[len(missing) - 2:] = False
         idx = np.flatnonzero(missing)
@@ -715,15 +759,20 @@ class Engine:
             await asyncio.sleep(30)
 
     async def universe_loop(self):
+        reuse = True
         while True:
             try:
                 await self.feed.clock()
-                await self.refresh_universe()
+                await self.refresh_universe(reuse)
             except Exception as exc:
                 self.errors['universe'] = type(exc).__name__ + ': ' + str(exc)[:160]
                 await asyncio.sleep(60)
                 continue
-            await asyncio.sleep(24 * 3600)
+            reuse = False
+            # the new day's list a few minutes after 00:00 UTC, when the 1d klines of yesterday are closed (until 27.10
+            # 24 h after the start, so after a restart in the day the new list came only the next afternoon)
+            now = self.feed.now()
+            await asyncio.sleep((int(now) // 86400 + 1) * 86400 + 180 - now)
 
     async def status_loop(self):
         while True:

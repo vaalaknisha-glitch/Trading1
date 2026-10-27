@@ -270,6 +270,13 @@ def test_live_exit_goal_is_the_best_mean_check(tmp_path):
     assert pick['goal'] == 'whole' and pick['runs'] == 2
     assert pick['mean'] == {'whole': 100.0, 'h15': -20.0}
     assert train.past_exit_checks(path=tmp_path / 'none.jsonl') == {}
+    # audit P4: the rule (no exit AI) competes with its own check, and wins when its mean check is best
+    rows.append(dict(exit_scores=dict(rule=dict(value=600.0), objectives=dict(whole=dict(check=dict(value=100.0))))))
+    hist.write_text('\n'.join(json.dumps(r) for r in rows) + '\n', encoding='utf8')
+    past = train.past_exit_checks(path=hist)
+    assert past['rule'] == [600.0] and past['whole'] == [100.0, 200.0]
+    pick = train.pick_exit_goal(goals, past, rule=dict(value=300.0))
+    assert pick['goal'] == train.RULE_GOAL and pick['mean']['rule'] == 450.0
     # a threshold of 0.0 is a choice, not "missing" (it fell back to the 0.3 default)
     assert train.first_set(None, 0.0, 0.3) == 0.0 and train.first_set(None, None) is None
 
@@ -784,12 +791,14 @@ def test_hourly_training_end_to_end(tmp_path, monkeypatch):
     first = train.run(s, store, now=end - 3600, universe=syms)
     assert 'error' not in first, first
     assert set(first['scores']) == {'d3', 'd4_t0', 'd3_g', 'goal_d3', 'fast_d3'} and first['basis'] in ('test', 'test_sum')
-    # each target on its own test hours: the goal labels need 4 h, so its test ends 2 h before the others'
+    # owner 27.10: all targets on one common test window, the one of the longest trade (goal labels need 4 h)
     assert first['scores']['goal_d3']['target'] == 'goal' and first['scores']['fast_d3']['target'] == 'fast'
     assert first['scores']['goal_d3']['test'][1] == end - 3600 - 240 * 60
-    assert first['scores']['d3']['test'][1] == end - 3600 - 120 * 60
-    # fast entries are scored as ordinary trades (rel labels), so on the same test hours as the rel recipes
-    assert first['scores']['fast_d3']['test'] == first['scores']['d3']['test']
+    assert first['scores']['d3']['test'] == first['scores']['goal_d3']['test'] == first['scores']['fast_d3']['test']
+    # the fast recipe trades a model up to now - 15 min; the forward test scores the one up to now - 2 h
+    assert train.working('fast_d3')[1]['fit_end'] == end - 3600 - 15 * 60
+    assert train.working('fast_d3', scored=True)[1]['fit_end'] == end - 3600 - 120 * 60
+    assert train.working('d3', scored=True)[1]['fit_end'] == train.working('d3')[1]['fit_end']
     assert 'take_pct' not in train.working('fast_d3')[1] and train.working('goal_d3')[1]['target'] == 'goal'
     champ = json.loads((home / 'models' / 'champion.json').read_text())
     assert champ['version'] == 'v1.0' and champ['target'] == train.target_of(first['recipe'])
@@ -805,21 +814,22 @@ def test_hourly_training_end_to_end(tmp_path, monkeypatch):
     assert first['scores']['d3']['trades'] <= len(syms) * 12 * 4
     meta = json.loads((home / 'models' / 'champion.json').read_text())
     entry, exit_, m = train.load(meta['id'])
-    assert exit_ is not None and m['exit_mode'] == 'AI'
-    assert m['exit_objective'] in train.EXIT_OBJECTIVES and first['exit_rows']['rows'] > 0
-    assert m['exit_goal'] in dict(train.EXIT_GOALS)
     ex = first['exit_scores']
+    if m['exit_goal'] == train.RULE_GOAL:      # the rule (no exit AI) can win the mean check too (audit P4)
+        assert exit_ is None and m['exit_mode'] == 'RULE' and ex['loss'] is None
+    else:
+        assert exit_ is not None and m['exit_mode'] == 'AI' and m['exit_goal'] in dict(train.EXIT_GOALS)
+        assert m['exit_objective'] in train.EXIT_OBJECTIVES and ex['loss'] in train.EXIT_OBJECTIVES
+    assert first['exit_rows']['rows'] > 0 and first['exit_rows']['test_picks'] in ('bot', 'top')
     live = {g for g, r in ex['objectives'].items() if r.get('live', True)}
-    assert live == set(dict(train.EXIT_GOALS)) and ex['objective'] in live, ex
+    assert live == set(dict(train.EXIT_GOALS)) and ex['objective'] in live | {train.RULE_GOAL}, ex
     assert 'trail_error' not in first, first.get('trail_error')
     assert {g[0] for g in train.TRAIL_GOALS} <= set(ex['objectives'])
-    # PR #125: the live goal is the best mean check over this and past trainings, not the best choice value (that
-    # assertion passed only by chance); the trailing goals are report only
-    assert ex['objective'] == ex['pick']['goal'] == max(ex['pick']['mean'], key=ex['pick']['mean'].get)
-    assert ex['choice'] == ex['objectives'][ex['objective']]['choice']
-    assert set(ex['goal_titles']) == set(ex['objectives']) and ex['loss'] in train.EXIT_OBJECTIVES
-    assert m['fit_end'] == end - 3600 - 120 * 60                       # trained up to now - label horizon
-    assert not any(n.endswith('_known') for n in m['names'] + m['exit_names'])
+    assert ex['objective'] == ex['pick']['goal'] and train.RULE_GOAL in ex['pick']['mean']
+    assert set(ex['objectives']) | {train.RULE_GOAL} == set(ex['goal_titles'])
+    # trained up to now - label horizon (fast: now - 15 min)
+    assert m['fit_end'] == end - 3600 - {'rel': 120, 'goal': 240, 'fast': 15}[train.target_of(first['recipe'])] * 60
+    assert not any(n.endswith('_known') for n in m['names'] + (m['exit_names'] or []))
     assert not any(n.startswith('book_') or n.startswith('liq_') for n in m['names'])   # never recorded here
     long = train.run_long(s, store, now=end - 3600, universe=syms)
     assert long['variants']['d5'].get('rows'), long
@@ -829,9 +839,13 @@ def test_hourly_training_end_to_end(tmp_path, monkeypatch):
     assert train.working('goal_d5')[1]['fit_end'] == end - 3600 - 240 * 60
     second = train.run(s, store, now=end, universe=syms)
     assert 'error' not in second, second
+    if exit_ is not None:      # forward hours of the recipe in work also scored without exit AI (audit P7)
+        fw = second['exit_forward']
+        assert fw is None or set(fw) == {'ai', 'rule', 'hours'}
     ledger = json.loads((home / 'ledger.json').read_text())
     assert ledger['d3']['entries'] and ledger['d3']['entries'][-1]['hi'] == end - 120 * 60
     assert ledger['goal_d3']['until'] == end - 240 * 60             # scored only where its 4 h labels are complete
+    assert ledger['fast_d3']['until'] == end - 120 * 60 and ledger['fast_d3']['entries']
     champ2 = json.loads((home / 'models' / 'champion.json').read_text())
     assert champ2['version'] == ('v1.1' if second['recipe'] == first['recipe'] else 'v2.0')
     assert ledger['d5']['entries']                                    # long model: forward test after its training
@@ -1006,3 +1020,19 @@ def test_paper_pauses_a_coin_after_any_close(tmp_path):
         assert paper.can_open('A', 'XUSDT', 2.0, 1300.0 + s.pause_after_close_s - 1)
         assert paper.can_open('A', 'XUSDT', 2.0, 1300.0 + s.pause_after_close_s + 1) is None
         assert paper.can_open('B', 'XUSDT', 2.0, 1301.0) is None
+
+
+def test_stale_train_lock_of_a_gone_process_is_taken_over(tmp_path, monkeypatch):
+    import os, subprocess, sys
+    from backend.vivaly import train
+    monkeypatch.setattr(train, 'LOCK', tmp_path / 'train.lock')
+    p = subprocess.Popen([sys.executable, '-c', 'pass']); p.wait()          # a finished process: its PID is gone
+    train.LOCK.write_text(str(p.pid), encoding='ascii')
+    assert not train.lock_holder_alive()
+    train.LOCK.write_text(str(os.getpid()), encoding='ascii')               # this process runs: lock is valid
+    assert train.lock_holder_alive()
+    train.LOCK.write_text('', encoding='ascii')                             # old lock without a PID: valid until 6 h old
+    assert train.lock_holder_alive()
+    old = train.time.time() - 7 * 3600
+    os.utime(train.LOCK, (old, old))
+    assert not train.lock_holder_alive()

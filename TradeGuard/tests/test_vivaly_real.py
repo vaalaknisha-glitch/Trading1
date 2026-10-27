@@ -384,3 +384,143 @@ def test_close_from_outside_is_not_booked_as_a_stop(setup):
         (t,) = r.store.trades('REAL')
         assert t['reason'] == 'EXCHANGE_CLOSE' and t['pnl'] > 0
     run(go())
+
+
+def _offline(fake):
+    """Makes the fake exchange unreachable while fake.down is True (no internet)."""
+    fake.down = False
+    call = fake.call
+
+    async def maybe(method, path, params=None, signed=True):
+        if fake.down:
+            raise LiveError('NETWORK', f'ConnectError, {method} {path}')
+        return await call(method, path, params, signed)
+    fake.call = maybe
+
+
+async def _loop_for(r, seconds):
+    task = asyncio.create_task(r.loop(wait=0.01))
+    await asyncio.sleep(seconds)
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
+
+
+def test_lost_internet_pauses_entries_and_they_come_back_by_themselves(setup):
+    """Owner 27.10: internet off for 10 minutes with the PC on -> real goes on by itself afterwards."""
+    r, fake = setup
+    _offline(fake)
+
+    async def go():
+        await r.connect('k', 's')
+        await r.arm(True)
+        fake.down = True
+        await _loop_for(r, 0.1)                   # syncs fail: entries pause, but stay wanted
+        assert not r.armed and r.store.get('entries_on') and r.link_down and 'Нет связи' in r.note
+        fake.down = False
+        await _loop_for(r, 0.1)
+        assert r.armed and r.link_down is None and 'обрыва связи' in r.note
+    run(go())
+
+
+def test_losing_stop_during_the_outage_still_stops_the_bot(setup):
+    r, fake = setup
+    _offline(fake)
+
+    async def go():
+        await r.configure(dict(margin_usdt=10, leverage=1, active_bots=1, stop_after_stop=True))
+        await r.connect('k', 's')
+        await r.arm(True)
+        assert await r.enter('ABCUSDT', 'LONG', 2.0, {})
+        qty = r.state['positions']['ABCUSDT']['qty']
+        fake.down = True
+        await _loop_for(r, 0.1)
+        fake.down = False
+        fake.price = 97.9                         # the exchange stop fired while the link was down
+        await fake.call('POST', '/fapi/v1/order', dict(symbol='ABCUSDT', side='SELL', quantity=qty,
+                                                       positionSide='BOTH', newClientOrderId='stop1'))
+        fake.algos.clear()
+        await _loop_for(r, 0.1)
+        assert not r.armed and not r.store.get('entries_on') and 'после стопа' in r.note and r.link_down is None
+    run(go())
+
+
+def test_saved_key_is_connected_again_when_the_internet_comes_back(setup, monkeypatch, tmp_path):
+    """PC rebooted, the scanner started before the internet: the saved key is retried until it connects."""
+    r, fake = setup
+    _offline(fake)
+    monkeypatch.setattr(real_mod.keystore, 'saved', lambda: True)
+    monkeypatch.setattr(real_mod.keystore, 'load', lambda: ('k', 's'))
+
+    async def go():
+        await r.connect('k', 's')
+        await r.arm(True)
+        await r.shutdown()
+        again = real_mod.Real(Settings(), path=tmp_path / 'real.sqlite')
+        again.RETRY_NET_S = 0
+        fake.down = True
+        await _loop_for(again, 0.1)
+        assert again.client is None and 'пробую снова' in again.note
+        fake.down = False
+        await _loop_for(again, 0.1)
+        assert again.client is not None and again.armed
+        await again.disconnect()                  # the owner's «Отключить» is final: no reconnect
+        await _loop_for(again, 0.1)
+        assert again.client is None and not again.armed
+    run(go())
+
+
+def half_exits(fake, times):
+    """Exit market orders fill only half of the asked quantity (`times` of them)."""
+    real_call, left = fake.call, [times]
+
+    async def call(method, path, params=None, signed=True):
+        if path == '/fapi/v1/order' and method == 'POST' and fake.amt and left[0]:
+            left[0] -= 1
+            params = dict(params, quantity=real_mod.quantize(float(params['quantity']) / 2, '0.001'))
+        return await real_call(method, path, params, signed)
+
+    fake.call = call
+
+
+def test_partly_filled_close_sends_the_rest_at_market(setup):
+    """Owner 27.10: after a close order filled in part, the rest is closed at market, nothing stays open."""
+    r, fake = setup
+
+    async def go():
+        await r.connect('k', 's')
+        await r.arm(True)
+        assert await r.enter('ABCUSDT', 'LONG', 2.0, {})
+        half_exits(fake, 1)
+        fake.price = 101.0
+        await r.ai_close('ABCUSDT')
+        assert fake.amt == 0
+        await r.reconcile()
+        (t,) = r.store.trades('REAL')
+        assert t['reason'] == 'AI_EXIT' and t['pnl'] > 0 and r.armed
+    run(go())
+
+
+def test_close_left_in_part_keeps_a_stop_for_the_rest_and_finishes_on_sync(setup):
+    r, fake = setup
+
+    async def go():
+        await r.connect('k', 's')
+        await r.arm(True)
+        assert await r.enter('ABCUSDT', 'LONG', 2.0, {})
+        half_exits(fake, 3)                      # three orders in a row fill only half
+        await r.ai_close('ABCUSDT')
+        p = r.state['positions']['ABCUSDT']
+        assert fake.amt > 0 and float(p['qty']) == pytest.approx(fake.amt) and not p.get('closing')
+        (stop,) = fake.algos.values()
+        assert float(stop['quantity']) == pytest.approx(fake.amt)      # the exchange stop covers exactly the rest
+        p['closing'] = True                      # e.g. the scanner stopped right there: the next sync closes the rest
+        await r.reconcile()
+        assert fake.amt == pytest.approx(0) and r.armed
+        fake.amt = 0.0                           # float noise of the fake exchange
+        await r.reconcile()
+        (t,) = r.store.trades('REAL')
+        assert t['reason'] == 'AI_EXIT'
+    run(go())

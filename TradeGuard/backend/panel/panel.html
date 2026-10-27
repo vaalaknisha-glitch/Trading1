@@ -214,7 +214,7 @@ nav .bell{position:relative}
         <div id="rmsg" class="fn"></div></div>
       <div class="card"><h3>Запуск</h3>
         <div class="lnk"><code>C:\Trading\Vivaly BOT.bat</code><span>включает всё сразу и открывает этот пульт</span><code>Restart-Panel.bat</code><span>перезапустить пульт (после обновления)</span><code>Install-Restart-Helper.bat</code><span>заново установить помощник и сторожа</span></div>
-        <div class="fn">После запуска реальная торговля всегда выключена, пока вы не нажмёте «Запустить» во вкладке «Реальная торговля». Остальные батники в папке TradeGuard нужны только для отдельных случаев.</div></div>
+        <div class="fn">После перезапуска реальные входы включаются сами, только если были включены до него (и не было убыточной сделки, после которой бот останавливается). Если были выключены — остаются выключенными до кнопки «Запустить». Остальные батники в папке TradeGuard нужны только для отдельных случаев.</div></div>
     </div>
     <div class="card" id="snd" style="margin-top:12px"><h3><span><span class="dot" id="sndDot"></span>Звук при сделках</span></h3>
       <div class="fn" style="margin:0 0 10px;font-size:13px">Звук играет прямо на компьютере (через колонки Windows), когда бот открывает или закрывает сделку. Работает, даже если окно пульта свёрнуто или закрыто — нужен только запущенный пульт (сторож его поднимает сам). Проверка новых сделок каждые 3 секунды. Торговлю это не затрагивает. Настройки сохраняются сразу.</div>
@@ -392,11 +392,13 @@ function renderSum(){
 
 // ---- Служебное: журнал помощника ----
 let logLines=[];
-const SVC={scanner:'модуль реальной торговли',panel:'пульт',vivaly:'сканер',capitulation:'«Капитуляция» (удалена)',flow:'запись рыночных данных',disk:'диск'};
+const SVC={scanner:'модуль реальной торговли',panel:'пульт',vivaly:'сканер',vivaly_status:'статус сканера',training:'обучение ИИ',capitulation:'«Капитуляция» (удалена)',flow:'запись рыночных данных',disk:'диск'};
 const ACT={'vivaly.restart':'Перезапуск сканера','multi_market.restart':'Перезапуск модуля реальной торговли','multi_market.stop':'Остановка модуля реальной торговли','multi_market.start':'Запуск модуля реальной торговли','capitulation.restart':'Перезапуск «Капитуляции»','rotation.update':'Обновление ротации'};
 function logParse(l){const m=/^(\d{4})-(\d\d)-(\d\d) (\d\d:\d\d:\d\d) (.*)$/.exec(l);if(!m)return {t:'',ev:'',st:'',det:l,ok:false};
   const t=`${m[3]}.${m[2]}.${m[1]} ${m[4]}`,x=m[5];let r;
   if(r=/^watchdog: (\w+) ok$/.exec(x))return {t,ev:`Сторож: ${SVC[r[1]]||r[1]} в норме`,st:'ok',det:'',ok:true};
+  if(r=/^watchdog: git_sync (.*)$/.exec(x))return {t,ev:'Сверка кода с GitHub',st:/^fetch 0; reset 0$/.test(r[1])?'ok':'bad',det:r[1]};
+  if(r=/^watchdog: (\w+) ВНИМАНИЕ: (.*)$/.exec(x))return {t,ev:`Сторож: ${SVC[r[1]]||r[1]} — внимание`,st:'warn',det:r[2]};
   if(r=/^watchdog: daily backup exit (\d+) (.*)$/.exec(x))return {t,ev:r[1]==='0'?'Бекап сделан':'Бекап: ошибка',st:r[1]==='0'?'ok':'bad',det:r[2]};
   if(r=/^watchdog: (\w+)(?: server)? was down, started (.*)$/.exec(x))return {t,ev:`Сторож: ${SVC[r[1]]||r[1]} был выключен — запущен`,st:'warn',det:r[2]};
   if(r=/^helper started, actions: (.*)$/.exec(x))return {t,ev:'Помощник перезапуска запущен',st:'',det:r[1]};

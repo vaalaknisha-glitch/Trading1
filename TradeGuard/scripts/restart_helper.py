@@ -1,20 +1,24 @@
 """Restart helper: lets Claude run a short whitelist of PAPER-bot actions by dropping a flag file.
 
 Runs hidden (pythonw) at Windows logon. Every 15 s it looks into data/control/:
-  vivaly.restart        -> stops the new AI bot (port 8800) and starts it again (real entries stay off until «Запустить»)
+  vivaly.restart        -> stops the new AI bot (port 8800) and starts it again (real entries come back on by themselves
+                           only if they were on before the restart, owner 27.10)
 The flag is deleted before acting; the outcome is appended to data/control/restart.log (over 5 MB -> restart.log.1).
 Nothing else can be triggered: unknown files are ignored.
 
 Watchdog (owner's decision 15.10.2026), every 2 minutes; writes data/control/health.json, logs only changes:
   - panel server (port 8790) down -> started (read-only viewer).
-  - new AI bot (port 8800) down on two checks in a row -> started (real entries stay off until «Запустить»).
+  - new AI bot (port 8800) down on two checks in a row -> started (real entries back on only if they were on before).
+  - new AI bot answers but its status.json is older than 10 min, or no training finished for 3 h while none runs
+    -> log line only (nothing is restarted: the owner decides).
   - flow recorder: its lock file is free (process gone) -> started via its Windows task (direct start as a fallback).
   - at most 3 automatic starts per service per hour.
   - free disk space < 30 GB -> log line.
   - once a day after 04:00 -> scripts/backup_project.py (zip without large databases, last 5 kept)
-    and raw flow recordings older than FLOW_KEEP_DAYS are deleted (data/flow/YYYY-MM-DD, owner's decision 26.10.2026);
-    if the C:/Trading folder is a git copy (Setup-Git.bat), git learns the current GitHub version (fetch + reset --mixed:
-    files on disk are never changed, only git's index), so differences between this PC and GitHub are visible.
+    and raw flow recordings older than FLOW_KEEP_DAYS are deleted (data/flow/YYYY-MM-DD, owner's decision 26.10.2026).
+  - every hour, if the C:/Trading folder is a git copy (Setup-Git.bat), git learns the current GitHub version (fetch +
+    reset --mixed: files on disk are never changed, only git's index), so differences between this PC and GitHub are
+    visible the same day (27.10: it was daily, so `git status` listed every PR merged since 04:00). Logged on change.
 The old scanner (port 8780, backend.multi_market) was removed on 26.10.2026.
 Bots are started with CREATE_BREAKAWAY_FROM_JOB when Windows allows it: stopping the helper's task does not kill them.
 """
@@ -103,6 +107,10 @@ BACKUP_AFTER_HOUR = 4
 FLOW = ROOT / "data" / "flow"
 FLOW_KEEP_DAYS = 14
 HEALTH = CTRL / "health.json"
+VIVALY_HOME = ROOT / "data" / "vivaly"
+STATUS_STALE_S = 600         # vivaly rewrites status.json every few seconds
+TRAIN_STALE_S = 3 * 3600     # hourly training: 3 h without a finished one (and none running) is worth a look
+GIT_EVERY_S = 3600
 SERVICES = {  # name: (lock file held by the running bot, Windows task, module)
     "flow": (ROOT / "data" / "flow" / "recorder.lock", "TradeGuard-Flow-Recorder", "backend.flow_recorder"),
 }
@@ -143,9 +151,9 @@ def flow_cleanup(today: dt.date | None = None) -> None:
         log(f"watchdog: flow recordings older than {FLOW_KEEP_DAYS} days deleted: {gone[0]}..{gone[-1]} ({len(gone)} days)")
 
 
-def git_sync() -> None:
+def git_sync() -> str | None:
     if not (ROOT.parent / ".git").is_dir():
-        return
+        return None
     git = shutil.which("git") or r"C:\Program Files\Git\cmd\git.exe"
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}  # never pop up a login window
     out = []
@@ -156,7 +164,7 @@ def git_sync() -> None:
         if r.returncode:
             out.append(" ".join(r.stderr.split())[:200])
             break
-    log("watchdog: git sync " + "; ".join(out))
+    return "; ".join(out)
 
 
 class Watchdog:
@@ -164,6 +172,7 @@ class Watchdog:
         self.state: dict = {}
         self.vivaly_down = 0
         self.starts: dict[str, list[float]] = {}
+        self.next_git = 0.0
         try:
             self.last_backup = json.loads(HEALTH.read_text(encoding="utf-8")).get("last_backup_date")
         except Exception:
@@ -209,6 +218,34 @@ class Watchdog:
             log(f"watchdog: vivaly was down, {start_vivaly()}")
             self.state["vivaly"] = "started by watchdog"
 
+    def vivaly_fresh(self) -> None:
+        """Port open is not enough: a hung bot keeps the port. Report-only, nothing is restarted."""
+        if not port_open(8800):
+            return
+        now = time.time()
+        try:
+            age = now - (VIVALY_HOME / "status.json").stat().st_mtime
+        except OSError:
+            age = None
+        self.note("vivaly_status", "ok" if age is not None and age < STATUS_STALE_S else
+                  f"ВНИМАНИЕ: сканер не обновлял свой статус {'?' if age is None else round(age / 60)} мин (завис?)")
+        try:
+            done = now - (VIVALY_HOME / "training.json").stat().st_mtime
+        except OSError:
+            return  # no training yet (fresh install)
+        if (VIVALY_HOME / "train.lock").exists():
+            self.note("training", "ok")
+        else:
+            self.note("training", "ok" if done < TRAIN_STALE_S else f"ВНИМАНИЕ: обучение ИИ не завершалось {done / 3600:.1f} ч")
+
+    def git(self) -> None:
+        if time.time() < self.next_git:
+            return
+        self.next_git = time.time() + GIT_EVERY_S
+        out = git_sync()
+        if out is not None:
+            self.note("git_sync", out)
+
     def service(self, name: str) -> None:
         lock, task, module = SERVICES[name]
         if not lock_free(lock):
@@ -242,13 +279,12 @@ class Watchdog:
         out = " ".join((r.stdout + " " + r.stderr).split())[:300]
         log(f"watchdog: daily backup exit {r.returncode} {out}")
         flow_cleanup()
-        git_sync()
 
     def check(self) -> None:
         extra = {}
         steps = [("panel", self.panel),
-                 ("vivaly", self.vivaly), ("flow", lambda: self.service("flow")),
-                 ("backup", self.backup)]
+                 ("vivaly", self.vivaly), ("vivaly_fresh", self.vivaly_fresh), ("flow", lambda: self.service("flow")),
+                 ("backup", self.backup), ("git", self.git)]
         for name, step in steps:
             try:
                 step()

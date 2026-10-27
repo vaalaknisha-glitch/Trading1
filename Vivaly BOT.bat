@@ -5,7 +5,7 @@ rem Vivaly BOT: one launcher for everything (owner's request 25.10.2026).
 rem Starts what is not running yet: restart helper + watchdog, scanner = new AI (port 8800: paper accounts A/B
 rem and real trading), market data recorder, panel (port 8790) and opens the panel window.
 rem The old scanner (port 8780) was removed on 26.10.2026.
-rem Real trading always starts OFF: new real trades only after the owner presses «Запустить» in the panel.
+rem Real trading: entries come back on by themselves only if they were on before (owner 27.10); otherwise «Запустить».
 rem Nothing that already runs is stopped or restarted, so it is safe to run it twice.
 cd /d "%~dp0TradeGuard"
 set "PYW=%~dp0TradeGuard\.venv\Scripts\pythonw.exe"
@@ -23,7 +23,7 @@ if errorlevel 1 (echo  - сторож не установлен: один раз
 netstat -ano | findstr /r /c:"127.0.0.1:8800 .*LISTENING" >nul
 if errorlevel 1 (
   start "" "%PYW%" -m backend.vivaly
-  echo  - сканер: запущен, реальная торговля ВЫКЛЮЧЕНА до кнопки «Запустить»
+  echo  - сканер: запущен; реальные входы включатся сами, только если были включены до остановки
 ) else (echo  - сканер: уже работает)
 
 schtasks /Run /TN "TradeGuard-Flow-Recorder" >nul 2>&1
