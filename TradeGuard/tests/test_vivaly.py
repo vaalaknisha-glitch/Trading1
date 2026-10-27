@@ -969,3 +969,17 @@ def test_target_names():
     assert [train.trade_of(t) for t in train.TARGETS] == ['rel', 'goal', 'rel']
     assert [train.target_of(k) for k in ('d14', 'd14_t0', 'd14_g', 'goal_d14', 'fast_d30', 'd90')] == \
         ['rel', 'rel', 'rel', 'goal', 'fast', 'rel']
+
+
+def test_trades_remember_the_exit_goal_that_managed_them(paper):
+    """Owner 27.10: open and closed trades (paper and real) say which exit goal manages / closed them."""
+    from types import SimpleNamespace
+    from backend.vivaly.engine import Engine
+    p = paper.open('A', 'BTCUSDT', 'LONG', 99.9, 100.0, 1.0, 1_790_000_000, dict(version='v9.0'))
+    real = {'DOSUSDT': dict(symbol='DOSUSDT')}
+    fake = SimpleNamespace(paper=paper, real=SimpleNamespace(state=dict(positions=real)))
+    Engine.mark_exit(fake, dict(goal='h60', version='v9.0'))
+    assert p['exit_by'] == dict(goal='h60', version='v9.0') and real['DOSUSDT']['exit_by']['goal'] == 'h60'
+    Engine.mark_exit(fake, None)          # no model yet: nothing changes
+    trade = paper.close('A', 'BTCUSDT', 100.5, 'AI_EXIT', 1_790_000_600)
+    assert trade['exit_by']['goal'] == 'h60'

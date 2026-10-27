@@ -370,11 +370,14 @@ class Engine:
             info = json.loads(p.read_text(encoding='utf8'))
             cid = info['id']
             entry, exit_, meta = train.load(cid)
-            threshold = info.get('exit_threshold') or meta.get('exit_threshold') or self.settings.exit_margin_pct
+            # 0.0 is a valid threshold picked by training: take the first value that is set (it fell through to 0.3 before)
+            threshold = next(v for v in (info.get('exit_threshold'), meta.get('exit_threshold'), self.settings.exit_margin_pct)
+                             if v is not None)
             target = meta.get('target') or train.target_of(meta.get('recipe') or meta.get('entry_variant'))
             self.model = dict(id=cid, entry=entry, exit=exit_, meta=meta, exit_threshold=float(threshold),
                               gate=train.gate_of(train.MODELS / cid, meta), version=info.get('version'), target=target,
-                              target_title=train.TARGET_TITLE.get(target), recipe=meta.get('recipe') or meta.get('entry_variant'))
+                              target_title=train.TARGET_TITLE.get(target), recipe=meta.get('recipe') or meta.get('entry_variant'),
+                              exit_goal=meta.get('exit_goal') if exit_ is not None else 'RULE')
             self.model_stamp = stamp
             self.store.event('MODEL', dict(id=cid, exit_mode=meta.get('exit_mode')))
         except Exception as exc:
@@ -590,11 +593,21 @@ class Engine:
         return [d * (mid / base - 1) * 100, best * 100, (self.feed.now() - p['opened']) / 3600, p['stop_pct'],
                 d * (mid / p['stop'] - 1) * 100, float(p['be_on']), d]
 
+    def mark_exit(self, by):
+        """Owner 27.10: every trade says which exit goal (and model version) manages it; a closed trade keeps the last one."""
+        if not by:
+            return
+        for book in list(self.paper.positions.values()) + [self.real.state['positions']]:
+            for p in book.values():
+                p['exit_by'] = by
+
     async def exits(self, boundary=None):
         self.load_model()
         if not self.model or self.model['exit'] is None:
+            self.mark_exit(self.model and dict(goal='RULE', version=self.model.get('version')))
             self.last_exit = dict(t=self.feed.now(), decisions=[], note='выход по стопу и безубытку (ИИ выхода не лучше правила)')
             return
+        self.mark_exit(dict(goal=self.model.get('exit_goal'), version=self.model.get('version')))
         symbols = sorted((self.paper.open_symbols() | set(self.real.state['positions'])) & set(self.rings))
         loop = asyncio.get_running_loop()
         rows = await asyncio.gather(*(loop.run_in_executor(self.pool, self.market_row, s) for s in symbols))
@@ -732,7 +745,7 @@ class Engine:
                     model=dict(id=m['id'], exit_mode=m['meta'].get('exit_mode'), entry_variant=m['meta'].get('entry_variant'),
                                trained=m['meta'].get('trained'), features=len(m['meta']['names']),
                                exit_threshold=m.get('exit_threshold'), version=m.get('version'), recipe=m.get('recipe'),
-                               target=m.get('target'), target_title=m.get('target_title')) if m else None,
+                               target=m.get('target'), target_title=m.get('target_title'), exit_goal=m.get('exit_goal')) if m else None,
                     training=self.training, accounts=accounts,
                     real=dict(connected=self.real.client is not None, armed=self.real.armed, note=self.real.note,
                               positions=len(self.real.state['positions']), settings=self.real.limits.model_dump()), last_round=self.last_round, last_exit=self.last_exit,
