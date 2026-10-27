@@ -414,6 +414,13 @@ class Engine:
             return
         started = time.time()
         coins = [s for s in self.universe if s in self.ready and s in self.rings]
+        # 27.10: right after a restart the coins load one by one (a few minutes); the first rounds ranked the cross-section
+        # features over 33 or 81 coins instead of 100 (13:15 and 14:30 PC). Training always sees the whole list: wait.
+        if len(coins) < 0.9 * len(self.universe):
+            self.last_round = dict(t=boundary, candidates=[], opened=[], coins=len(coins),
+                                   note=f'история монет ещё загружается ({len(coins)} из {len(self.universe)}): раунд пропущен')
+            self.round_log(dict(boundary=boundary, coins=len(coins), opened=0, seconds=0.0, skipped='loading'))
+            return
         # 27.10: when the candle stream dropped around the minute close, the coins had no closed minute and the round
         # was skipped without a word (12:40 and 12:45 PC time that day). Now: wait a few seconds for late candles, then
         # load the missing minute from REST; quotes older than 10 s are refreshed from REST as well.
