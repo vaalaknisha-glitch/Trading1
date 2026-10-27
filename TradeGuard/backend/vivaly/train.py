@@ -125,14 +125,41 @@ EXIT_LABEL_STEP = 15
 EXIT_LABEL_TARGETS = ('rel', 'goal', 'fast')
 FEW_SLOTS = (1, 3)           # evaluate_entry also reports the portfolio with this many slots (real: 1 bot)
 SIDE_LIMIT = 0.85            # side_check: one side above this share of the chosen recipe's test trades is flagged
+LOAD_SHARE = 0.8             # owner 27.10: training may use about 80 % of the PC's cores (threads(), coin_map())
+PARALLEL_MIN_COINS = 8       # coin_map: fewer coins run in this process (starting the processes costs seconds)
 PARAMS = dict(objective='huber', alpha=1.0, learning_rate=0.05, num_leaves=31, min_data_in_leaf=200,
               feature_fraction=0.5, bagging_fraction=0.7, bagging_freq=1, lambda_l2=10.0, verbose=-1)
 
 
 def threads():
-    # owner 27.10: the PC had half its cores idle during training. The trainer runs at below-normal priority (engine
-    # starts it so), so the live bot still gets the CPU first: all cores but one (was half of them)
-    return max(1, (os.cpu_count() or 2) - 1)
+    # owner 27.10: the PC had half its cores idle during training; he wants it loaded to about 80 % (LOAD_SHARE). The
+    # trainer runs at below-normal priority (engine starts it so), so the live bot still gets the CPU first
+    return max(1, int((os.cpu_count() or 2) * LOAD_SHARE))
+
+
+_SHARED = ()
+
+
+def _share(shared):
+    global _SHARED
+    _SHARED = shared
+
+
+def _call(fn, item):
+    return fn(item, *_SHARED)
+
+
+def coin_map(fn, items, *shared):
+    """[fn(item, *shared) for item in items], in order. Owner 27.10 (speed): the per-coin feature, label and replay
+    work is Python / numpy on one core, so with many coins it runs in threads() processes (the shared arguments are
+    sent to each process once). fn: a module-level function (it is sent to the processes by name)."""
+    items = list(items)
+    n = min(threads(), len(items))
+    if n < 2 or len(items) < PARALLEL_MIN_COINS:
+        return [fn(item, *shared) for item in items]
+    from concurrent.futures import ProcessPoolExecutor
+    with ProcessPoolExecutor(n, initializer=_share, initargs=(shared,)) as pool:
+        return list(pool.map(_call, [fn] * len(items), items))
 
 
 def target_of(tag):
@@ -245,6 +272,71 @@ def group_mean(groups, values, min_count=10):
     return out.astype(np.float32)
 
 
+def target_labels(targets, settings, t, x, at, raw):
+    """{target: (labels, minutes held)} of the extra targets for the rows `at` (x: filled minutes)."""
+    out = {}
+    for tg in targets:
+        if tg == 'goal':
+            s = settings.model_copy(update=dict(label_horizon_min=settings.goal_horizon_min))
+            out[tg] = labels.entry_labels(t, x, at, STOP_GRID_PCT, s, raw)
+        elif tg == 'fast':
+            out[tg] = labels.fast_labels(t, x, at, STOP_GRID_PCT, settings, raw)
+    return out
+
+
+def chunked(targets, ref, t, raw, at, settings, chunk_days):
+    """Long history: features and labels month by month (each with its warm-up before and label horizon after),
+    so memory does not grow with the length of the history."""
+    longest = max([settings.label_horizon_min] + [horizon_min(tg, settings) for tg in targets])
+    warm, after = settings.history_days * 1440, longest + 2
+    parts, labs, helds, names = [], {'LONG': [], 'SHORT': []}, {'LONG': [], 'SHORT': []}, None
+    extra = {tg: ({'LONG': [], 'SHORT': []}, {'LONG': [], 'SHORT': []}) for tg in targets}
+    for seg in np.split(at, np.flatnonzero(np.diff(at // (chunk_days * 1440))) + 1):
+        lo, hi = max(0, int(seg[0]) - warm), min(len(t), int(seg[-1]) + after)
+        part = [r[lo:hi] if r is not None else None for r in (ref['btc'], ref['eth'])]
+        names, m = features.compute(t[lo:hi], raw[lo:hi], seg - lo, *part)
+        xf = fill(raw[lo:hi])
+        lab, held = labels.entry_labels(t[lo:hi], xf, seg - lo, STOP_GRID_PCT, settings, raw[lo:hi])
+        parts.append(m)
+        for k in labs:
+            labs[k].append(lab[k])
+            helds[k].append(held[k])
+        for tg, (tl, th) in target_labels(targets, settings, t[lo:hi], xf, seg - lo, raw[lo:hi]).items():
+            for k in tl:
+                extra[tg][0][k].append(tl[k])
+                extra[tg][1][k].append(th[k])
+    return (names, np.vstack(parts), {k: np.vstack(v) for k, v in labs.items()},
+            {k: np.vstack(v) for k, v in helds.items()},
+            {tg: ({k: np.vstack(v) for k, v in a.items()}, {k: np.vstack(v) for k, v in b.items()})
+             for tg, (a, b) in extra.items()})
+
+
+def coin_rows(item, store, span, start, end, settings, every_min, sparse_before, sparse_min, chunk_days, ref, targets):
+    """One coin of a Dataset (run by coin_map): (symbol, decision minutes, decision times, feature names, features,
+    labels, minutes held, extra targets' labels) or None when it has no decision rows. item: (symbol, days it was in
+    the list or None)."""
+    sym, member_days = item
+    t, raw = store.load(sym, *span)
+    if not len(t) or np.isfinite(raw[:, C['close']]).sum() < 1440 * 3:
+        return None
+    step = np.where(t < sparse_before, sparse_min, every_min) if sparse_before else every_min
+    at = np.flatnonzero((t >= start) & (t < end) & ((t + 60) % (step * 60) == 0) & np.isfinite(raw[:, C['close']]))
+    at = at[at >= 1440]
+    if member_days is not None:      # only the days the coin was in the list (no survivors-only training)
+        days = np.fromiter(member_days, np.int64)
+        at = at[np.isin((t[at] + 60) // 86400, days)]
+    if not len(at):
+        return None
+    if end - start <= 60 * 86400:
+        names, m = features.compute(t, raw, at, ref['btc'], ref['eth'])
+        xf = fill(raw)
+        lab, held = labels.entry_labels(t, xf, at, STOP_GRID_PCT, settings, raw)
+        extra = target_labels(targets, settings, t, xf, at, raw)
+    else:
+        names, m, lab, held, extra = chunked(targets, ref, t, raw, at, settings, chunk_days)
+    return sym, at, t[at] + 60, names, m, lab, held, extra
+
+
 class Dataset:
     """Feature rows at decision times for all coins, with labels (net % after costs, minutes held) for every side and
     stop level and the average of all coins at the same moment.
@@ -270,28 +362,15 @@ class Dataset:
         for tag, sym in (('btc', 'BTCUSDT'), ('eth', 'ETHUSDT')):
             t, x = store.load(sym, *self.span)
             ref[tag] = fill(x)[:, C['close']] if len(x) and np.isfinite(x[:, C['close']]).any() else None
-        for sym in symbols:
-            t, raw = store.load(sym, *self.span)
-            if not len(t) or np.isfinite(raw[:, C['close']]).sum() < 1440 * 3:
+        items = [(sym, None if members is None else tuple(members.get(sym, ()))) for sym in symbols]
+        for got in coin_map(coin_rows, items, store, self.span, start, end, settings, every_min, sparse_before,
+                            sparse_min, chunk_days, ref, self.targets):
+            if got is None:
                 continue
-            step = np.where(t < sparse_before, sparse_min, every_min) if sparse_before else every_min
-            at = np.flatnonzero((t >= start) & (t < end) & ((t + 60) % (step * 60) == 0) & np.isfinite(raw[:, C['close']]))
-            at = at[at >= 1440]
-            if members is not None:      # only the days the coin was in the list (no survivors-only training)
-                days = np.fromiter(members.get(sym, ()), np.int64)
-                at = at[np.isin((t[at] + 60) // 86400, days)]
-            if not len(at):
-                continue
-            if end - start <= 60 * 86400:
-                names, m = features.compute(t, raw, at, ref['btc'], ref['eth'])
-                xf = fill(raw)
-                lab, held = labels.entry_labels(t, xf, at, STOP_GRID_PCT, settings, raw)
-                extra = self.target_labels(t, xf, at, raw)
-            else:
-                names, m, lab, held, extra = self.chunked(t, raw, at, settings, chunk_days)
+            sym, at, tt, names, m, lab, held, extra = got
             self.names = names
             self.rows.append(m)
-            self.times.append(t[at] + 60)
+            self.times.append(tt)
             self.symbols.extend([sym] * len(at))
             for s in lab:
                 self.labels[s].append(lab[s].astype(np.float32))
@@ -318,15 +397,7 @@ class Dataset:
         self.rows = self.times = None
 
     def target_labels(self, t, x, at, raw):
-        """{target: (labels, minutes held)} of the extra targets for the rows `at` (x: filled minutes)."""
-        out = {}
-        for tg in self.targets:
-            if tg == 'goal':
-                s = self.settings.model_copy(update=dict(label_horizon_min=self.settings.goal_horizon_min))
-                out[tg] = labels.entry_labels(t, x, at, STOP_GRID_PCT, s, raw)
-            elif tg == 'fast':
-                out[tg] = labels.fast_labels(t, x, at, STOP_GRID_PCT, self.settings, raw)
-        return out
+        return target_labels(self.targets, self.settings, t, x, at, raw)
 
     def lab(self, target='rel'):
         """(labels, minutes held) of an entry target: side -> (rows x stop levels)."""
@@ -335,30 +406,7 @@ class Dataset:
         return self.tlabels[target], self.theld[target]
 
     def chunked(self, t, raw, at, settings, chunk_days):
-        """Long history: features and labels month by month (each with its warm-up before and label horizon after),
-        so memory does not grow with the length of the history."""
-        longest = max([settings.label_horizon_min] + [horizon_min(tg, settings) for tg in self.targets])
-        warm, after = settings.history_days * 1440, longest + 2
-        parts, labs, helds, names = [], {'LONG': [], 'SHORT': []}, {'LONG': [], 'SHORT': []}, None
-        extra = {tg: ({'LONG': [], 'SHORT': []}, {'LONG': [], 'SHORT': []}) for tg in self.targets}
-        for seg in np.split(at, np.flatnonzero(np.diff(at // (chunk_days * 1440))) + 1):
-            lo, hi = max(0, int(seg[0]) - warm), min(len(t), int(seg[-1]) + after)
-            ref = [r[lo:hi] if r is not None else None for r in (self.ref['btc'], self.ref['eth'])]
-            names, m = features.compute(t[lo:hi], raw[lo:hi], seg - lo, *ref)
-            xf = fill(raw[lo:hi])
-            lab, held = labels.entry_labels(t[lo:hi], xf, seg - lo, STOP_GRID_PCT, settings, raw[lo:hi])
-            parts.append(m)
-            for k in labs:
-                labs[k].append(lab[k])
-                helds[k].append(held[k])
-            for tg, (tl, th) in self.target_labels(t[lo:hi], xf, seg - lo, raw[lo:hi]).items():
-                for k in tl:
-                    extra[tg][0][k].append(tl[k])
-                    extra[tg][1][k].append(th[k])
-        return (names, np.vstack(parts), {k: np.vstack(v) for k, v in labs.items()},
-                {k: np.vstack(v) for k, v in helds.items()},
-                {tg: ({k: np.vstack(v) for k, v in a.items()}, {k: np.vstack(v) for k, v in b.items()})
-                 for tg, (a, b) in extra.items()})
+        return chunked(self.targets, self.ref, t, raw, at, settings, chunk_days)
 
     def load(self, sym):
         t, raw = self.store.load(sym, *self.span)
@@ -1324,13 +1372,17 @@ def pick_exit_goal(goals, past, rule=None):
                 mean={g: m for g, (m, _) in means.items()})
 
 
+def coin_features(item, store, span, ref):
+    """Features of one coin at the minutes p (run by coin_map). item: (symbol, p)."""
+    sym, p = item
+    t, raw = store.load(sym, *span)
+    return features.compute(t, raw, p, ref['btc'], ref['eth'])
+
+
 def exit_matrix(data, rows, states):
-    names, parts = None, []
-    for (sym, p), st in zip(rows, states):
-        t, raw = data.load(sym)
-        names, m = features.compute(t, raw, p, data.ref['btc'], data.ref['eth'])
-        parts.append(np.hstack([m, st]))
-    return (names or []) + STATE, parts
+    got = coin_map(coin_features, rows, data.store, data.span, data.ref)
+    names = got[-1][0] if got else None
+    return (names or []) + STATE, [np.hstack([m, st]) for (_, m), st in zip(got, states)]
 
 
 def evaluate_exit(pred, test, part, settings, threshold=None, lam=None):
