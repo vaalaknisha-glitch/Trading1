@@ -341,3 +341,46 @@ def test_stop_while_scanner_was_down_blocks_resume(setup, tmp_path):
         await again.resume()
         assert not again.armed and 'после стопа' in again.note
     run(go())
+
+
+def test_start_does_not_override_a_stop_the_sync_just_found(setup):
+    """Audit 27.10: arm() syncs first; a losing stop booked there must not be overridden by the same start."""
+    r, fake = setup
+
+    async def go():
+        await r.configure(dict(margin_usdt=10, leverage=1, active_bots=1, stop_after_stop=True))
+        await r.connect('k', 's')
+        await r.arm(True)
+        assert await r.enter('ABCUSDT', 'LONG', 2.0, {})
+        qty = r.state['positions']['ABCUSDT']['qty']
+        fake.price = 97.9                         # the exchange stop fires, the scanner has not synced yet
+        await fake.call('POST', '/fapi/v1/order', dict(symbol='ABCUSDT', side='SELL', quantity=qty,
+                                                       positionSide='BOTH', newClientOrderId='stop1'))
+        fake.algos.clear()
+        with pytest.raises(LiveError):
+            await r.arm(True)                     # e.g. resume() after a restart, or a second press
+        assert not r.armed and not r.store.get('entries_on') and 'после стопа' in r.note
+        (t,) = r.store.trades('REAL')
+        assert t['reason'] == 'STOP'
+        await r.arm(True)                         # the owner saw the note and starts again: now it works
+        assert r.armed
+    run(go())
+
+
+def test_close_from_outside_is_not_booked_as_a_stop(setup):
+    """Audit 27.10: a trade closed in the Binance app ended in profit far from the stop: «закрыта не ботом», not «стоп»."""
+    r, fake = setup
+
+    async def go():
+        await r.connect('k', 's')
+        await r.arm(True)
+        assert await r.enter('ABCUSDT', 'LONG', 2.0, {})
+        qty = r.state['positions']['ABCUSDT']['qty']
+        fake.price = 101.0
+        await fake.call('POST', '/fapi/v1/order', dict(symbol='ABCUSDT', side='SELL', quantity=qty,
+                                                       positionSide='BOTH', newClientOrderId='byhand'))
+        fake.algos.clear()
+        await r.reconcile()
+        (t,) = r.store.trades('REAL')
+        assert t['reason'] == 'EXCHANGE_CLOSE' and t['pnl'] > 0
+    run(go())

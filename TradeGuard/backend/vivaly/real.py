@@ -15,7 +15,8 @@ Safety, as in the old real module (the old scanner's binance_live.py; its Binanc
 - margin mode is the owner's choice (isolated by default, or cross); the liquidation check stays the isolated one, which
   is the stricter of the two;
 - «после стопа: остановить» (owner 26.10, off by default): a losing trade closed by the bot (exchange stop or exit AI;
-  owner 27.10: the bot kept trading after a losing exit-AI close) switches new entries off until «Запустить»;
+  owner 27.10: the bot kept trading after a losing exit-AI close) or closed from outside switches new entries off until
+  «Запустить»; a start that finds such a trade while syncing refuses, so the owner sees it instead of it being overridden;
 - open trades are always managed (exchange stop, break-even, exit AI) whether entries are on or off; after a restart new
   entries come back on by themselves only if they were on when the scanner stopped (owner 27.10) and the start checks pass.
 """
@@ -75,6 +76,7 @@ class Real:
         self.skipped = []
         self.be_tasks = {}
         self.hedge = False
+        self.stops = 0               # how often a protection switched new entries off (see arm())
 
     def pside(self, side):
         return side if self.hedge else 'BOTH'
@@ -82,9 +84,13 @@ class Real:
     def save(self):
         self.store.set('state', self.state)
 
-    def disarm(self):
-        """New entries off; also after a restart (the owner's «Запустить» is needed again)."""
+    def disarm(self, protective=False):
+        """New entries off; also after a restart (the owner's «Запустить» is needed again).
+        protective: a safety switched them off (a losing trade, a position changed by someone else), so a start that
+        runs into it must refuse instead of turning entries on again (audit 27.10)."""
         self.armed = False
+        if protective:
+            self.stops += 1
         if self.store.get('entries_on'):
             self.store.set('entries_on', False)
 
@@ -143,7 +149,15 @@ class Real:
                 return
             if not self.client:
                 raise LiveError('CONNECT_KEY_FIRST')
+            stops = self.stops
             await self.reconcile()
+            # The sync may switch entries off itself (a losing trade booked only now, a position changed by someone
+            # else). Arming on would silently override that protection, so the start refuses: the note says what
+            # happened and «Запустить» works on the second press (audit 27.10).
+            if self.stops != stops:
+                raise LiveError('STOPPED_WHILE_STARTING')
+            if any(p.get('uncertain') for p in self.state['positions'].values()):
+                raise LiveError('POSITION_CHANGED_OUTSIDE')
             if self.state['intents']:
                 raise LiveError('UNRESOLVED_ORDER')
             await self.ensure_exclusive()
@@ -510,9 +524,11 @@ class Real:
                 continue
             expected = float(p['qty']) * (1 if p['side'] == 'LONG' else -1)
             if abs(amount - expected) > abs(expected) * 1e-6:
-                self.disarm()
+                self.disarm(protective=True)
                 p['uncertain'] = True
                 self.note = f'Позиция {sym} изменена не ботом; новые входы остановлены'
+            else:
+                p.pop('uncertain', None)
             p['unrealized'] = float(row.get('unRealizedProfit', 0))
             if p.get('guard') not in algos:
                 p.pop('exchange_stop', None)
@@ -554,7 +570,7 @@ class Real:
         exits = [r for r in fills if r['orderId'] != p['entry_order_id']]
         qty = sum(float(r['qty']) for r in exits)
         exit_price = sum(float(r['price']) * float(r['qty']) for r in exits) / qty if qty else None
-        reason = p.get('close_reason') or ('BREAKEVEN' if p['be_on'] else 'STOP')
+        reason = p.get('close_reason') or self.closed_by(p, exit_price)
         pnl = gross - fees + funding
         d = 1 if p['side'] == 'LONG' else -1
         trade = {k: v for k, v in p.items() if k not in ('closing', 'flat_seen')}
@@ -569,14 +585,25 @@ class Real:
         self.state['pauses'] = {s: u for s, u in self.state['pauses'].items() if u > now}
         # any losing trade the bot closed counts, the exchange stop and the exit AI alike (owner 27.10); also when it was
         # booked right after a restart, before entries came back on
-        if reason in ('STOP', 'AI_EXIT') and pnl < 0 and self.limits.stop_after_stop and (self.armed or self.store.get('entries_on')):
-            self.disarm()
-            how = 'стоп на бирже' if reason == 'STOP' else 'выход ИИ'
+        if reason in ('STOP', 'AI_EXIT', 'EXCHANGE_CLOSE') and pnl < 0 and self.limits.stop_after_stop \
+                and (self.armed or self.store.get('entries_on')):
+            self.disarm(protective=True)
+            how = {'STOP': 'стоп на бирже', 'AI_EXIT': 'выход ИИ'}.get(reason, 'закрыта не ботом')
             self.note = f'Остановлено после стопа: убыточная сделка {p["symbol"].removesuffix("USDT")} ({how}, {pnl:+.2f} USDT), ' \
                         'ваша настройка. Нажмите «Запустить», чтобы продолжить'
             self.store.event('REAL_STOPPED_AFTER_STOP', dict(symbol=p['symbol'], pnl=pnl, reason=reason))
         self.save()
         self.store.event('REAL_CLOSE', dict(symbol=p['symbol'], reason=reason, pnl=pnl))
+
+    @staticmethod
+    def closed_by(p, exit_price):
+        """A position the bot did not close itself: its stop on the exchange, or a close from outside (the owner in the
+        Binance app, the exchange). Honest statistics need the difference: a trade that ended far from the stop, in
+        profit, is not a stop (audit 27.10). Stop fills can slip past the level, which stays on the stop side here."""
+        d = 1 if p['side'] == 'LONG' else -1
+        if exit_price is None or d * (exit_price - p['stop']) <= abs(p['stop']) * 0.003:
+            return 'BREAKEVEN' if p['be_on'] else 'STOP'
+        return 'EXCHANGE_CLOSE'
 
     async def loop(self):
         """Reconnect a saved key at start (entries back on only if they were on before) and keep the account in sync."""
