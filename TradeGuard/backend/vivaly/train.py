@@ -30,6 +30,10 @@ from . import features, labels, universe
 
 MODELS = HOME / 'models'
 RECIPE_MODELS = MODELS / 'recipes'
+# Owner 27.10 (training audit): a fast recipe trades a model that learned up to the last minutes, but its trades are
+# scored only 6 h later (stop / break-even), when the next hours' model has replaced it; the forward test scores the
+# same recipe learned up to the end of a whole trade, kept in this subfolder.
+SCORED = 'scored'
 REPORT = HOME / 'training.json'
 HISTORY = HOME / 'training_history.jsonl'
 LEDGER = HOME / 'ledger.json'
@@ -41,12 +45,12 @@ NEEDED = ('m5_atr_14', 'm60_atr_14')       # entry_extra uses them
 DROP = ('book_known', 'liq_known')          # "this row is from the last days" flags, never learned
 MIN_FINITE = 0.5                            # a feature is used only when known on at least half of the training rows
 # recipe: (tag, days, time cost % per hour held; None = settings.hold_cost_pct_per_h)
-VARIANTS = (('d7', 7, None), ('d14', 14, None), ('d30', 30, None), ('d14_t0', 14, 0.0), ('d14_t15', 14, 0.15),
-            ('d14_g', 14, None))
+VARIANTS = (('d7', 7, None), ('d14', 14, None), ('d30', 30, None), ('d14_t0', 14, 0.0), ('d14_t15', 14, 0.15))
 # Owner 26.10 (overnight review): the entry AI learns "better than the typical coin", so it also entered when every coin
 # was expected to lose. A gated recipe uses the same entry model as its base recipe plus a second model of the plain
 # net result after costs (no market subtracted), and enters only when that one also expects at least min_net_pct.
-GATED = {'d14_g': 'd14'}
+# Owner 27.10 (training audit): d14_g removed, 0 forward trades in 19 h; the mechanism stays for a new gated recipe.
+GATED = {}
 # Owner 26.10 (thread "Choose new AI models and training approaches"): three entry targets compete. 'rel' (the
 # recipes above: better than the typical coin), 'goal' (plain net result after costs, held with stop / break-even up
 # to goal_horizon_min) and 'fast' (+fast_take_pct net before the stop within fast_horizon_min, else closed at market).
@@ -61,7 +65,8 @@ MIN_FORWARD_TRADES = 30      # ... and on the forward test
 BIAS_PRIOR = 50              # level_bias: a level's correction is shrunk as if it had this many more trades at 0
 # Owner 26.10: also long history so the AI sees other market regimes: 60, 90 ... 360 days, each as soon as the
 # background download reaches it; decisions every 15 min for the last 30 days and every 60 min before that (memory).
-LONG_VARIANTS = tuple((f'd{d}', d, None) for d in range(60, 361, 30))
+# Owner 27.10 (training audit): d150 ... d330 removed, 0 forward trades and most of the long run's hour.
+LONG_VARIANTS = tuple((f'd{d}', d, None) for d in (60, 90, 120, 360))
 # owner 27.10: the other entry targets learn from the long history too
 LONG_VARIANTS += tuple((f'{t}_d{d}', d, 0.0) for t in ('goal', 'fast') for d in (90, 180, 360))
 LONG = MODELS / 'long'
@@ -660,9 +665,13 @@ def gate_of(folder_or_tag, meta):
     return lgb.Booster(model_file=str(folder / 'gate.txt')), meta['gate_names']
 
 
-def working(tag):
-    """The recipe's newest working model: (booster, meta) or None. meta: names, fit_end (last decision it learned)."""
-    got = load_booster((LONG if tag in dict((t, d) for t, d, _ in LONG_VARIANTS) else RECIPE_MODELS) / tag)
+def working(tag, scored=False):
+    """The recipe's newest working model: (booster, meta) or None. meta: names, fit_end (last decision it learned).
+    scored: the model the forward test scores (see SCORED), where the recipe has one."""
+    folder = (LONG if tag in dict((t, d) for t, d, _ in LONG_VARIANTS) else RECIPE_MODELS) / tag
+    if scored and (folder / SCORED).exists():
+        folder = folder / SCORED
+    got = load_booster(folder)
     if got and 'fit_end' not in got[1]:
         got[1]['fit_end'] = got[1].get('train_end', 0)   # long models of PR #94/#95
     return got
@@ -744,7 +753,7 @@ def update_ledger(ledger, data, upto, settings, tags, exit_ai=None, end_data=Non
     its horizon, so a decision is scored once its whole trade is in the data."""
     keep_from = upto - settings.ledger_hours * 3600
     for tag in tags:
-        got = working(tag)
+        got = working(tag, scored=True)
         if got is None:
             continue
         model, meta = got
@@ -1101,10 +1110,16 @@ def run(settings=None, store=None, now=None, universe=None):
     longest = max(d for _, d, _ in VARIANTS)
     # the longest label (goal target) moves that target's test and training window back by the extra hours
     extra = max(horizon_min(t, settings) for t in TARGETS) * 60 - horizon
-    data = Dataset(store, symbols, train_end - 2 * extra - longest * 86400, complete, settings, members=members,
+    # the fast target's working model learns up to the last minutes (its label needs fast_horizon_min only)
+    fresh = end_data - horizon_min('fast', settings) * 60
+    data = Dataset(store, symbols, train_end - 2 * extra - longest * 86400, fresh, settings, members=members,
                    targets=TARGETS)
+    # Owner 27.10 (training audit): every recipe is tested on one common 48 h window, the one of the longest trade
+    # (goal: ends at now - 12 h), so the targets are compared on the same hours
+    common_end = min(complete, end_data - max(scored_horizon_min(t, settings) for t in TARGETS) * 60)
     report = dict(started=started, symbols=len(symbols), rows=int(len(data.time)), features=len(data.names or []),
-                  test=[test_start, test_end], train_end=train_end, fit_end=complete, variants={}, kind='hourly')
+                  test=[common_end - settings.test_hours * 3600, common_end], train_end=train_end, fit_end=complete,
+                  variants={}, kind='hourly')
     if not len(data.time):
         report['error'] = 'no data'
         return finish(report)
@@ -1138,11 +1153,12 @@ def run(settings=None, store=None, now=None, universe=None):
     for tag, days, lam in VARIANTS:
         lam = settings.hold_cost_pct_per_h if lam is None else lam
         target = target_of(tag)
-        # each target's own label horizon: its test ends where its labels are complete (goal: now - 12 h)
+        # each target's own label horizon: the working model learns up to where its labels are complete (goal:
+        # now - 12 h), the evaluation model up to the common test window
         h_t = scored_horizon_min(target, settings) * 60
         t_end = min(complete, end_data - h_t)
-        t_start = t_end - settings.test_hours * 3600
-        test_t = (data.time >= t_start) & (data.time < t_end)
+        t_start = common_end - settings.test_hours * 3600
+        test_t = (data.time >= t_start) & (data.time < common_end)
         mask = (data.time >= t_start - h_t - days * 86400) & (data.time + h_t <= t_start)
         fit = (data.time >= t_end - days * 86400) & (data.time <= t_end)
         gate = gate_work = None
@@ -1175,9 +1191,16 @@ def run(settings=None, store=None, now=None, universe=None):
             work = train_entry(X, y, wnames)
             del X, y
             works[tag] = (work, wnames)
+            if target == 'fast':
+                # Owner 27.10 (training audit): the bot trades a fast model that learned up to the last minutes; the
+                # one above (up to now - 6 h, the end of a whole trade) stays for the forward test (see SCORED)
+                fit_fresh = (data.time >= fresh - days * 86400) & (data.time <= fresh)
+                X, y, fnames = data.entry_training(fit_fresh, rng, lam, target=target)
+                fresh_work = (train_entry(X, y, fnames), fnames) if len(y) >= 5000 else None
+                del X, y
         evals[tag] = (model, names)
         scores[tag] = evaluate_entry(model, names, data, test_t, settings, lam, gate=gate, floors=True, target=target)
-        scores[tag].update(target=target, test=[t_start, t_end])
+        scores[tag].update(target=target, test=[t_start, common_end])
         # the evaluation model's optimism per choice on the test it did not see -> correction of the working model
         bias = level_bias(model, names, data, test_t, settings, lam, gate, target=target)
         wmeta = dict(names=wnames, tag=tag, days=days, lam=lam, fit_end=t_end, rows=int(fit.sum()),
@@ -1185,6 +1208,11 @@ def run(settings=None, store=None, now=None, universe=None):
         if gate_work is not None:
             wmeta['gate_names'] = gate_work[1]
             save_booster(gate_work[0], RECIPE_MODELS / tag, wmeta, name='gate')
+        if target == 'fast':
+            save_booster(work, RECIPE_MODELS / tag / SCORED, wmeta)
+            if fresh_work is not None:
+                wmeta = dict(wmeta, names=fresh_work[1], fit_end=fresh, rows=int(fit_fresh.sum()))
+                work = fresh_work[0]
         save_booster(work, RECIPE_MODELS / tag, wmeta)
         report['variants'][tag] = dict(rows=int(mask.sum()), lam=lam, level_bias=bias, gated=tag in GATED,
                                        **scores[tag])
@@ -1195,13 +1223,12 @@ def run(settings=None, store=None, now=None, universe=None):
         model, meta = got
         target = meta.get('target') or target_of(tag)
         h_t = scored_horizon_min(target, settings) * 60
-        t_end = min(complete, end_data - h_t)
-        t_start = t_end - settings.test_hours * 3600
+        t_start = common_end - settings.test_hours * 3600
         if meta['fit_end'] + h_t <= t_start:   # it has not seen the test hours
-            test_t = (data.time >= t_start) & (data.time < t_end)
+            test_t = (data.time >= t_start) & (data.time < common_end)
             r = evaluate_entry(model, meta['names'], data, test_t, settings, meta.get('lam'), target=target)
             if r.get('total') is not None:
-                r.update(target=target, test=[t_start, t_end])
+                r.update(target=target, test=[t_start, common_end])
                 scores[tag] = r
                 evals[tag] = (model, meta['names'])
                 report['variants'][tag] = dict(rows=meta.get('rows'), trained=meta.get('trained'), **r)
