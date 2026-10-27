@@ -421,7 +421,8 @@ class Engine:
             self.model = dict(id=cid, entry=entry, exit=exit_, meta=meta, exit_threshold=float(threshold),
                               gate=train.gate_of(train.MODELS / cid, meta), version=info.get('version'), target=target,
                               target_title=train.TARGET_TITLE.get(target), recipe=meta.get('recipe') or meta.get('entry_variant'),
-                              exit_goal=meta.get('exit_goal') if exit_ is not None else 'RULE')
+                              exit_goal=meta.get('exit_goal') if exit_ is not None else 'RULE',
+                              exit_trail=meta.get('exit_trail') if exit_ is not None else None)
             self.model_stamp = stamp
             self.store.event('MODEL', dict(id=cid, exit_mode=meta.get('exit_mode')))
         except Exception as exc:
@@ -641,8 +642,43 @@ class Engine:
         d = 1 if p['side'] == 'LONG' else -1
         base = p.get('fair_entry') or p['entry']
         best = d * (p['best'] / base - 1)
+        # distance to the stop / break-even rule's stop: training's checkpoints (also of the trailing goals) know only
+        # that one, a trailing stop moved by the AI is not a state it learned
+        stop = (p['be_stop'] if p['be_on'] else p.get('initial_stop') or p['stop']) if p.get('trailed') else p['stop']
         return [d * (mid / base - 1) * 100, best * 100, (self.feed.now() - p['opened']) / 3600, p['stop_pct'],
-                d * (mid / p['stop'] - 1) * 100, float(p['be_on']), d]
+                d * (mid / stop - 1) * 100, float(p['be_on']), d]
+
+    def trail_decision(self, model, names, vec, state):
+        """Trailing exit goal (owner 27.10, step 2): the hold value of every distance of the goal's menu; returns
+        (best value, its distance as a price fraction or None when the coin's ATR is unknown)."""
+        trail = model['exit_trail']
+        cols = train.columns(names + train.STATE + ['trail_distance'], model['meta'].get('exit_names') or [])
+        if cols is None:
+            return None, None
+        mults = [float(m) for m in trail['mults']]
+        base = np.concatenate([vec, np.array(state, dtype=np.float32)])
+        x = np.vstack([np.append(base, np.float32(m)) for m in mults])[:, cols]
+        pred = model['exit'].predict(x)
+        i = int(np.argmax(pred))
+        if trail.get('unit') == 'pct':
+            scale = 0.01
+        else:
+            atr = float(vec[names.index('m15_atr_14')]) if 'm15_atr_14' in names else float('nan')
+            scale = atr if np.isfinite(atr) and atr > 0 else None
+        return float(pred[i]), (mults[i] * scale if scale else None)
+
+    @staticmethod
+    def trail_level(p, base, after_profit):
+        """Stop of the trailing goal like training (labels.trail_sim): `trail` behind the best price, only tightened;
+        after_profit: only once it locks in at least break-even (entry + fees). None = no move."""
+        dist = p.get('trail')
+        if not dist:
+            return None
+        d = 1 if p['side'] == 'LONG' else -1
+        level = base * (1 + d * (d * (p['best'] / base - 1) - dist))
+        if after_profit and d * (level - p['be_stop']) < 0:
+            return None
+        return level if d * (level - p['stop']) > 0 else None
 
     def mark_exit(self, by):
         """Owner 27.10: every trade says which exit goal (and model version) manages it; a closed trade keeps the last one."""
@@ -669,8 +705,9 @@ class Engine:
             if r is None:
                 continue
             names, vec, _, _ = r
-            cols = train.columns(names + train.STATE, self.model['meta'].get('exit_names') or [])
-            if cols is None:
+            cols = None if self.model.get('exit_trail') else \
+                train.columns(names + train.STATE, self.model['meta'].get('exit_names') or [])
+            if cols is None and not self.model.get('exit_trail'):
                 continue
             q = self.feed.quotes.get(sym)
             if not q or now - q['t'] > 10:
@@ -682,8 +719,14 @@ class Engine:
                     continue
                 price = q['bid'] if p['side'] == 'LONG' else q['ask']
                 state = self.position_state(p, (q['bid'] + q['ask']) / 2)
-                x = np.concatenate([vec, np.array(state, dtype=np.float32)])[None, cols]
-                hold = float(self.model['exit'].predict(x)[0])
+                trail = self.model.get('exit_trail')
+                if trail:
+                    hold, dist = self.trail_decision(self.model, names, vec, state)
+                    if hold is None:
+                        continue
+                else:
+                    x = np.concatenate([vec, np.array(state, dtype=np.float32)])[None, cols]
+                    hold, dist = float(self.model['exit'].predict(x)[0]), None
                 p['exit_ai_pct'] = round(hold, 3)
                 # checked like in training: on whole minutes EXIT_STEP after the entry (entries are on 5m boundaries),
                 # first at minute EXIT_STEP. Counted from the round's boundary: the trade opens 5-25 s after it (the
@@ -693,7 +736,23 @@ class Engine:
                 age = round(((boundary or now) - start) / 60)
                 due = age >= train.EXIT_STEP and age % train.EXIT_STEP == 0
                 close = due and hold < -threshold
-                decisions.append(dict(account=account, symbol=sym, hold_value_pct=round(hold, 3), action='CLOSE' if close else 'HOLD'))
+                if trail and due and not close and dist:
+                    p['trail'], p['trail_goal'] = dist, trail.get('goal')     # the AI's distance until its next check
+                moved = None
+                if trail and not close:     # every minute: the stop follows the best price (only tighter)
+                    base = (p.get('fair_entry') or p['entry']) if account != 'REAL' else p['entry']
+                    moved = self.trail_level(p, base, trail.get('after_profit'))
+                decisions.append(dict(account=account, symbol=sym, hold_value_pct=round(hold, 3),
+                                      action='CLOSE' if close else 'TRAIL' if moved else 'HOLD',
+                                      trail_pct=round(100 * p['trail'], 3) if trail and p.get('trail') else None))
+                if moved and account == 'REAL':
+                    try:
+                        await self.real.trail(sym, moved)
+                    except Exception as exc:
+                        self.real.error(exc)
+                elif moved:
+                    p['stop'], p['trailed'] = moved, True
+                    self.paper.save()
                 if close and account == 'REAL':
                     try:
                         await self.real.ai_close(sym)

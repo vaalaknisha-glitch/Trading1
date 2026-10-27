@@ -94,14 +94,15 @@ EXIT_GOAL_TITLES = {'rule': 'Без ИИ выхода (стоп и безубы�
                     'trail_run_entry_pct': 'Цель 11: дать расти, трейлинг 1/2 % с входа'}
 # AI trailing stop goals (owner 27.10): every EXIT_STEP minutes the AI picks the trailing distance (in 15-minute ATRs of
 # the coin) from the goal's menu, or closes now. "keep" = short trail (lock the profit in), "run" = long trail (let it
-# grow); "profit" = the trailing stop never goes below break-even, "entry" = it may also cut a loser early. Step 1: they
-# compete in the report only (the bot cannot move a trailing stop yet), the live exit stays one of EXIT_GOALS.
+# grow); "profit" = the trailing stop never goes below break-even, "entry" = it may also cut a loser early. Step 2 (owner
+# 27.10): they compete in the mean check like EXIT_GOALS; the winner moves the bot's stop (paper and real, engine.trail).
 # Distances: 'atr' = 15-minute ATRs of the coin, 'pct' = % of price (owner 27.10: both compete).
 TRAIL_GOALS = (('trail_keep_profit', True, (1.0, 1.5), 'atr'), ('trail_keep_entry', False, (1.0, 1.5), 'atr'),
                ('trail_run_profit', True, (2.0, 3.0), 'atr'), ('trail_run_entry', False, (2.0, 3.0), 'atr'),
                ('trail_keep_profit_pct', True, (0.3, 0.6), 'pct'), ('trail_keep_entry_pct', False, (0.3, 0.6), 'pct'),
                ('trail_run_profit_pct', True, (1.0, 2.0), 'pct'), ('trail_run_entry_pct', False, (1.0, 2.0), 'pct'))
 TRAIL_ROWS = 60_000          # training checkpoints per trailing goal (each copied once per menu distance)
+TRAIL_NAMES = {g for g, _, _, _ in TRAIL_GOALS}
 # owner 27.10: the live exit goal = best MEAN CHECK (the half its threshold did not see) over this and the last
 # EXIT_PICK_RUNS - 1 hourly trainings; the first half alone picked a goal that lost on the check (+1827 vs -5).
 EXIT_PICK_RUNS = 6
@@ -1001,34 +1002,49 @@ def trail_shift(win, paths, settings):
     return np.nan_to_num(rule - res * 100)
 
 
+def trail_rows(mask, rng):
+    rows = np.flatnonzero(mask)
+    if len(rows) > TRAIL_ROWS:
+        rows = np.sort(rng.choice(rows, size=TRAIL_ROWS, replace=False))
+    return rows
+
+
+def trail_scale(names, X, unit):
+    """Price fraction of one menu step at every checkpoint: the coin's 15-minute ATR, or 1 % for 'pct' goals."""
+    return row_atr(names, X) if unit == 'atr' else np.full(len(X), 0.01)
+
+
+def trail_fit(X, names, cols, use, rows, win, paths, spec, settings, lam):
+    """l2 model of a trailing goal on checkpoint `rows`: every row once per menu distance, the distance as the
+    feature 'trail_distance' (the bot predicts each distance and keeps the best, engine.trail_decision)."""
+    _, only_profit, mults, unit = spec
+    scale = trail_scale(names, X, unit)
+    Xg = np.vstack([np.hstack([X[rows][:, cols], np.full((len(rows), 1), m, np.float32)]) for m in mults])
+    yg = np.concatenate([np.clip(trail_targets(win, paths, rows, scale, m, only_profit, settings, lam), -10, 10)
+                         for m in mults])
+    ok = np.isfinite(yg)
+    return train_exit(Xg[ok], yg[ok], use + ['trail_distance'], 'l2')
+
+
 def trail_goals(X, names, cols, use, before, ex_train, win_train, ex_test, win_test, tparts, first, settings, lam, rng):
     """TRAIL_GOALS on the same trades as the other exit goals: a model per goal (l2, the distance in ATRs as one more
     feature) learns on checkpoints of trades that end before the test; threshold on the first half of the test trades,
-    check on the second, like EXIT_GOALS. live=False: the bot cannot trail yet."""
+    check on the second, like EXIT_GOALS. live=True (owner 27.10, step 2): they compete in the mean check."""
     win, twin = np.concatenate(win_train), np.concatenate(win_test)
-    atr = row_atr(names, X)
     tX = np.vstack(tparts)
-    tatr = row_atr(names, tX)
-    tX = tX[:, cols]
-    rows = np.flatnonzero(before)
-    if len(rows) > TRAIL_ROWS:
-        rows = np.sort(rng.choice(rows, size=TRAIL_ROWS, replace=False))
+    rows = trail_rows(before, rng)
     shift = trail_shift(twin, ex_test, settings)
     out = {}
-    for g, only_profit, mults, unit in TRAIL_GOALS:
-        scale, tscale = (atr, tatr) if unit == 'atr' else (np.full(len(atr), 0.01), np.full(len(tatr), 0.01))
-        Xg = np.vstack([np.hstack([X[rows][:, cols], np.full((len(rows), 1), m, np.float32)]) for m in mults])
-        yg = np.concatenate([np.clip(trail_targets(win, ex_train, rows, scale, m, only_profit, settings, lam), -10, 10)
-                             for m in mults])
-        ok = np.isfinite(yg)
-        ev = train_exit(Xg[ok], yg[ok], use + ['trail_distance'], 'l2')
-        del Xg, yg
-        pred = np.column_stack([ev.predict(np.hstack([tX, np.full((len(tX), 1), m, np.float32)]), num_threads=threads())
-                                for m in mults])
+    for spec in TRAIL_GOALS:
+        g, only_profit, mults, unit = spec
+        tscale = trail_scale(names, tX, unit)
+        ev = trail_fit(X, names, cols, use, rows, win, ex_train, spec, settings, lam)
+        pred = np.column_stack([ev.predict(np.hstack([tX[:, cols], np.full((len(tX), 1), m, np.float32)]),
+                                           num_threads=threads()) for m in mults])
         choice = trail_check(twin, ex_test, first, pred, tscale, mults, only_profit, settings, lam=lam, shift=shift)
         check = trail_check(twin, ex_test, ~first, pred, tscale, mults, only_profit, settings, choice['threshold'], lam,
                             shift)
-        out[g] = dict(goal=g, minutes=None, objective='l2', choice=choice, check=check, live=False,
+        out[g] = dict(goal=g, minutes=None, objective='l2', choice=choice, check=check, live=True,
                       trail=list(mults), unit=unit, after_profit=only_profit)
     return out
 
@@ -1057,7 +1073,7 @@ def past_exit_checks(runs=EXIT_PICK_RUNS - 1, path=None):
             continue
         objs, rule = scores.get('objectives') or {}, scores.get('rule') or {}
         values = {g: (r.get('check') or {}).get('value') for g, r in objs.items() if isinstance(r, dict)}
-        values = {g: v for g, v in values.items() if g in dict(EXIT_GOALS) and v is not None}
+        values = {g: v for g, v in values.items() if (g in dict(EXIT_GOALS) or g in TRAIL_NAMES) and v is not None}
         if values and rule.get('value') is not None:
             values[RULE_GOAL] = rule['value']
         if values:
@@ -1187,7 +1203,8 @@ def run(settings=None, store=None, now=None, universe=None):
     # forward test of last hour's working models (before they are replaced), closed by the champion's exit AI like
     # the bot (it was trained before these hours)
     champ_exit = None
-    if champ and champ[1] is not None and champ[2].get('exit_names'):
+    # a trailing champion is left out: exit_replay cannot trail yet, its hours count as stop / break-even there
+    if champ and champ[1] is not None and champ[2].get('exit_names') and not champ[2].get('exit_trail'):
         champ_exit = (champ[1], champ[2]['exit_names'],
                       float(first_set(info.get('exit_threshold'), champ[2].get('exit_threshold'), settings.exit_margin_pct)))
     ledger = update_ledger(read_ledger(), data, complete, settings, [t for t, _, _ in VARIANTS + LONG_VARIANTS],
@@ -1335,6 +1352,7 @@ def run(settings=None, store=None, now=None, universe=None):
         ex_test = exit_test(data, pm, pnames, test & whole, settings, rng, windows=win_test)
         test_picks = 'top'
     exit_model, exit_names, threshold, exit_scores, objective, goal = None, None, None, {}, None, None
+    exit_trail = None           # the winning trailing goal's menu (engine moves the stop), None = close-or-hold AI
     if ex_train[0]:
         names, parts = exit_matrix(data, ex_train[0], ex_train[1])
         X = np.vstack(parts)
@@ -1366,31 +1384,45 @@ def run(settings=None, store=None, now=None, universe=None):
                                            check=evaluate_exit(pred, ex_test, ~first, settings, choice['threshold'], lam))
                 goals[g] = max((tried[(g, o)] for o in EXIT_OBJECTIVES), key=lambda r: r['choice']['value'])
             rule = evaluate_exit(None, ex_test, ~first, settings, lam=lam)
-            exit_pick = pick_exit_goal(goals, past_exit_checks(), rule)
-            best_try = goals.get(exit_pick['goal']) or dict(goal=RULE_GOAL, objective=None, choice=None, check=rule)
-            goal, objective = best_try['goal'], best_try['objective']
-            threshold = best_try['choice']['threshold'] if best_try['choice'] else None
-            try:        # report only (step 1): an error here never stops the hourly training
+            try:        # an error here never stops the hourly training: the trailing goals then sit this hour out
                 goals.update(trail_goals(X, names, cols, use, before, ex_train, win_train, ex_test, win_test, tparts,
                                          first, settings, lam, rng))
             except Exception as exc:
                 report['trail_error'] = type(exc).__name__ + ': ' + str(exc)[:200]
+            exit_pick = pick_exit_goal(goals, past_exit_checks(), rule)
+            best_try = goals.get(exit_pick['goal']) or dict(goal=RULE_GOAL, objective=None, choice=None, check=rule)
+            goal, objective = best_try['goal'], best_try['objective']
+            threshold = best_try['choice']['threshold'] if best_try['choice'] else None
             # panel (tab «ИИ выход»): objectives = the competing goals (best loss function of each), objective = winner
             exit_scores = dict(choice=best_try['choice'], check=best_try['check'],
                                rule=rule, lam=lam,
                                objective=goal, loss=objective, objectives=goals, goal_titles=EXIT_GOAL_TITLES, pick=exit_pick,
-                               losses={o: tried[(goal, o)] for o in EXIT_OBJECTIVES} if goal != RULE_GOAL else {},
-                               target=RULE_GOAL if goal == RULE_GOAL else 'whole_trade' if dict(EXIT_GOALS)[goal] is None
-                               else f'hold_{dict(EXIT_GOALS)[goal]}m')
-        if goal != RULE_GOAL:      # the rule won the mean check (or won it last time and there is no check now)
+                               losses={o: tried[(goal, o)] for o in EXIT_OBJECTIVES} if goal in ys else {},
+                               target=RULE_GOAL if goal == RULE_GOAL else 'trailing' if goal in TRAIL_NAMES
+                               else 'whole_trade' if dict(EXIT_GOALS)[goal] is None else f'hold_{dict(EXIT_GOALS)[goal]}m')
+        if goal in TRAIL_NAMES:    # a trailing goal won: its model on all checkpoints (the bot moves the stop with it)
+            spec = next(t for t in TRAIL_GOALS if t[0] == goal)
+            try:
+                exit_model = trail_fit(X, names, cols, use, trail_rows(np.ones(len(X), bool), rng),
+                                       np.concatenate(win_train), ex_train, spec, settings, lam)
+                exit_names, objective = use + ['trail_distance'], 'l2'
+                exit_trail = dict(goal=goal, mults=list(spec[2]), unit=spec[3], after_profit=spec[1])
+            except Exception as exc:
+                report['trail_error'] = 'final: ' + type(exc).__name__ + ': ' + str(exc)[:200]
+                goal = EXIT_GOALS[0][0]
+                threshold = None
+        if goal != RULE_GOAL and exit_model is None:   # the rule won the mean check (or last time, no check now)
             if goal not in ys:
                 goal = EXIT_GOALS[0][0]
+            if objective not in EXIT_OBJECTIVES:
+                objective = EXIT_OBJECTIVES[0]
             exit_model = train_exit(X[:, cols], ys[goal], use, objective)
             exit_names = use
         del X, ys
     if exit_model is None and goal != RULE_GOAL and champ and champ[1] is not None:
         exit_model, exit_names = champ[1], champ[2].get('exit_names')   # never without exit AI
         objective, goal = champ[2].get('exit_objective'), champ[2].get('exit_goal')
+        exit_trail = champ[2].get('exit_trail')
     if threshold is None:
         threshold = first_set(info.get('exit_threshold'), settings.exit_margin_pct)
     report['exit_scores'] = exit_scores
@@ -1400,7 +1432,8 @@ def run(settings=None, store=None, now=None, universe=None):
                 gate_names=gate[1] if gate else None, level_bias=entry_meta.get('level_bias'),
                 fit_end=entry_meta['fit_end'], exit_mode='AI' if exit_model is not None else 'RULE', basis=basis,
                 test=report['test'], scores=scores, forward=forward, exit_scores=exit_scores,
-                exit_threshold=threshold, exit_objective=objective, exit_goal=goal, trained=time.time(), settings=settings.model_dump(),
+                exit_threshold=threshold, exit_objective=objective, exit_goal=goal, exit_trail=exit_trail,
+                trained=time.time(), settings=settings.model_dump(),
                 target=entry_meta.get('target') or target_of(best))
     model_id = save(entry_model, exit_model, meta, gate=gate[0] if gate else None)
     set_champion(model_id, dict(recipe=best, entry=best, target=meta['target'], exit='AI' if exit_model is not None else 'RULE',
