@@ -428,12 +428,13 @@ def choose(pred, settings, stop_ok=None, gate=None):
 
 
 def portfolio(times, symbols, value, take, result, held, slots=MAX_POSITIONS, side=None, lam=0.0, carry=None,
-              picked_out=None):
+              picked_out=None, pause=None):
     """Trade the rows like the bot: decisions in time order, best value first, at most `slots` open positions and one
     per coin, each open until its exit (minutes held). Returns the summary (results in % of notional after costs).
     carry: {'ends': [...], 'busy': {symbol: end}} positions still open from the previous stretch of hours (forward
     ledger: without it every hourly piece started empty and refilled all slots, 26.10 ~1300 %/day); updated in place.
-    picked_out: a list that receives the positions (in the given rows) of the trades taken."""
+    picked_out: a list that receives the positions (in the given rows) of the trades taken.
+    pause: seconds the coin stays blocked after a trade ends (owner 27.10: 15 min after any closed paper trade)."""
     ok = take & np.isfinite(result) & (held > 0)
     idx = np.flatnonzero(ok)
     idx = idx[np.lexsort((-value[idx], times[idx]))]
@@ -447,7 +448,7 @@ def portfolio(times, symbols, value, take, result, held, slots=MAX_POSITIONS, si
             continue
         end = t + held[i] * 60
         ends.append(end)
-        busy[symbols[i]] = end
+        busy[symbols[i]] = end + (pause or 0.0)
         picked.append(i)
     if carry is not None:
         last = float(times[idx].max()) if len(idx) else 0.0
@@ -585,7 +586,7 @@ def evaluate_entry(model, model_names, data, mask, settings, lam=None, carry=Non
         return side, level, value, take, res, held
 
     side, level, value, take, res, held = chosen(settings.stop_floor_atr15)
-    replayed = None
+    replayed, pause = None, float(settings.pause_after_close_s)
     if exit_ai is not None:
         # the exit AI changes how long trades hold slots, so which trades are taken: replay the taken ones until the
         # set no longer changes (copy of carry: the real one is updated once, by the final pass)
@@ -594,7 +595,7 @@ def evaluate_entry(model, model_names, data, mask, settings, lam=None, carry=Non
             got = []
             c = None if carry is None else json.loads(json.dumps(carry))
             portfolio(data.time[idx], data.symbol[idx], value, take, res, held, side=side, lam=lam, carry=c,
-                      picked_out=got)
+                      picked_out=got, pause=pause)
             new = np.asarray([i for i in got if not replayed[i]], dtype=np.int64)
             if not len(new):
                 break
@@ -602,17 +603,17 @@ def evaluate_entry(model, model_names, data, mask, settings, lam=None, carry=Non
             res, held = res.copy(), held.copy()
             res[new], held[new] = r, h
             replayed[new] = True
-    out = portfolio(data.time[idx], data.symbol[idx], value, take, res, held, side=side, lam=lam, carry=carry)
+    out = portfolio(data.time[idx], data.symbol[idx], value, take, res, held, side=side, lam=lam, carry=carry, pause=pause)
     out['above_edge'] = int(take.sum())
     out['exit'] = 'AI' if exit_ai is not None else 'rule'
     if replayed is not None:
         got = []
         portfolio(data.time[idx], data.symbol[idx], value, take, res, held, picked_out=got,
-                  carry=None if carry is None else json.loads(json.dumps(carry)))
+                  carry=None if carry is None else json.loads(json.dumps(carry)), pause=pause)
         out['replayed'] = round(float(replayed[got].mean()), 3) if got else None   # share of taken trades replayed
     # real trading runs 1 bot (owner's setting) or a few: the same trades with fewer slots
     for n in FEW_SLOTS:
-        few = portfolio(data.time[idx], data.symbol[idx], value, take, res, held, slots=n, side=side, lam=lam)
+        few = portfolio(data.time[idx], data.symbol[idx], value, take, res, held, slots=n, side=side, lam=lam, pause=pause)
         out[f'slots{n}'] = {k: few[k] for k in ('total', 'trades', 'mean', 'win', 'hours', 'long', 'short')}
     lv = level[take & np.isfinite(res)]
     out['stops'] = {str(p): int((lv == j).sum()) for j, p in enumerate(STOP_GRID_PCT) if (lv == j).any()}
@@ -620,7 +621,7 @@ def evaluate_entry(model, model_names, data, mask, settings, lam=None, carry=Non
         out['floors'] = {}
         for k in STOP_FLOOR_CHECK:
             _, _, v, tk, r, h = chosen(k)
-            f = portfolio(data.time[idx], data.symbol[idx], v, tk, r, h, lam=lam)
+            f = portfolio(data.time[idx], data.symbol[idx], v, tk, r, h, lam=lam, pause=pause)
             out['floors'][str(k)] = {key: f[key] for key in ('total', 'trades', 'mean', 'win', 'hours')}
     return out
 
@@ -633,7 +634,8 @@ def baselines(data, mask, settings, rng):
     for side in ('LONG', 'SHORT'):
         res, held = data.labels[side][idx, level], data.held[side][idx, level].astype(np.float64)
         out['all_' + side.lower()] = portfolio(data.time[idx], data.symbol[idx], rng.random(len(idx)),
-                                               np.ones(len(idx), bool), res, held, lam=settings.hold_cost_pct_per_h)
+                                               np.ones(len(idx), bool), res, held, lam=settings.hold_cost_pct_per_h,
+                                               pause=float(settings.pause_after_close_s))
     return out
 
 

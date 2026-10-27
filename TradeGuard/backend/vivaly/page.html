@@ -140,13 +140,15 @@ function accounts(s){
       <div class="big ${cls(all.pnl)}">${all.pnl>0?'+':''}${n(all.pnl)} USDT</div>
       <div class="kv"><span>В среднем на сделку</span><b>${used?sgn(all.pnl/used*100)+' % от маржи':'—'}</b>
       <span>Сделки</span><b>${dealsLine(all)}</b>
-      <span>Сегодня</span><b>${sgn(today.pnl)} USDT · ${deals(today.trades)}</b>
-      <span>Комиссии</span><b>${n(all.fees)} USDT</b><span title="Плата за удержание позиции между лонгами и шортами, раз в 8 ч">Фандинг</span><b>${sgn(all.funding,3)} USDT</b>
+      <span title="С 00:00 по времени компьютера">Сегодня</span><b>${sgn(today.pnl)} USDT · ${deals(today.trades)}</b>
+      <span>Комиссии</span><b>${n(all.fees)} USDT</b><span title="Плата за удержание позиции между лонгами и шортами, в часы расчёта биржи (у монеты раз в 8, 4 или 1 ч)">Фандинг</span><b>${sgn(all.funding,3)} USDT</b>
       <span>Открыто сейчас</span><b>${a.positions.length} из ${st.max_positions}${a.positions.length?' · '+sgn(a.unrealized)+' USDT':''}</b></div></div>`}).join('');
 }
+// owner 27.10: the exit forecast horizon follows the exit goal at work (was always «4 ч»)
+const exitHorizon=()=>({whole:'до конца сделки',h60:'за ближайший час',h15:'за ближайшие 15 минут'})[(NOW_EXIT||{}).goal]||'за горизонт цели ИИ выхода';
 function openTable(s){
   const rows=((s.accounts||{}).A||{positions:[]}).positions.map(p=>({...p,name:'A'}));  // owner: tables show strategy A only, B is in its card
-  $('open').innerHTML='<tr><th>Монета</th><th>Сторона</th><th>Цена входа</th><th>Стоп, %</th><th>Безубыток</th><th>Сейчас, USDT</th><th title="Прогноз ИИ входа в момент входа: сколько заработает вся сделка, % от цены после комиссий, если держать до стопа или безубытка (горизонт до 6 ч)">Прогноз на входе, %</th><th title="Прогноз ИИ выхода сейчас, раз в 5 минут: сколько ещё даст сделка от текущей цены за следующие 4 ч, % от цены. Если ниже минус порога, который подбирает обучение (виден в разделе «Обучение»), ИИ закрывает сделку">Прогноз на остаток, %</th><th title="Сверху — версия ИИ входа, которая открыла сделку, и её цель. Снизу — цель ИИ выхода, которая ведёт сделку (у закрытой — которая вела её до закрытия). Наведите — подробнее">ИИ вход / выход</th><th>Открыта</th></tr>'+
+  $('open').innerHTML='<tr><th>Монета</th><th>Сторона</th><th>Цена входа</th><th>Стоп, %</th><th>Безубыток</th><th>Сейчас, USDT</th><th title="Прогноз ИИ входа в момент входа: сколько заработает вся сделка, % от цены после комиссий, если держать до стопа или безубытка (горизонт до 6 ч)">Прогноз на входе, %</th><th title="Прогноз ИИ выхода сейчас, раз в 5 минут: сколько ещё даст сделка от текущей цены '+exitHorizon()+', % от цены. Если ниже минус порога, который подбирает обучение (виден во вкладке «ИИ выход»), ИИ закрывает сделку">Прогноз на остаток, %</th><th title="Сверху — версия ИИ входа, которая открыла сделку, и её цель. Снизу — цель ИИ выхода, которая ведёт сделку (у закрытой — которая вела её до закрытия). Наведите — подробнее">ИИ вход / выход</th><th>Открыта</th></tr>'+
     (rows.length?rows.map(p=>`<tr data-k="${key(p)}"><td>${plus(p,false)}${coin(p.symbol)}</td><td>${side(p.side)}</td><td>${px(p.entry)}</td><td>${n(p.stop_pct,1)}</td><td>${p.be_on?'да':'нет'}</td><td>${sgn(p.unrealized)}</td><td>${sgn(p.decision&&p.decision.expected_pct,2)}</td><td>${sgn(p.exit_ai_pct,2)}</td>${aiCell(p,false)}<td>${time(p.opened)}</td></tr>`).join(''):'<tr><td colspan="10" class="muted">открытых сделок нет</td></tr>');
 }
 function tradesTable(s){

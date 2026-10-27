@@ -1,5 +1,5 @@
 """Paper accounts of the new AI (owner 25.10): no deposit limit, fixed margin x leverage per trade, up to 10 trades,
-one trade per coin, 1 h pause on a coin after a losing stop, no entry when the AI stop is beyond liquidation.
+one trade per coin, 15 min pause on a coin after any closed trade (owner 27.10, no loss pause), no entry when the AI stop is beyond liquidation.
 Costs: taker fee both sides, slippage, funding at 00/08/16 UTC."""
 import json
 import sqlite3
@@ -99,7 +99,7 @@ class Paper:
         if len(book) >= a.max_positions:
             return 'max positions'
         if self.paused(account, symbol, now):
-            return 'coin pause after stop'
+            return 'coin pause after a close'
         liq = liquidation_distance(a.leverage, self.settings.maintenance_margin) if a.leverage > 1 else 1.0
         if stop_pct / 100 + self.settings.round_trip_cost() >= liq:
             return 'stop beyond liquidation'
@@ -194,8 +194,8 @@ class Paper:
         trade = dict(p, closed=now, exit=exit_price, reason=reason, gross=gross, fees=fees, pnl=pnl,
                      pnl_pct_margin=100 * pnl / p['margin'], move_pct=100 * d * (exit_price / p['entry'] - 1))
         self.store.add_trade(trade)
-        if reason in ('STOP', 'LIQUIDATION') and pnl < 0:
-            self.pauses[f'{account}:{symbol}'] = now + s.pause_after_stop_s
+        if s.pause_after_close_s:
+            self.pauses[f'{account}:{symbol}'] = now + s.pause_after_close_s
         self.save()
         return trade
 

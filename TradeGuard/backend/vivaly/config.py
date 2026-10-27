@@ -1,7 +1,7 @@
 """Settings of the new AI bot (owner's decisions 25.10.2026).
 
 No fixed ATR stop, take, time limit, trailing, spread filter or per-coin loss pause: the entry AI picks side and
-stop, the exit AI decides when to close. Kept: break-even at +1R, 1 h pause on a coin after a losing stop,
+stop, the exit AI decides when to close. Kept: break-even at +1R, 15 min pause on a coin after any closed paper trade (owner 27.10),
 one trade per coin, honest fees/slippage/funding.
 """
 from pathlib import Path
@@ -51,7 +51,11 @@ class Settings(BaseModel):
     # 0 = no floor. Training reports the 48 h test also with STOP_FLOOR_CHECK floors, so the number can be revised.
     stop_floor_atr15: float = Field(2.0, ge=0)
     be_at_r: float = 1.0                  # break-even after +1R (R = distance to the AI stop)
-    pause_after_stop_s: int = 3600       # coin pause after a losing stop
+    # Owner 27.10: paper has no loss pause; after ANY closed paper trade (stop, break-even, exit AI, manual) the coin is
+    # not entered again in that account for this long (paper 26-27.10: 30 of 283 exit AI closes were reopened on the
+    # same coin within 90 s, paying the round trip again). The training portfolio uses the same pause. Real keeps its
+    # own 1 h pause after a losing trade (real.py).
+    pause_after_close_s: int = Field(900, ge=0)
     decision_every_s: int = 300          # entry decisions on closed 5m boundaries
     exit_every_s: int = 60               # exit loop every minute; the exit AI decides every train.EXIT_STEP minutes
     exit_margin_pct: float = 0.3         # closing threshold until training has picked one (champion.json exit_threshold)

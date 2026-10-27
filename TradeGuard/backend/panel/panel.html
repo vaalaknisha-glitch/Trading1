@@ -385,7 +385,7 @@ function renderSum(){
     it('Стоп',`выбирает ИИ: 0,4–7 %${S.stop_floor_atr15?`, не ближе ${num(S.stop_floor_atr15,0)} ATR(15м)`:''}`),
     it('Безубыток',`после +${num(S.be_at_r,0)}R`),
     it('Выход','ИИ, каждые 5 минут'),
-    it('Пауза монеты',`${Math.round(S.pause_after_stop_s/60)} мин после стопа`),
+    it('Пауза монеты',`${Math.round((S.pause_after_close_s||0)/60)} мин после любой закрытой сделки`),
     it('Комиссии',`${f(S.taker_fee)} % / ${f(S.maker_fee)} %`),
   ].join(''):'<div class="fn">Сканер не отвечает.</div>';
 }
