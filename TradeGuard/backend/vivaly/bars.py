@@ -34,6 +34,13 @@ class BarStore:
         self.locks: dict[str, threading.RLock] = {}
         self.guard = threading.Lock()
 
+    def __getstate__(self):
+        # sent to the training processes (train.coin_map): the locks belong to this process
+        return {'root': self.root}
+
+    def __setstate__(self, state):
+        self.__init__(state['root'])
+
     def lock(self, symbol: str) -> threading.RLock:
         with self.guard:
             return self.locks.setdefault(symbol, threading.RLock())

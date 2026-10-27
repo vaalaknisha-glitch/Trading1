@@ -646,6 +646,25 @@ def synthetic_store(tmp_path, coins=12, days=8, drift=-0.0002):
     return store, syms, int(t[-1]) + 60
 
 
+def test_dataset_built_in_processes_equals_one_process(tmp_path, monkeypatch):
+    """Owner 27.10 (speed): the coins of a Dataset are built in several processes (coin_map); the rows, their order
+    and the labels are the same as in one process."""
+    from backend.vivaly import train
+    store, syms, end = synthetic_store(tmp_path, coins=4, days=5)
+    s = Settings(history_days=2, label_horizon_min=120)
+    monkeypatch.setattr(train, 'PARALLEL_MIN_COINS', 2)
+    monkeypatch.setattr(train, 'threads', lambda: 3)
+    many = train.Dataset(store, syms, end - 2 * 86400, end - 3 * 3600, s, targets=train.TARGETS)
+    monkeypatch.setattr(train, 'threads', lambda: 1)
+    one = train.Dataset(store, syms, end - 2 * 86400, end - 3 * 3600, s, targets=train.TARGETS)
+    assert len(one.time) > 0 and list(many.symbol) == list(one.symbol)
+    np.testing.assert_array_equal(many.time, one.time)
+    np.testing.assert_array_equal(many.matrix, one.matrix)
+    np.testing.assert_array_equal(many.labels['SHORT'], one.labels['SHORT'])
+    np.testing.assert_array_equal(many.tlabels['goal']['LONG'], one.tlabels['goal']['LONG'])
+    assert [p[0] for p in many.x_parts] == [p[0] for p in one.x_parts]
+
+
 def test_relative_target_removes_the_market_move(tmp_path):
     """Audit #2: the target is the coin against the average coin at that moment, so a falling market does not teach
     "short is good everywhere"."""
