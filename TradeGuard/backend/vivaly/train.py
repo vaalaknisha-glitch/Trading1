@@ -33,6 +33,7 @@ REPORT = HOME / 'training.json'
 HISTORY = HOME / 'training_history.jsonl'
 LEDGER = HOME / 'ledger.json'
 LOCK = HOME / 'train.lock'
+BUSY = 3                                    # exit code: another training holds the lock
 EXTRA_ENTRY = ['side', 'stop_pct', 'stop_to_atr_5', 'stop_to_atr_60']
 STATE = ['pos_unrealized', 'pos_best', 'pos_hours', 'pos_stop_pct', 'pos_to_stop', 'pos_be_on', 'pos_side']
 NEEDED = ('m5_atr_14', 'm60_atr_14')       # entry_extra uses them
@@ -1226,7 +1227,8 @@ def main():
         fd = os.open(LOCK, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     except FileExistsError:
         if time.time() - LOCK.stat().st_mtime < 6 * 3600:
-            print('training already running');return
+            print('training already running')
+            sys.exit(BUSY)   # the scanner retries a refused long run instead of waiting 6 h (27.10)
         LOCK.unlink(missing_ok=True)
         fd = os.open(LOCK, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     os.close(fd)

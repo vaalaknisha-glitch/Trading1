@@ -562,6 +562,13 @@ class Engine:
         while True:
             try:
                 running = self.trainer is not None and self.trainer.poll() is None
+                # refused because another training held the lock (e.g. one left over from a restart): not a start,
+                # try again in 10 minutes instead of the next hour / 6 h (27.10)
+                if self.trainer is not None and self.trainer.poll() == train.BUSY:
+                    long = self.training.get('kind') == 'long'
+                    wait = 6 * 3600 if long else self.settings.train_every_s
+                    self.training['long_last_start' if long else 'last_start'] = time.time() - wait + 600
+                    self.trainer = None
                 self.training['running'] = running
                 due = not self.training['last_start'] or time.time() - self.training['last_start'] >= self.settings.train_every_s
                 # 90 / 180 days: once a day when the long history is loaded (one attempt per 6 h if it fails)
