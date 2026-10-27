@@ -792,6 +792,13 @@ class Engine:
                     wait = 6 * 3600 if long else self.settings.train_every_s
                     self.training['long_last_start' if long else 'last_start'] = time.time() - wait + 600
                     self.trainer = None
+                # owner 27.10: a training started by hand (or left from before a restart) holds train.lock too: show it as
+                # running and do not start another one beside it
+                outside = not running and train.lock_holder_alive()
+                if outside and not self.training.get('outside'):
+                    self.training['kind'] = 'hourly'
+                self.training['outside'] = outside
+                running = running or outside
                 self.training['running'] = running
                 due = not self.training['last_start'] or time.time() - self.training['last_start'] >= self.settings.train_every_s
                 # long variants (60 ... 360 days): every settings.long_every_s (12 h), and as soon as another 30 days of history are loaded
