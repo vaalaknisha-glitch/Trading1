@@ -78,8 +78,20 @@ const NUM=v=>(+v).toLocaleString('ru-RU',{maximumFractionDigits:2});
 // owner 26.10: short version name + recipe + target, so a model can be named in a talk ("v3.2")
 const TARGET_TITLE={rel:'цель 1: лучше средней монеты',goal:'цель 2: чистый плюс',fast:'цель 3: +1 % быстро'};
 // the target is named once (owner 27.10): goal_d14 -> '14 дней · цель 2: …'
-const recipeText=(m)=>{const r=m.recipe||m.entry_variant||'';const t=r.match(/^(goal|fast)_d(\d+)$/);return t&&m.target?t[2]+' дней':(VARIANT[r]||r);};
-const modelText=(m,fmt)=>m?`<b>${m.version||'—'}</b> · ${recipeText(m)}${m.target?' · '+TARGET_TITLE[m.target]:''} · обучена ${fmt(m.trained)} · <span class="up">в работе</span>`:'ещё нет';
+// the days are in brackets after the version (owner 27.10), here only the time-cost note of target 1, if any
+const recipeText=(m)=>{const r=m.recipe||m.entry_variant||'';if(/^(?:(?:goal|fast)_)?d\d+$/.test(r))return '';const p=r.match(/^d\d+_t(\d+)$/);
+  return p?(p[1]==='0'?'без штрафа за время':'штраф '+(p[1]/100).toLocaleString('ru-RU')+' %/ч'):(VARIANT[r]||r);};
+// owner 27.10: how much history the working model learned on, short, in brackets
+const histDays=m=>{const d=(String(m.recipe||m.entry_variant||'').match(/d(\d+)/)||[])[1];return d?` (обучена на истории ${d} ${plural(+d,'дня','дней','дней')})`:'';};
+const modelText=(m,fmt)=>m?`<b>${m.version||'—'}</b>${histDays(m)}${recipeText(m)?' · '+recipeText(m):''}${m.target?' · '+TARGET_TITLE[m.target]:''} · от ${fmt(m.trained)} · <span class="up">в работе</span>`:'ещё нет';
+// owner 27.10: which target got which long history (60 ... 360 days), from the last long run
+const longText=(t)=>{
+  if(t.running&&t.kind==='long')return 'идёт сейчас';
+  const lr=t.long_report;if(!lr||!lr.started)return 'ещё не было';
+  const by={rel:[],goal:[],fast:[]};
+  Object.entries(lr.variants||{}).forEach(([k,v])=>{if(v.skipped)return;const x=k.match(/^(?:(goal|fast)_)?d(\d+)/);if(x)by[x[1]||'rel'].push(+x[2]);});
+  return time(lr.started)+' · '+['rel','goal','fast'].map((g,i)=>`цель ${i+1}: ${by[g].length?by[g].sort((a,b)=>a-b).join(', ')+' дней':'ещё нет'}`).join(' · ');
+};
 const ver=d=>d&&d.version?`<span title="${(VARIANT[d.recipe]||d.recipe||'')+(d.target?' · '+TARGET_TITLE[d.target]:'')}">${d.version}</span>`:'—';
 const stopText='ставит ИИ входа: 0,4–7 % от цены';
 const exitText=m=>m&&m.exit_mode==='AI'?`каждые 5 минут, закрывает, если ждёт ещё −${NUM(m.exit_threshold)} %`:'выключен — сделку закрывают стоп и безубыток';
@@ -128,6 +140,7 @@ function training(s){
     <span>Стоп</span><b>${stopText}</b>
     <span>Выход ИИ</span><b>${exitText(m)}</b>
     <span>Последнее обучение</span><b>${r?time(r.started)+' · '+trainText(r):'ещё не было'}</b>
+    <span>Длинное обучение</span><b>${longText(t)}</b>
     <span>Следующее</span><b>${next}</b></div>`;
   if(!r||!r.scores){$('training').innerHTML=head+'<div class="muted">Первое обучение начнётся, когда загрузится история всех монет.</div>';return}
   const sc=r.scores,fw=r.forward||{},bl=r.baselines||{},hours=set.test_hours||48;
