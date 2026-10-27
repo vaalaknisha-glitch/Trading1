@@ -250,6 +250,27 @@ def test_exit_target_is_hold_to_the_end_of_the_trade():
         assert y60[j] == pytest.approx(expect)
 
 
+def test_live_exit_goal_is_the_best_mean_check(tmp_path):
+    """Owner 27.10: the live exit goal is picked by the mean CHECK (unseen half) over the last trainings, not by the
+    half its threshold was fitted on; trailing goals (live=False) and old reports keyed by loss function are ignored."""
+    from backend.vivaly import train
+    hist = tmp_path / 'training_history.jsonl'
+    rows = [dict(exit_scores=dict(objectives=dict(l2=dict(check=dict(value=99.0))))),            # before #122
+            dict(result='no exit test'),
+            dict(exit_scores=dict(objectives=dict(whole=dict(check=dict(value=200.0)), h15=dict(check=dict(value=-50.0)),
+                                                  trail_keep_profit=dict(check=dict(value=999.0)))))]
+    hist.write_text('\n'.join(json.dumps(r) for r in rows) + '\n', encoding='utf8')
+    past = train.past_exit_checks(path=hist)
+    assert past == {'whole': [200.0], 'h15': [-50.0]}
+    goals = dict(whole=dict(live=True, check=dict(value=0.0), choice=dict(value=800.0)),
+                 h15=dict(live=True, check=dict(value=10.0), choice=dict(value=1800.0)),
+                 trail_keep_profit=dict(live=False, check=dict(value=5000.0), choice=dict(value=9000.0)))
+    pick = train.pick_exit_goal(goals, past)
+    assert pick['goal'] == 'whole' and pick['runs'] == 2
+    assert pick['mean'] == {'whole': 100.0, 'h15': -20.0}
+    assert train.past_exit_checks(path=tmp_path / 'none.jsonl') == {}
+
+
 def test_trailing_stop_replay_matches_the_rule_and_locks_profit():
     """trail_sim(): without a trailing stop it replays the stop / break-even labels; a trailing stop exits at the best
     price minus the distance; "after profit" never trails below break-even (owner 27.10: AI trailing goals)."""
