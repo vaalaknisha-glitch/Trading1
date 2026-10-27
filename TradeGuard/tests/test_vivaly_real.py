@@ -274,3 +274,70 @@ def test_reconcile_puts_exchange_stop_back_in_line_with_breakeven(setup):
         (stop,) = fake.algos.values()
         assert float(stop['triggerPrice']) > 100
     run(go())
+
+
+def test_losing_exit_ai_close_also_stops_after_stop(setup):
+    """Owner 27.10: the bot kept trading after a losing exit-AI close; «после стопа» counts any losing bot close."""
+    r, fake = setup
+
+    async def go():
+        await r.configure(dict(margin_usdt=10, leverage=1, active_bots=1, stop_after_stop=True))
+        await r.connect('k', 's')
+        await r.arm(True)
+        assert await r.enter('ABCUSDT', 'LONG', 2.0, {})
+        fake.price = 99.0
+        await r.ai_close('ABCUSDT')
+        await r.reconcile()
+        (t,) = r.store.trades('REAL')
+        assert t['reason'] == 'AI_EXIT' and t['pnl'] < 0
+        assert not r.armed and 'после стопа' in r.note and not r.store.get('entries_on')
+    run(go())
+
+
+def test_restart_resumes_entries_only_if_they_were_on(setup, tmp_path):
+    """Owner 27.10: after a scanner restart real comes back by itself when it was on; an open trade is managed anyway."""
+    r, fake = setup
+
+    async def restart():
+        await r.shutdown()
+        again = real_mod.Real(Settings(), path=tmp_path / 'real.sqlite')
+        await again.connect('k', 's')
+        assert not again.armed and 'ведётся до закрытия' in again.note
+        await again.resume()
+        return again
+
+    async def go():
+        await r.connect('k', 's')
+        await r.arm(True)
+        assert await r.enter('ABCUSDT', 'LONG', 2.0, {})
+        again = await restart()
+        assert again.armed and 'включена снова' in again.note
+        assert 'ABCUSDT' in again.state['positions']
+        await again.arm(False)
+        r2 = again
+        await r2.shutdown()
+        third = real_mod.Real(Settings(), path=tmp_path / 'real.sqlite')
+        await third.connect('k', 's')
+        await third.resume()
+        assert not third.armed                    # the owner stopped entries before the restart
+    run(go())
+
+
+def test_stop_while_scanner_was_down_blocks_resume(setup, tmp_path):
+    r, fake = setup
+
+    async def go():
+        await r.configure(dict(margin_usdt=10, leverage=1, active_bots=1, stop_after_stop=True))
+        await r.connect('k', 's')
+        await r.arm(True)
+        assert await r.enter('ABCUSDT', 'LONG', 2.0, {})
+        await r.shutdown()
+        fake.price = 97.9                         # the exchange stop fires while the scanner is off
+        await fake.call('POST', '/fapi/v1/order', dict(symbol='ABCUSDT', side='SELL', quantity='0.1',
+                                                       positionSide='BOTH', newClientOrderId='stop1'))
+        fake.algos.clear()
+        again = real_mod.Real(Settings(), path=tmp_path / 'real.sqlite')
+        await again.connect('k', 's')
+        await again.resume()
+        assert not again.armed and 'после стопа' in again.note
+    run(go())

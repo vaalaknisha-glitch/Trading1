@@ -14,7 +14,10 @@ Safety, as in the old real module (the old scanner's binance_live.py; its Binanc
 - settings change only with entries stopped and no open position;
 - margin mode is the owner's choice (isolated by default, or cross); the liquidation check stays the isolated one, which
   is the stricter of the two;
-- «после стопа: остановить» (owner 26.10, off by default): a losing stop switches new entries off until «Запустить».
+- «после стопа: остановить» (owner 26.10, off by default): a losing trade closed by the bot (exchange stop or exit AI;
+  owner 27.10: the bot kept trading after a losing exit-AI close) switches new entries off until «Запустить»;
+- open trades are always managed (exchange stop, break-even, exit AI) whether entries are on or off; after a restart new
+  entries come back on by themselves only if they were on when the scanner stopped (owner 27.10) and the start checks pass.
 """
 import asyncio
 import time
@@ -79,6 +82,17 @@ class Real:
     def save(self):
         self.store.set('state', self.state)
 
+    def disarm(self):
+        """New entries off; also after a restart (the owner's «Запустить» is needed again)."""
+        self.armed = False
+        if self.store.get('entries_on'):
+            self.store.set('entries_on', False)
+
+    def managed_note(self):
+        n = len(self.state['positions'])
+        return '; открытая сделка ведётся до закрытия (стоп на бирже, безубыток, ИИ выхода)' if n == 1 else \
+            f'; открытые сделки ({n}) ведутся до закрытия (стоп на бирже, безубыток, ИИ выхода)' if n else ''
+
     # ------------------------------------------------------------------ owner's controls
     def status(self):
         return dict(connected=self.client is not None, armed=self.armed, note=self.note, key_saved=keystore.saved(),
@@ -110,6 +124,7 @@ class Real:
                     raise LiveError('SINGLE_ASSET_MODE_REQUIRED')
                 self.client, self.hedge = c, hedge
                 await self.refresh_exchange(force=True)
+                before = self.note
                 await self.reconcile()
             except Exception:
                 self.client = None
@@ -117,13 +132,14 @@ class Real:
                 raise
             if remember and keystore.available():
                 keystore.save(key, secret)
-            self.note = 'Подключено. Реальные входы выключены, нажмите «Запустить»'
+            if self.note == before:          # keep a note set while syncing (stopped after a stop, position changed, ...)
+                self.note = 'Подключено. Новые реальные входы выключены, нажмите «Запустить»' + self.managed_note()
 
     async def arm(self, on):
         async with self.lock:
             if not on:
-                self.armed = False
-                self.note = 'Новые реальные входы остановлены; открытые сделки ведутся до закрытия (стоп на бирже стоит)'
+                self.disarm()
+                self.note = 'Новые реальные входы остановлены' + (self.managed_note() or '; открытых сделок нет')
                 return
             if not self.client:
                 raise LiveError('CONNECT_KEY_FIRST')
@@ -132,7 +148,22 @@ class Real:
                 raise LiveError('UNRESOLVED_ORDER')
             await self.ensure_exclusive()
             self.armed = True
+            self.store.set('entries_on', True)
             self.note = 'Реальная торговля включена'
+
+    async def resume(self):
+        """After a restart: entries back on only if they were on when the scanner stopped."""
+        if not self.client or not self.store.get('entries_on'):
+            return
+        try:
+            await self.arm(True)
+        except Exception as exc:
+            self.disarm()
+            self.note = f'После перезапуска реальные входы не включились ({exc}); нажмите «Запустить»' + self.managed_note()
+            self.store.event('REAL_RESUME_FAILED', dict(error=str(exc)[:200]))
+            return
+        self.note = 'После перезапуска реальная торговля включена снова (была включена до перезапуска)' + self.managed_note()
+        self.store.event('REAL_RESUMED', dict(positions=len(self.state['positions'])))
 
     async def configure(self, values):
         async with self.lock:
@@ -143,7 +174,7 @@ class Real:
 
     async def close_all(self):
         async with self.lock:
-            self.armed = False
+            self.disarm()
             if not self.client:
                 raise LiveError('CONNECT_KEY_FIRST')
             for sym in list(self.state['positions']):
@@ -153,7 +184,7 @@ class Real:
 
     async def disconnect(self, forget=False):
         async with self.lock:
-            self.armed = False
+            self.disarm()
             if forget:
                 keystore.forget()
             if self.client and not self.state['positions']:
@@ -162,7 +193,7 @@ class Real:
                 self.note = 'Ключ отключён'
 
     def error(self, exc):
-        self.armed = False
+        self.disarm()
         self.note = (str(exc) if isinstance(exc, LiveError) else 'Сбой реального режима') + \
             '; новые входы остановлены, стопы открытых сделок стоят на бирже'
         self.store.event('REAL_ERROR', dict(error=str(exc)[:200]))
@@ -301,7 +332,7 @@ class Real:
                     # all real entries (audit 26.10)
                     raise Skip('ORDER_REJECTED')
                 return None
-            self.armed = False
+            self.disarm()
             self.note = 'Проверяем неизвестный результат ордера; новые входы остановлены'
         return await self.resolve(cid)
 
@@ -315,7 +346,7 @@ class Real:
                 self.save()
                 self.store.event('REAL_ORDER_NOT_FOUND', dict(kind=it['kind'], symbol=it['symbol']))
                 return None
-            self.armed = False
+            self.disarm()
             raise LiveError('ORDER_RESULT_UNKNOWN', str(exc.code)) from None
         if r['status'] not in FINAL:
             await self.client.call('DELETE', '/fapi/v1/order', dict(symbol=it['symbol'], origClientOrderId=cid))
@@ -355,7 +386,7 @@ class Real:
                 return
             except LiveError as exc:
                 self.store.event('REAL_PROTECTION_FAILURE', dict(symbol=symbol, attempt=attempt, error=str(exc)))
-        self.armed = False
+        self.disarm()
         self.note = f'Биржа не подтвердила стоп по {symbol}: сделка закрыта, новые входы остановлены'
         await self.close_position(symbol, 'PROTECTION_FAILURE')
 
@@ -479,7 +510,7 @@ class Real:
                 continue
             expected = float(p['qty']) * (1 if p['side'] == 'LONG' else -1)
             if abs(amount - expected) > abs(expected) * 1e-6:
-                self.armed = False
+                self.disarm()
                 p['uncertain'] = True
                 self.note = f'Позиция {sym} изменена не ботом; новые входы остановлены'
             p['unrealized'] = float(row.get('unRealizedProfit', 0))
@@ -536,18 +567,23 @@ class Real:
         if pnl < 0:
             self.state['pauses'][p['symbol']] = now + PAUSE_AFTER_LOSS_S
         self.state['pauses'] = {s: u for s, u in self.state['pauses'].items() if u > now}
-        if reason == 'STOP' and pnl < 0 and self.limits.stop_after_stop and self.armed:
-            self.armed = False
-            self.note = f'Остановлено после стопа по {p["symbol"].removesuffix("USDT")} (ваша настройка). Нажмите «Запустить», чтобы продолжить'
-            self.store.event('REAL_STOPPED_AFTER_STOP', dict(symbol=p['symbol'], pnl=pnl))
+        # any losing trade the bot closed counts, the exchange stop and the exit AI alike (owner 27.10); also when it was
+        # booked right after a restart, before entries came back on
+        if reason in ('STOP', 'AI_EXIT') and pnl < 0 and self.limits.stop_after_stop and (self.armed or self.store.get('entries_on')):
+            self.disarm()
+            how = 'стоп на бирже' if reason == 'STOP' else 'выход ИИ'
+            self.note = f'Остановлено после стопа: убыточная сделка {p["symbol"].removesuffix("USDT")} ({how}, {pnl:+.2f} USDT), ' \
+                        'ваша настройка. Нажмите «Запустить», чтобы продолжить'
+            self.store.event('REAL_STOPPED_AFTER_STOP', dict(symbol=p['symbol'], pnl=pnl, reason=reason))
         self.save()
         self.store.event('REAL_CLOSE', dict(symbol=p['symbol'], reason=reason, pnl=pnl))
 
     async def loop(self):
-        """Reconnect a saved key at start (entries stay off) and keep the account in sync."""
+        """Reconnect a saved key at start (entries back on only if they were on before) and keep the account in sync."""
         if keystore.saved():
             try:
                 await self.connect()
+                await self.resume()
             except Exception as exc:
                 self.note = f'Сохранённый ключ не подключился: {exc}'
         while True:
