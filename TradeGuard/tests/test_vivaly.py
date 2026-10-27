@@ -242,6 +242,12 @@ def test_exit_target_is_hold_to_the_end_of_the_trade():
     y1 = train.exit_targets(paths, lam=0.3)
     assert y1 == pytest.approx(y0 - 0.3 * (mins[tid] / 60 - hours))
     assert (y1 <= y0 + 1e-9).all()
+    # goal "next 60 minutes": the checkpoint 60 minutes ahead in the same trade, else the trade's end
+    y60 = train.exit_targets(paths, lam=0.0, horizon=60)
+    for j in range(len(tid)):
+        k = j + 12
+        expect = now[k] - now[j] if k < len(tid) and tid[k] == tid[j] else rule[tid[j]] - now[j]
+        assert y60[j] == pytest.approx(expect)
 
 
 def test_history_gaps_are_filled_even_after_live_minutes(tmp_path):
@@ -717,6 +723,7 @@ def test_hourly_training_end_to_end(tmp_path, monkeypatch):
                                             ('goal_d3', 3, 0.0), ('fast_d3', 3, 0.0)))
     monkeypatch.setattr(train, 'GATED', {'d3_g': 'd3'})
     monkeypatch.setattr(train, 'LONG_VARIANTS', (('d5', 5, None), ('goal_d5', 5, 0.0)))
+    monkeypatch.setattr(train, 'EXIT_MIN_ROWS', 50)
     s = Settings(history_days=2, label_horizon_min=120, test_hours=12, exit_trade_min=180, exit_horizon_min=60,
                  min_edge_pct=-5.0, ledger_min_hours=1, goal_horizon_min=240, fast_horizon_min=15)
     first = train.run(s, store, now=end - 3600, universe=syms)
@@ -745,6 +752,11 @@ def test_hourly_training_end_to_end(tmp_path, monkeypatch):
     entry, exit_, m = train.load(meta['id'])
     assert exit_ is not None and m['exit_mode'] == 'AI'
     assert m['exit_objective'] in train.EXIT_OBJECTIVES and first['exit_rows']['rows'] > 0
+    assert m['exit_goal'] in dict(train.EXIT_GOALS)
+    ex = first['exit_scores']
+    assert set(ex['objectives']) == set(dict(train.EXIT_GOALS)) and ex['objective'] in ex['objectives'], ex
+    assert ex['choice']['value'] == max(g['choice']['value'] for g in ex['objectives'].values())
+    assert set(ex['goal_titles']) == set(ex['objectives']) and ex['loss'] in train.EXIT_OBJECTIVES
     assert m['fit_end'] == end - 3600 - 120 * 60                       # trained up to now - label horizon
     assert not any(n.endswith('_known') for n in m['names'] + m['exit_names'])
     assert not any(n.startswith('book_') or n.startswith('liq_') for n in m['names'])   # never recorded here
