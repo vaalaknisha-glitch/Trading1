@@ -486,6 +486,8 @@ const RERR={ALREADY_CONNECTED:'Ключ уже подключён.',CONNECT_KEY_
   STOP_AND_CLOSE_BEFORE_SETTINGS:'Параметры меняются, только когда торговля остановлена и открытых сделок нет.',TRADING_PERMISSION_REQUIRED:'У ключа нет права торговли фьючерсами.',
   SINGLE_ASSET_MODE_REQUIRED:'На Binance включён режим мультиактивной маржи (Multi-Assets) — выключите его.',UNRESOLVED_ORDER:'Есть ордер с неясным результатом, бот его проверяет. Попробуйте через минуту.',
   OTHER_ACCOUNT_POSITIONS:'На счёте есть позиции, открытые не ботом. Закройте их на Binance.',OTHER_ACCOUNT_ORDERS:'На счёте есть ордера не бота. Отмените их на Binance.',OTHER_ACCOUNT_ALGO_ORDERS:'На счёте есть стоп-ордера не бота. Отмените их на Binance.',
+  STOPPED_WHILE_STARTING:'Бот только что сам остановил входы (убыточная сделка или позиция изменилась не ботом) — прочитайте сообщение выше и, если всё в порядке, нажмите «Запустить» ещё раз.',
+  POSITION_CHANGED_OUTSIDE:'Открытая позиция на Binance не совпадает со сделкой бота — закройте её на Binance, потом запускайте.',
   INVALID_SETTINGS:'Неверное значение параметра.',KEY_AND_SECRET_TOGETHER:'Введите и API Key, и Secret.',FORBIDDEN:'Запрос отклонён: откройте пульт через «Vivaly BOT».',
   NETWORK:'Нет связи с Binance.',INVALID_KEY:'Binance не принял ключ.',IP_NOT_ALLOWED:'Ключ привязан к другому IP.'};
 const rErr=e=>{const k=Object.keys(RERR).find(k=>String(e).includes(k));return k?RERR[k]:String(e||'Ошибка');};
@@ -505,7 +507,7 @@ function rAi(t,closed){const d=t.decision||{},k=d.target||((String(d.recipe||'')
     out=`<span title="${esc(full)}${by.version?' · модель '+by.version:''}">${m?'цель '+m[1]+' · ':''}${R_EXIT[by.goal]||(/^trail/.test(by.goal)?'трейлинг':esc(m?m[2]:full))}</span>`;}
   return `<td class="ai">${inn}<small>выход: ${out}</small></td>`;}
 const PH_AI='Сверху — версия ИИ входа, которая открыла сделку, и её цель. Снизу — цель ИИ выхода, которая ведёт сделку (у закрытой — которая вела её до закрытия). Наведите — подробнее';
-const RREASON={STOP:'стоп',BREAKEVEN:'безубыток',AI_EXIT:'ИИ выхода',TAKE:'тейк',TIME:'лимит времени',MANUAL_CLOSE:'вашей кнопкой',PROTECTION_FAILURE:'биржа не подтвердила стоп'};
+const RREASON={STOP:'стоп',EXCHANGE_CLOSE:'закрыта не ботом',BREAKEVEN:'безубыток',AI_EXIT:'ИИ выхода',TAKE:'тейк',TIME:'лимит времени',MANUAL_CLOSE:'вашей кнопкой',PROTECTION_FAILURE:'биржа не подтвердила стоп'};
 const coin=s=>esc(String(s||'').replace(/USDT$/,''));
 const sideTag=s=>`<span class="tag ${s==='LONG'?'long':'short'}">${s==='LONG'?'лонг':'шорт'}</span>`;
 const px=v=>v==null?'—':(+v).toLocaleString('ru-RU',{maximumSignificantDigits:6});
