@@ -117,6 +117,12 @@ MAX_POSITIONS = 10
 KEEP_MODELS = 72             # champion folders kept (one per hour = 3 days); older ones are removed
 STOP_FLOOR_CHECK = (0.0, 1.0, 1.5, 2.0, 3.0)   # evaluate_entry also reports the test with these stop floors (x ATR15)
 REPLAY_ROUNDS = 12          # evaluate_entry with the exit AI: replay rounds of newly taken trades (see there)
+# Owner 27.10: the entry AI learns on trades closed by the live exit AI (relabel_exit), not by the stop / break-even
+# rule. It checks them every this many minutes: the dataset's decision rows, whose features are already computed.
+EXIT_LABEL_STEP = 15
+# Owner 27.10 17:50: all three entry goals learn on trades closed by the live exit AI; 'fast' trades are ordinary
+# ones (trade_of), so its label is the net result of that trade minus the time cost, like 'goal' on the 6 h horizon
+EXIT_LABEL_TARGETS = ('rel', 'goal', 'fast')
 FEW_SLOTS = (1, 3)           # evaluate_entry also reports the portfolio with this many slots (real: 1 bot)
 SIDE_LIMIT = 0.85            # side_check: one side above this share of the chosen recipe's test trades is flagged
 PARAMS = dict(objective='huber', alpha=1.0, learning_rate=0.05, num_leaves=31, min_data_in_leaf=200,
@@ -252,6 +258,7 @@ class Dataset:
         self.tlabels = {t: {'LONG': [], 'SHORT': []} for t in self.targets}
         self.theld = {t: {'LONG': [], 'SHORT': []} for t in self.targets}
         self.x_parts = []
+        self.xlab = {}          # target -> {side: (level, result %, minutes)} from relabel_exit (owner 27.10)
         self.settings = settings
         warm = settings.history_days * 86400
         ref = self.ref = {}
@@ -360,6 +367,16 @@ class Dataset:
         time cost (the gate model of a GATED recipe). target 'goal' / 'fast': that target's plain net result minus the
         time cost (owner 26.10: no typical coin subtracted)."""
         lv = (idx, level)
+        got = None if absolute else self.xlab.get(target or 'rel')
+        if got is not None:
+            # the trade closed by the live exit AI (relabel_exit, owner 27.10) at the level relabel_exit drew
+            _, res, mins = got[side]
+            held = mins[idx].astype(np.float64)
+            own = res[idx] - lam * np.where(held >= 0, held, np.nan) / 60
+            if target not in (None, 'rel'):
+                return own
+            market = group_median(self.time[idx], own[:, None])[:, 0]
+            return own - market - self.settings.round_trip_cost() * 100
         if target not in (None, 'rel'):
             labs, helds = self.lab(target)
             held = helds[side][lv].astype(np.float64)
@@ -380,8 +397,9 @@ class Dataset:
         use = select(self.names, self.matrix[idx], rng)
         cols = columns(self.names, use)
         parts, ys = [], []
+        got = None if absolute else self.xlab.get(target or 'rel')
         for side, sign in (('LONG', 1.0), ('SHORT', -1.0)):
-            lv = rng.integers(0, len(STOP_GRID_PCT), size=len(idx))
+            lv = rng.integers(0, len(STOP_GRID_PCT), size=len(idx)) if got is None else got[side][0][idx]
             y = self.target(side, idx, lv, lam, absolute, target)
             ok = np.isfinite(y)
             base = self.matrix[idx[ok]][:, cols]
@@ -521,8 +539,12 @@ def exit_replay(data, rows, side, level, exit_ai, settings, target='rel'):
     bot: checked every EXIT_STEP minutes, closed at the first check where it expects holding on to lose more than its
     threshold, else the stop / break-even label. Paths up to the entry label horizon (like the labels). Closed by the
     AI: result at that minute's close minus fees, slippage and half the spread at entry (funding left out, small over
-    such holds)."""
-    booster, names, threshold = exit_ai
+    such holds).
+    exit_ai: (booster, names, threshold[, trail]); trail = the champion's exit_trail (a trailing goal): every
+    EXIT_STEP minutes the AI closes when its best hold value is below -threshold, else sets the trailing distance of
+    its best value (like engine.trail_decision / trail_level and train.trail_check; the state features use the rule
+    stop, like in training)."""
+    booster, names, threshold, trail = (tuple(exit_ai) + (None,))[:4]
     labs, helds = data.lab(target)
     res = np.where(side == 1, labs['LONG'][rows, level], labs['SHORT'][rows, level]).astype(np.float64)
     held = np.where(side == 1, helds['LONG'][rows, level], helds['SHORT'][rows, level]).astype(np.float64)
@@ -541,10 +563,21 @@ def exit_replay(data, rows, side, level, exit_ai, settings, target='rel'):
         t, raw = data.load(sym)
         x = fill(raw)
         trades = (minute, side[sel].astype(float), np.asarray(STOP_GRID_PCT)[level[sel]])
-        p, st, tid, now, _, _ = labels.exit_paths(t, x, trades, hz, step=EXIT_STEP)
+        p, st, tid, now, _, mins = labels.exit_paths(t, x, trades, hz, step=EXIT_STEP)
         if not len(p):
             continue
         fnames, m = features.compute(t, raw, p, data.ref['btc'], data.ref['eth'])
+        if trail:
+            cols = columns(fnames + STATE + ['trail_distance'], names)
+            if cols is None:
+                continue
+            spread = np.nan_to_num(raw[minute, C['spread_bps']], nan=2.0) / 100
+            r, h = trail_replay(booster, cols, np.hstack([m, st]), fnames, tid, mins, trail, threshold,
+                                labels.trade_windows(x, trades, hz), trades[2] / 100, settings)
+            ok = np.isfinite(r)
+            res[sel[ok]] = r[ok] * 100 - cost - spread[ok] / 2
+            held[sel[ok]] = h[ok]
+            continue
         cols = columns(fnames + STATE, names)
         if cols is None:
             continue
@@ -558,6 +591,130 @@ def exit_replay(data, rows, side, level, exit_ai, settings, target='rel'):
         res[sel[first]] = now[k] - cost - spread / 2
         held[sel[first]] = st[k, STATE.index('pos_hours')] * 60
     return res, held
+
+
+def trail_replay(booster, cols, X, fnames, tid, mins, trail, threshold, win, pct, settings):
+    """Trades played with a trailing exit AI (exit_replay): X the checkpoint rows (features + STATE) of exit_paths,
+    every EXIT_STEP minutes while the rule trade is open; win their minute paths (labels.trade_windows), pct the stop
+    (fraction). Returns (result fraction before costs, minutes held) per trade."""
+    mults = np.asarray(trail['mults'], np.float64)
+    pred = np.column_stack([booster.predict(np.hstack([X, np.full((len(X), 1), m, np.float32)])[:, cols],
+                                            num_threads=threads()) for m in mults]) if len(X) else np.empty((0, len(mults)))
+    if trail.get('unit') == 'pct':
+        scale = np.full(len(X), 0.01)
+    else:
+        scale = row_atr(fnames, X)
+    first = np.full(len(win), -1, np.int64)
+    seen, at = np.unique(tid, return_index=True)
+    first[seen] = at
+    best_val, best_i = (pred.max(1), pred.argmax(1)) if len(X) else (np.empty(0), np.empty(0, np.int64))
+
+    def decide(live, m):
+        ok = (first[live] >= 0) & (m < mins[live])
+        r = np.where(ok, first[live] + m // EXIT_STEP - 1, 0)
+        close = ok & (best_val[r] < -threshold)
+        return close, np.where(ok, mults[best_i[r]] * scale[r], np.nan)
+
+    n = np.arange(len(win))
+    return labels.trail_sim(win, n, np.zeros(len(n), np.int64), np.full(len(n), -np.inf), -pct,
+                            pct * settings.be_at_r, settings.round_trip_cost(), np.inf, bool(trail.get('after_profit')),
+                            decide, EXIT_STEP)
+
+
+def exit_ai_of(champ, info, settings):
+    """(booster, names, threshold, trail) of the champion's exit AI, None when it has none (stop / break-even only)."""
+    if not champ or champ[1] is None or not champ[2].get('exit_names'):
+        return None
+    return (champ[1], champ[2]['exit_names'],
+            float(first_set(info.get('exit_threshold'), champ[2].get('exit_threshold'), settings.exit_margin_pct)),
+            champ[2].get('exit_trail'))
+
+
+def relabel_exit(data, exit_ai, settings, target, rng, upto):
+    """Owner 27.10: the entry AI learns on trades closed the way the bot closes them, by the live exit AI (whichever
+    exit goal won; a trailing goal moves the stop), not by the stop / break-even rule. For every row whose trade
+    ends before `upto` and both sides: one random stop level (the level is an input of the entry model), the trade
+    played with that exit AI, checked every EXIT_LABEL_STEP minutes on the coin's next decision rows (features
+    already computed; the state features use the rule stop, like in training). Result after fees, slippage and half
+    the spread (funding left out). Returns {side: (level per row, result % per row (NaN = not relabelled),
+    minutes held)} or None when the exit AI's features are not in the data."""
+    booster, enames, threshold, trail = (tuple(exit_ai) + (None,))[:4]
+    hz = settings.model_copy(update=dict(exit_trade_min=horizon_min(trade_of(target), settings)))
+    cols = columns(data.names + STATE + (['trail_distance'] if trail else []), enames)
+    if cols is None or not len(data.time):
+        return None
+    step, cost, n = EXIT_LABEL_STEP, settings.round_trip_cost(), len(data.time)
+    mults = np.asarray(trail['mults'], np.float64) if trail else None
+    atr = row_atr(data.names, data.matrix) if trail and trail.get('unit') != 'pct' else None
+    out = {side: (rng.integers(0, len(STOP_GRID_PCT), size=n), np.full(n, np.nan, np.float32),
+                  np.full(n, -1, np.int32)) for side in ('LONG', 'SHORT')}
+    rule_labs = data.lab(trade_of(target))[0]
+    for sym, at, off in data.x_parts:
+        j = np.flatnonzero(data.time[off:off + len(at)] + hz.exit_trade_min * 60 <= upto)
+        if not len(j):
+            continue
+        t, raw = data.load(sym)
+        x = fill(raw)
+        spread = np.nan_to_num(raw[at[j], C['spread_bps']], nan=2.0) / 1e4
+        for side, sign in (('LONG', 1.0), ('SHORT', -1.0)):
+            lv, res, held = out[side]
+            pct = np.asarray(STOP_GRID_PCT)[lv[off + j]] / 100
+            win = labels.trade_windows(x, (at[j], np.full(len(j), sign)), hz)
+            best_acc = np.fmax.accumulate(np.nan_to_num(win[:, :, 0], nan=-np.inf), axis=1)
+
+            def decide(live, m):
+                want = at[j[live]] + m
+                jj = np.minimum(np.searchsorted(at, want), len(at) - 1)
+                ok = at[jj] == want                       # the coin's decision row m minutes later
+                cur = win[live, m - 1, 2].astype(np.float64)
+                ok &= np.isfinite(cur)
+                cur = np.nan_to_num(cur)
+                best = best_acc[live, m - 1].astype(np.float64)
+                p_ = pct[live]
+                be_on = best >= p_ * settings.be_at_r
+                stop = np.where(be_on, cost, -p_)          # rule stop, fraction in the trade's direction
+                to_stop = sign * ((1 + sign * cur) / (1 + sign * stop) - 1) * 100
+                state = np.column_stack([cur * 100, best * 100, np.full(len(live), m / 60), p_ * 100, to_stop,
+                                         be_on, np.full(len(live), sign)]).astype(np.float32)
+                X = np.hstack([data.matrix[off + jj], state])
+                if trail:
+                    pred = np.column_stack([booster.predict(np.hstack([X, np.full((len(X), 1), mm, np.float32)])[:, cols],
+                                                            num_threads=threads()) for mm in mults])
+                    value, pick_ = pred.max(1), pred.argmax(1)
+                    scale = np.full(len(live), 0.01) if atr is None else atr[off + jj]
+                    close = ok & (value < -threshold)
+                    return close, np.where(ok & ~close, mults[pick_] * scale, np.nan)
+                value = booster.predict(X[:, cols], num_threads=threads())
+                return ok & (value < -threshold), np.full(len(live), np.nan)
+
+            r, mins = labels.trail_sim(win, np.arange(len(j)), np.zeros(len(j), np.int64), np.full(len(j), -np.inf),
+                                       -pct, pct * settings.be_at_r, cost, np.inf,
+                                       bool(trail and trail.get('after_profit')), decide, step)
+            good = np.isfinite(rule_labs[side][off + j, lv[off + j]]) & np.isfinite(win[:, -1, 2])
+            res[off + j] = np.where(good, (r - cost - spread / 2) * 100, np.nan)
+            held[off + j] = np.where(good, mins, -1)
+    return out
+
+
+def exit_labels(data, champ, champ_exit, settings, rng, upto):
+    """Owner 27.10: entry recipes learn on trades closed by the live exit AI (whichever exit goal won last hour), not
+    by the stop / break-even rule (data.xlab); with no exit AI (the rule won) the rule labels stay. Report entry."""
+    if champ_exit is None:
+        return dict(exit=RULE_GOAL)
+    goal, started = champ[2].get('exit_goal'), time.time()
+    try:
+        played = {}            # 'fast' trades are 'rel' ones: played once, the targets differ in the formula
+        for tg in EXIT_LABEL_TARGETS:
+            kind = trade_of(tg)
+            if kind not in played:
+                played[kind] = relabel_exit(data, champ_exit, settings, tg, rng, upto)
+            if played[kind] is not None:
+                data.xlab[tg] = played[kind]
+    except Exception as exc:       # never stops the training: the rule labels stay this time
+        data.xlab = {}
+        return dict(exit=goal, error=type(exc).__name__ + ': ' + str(exc)[:200])
+    done = {tg: int(sum(np.isfinite(v[1]).sum() for v in d.values())) for tg, d in data.xlab.items()}
+    return dict(exit=goal, trades=done, seconds=round(time.time() - started))
 
 
 def evaluate_entry(model, model_names, data, mask, settings, lam=None, carry=None, gate=None, bias=None, floors=False,
@@ -1209,14 +1366,11 @@ def run(settings=None, store=None, now=None, universe=None):
     report['baselines'] = baselines(data, test, settings, rng)
     # forward test of last hour's working models (before they are replaced), closed by the champion's exit AI like
     # the bot (it was trained before these hours)
-    champ_exit = None
-    # a trailing champion is left out: exit_replay cannot trail yet, its hours count as stop / break-even there
-    if champ and champ[1] is not None and champ[2].get('exit_names') and not champ[2].get('exit_trail'):
-        champ_exit = (champ[1], champ[2]['exit_names'],
-                      float(first_set(info.get('exit_threshold'), champ[2].get('exit_threshold'), settings.exit_margin_pct)))
+    champ_exit = exit_ai_of(champ, info, settings)
     ledger = update_ledger(read_ledger(), data, complete, settings, [t for t, _, _ in VARIANTS + LONG_VARIANTS],
                            exit_ai=champ_exit, end_data=end_data, rule_tags=(current,))
     report['exit_forward'] = ledger_exit(ledger.get(current)) if current else None
+    report['entry_labels'] = exit_labels(data, champ, champ_exit, settings, rng, end_data)
     evals, scores, works = {}, {}, {}
     for tag, days, lam in VARIANTS:
         lam = settings.hold_cost_pct_per_h if lam is None else lam
@@ -1259,7 +1413,8 @@ def run(settings=None, store=None, now=None, universe=None):
             work = train_entry(X, y, wnames)
             del X, y
             works[tag] = (work, wnames)
-            if target == 'fast':
+            fresh_work = None      # exit-AI labels of the last 6 h are not complete: the model above is the freshest
+            if target == 'fast' and 'fast' not in data.xlab:
                 # Owner 27.10 (training audit): the bot trades a fast model that learned up to the last minutes; the
                 # one above (up to now - 6 h, the end of a whole trade) stays for the forward test (see SCORED)
                 fit_fresh = (data.time >= fresh - days * 86400) & (data.time <= fresh)
@@ -1267,7 +1422,8 @@ def run(settings=None, store=None, now=None, universe=None):
                 fresh_work = (train_entry(X, y, fnames), fnames) if len(y) >= 5000 else None
                 del X, y
         evals[tag] = (model, names)
-        scores[tag] = evaluate_entry(model, names, data, test_t, settings, lam, gate=gate, floors=True, target=target)
+        scores[tag] = evaluate_entry(model, names, data, test_t, settings, lam, gate=gate, floors=True, target=target,
+                                     exit_ai=champ_exit)
         scores[tag].update(target=target, test=[t_start, common_end])
         # the evaluation model's optimism per choice on the test it did not see -> correction of the working model
         bias = level_bias(model, names, data, test_t, settings, lam, gate, target=target)
@@ -1294,7 +1450,8 @@ def run(settings=None, store=None, now=None, universe=None):
         t_start = common_end - settings.test_hours * 3600
         if meta['fit_end'] + h_t <= t_start:   # it has not seen the test hours
             test_t = (data.time >= t_start) & (data.time < common_end)
-            r = evaluate_entry(model, meta['names'], data, test_t, settings, meta.get('lam'), target=target)
+            r = evaluate_entry(model, meta['names'], data, test_t, settings, meta.get('lam'), target=target,
+                               exit_ai=champ_exit)
             if r.get('total') is not None:
                 r.update(target=target, test=[t_start, common_end])
                 scores[tag] = r
@@ -1499,6 +1656,13 @@ def run_long(settings=None, store=None, now=None, universe=None, depth=0):
     if not len(data.time):
         report['error'] = 'no data'
     else:
+        info = champion_info()
+        try:
+            champ = load(info['id']) if info.get('id') else None
+        except Exception:
+            champ = None
+        report['entry_labels'] = exit_labels(data, champ, exit_ai_of(champ, info, settings), settings, rng,
+                                             now or last + 60)
         first = float(data.time.min())
         for tag, days, lam in LONG_VARIANTS:
             lam = settings.hold_cost_pct_per_h if lam is None else lam

@@ -853,6 +853,12 @@ def test_hourly_training_end_to_end(tmp_path, monkeypatch):
     assert train.working('goal_d5')[1]['fit_end'] == end - 3600 - 240 * 60
     second = train.run(s, store, now=end, universe=syms)
     assert 'error' not in second, second
+    # owner 27.10: with an exit AI in work the entry recipes learn on trades it closes (rule labels without one)
+    el = second['entry_labels']
+    if exit_ is not None:
+        assert 'error' not in el and el['trades']['rel'] > 0 and el['trades']['goal'] > 0 and el['trades']['fast'] > 0, el
+    else:
+        assert el['exit'] == train.RULE_GOAL
     if exit_ is not None:      # forward hours of the recipe in work also scored without exit AI (audit P7)
         fw = second['exit_forward']
         assert fw is None or set(fw) == {'ai', 'rule', 'hours'}
@@ -1093,3 +1099,53 @@ def test_trailing_exit_goal_moves_the_paper_stop(paper):
     assert p['be_on'] and p['stop'] == stop
     (t,) = paper.tick('XUSDT', 100.5, 100.52, t0 + 380)
     assert t['reason'] == 'TRAIL' and t['pnl'] > 0
+
+
+class _Const:
+    """Stand-in exit model: the same hold value everywhere (trailing: the second distance is worth more)."""
+    def __init__(self, value, per_mult=False):
+        self.value, self.per_mult = value, per_mult
+
+    def predict(self, X, num_threads=None):
+        out = np.full(len(X), self.value, float)
+        return out + X[:, -1] if self.per_mult else out
+
+
+def test_relabel_exit_closes_like_the_exit_ai(tmp_path):
+    """Owner 27.10: entry labels from trades closed by the live exit AI. An AI that always says "close" ends every
+    trade at its first check (EXIT_LABEL_STEP minutes); one that never closes gives the stop / break-even labels;
+    a trailing one only ends trades earlier and keeps every result finite."""
+    from backend.vivaly import train
+    store, syms, end = synthetic_store(tmp_path, days=4)
+    s = Settings(history_days=2, label_horizon_min=120, goal_horizon_min=240)
+    data = train.Dataset(store, syms, end - 2 * 86400, end - 5 * 3600, s, targets=train.TARGETS)
+    names = data.names + train.STATE
+    rng = np.random.default_rng(3)
+    close = train.relabel_exit(data, (_Const(-5.0), names, 0.0, None), s, 'rel', rng, end)
+    lv, res, held = close['LONG']
+    ok = np.isfinite(res)
+    assert ok.sum() > 100
+    rule = data.labels['LONG'][np.arange(len(res)), lv]
+    early = ok & (data.held['LONG'][np.arange(len(res)), lv] > train.EXIT_LABEL_STEP)
+    assert (held[early] == train.EXIT_LABEL_STEP).mean() > 0.9           # closed at the first check
+    keep = train.relabel_exit(data, (_Const(5.0), names, 0.0, None), s, 'rel', np.random.default_rng(3), end)
+    lv2, res2, held2 = keep['LONG']
+    both = np.isfinite(res2) & np.isfinite(rule)
+    # no closes: the rule trade (stop / break-even / horizon); funding is left out of the replay
+    assert np.nanmedian(np.abs(res2[both] - rule[both])) < 0.05
+    trail = dict(goal='trail_keep_entry_pct', mults=[0.3, 0.6], unit='pct', after_profit=False)
+    tr = train.relabel_exit(data, (_Const(1.0, per_mult=True), names + ['trail_distance'], 0.0, trail), s, 'goal',
+                            np.random.default_rng(3), end)
+    lv3, res3, held3 = tr['SHORT']
+    rule3 = data.tlabels['goal']['SHORT'][np.arange(len(res3)), lv3]
+    hold3 = data.theld['goal']['SHORT'][np.arange(len(res3)), lv3]
+    both = np.isfinite(res3) & np.isfinite(rule3)
+    assert both.sum() > 100 and (held3[both] <= hold3[both]).mean() > 0.95   # the trailing stop only ends trades earlier
+    # 'fast' trades are ordinary ones (6 h like 'rel'): same paths, so "never close" gives the rule result too
+    fa = train.relabel_exit(data, (_Const(5.0), names, 0.0, None), s, 'fast', np.random.default_rng(3), end)
+    assert np.allclose(fa['LONG'][1], keep['LONG'][1], equal_nan=True)
+    # the entry model's targets come from these labels, at the level relabel_exit drew
+    data.xlab['goal'] = tr
+    idx = np.flatnonzero(both)
+    y = data.target('SHORT', idx, lv3[idx], 0.0, target='goal')
+    assert np.allclose(y, res3[idx], equal_nan=True)
