@@ -3,6 +3,7 @@
 The same rows feed live decisions and training, so the features are computed one way for both.
 Files: data/vivaly/bars/<SYMBOL>/<YYYY-MM-DD>.npy, 1440 x len(COLS) float32, row = minute of the UTC day, NaN = unknown.
 """
+import threading
 import time
 from pathlib import Path
 import numpy as np
@@ -28,6 +29,14 @@ def day_name(day: int) -> str:
 class BarStore:
     def __init__(self, root: Path | None = None):
         self.root = root or HOME / 'bars'
+        # one lock per coin: several coins load at once in worker threads (27.10), and a day file being read while
+        # another thread replaces it can fail on Windows or lose the other's rows
+        self.locks: dict[str, threading.RLock] = {}
+        self.guard = threading.Lock()
+
+    def lock(self, symbol: str) -> threading.RLock:
+        with self.guard:
+            return self.locks.setdefault(symbol, threading.RLock())
 
     def path(self, symbol: str, day: int) -> Path:
         return self.root / symbol / (day_name(day) + '.npy')
@@ -43,6 +52,10 @@ class BarStore:
 
     def write(self, symbol: str, t: np.ndarray, rows: np.ndarray, columns=COLS):
         """Merge rows (minute open times t, seconds) into the day files. NaN values never overwrite known ones."""
+        with self.lock(symbol):
+            self._write(symbol, t, rows, columns)
+
+    def _write(self, symbol, t, rows, columns):
         t = np.asarray(t, dtype=np.int64)
         rows = np.asarray(rows, dtype=np.float64).reshape(len(t), len(columns))
         index = [C[c] for c in columns]
@@ -64,6 +77,10 @@ class BarStore:
     def blank(self, symbol: str, column: str, start: int, end: int, keep) -> int:
         """Set `column` to NaN in [start, end) except at the minutes in `keep` (seconds); only day files that change are
         rewritten. Returns the number of values removed."""
+        with self.lock(symbol):
+            return self._blank(symbol, column, start, end, keep)
+
+    def _blank(self, symbol, column, start, end, keep):
         start, end = start // 60 * 60, end // 60 * 60
         keep = set(int(k) // 60 * 60 for k in keep)
         j, removed = C[column], 0
@@ -88,7 +105,8 @@ class BarStore:
         """Contiguous minute grid [start, end) (seconds, multiples of 60): times and rows (NaN where unknown)."""
         start, end = start // 60 * 60, end // 60 * 60
         days = range(start // DAY, (end - 1) // DAY + 1)
-        data = np.concatenate([self.read_day(symbol, d) for d in days]) if end > start else np.empty((0, len(COLS)))
+        with self.lock(symbol):
+            data = np.concatenate([self.read_day(symbol, d) for d in days]) if end > start else np.empty((0, len(COLS)))
         t0 = days.start * DAY if end > start else start
         times = t0 + 60 * np.arange(len(data))
         keep = (times >= start) & (times < end)

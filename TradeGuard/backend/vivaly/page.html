@@ -283,7 +283,7 @@ function exitView(s){
     const row=x=>{const o=objs[x.key],c=o.check,ch=o.choice,best=x.key===live;
       return `<tr${best?' class="best"':''}><td class="nm"${x.about?` title="${x.about}"`:''}><span class="gn">${x.num<99?x.num:'·'}</span>${x.name}${best?'<span class="tag">в работе</span>':''}</td>
         <td>${ch?thrText(ch.threshold):'—'}</td><td>${ch?sgn(ch.total):'—'}</td><td>${c?sgn(c.total):'—'}</td><td>${mean[x.key]!=null?sgn(mean[x.key]):'—'}</td><td>${c?c.trades:'—'}</td><td>${c&&c.closes!=null?c.closes:'—'}</td><td>${c&&c.hours!=null?n(c.hours,1):'—'}</td></tr>`;};
-    const ruleRow=rule?`<tr><td class="nm" title="Те же сделки без ИИ выхода: только стоп и безубыток"><span class="gn">—</span>без ИИ выхода: стоп и безубыток</td><td>—</td><td>—</td><td>${sgn(rule.total)}</td><td>—</td><td>${rule.trades}</td><td>—</td><td>${rule.hours!=null?n(rule.hours,1):'—'}</td></tr>`:'';
+    const ruleRow=rule?`<tr${live==='rule'?' class="best"':''}><td class="nm" title="Те же сделки без ИИ выхода: только стоп и безубыток. Участвует в выборе: при лучшей средней проверке бот работает без ИИ выхода"><span class="gn">—</span>без ИИ выхода: стоп и безубыток${live==='rule'?'<span class="tag">в работе</span>':''}</td><td>—</td><td>—</td><td>${sgn(rule.total)}</td><td>${mean.rule!=null?sgn(mean.rule):'—'}</td><td>${rule.trades}</td><td>—</td><td>${rule.hours!=null?n(rule.hours,1):'—'}</td></tr>`:'';
     const main=G.filter(x=>!/^trail/.test(x.key)),trail=G.filter(x=>/^trail/.test(x.key)),trailOff=trail.length&&trail.every(x=>objs[x.key].live===false);
     const win=objs[live]&&objs[live].check,d=win&&rule?win.total-rule.total:null;
     const top=G.filter(x=>objs[x.key].check).sort((a,b)=>objs[b.key].check.total-objs[a.key].check.total)[0];
