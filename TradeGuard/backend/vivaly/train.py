@@ -138,16 +138,20 @@ PARAMS = dict(objective='huber', alpha=1.0, learning_rate=0.05, num_leaves=31, m
 
 def threads():
     # owner 27.10: the PC had half its cores idle during training; he wants it loaded to about 80 % (LOAD_SHARE). The
-    # trainer runs at below-normal priority (engine starts it so), so the live bot still gets the CPU first
+    # trainer runs at below-normal priority (engine starts it so), so the live bot still gets the CPU first.
+    # Inside a coin_map process: 1 (the processes already fill those cores)
+    if _IN_POOL:
+        return 1
     return max(1, int((os.cpu_count() or 2) * LOAD_SHARE))
 
 
 _SHARED = ()
+_IN_POOL = False
 
 
 def _share(shared):
-    global _SHARED
-    _SHARED = shared
+    global _SHARED, _IN_POOL
+    _SHARED, _IN_POOL = shared, True
 
 
 def _call(fn, item):
@@ -694,65 +698,101 @@ def relabel_exit(data, exit_ai, settings, target, rng, upto, lo=-np.inf, hi=np.i
     already computed; the state features use the rule stop, like in training). Result after fees, slippage and half
     the spread (funding left out). Returns {side: (level per row, result % per row (NaN = not relabelled),
     minutes held)} or None when the exit AI's features are not in the data. lo, hi: only rows with lo <= time < hi
-    (filled into `out`, the result of an earlier call on other rows: same levels)."""
+    (filled into `out`, the result of an earlier call on other rows: same levels).
+    Coins are played in coin_map processes (owner 27.10, speed); they read the feature rows from a temporary copy of
+    the matrix on disk (memory-mapped) instead of each getting their own copy."""
     booster, enames, threshold, trail = (tuple(exit_ai) + (None,))[:4]
     hz = settings.model_copy(update=dict(exit_trade_min=horizon_min(trade_of(target), settings)))
     cols = columns(data.names + STATE + (['trail_distance'] if trail else []), enames)
     if cols is None or not len(data.time):
         return None
-    step, cost, n = EXIT_LABEL_STEP, settings.round_trip_cost(), len(data.time)
-    mults = np.asarray(trail['mults'], np.float64) if trail else None
+    n = len(data.time)
     atr = row_atr(data.names, data.matrix) if trail and trail.get('unit') != 'pct' else None
     if out is None:
         out = {side: (rng.integers(0, len(STOP_GRID_PCT), size=n), np.full(n, np.nan, np.float32),
                       np.full(n, -1, np.int32)) for side in ('LONG', 'SHORT')}
     rule_labs = data.lab(trade_of(target))[0]
+    items = []
     for sym, at, off in data.x_parts:
         tt = data.time[off:off + len(at)]
         j = np.flatnonzero((tt + hz.exit_trade_min * 60 <= upto) & (tt >= lo) & (tt < hi))
         if not len(j):
             continue
-        t, raw = data.load(sym)
-        x = fill(raw)
-        spread = np.nan_to_num(raw[at[j], C['spread_bps']], nan=2.0) / 1e4
-        for side, sign in (('LONG', 1.0), ('SHORT', -1.0)):
-            lv, res, held = out[side]
-            pct = np.asarray(STOP_GRID_PCT)[lv[off + j]] / 100
-            win = labels.trade_windows(x, (at[j], np.full(len(j), sign)), hz)
-            best_acc = np.fmax.accumulate(np.nan_to_num(win[:, :, 0], nan=-np.inf), axis=1)
-
-            def decide(live, m):
-                want = at[j[live]] + m
-                jj = np.minimum(np.searchsorted(at, want), len(at) - 1)
-                ok = at[jj] == want                       # the coin's decision row m minutes later
-                cur = win[live, m - 1, 2].astype(np.float64)
-                ok &= np.isfinite(cur)
-                cur = np.nan_to_num(cur)
-                best = best_acc[live, m - 1].astype(np.float64)
-                p_ = pct[live]
-                be_on = best >= p_ * settings.be_at_r
-                stop = np.where(be_on, cost, -p_)          # rule stop, fraction in the trade's direction
-                to_stop = sign * ((1 + sign * cur) / (1 + sign * stop) - 1) * 100
-                state = np.column_stack([cur * 100, best * 100, np.full(len(live), m / 60), p_ * 100, to_stop,
-                                         be_on, np.full(len(live), sign)]).astype(np.float32)
-                X = np.hstack([data.matrix[off + jj], state])
-                if trail:
-                    pred = np.column_stack([booster.predict(np.hstack([X, np.full((len(X), 1), mm, np.float32)])[:, cols],
-                                                            num_threads=threads()) for mm in mults])
-                    value, pick_ = pred.max(1), pred.argmax(1)
-                    scale = np.full(len(live), 0.01) if atr is None else atr[off + jj]
-                    close = ok & (value < -threshold)
-                    return close, np.where(ok & ~close, mults[pick_] * scale, np.nan)
-                value = booster.predict(X[:, cols], num_threads=threads())
-                return ok & (value < -threshold), np.full(len(live), np.nan)
-
-            r, mins = labels.trail_sim(win, np.arange(len(j)), np.zeros(len(j), np.int64), np.full(len(j), -np.inf),
-                                       -pct, pct * settings.be_at_r, cost, np.inf,
-                                       bool(trail and trail.get('after_profit')), decide, step)
-            good = np.isfinite(rule_labs[side][off + j, lv[off + j]]) & np.isfinite(win[:, -1, 2])
-            res[off + j] = np.where(good, (r - cost - spread / 2) * 100, np.nan)
-            held[off + j] = np.where(good, mins, -1)
+        lv = {side: out[side][0][off + j] for side in out}
+        ok = {side: np.isfinite(rule_labs[side][off + j, lv[side]]) for side in out}
+        items.append((sym, at, off, j, lv, ok, None if atr is None else atr[off:off + len(at)]))
+    if not items:
+        return out
+    parallel = min(threads(), len(items)) >= 2 and len(items) >= PARALLEL_MIN_COINS
+    matrix, path = data.matrix, None
+    if parallel:
+        import tempfile
+        fd, path = tempfile.mkstemp(suffix='.npy', prefix='vivaly_relabel_')
+        os.close(fd)
+        np.save(path, data.matrix)
+        matrix = path
+    try:
+        got = coin_map(relabel_coin, items, matrix, booster, cols, threshold, trail, hz, settings, data.store,
+                       data.span)
+    finally:
+        if path:
+            os.remove(path)
+    for (sym, at, off, j, *_), played in zip(items, got):
+        for side, (r, mins) in played.items():
+            out[side][1][off + j] = r
+            out[side][2][off + j] = mins
     return out
+
+
+def relabel_coin(item, matrix, booster, cols, threshold, trail, hz, settings, store, span):
+    """One coin of relabel_exit (run by coin_map): {side: (result % per row j (NaN = not relabelled), minutes held)}.
+    matrix: the Dataset's feature rows, or the path of their copy on disk."""
+    sym, at, off, j, lv, rule_ok, atr = item
+    if isinstance(matrix, str):
+        matrix = np.load(matrix, mmap_mode='r')
+    rows = matrix[off:off + len(at)]
+    step, cost = EXIT_LABEL_STEP, settings.round_trip_cost()
+    mults = np.asarray(trail['mults'], np.float64) if trail else None
+    t, raw = store.load(sym, *span)
+    x = fill(raw)
+    spread = np.nan_to_num(raw[at[j], C['spread_bps']], nan=2.0) / 1e4
+    played = {}
+    for side, sign in (('LONG', 1.0), ('SHORT', -1.0)):
+        pct = np.asarray(STOP_GRID_PCT)[lv[side]] / 100
+        win = labels.trade_windows(x, (at[j], np.full(len(j), sign)), hz)
+        best_acc = np.fmax.accumulate(np.nan_to_num(win[:, :, 0], nan=-np.inf), axis=1)
+
+        def decide(live, m):
+            want = at[j[live]] + m
+            jj = np.minimum(np.searchsorted(at, want), len(at) - 1)
+            ok = at[jj] == want                       # the coin's decision row m minutes later
+            cur = win[live, m - 1, 2].astype(np.float64)
+            ok &= np.isfinite(cur)
+            cur = np.nan_to_num(cur)
+            best = best_acc[live, m - 1].astype(np.float64)
+            p_ = pct[live]
+            be_on = best >= p_ * settings.be_at_r
+            stop = np.where(be_on, cost, -p_)          # rule stop, fraction in the trade's direction
+            to_stop = sign * ((1 + sign * cur) / (1 + sign * stop) - 1) * 100
+            state = np.column_stack([cur * 100, best * 100, np.full(len(live), m / 60), p_ * 100, to_stop,
+                                     be_on, np.full(len(live), sign)]).astype(np.float32)
+            X = np.hstack([np.asarray(rows[jj]), state])
+            if trail:
+                pred = np.column_stack([booster.predict(np.hstack([X, np.full((len(X), 1), mm, np.float32)])[:, cols],
+                                                        num_threads=threads()) for mm in mults])
+                value, pick_ = pred.max(1), pred.argmax(1)
+                scale = np.full(len(live), 0.01) if atr is None else atr[jj]
+                close = ok & (value < -threshold)
+                return close, np.where(ok & ~close, mults[pick_] * scale, np.nan)
+            value = booster.predict(X[:, cols], num_threads=threads())
+            return ok & (value < -threshold), np.full(len(live), np.nan)
+
+        r, mins = labels.trail_sim(win, np.arange(len(j)), np.zeros(len(j), np.int64), np.full(len(j), -np.inf),
+                                   -pct, pct * settings.be_at_r, cost, np.inf,
+                                   bool(trail and trail.get('after_profit')), decide, step)
+        good = rule_ok[side] & np.isfinite(win[:, -1, 2])
+        played[side] = (np.where(good, (r - cost - spread / 2) * 100, np.nan), np.where(good, mins, -1))
+    return played
 
 
 def unseen_exit(data, champ, settings, rng, lo, hi, end_data):

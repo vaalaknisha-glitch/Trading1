@@ -1195,6 +1195,36 @@ def test_relabel_exit_closes_like_the_exit_ai(tmp_path):
     assert np.allclose(y, res3[idx], equal_nan=True)
 
 
+def test_relabel_exit_in_processes_equals_one_process(tmp_path, monkeypatch):
+    """Owner 27.10 (speed): relabel_exit plays the coins in several processes (the feature rows from a copy on disk);
+    the labels are the same as in one process, also with a trailing exit AI and rows split by time (lo / hi)."""
+    from backend.vivaly import train
+    store, syms, end = synthetic_store(tmp_path, coins=4, days=4)
+    s = Settings(history_days=2, label_horizon_min=120, goal_horizon_min=240)
+    data = train.Dataset(store, syms, end - 2 * 86400, end - 5 * 3600, s, targets=train.TARGETS)
+    names = data.names + train.STATE
+    trail = dict(goal='trail_keep_entry_atr', mults=[1.0, 1.5], unit='atr', after_profit=False)
+    mid = float(np.median(data.time))
+
+    def play():
+        a = train.relabel_exit(data, (_Const(0.05), names, 0.0, None), s, 'rel', np.random.default_rng(5), end)
+        b = train.relabel_exit(data, (_Const(1.0, per_mult=True), names + ['trail_distance'], 0.0, trail), s,
+                               'goal', np.random.default_rng(5), end, hi=mid)
+        return a, train.relabel_exit(data, (_Const(-0.5, per_mult=True), names + ['trail_distance'], 0.0, trail), s,
+                                     'goal', np.random.default_rng(5), end, lo=mid, out=b)
+
+    monkeypatch.setattr(train, 'PARALLEL_MIN_COINS', 2)
+    monkeypatch.setattr(train, 'threads', lambda: 3)
+    many = play()
+    monkeypatch.setattr(train, 'threads', lambda: 1)
+    one = play()
+    for m, o in zip(many, one):
+        for side in ('LONG', 'SHORT'):
+            assert np.isfinite(o[side][1]).sum() > 50
+            for k in range(3):
+                np.testing.assert_array_equal(m[side][k], o[side][k])
+
+
 def test_exit_labels_play_each_half_with_an_exit_ai_that_did_not_see_it(tmp_path, monkeypatch):
     """Owner 27.10 (evening): the live exit AI learned on the same hours it closed for the entry labels (48 h test
     +35...+210 %). Each half of the rows is played with the exit goal trained only on the other half; the older
