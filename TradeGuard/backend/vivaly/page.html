@@ -167,7 +167,7 @@ const GOALS=[
 ];
 const goalOf=tag=>{const m=String(tag).match(/^([a-z]+)_d\d+/);return m&&m[1]!=='d'?m[1]:'rel';};
 const tagDays=tag=>+((String(tag).match(/d(\d+)/)||[])[1]||0);
-// what a version is, in words: 7 / 14 / 30 days learn every hour; 60 days and more once a day (the long history)
+// what a version is, in words: 7 / 14 / 30 days learn every hour; 60 days and more every 12 h (the long history)
 const variantText=tag=>{const d=tagDays(tag),t=String(tag).match(/_t(\d+)$/);
   return `${d} ${plural(d,'день','дня','дней')}`+(t?(t[1]==='0'?' · без платы за время':' · плата за время '+(t[1]/100).toLocaleString('ru-RU')+' %/ч'):'')+
     (/_g$/.test(tag)?' · фильтр «чистый плюс»':'');};
@@ -184,7 +184,7 @@ const ruleText=(r,set)=>{const h=set.test_hours||48,lm=set.ledger_min_hours||24;
     `<b>Сейчас выбор ${r.basis==='forward'?'по новым часам':r.basis==='test'?`по проверке на ${h} ч`:`по сумме за ${h} ч (ни у одной версии нет 20 сделок)`}.</b>`;};
 const longLine=t=>{const lr=t.long_report;
   if(t.running&&t.kind==='long')return 'идёт сейчас';
-  return lr&&lr.started?`раз в сутки · последнее ${time(lr.started)}${lr.seconds?' · заняло '+n(lr.seconds/60,0)+' мин':''}`:'ещё не было';};
+  return lr&&lr.started?`раз в 12 часов · последнее ${time(lr.started)}${lr.seconds?' · заняло '+n(lr.seconds/60,0)+' мин':''}`:'ещё не было';};
 // owner 27.10: the AI tabs look like the real trading tab — a head with the working model, tiles, short numbered steps
 const I_AI='<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>';
 const I_OUT='<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14 4h5a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-5"/><path d="M10 8l-4 4 4 4M6 12h10"/></svg>';
@@ -228,12 +228,12 @@ function training(s){
     `<th title="Что делала работающая модель этой версии в часы после своего обучения, за последние ${set.ledger_hours||72} ч. Серым — меньше 12 ч">${fwd?'★ ':''}В сутки, новые часы</th><th>Новые часы</th></tr>`;
   const row=k=>{const v=sc[k],f=fw[k];
     return `<tr${k===r.recipe?' class="best"':''}>${name(k)}${v?`<td>${v.trades}</td><td>${v.long==null?'—':v.long+' / '+v.short}</td><td>${sgn(v.total)}</td><td>${sgn(v.mean,3)}</td><td>${v.win==null?'—':n(100*v.win,0)+' %'}</td><td>${pctDay(testDay(v),(v.trades||0)<20)}</td>`:'<td colspan="6" class="muted">—</td>'}<td>${fwDay(f)}</td><td>${fwN(f)}</td></tr>`;};
-  // 60 days and more learn once a day on everything up to «now − 6 h»: the 48 h check was in their training, only new hours count
+  // 60 days and more learn every 12 h on everything up to «now − 6 h»: the 48 h check was in their training, only new hours count
   const longHead=`<tr><th class="nm">История</th><th title="Что делала работающая модель этой версии в часы после своего обучения">В сутки, новые часы</th><th>Сделок</th><th>Часов</th></tr>`;
   const longRow=k=>{const f=fw[k];return `<tr${k===r.recipe?' class="best"':''}>${name(k)}<td>${fwDay(f)}</td><td>${f?f.trades:'—'}</td><td>${f?n(f.hours,0):'—'}</td></tr>`;};
   const table=list=>{const hr=list.filter(k=>tagDays(k)<60),lg=list.filter(k=>tagDays(k)>=60);
     return (hr.length?`<div class="scroll"><table>${head}${hr.map(row).join('')}</table></div>`:'')+
-      (lg.length?`<h4 class="tsub">Раз в сутки: ${lg.map(tagDays).join(', ')} дней <span class="muted">· проверка на ${hours} ч для них нечестна (эти часы были в обучении), сравниваются только по новым часам</span></h4><div class="scroll"><table class="narrow">${longHead}${lg.map(longRow).join('')}</table></div>`:'');};
+      (lg.length?`<h4 class="tsub">Раз в 12 часов: ${lg.map(tagDays).join(', ')} дней <span class="muted">· проверка на ${hours} ч для них нечестна (эти часы были в обучении), сравниваются только по новым часам</span></h4><div class="scroll"><table class="narrow">${longHead}${lg.map(longRow).join('')}</table></div>`:'');};
   const order=list=>list.sort((a,b)=>tagDays(a)-tagDays(b)||a.length-b.length||(a<b?-1:1));
   const known=new Set(GOALS.map(g=>g.key));
   const sections=GOALS.map((g,i)=>({g,i,list:order(tags.filter(k=>goalOf(k)===g.key))})).filter(x=>x.list.length).map(({g,i,list})=>{
