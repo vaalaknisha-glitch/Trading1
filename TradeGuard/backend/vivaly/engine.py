@@ -744,7 +744,9 @@ class Engine:
         now = self.feed.now()
         accounts = {}
         for name, acc in self.paper.accounts.items():
-            day = int(now) // 86400 * 86400
+            # owner 27.10: «Сегодня» from midnight of the PC clock (was UTC midnight = 02:00 PC)
+            lt = time.localtime(now)
+            day = int(now) - (lt.tm_hour * 3600 + lt.tm_min * 60 + lt.tm_sec)
             accounts[name] = dict(settings=acc.model_dump(), all=self.store.summary(name), today=self.store.summary(name, day),
                                   positions=list(self.paper.positions[name].values()),
                                   unrealized=sum(p.get('unrealized', 0) for p in self.paper.positions[name].values()))

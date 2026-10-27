@@ -104,9 +104,10 @@ def test_paper_open_close_and_pause(paper):
     assert paper.open('A', 'XUSDT', 'LONG', 100, 100.01, 1.0, 1001, {}) is None  # one trade per coin
     closed = paper.tick('XUSDT', 98.9, 99.0, 1100)
     assert closed[0]['reason'] == 'STOP' and closed[0]['pnl'] < -1
-    assert paper.paused('A', 'XUSDT', 1100 + 3500)
-    assert paper.open('A', 'XUSDT', 'LONG', 100, 100.01, 1.0, 1100 + 3500, {}) is None
-    assert paper.open('A', 'XUSDT', 'LONG', 100, 100.01, 1.0, 1100 + 3700, {}) is not None
+    # owner 27.10: no 1 h loss pause on paper, 15 min after any close
+    assert paper.paused('A', 'XUSDT', 1100 + 890)
+    assert paper.open('A', 'XUSDT', 'LONG', 100, 100.01, 1.0, 1100 + 890, {}) is None
+    assert paper.open('A', 'XUSDT', 'LONG', 100, 100.01, 1.0, 1100 + 910, {}) is not None
 
 
 def test_paper_close_all_at_market(paper):
@@ -117,7 +118,7 @@ def test_paper_close_all_at_market(paper):
     assert len(closed) == 2 and all(t['reason'] == 'MANUAL_CLOSE' for t in closed)
     assert closed[0]['exit'] == pytest.approx(99.02 * (1 + paper.settings.slippage))   # short buys at the ask
     assert paper.open_symbols() == {'YUSDT'}                                            # no price: left open
-    assert not paper.paused('A', 'XUSDT', 2001)                                         # no coin pause
+    assert paper.paused('A', 'XUSDT', 2001) and not paper.paused('A', 'XUSDT', 2000 + 901)   # 15 min after any close
 
 
 def test_paper_breakeven_is_zero_after_costs(paper):
@@ -739,13 +740,17 @@ def test_entry_test_can_close_by_the_exit_ai(tmp_path):
     try:
         rule = train.evaluate_entry(object(), [], data, mask, s, 0.0)
         hold = train.evaluate_entry(object(), [], data, mask, s, 0.0, exit_ai=(Fixed(5.0), names, 0.3))
-        cut = train.evaluate_entry(object(), [], data, mask, s, 0.0, exit_ai=(Fixed(-5.0), names, 0.3))
+        cut = train.evaluate_entry(object(), [], data, mask, s.model_copy(update=dict(pause_after_close_s=0)), 0.0,
+                                   exit_ai=(Fixed(-5.0), names, 0.3))
+        paused = train.evaluate_entry(object(), [], data, mask, s, 0.0, exit_ai=(Fixed(-5.0), names, 0.3))
     finally:
         train.entry_predict = orig
     assert rule['exit'] == 'rule' and hold['exit'] == 'AI'
     assert hold['total'] == pytest.approx(rule['total']) and hold['trades'] == rule['trades']
     # closing at the first check (5 minutes) frees slots: more trades, each held 5 minutes
     assert cut['trades'] > rule['trades'] and cut['hours'] <= 5 / 60 + 1e-6 and cut['replayed'] == 1.0
+    # owner 27.10: after a close the coin waits 15 minutes, so fewer re-entries
+    assert 0 < paused['trades'] < cut['trades'] and paused['hours'] < rule['hours']
 
 
 def test_recipe_switch_needs_a_clear_margin():
@@ -808,7 +813,10 @@ def test_hourly_training_end_to_end(tmp_path, monkeypatch):
     assert live == set(dict(train.EXIT_GOALS)) and ex['objective'] in live, ex
     assert 'trail_error' not in first, first.get('trail_error')
     assert {g[0] for g in train.TRAIL_GOALS} <= set(ex['objectives'])
-    assert ex['choice']['value'] == max(g['choice']['value'] for g in ex['objectives'].values())
+    # PR #125: the live goal is the best mean check over this and past trainings, not the best choice value (that
+    # assertion passed only by chance); the trailing goals are report only
+    assert ex['objective'] == ex['pick']['goal'] == max(ex['pick']['mean'], key=ex['pick']['mean'].get)
+    assert ex['choice'] == ex['objectives'][ex['objective']]['choice']
     assert set(ex['goal_titles']) == set(ex['objectives']) and ex['loss'] in train.EXIT_OBJECTIVES
     assert m['fit_end'] == end - 3600 - 120 * 60                       # trained up to now - label horizon
     assert not any(n.endswith('_known') for n in m['names'] + m['exit_names'])
@@ -983,3 +991,18 @@ def test_trades_remember_the_exit_goal_that_managed_them(paper):
     Engine.mark_exit(fake, None)          # no model yet: nothing changes
     trade = paper.close('A', 'BTCUSDT', 100.5, 'AI_EXIT', 1_790_000_600)
     assert trade['exit_by']['goal'] == 'h60'
+
+
+def test_paper_pauses_a_coin_after_any_close(tmp_path):
+    """Owner 27.10: paper has no loss pause; after any close (stop, break-even, exit AI, manual) the coin waits
+    pause_after_close_s (15 min) in that account only."""
+    from backend.vivaly.paper import Paper, Store
+    s = Settings()
+    paper = Paper(Store(tmp_path / 'p.sqlite'), s)
+    for reason in ('AI_EXIT', 'STOP', 'BREAKEVEN', 'MANUAL_CLOSE'):
+        paper.pauses.clear()
+        assert paper.open('A', 'XUSDT', 'LONG', 1.0, 1.0, 2.0, 1000.0, {})
+        paper.close('A', 'XUSDT', 0.9, reason, 1300.0)               # a loss: still only 15 min
+        assert paper.can_open('A', 'XUSDT', 2.0, 1300.0 + s.pause_after_close_s - 1)
+        assert paper.can_open('A', 'XUSDT', 2.0, 1300.0 + s.pause_after_close_s + 1) is None
+        assert paper.can_open('B', 'XUSDT', 2.0, 1301.0) is None
