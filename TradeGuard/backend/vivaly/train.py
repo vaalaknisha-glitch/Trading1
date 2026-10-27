@@ -1057,8 +1057,8 @@ def first_set(*values):
 
 
 def past_exit_checks(runs=EXIT_PICK_RUNS - 1, path=None):
-    """{goal: [check value, ...]} of the exit goals in the last `runs` hourly trainings that compared them (each
-    check is on trades its model and threshold did not see)."""
+    """{goal: [(check value, check trades), ...]} of the exit goals in the last `runs` hourly trainings that compared
+    them (each check is on trades its model and threshold did not see)."""
     path = path or HISTORY
     out = {}
     if not path.exists():
@@ -1074,28 +1074,33 @@ def past_exit_checks(runs=EXIT_PICK_RUNS - 1, path=None):
         except ValueError:
             continue
         objs, rule = scores.get('objectives') or {}, scores.get('rule') or {}
-        values = {g: (r.get('check') or {}).get('value') for g, r in objs.items() if isinstance(r, dict)}
-        values = {g: v for g, v in values.items() if (g in dict(EXIT_GOALS) or g in TRAIL_NAMES) and v is not None}
+        checks = {g: r.get('check') or {} for g, r in objs.items() if isinstance(r, dict)}
+        values = {g: (c['value'], c.get('trades')) for g, c in checks.items()
+                  if (g in dict(EXIT_GOALS) or g in TRAIL_NAMES) and c.get('value') is not None}
         if values and rule.get('value') is not None:
-            values[RULE_GOAL] = rule['value']
+            values[RULE_GOAL] = (rule['value'], rule.get('trades'))
         if values:
             found += 1
-            for g, v in values.items():
-                out.setdefault(g, []).append(float(v))
+            for g, (v, n) in values.items():
+                out.setdefault(g, []).append((float(v), int(n or 0)))
     return out
 
 
 def pick_exit_goal(goals, past, rule=None):
     """Live exit goal: best mean check over this training and the past ones (only goals the bot can run). rule = the
-    check without exit AI (stop / break-even): it competes too (owner 27.10, audit P4), RULE_GOAL = the bot runs it."""
+    check without exit AI (stop / break-even): it competes too (owner 27.10, audit P4), RULE_GOAL = the bot runs it.
+    The mean is per trade: all check values over all check trades of these runs (audit 27.10: since P5 a check has
+    ~150 bot trades instead of ~2500, so a mean of sums let the older, bigger runs decide). A past run without the
+    trade count weighs like this one."""
     means = {}
     cands = dict(goals)
     if rule is not None:
         cands[RULE_GOAL] = dict(live=True, check=rule)
     for g, r in cands.items():
         if r.get('live') and r.get('check') is not None:
-            vals = [r['check']['value']] + past.get(g, [])
-            means[g] = (round(float(np.mean(vals)), 3), len(vals))
+            n_now = int(r['check'].get('trades') or 0) or 1
+            vals = [(r['check']['value'], n_now)] + [(v, n or n_now) for v, n in past.get(g, [])]
+            means[g] = (round(sum(v for v, _ in vals) / sum(n for _, n in vals), 4), len(vals))
     goal = max(means, key=lambda g: means[g][0])
     return dict(goal=goal, by='check', runs=max(n for _, n in means.values()),
                 mean={g: m for g, (m, _) in means.items()})
