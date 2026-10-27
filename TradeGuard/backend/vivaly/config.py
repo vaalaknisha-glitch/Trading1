@@ -84,6 +84,7 @@ class Settings(BaseModel):
     # % of the deposit per day (deposit = 10 equal positions); a recipe replaces the current one when better by this
     switch_margin_day_pct: float = 0.1
     history_days: int = 21               # minutes kept in memory per coin (4h indicators need ~9 days)
+    history_parallel: int = 8            # coins loaded at once after a restart (until 27.10 one at a time: ~5 min)
     # Owner 26.10: also train on long history (other market regimes): a year is downloaded in the background in
     # 30-day steps after the normal history; variants 60 ... 360 days join as their history arrives, retrain every
     # 12 h (owner 27.10: a new AI needs it more often than once a day; and after every new 30 days) and compete with
