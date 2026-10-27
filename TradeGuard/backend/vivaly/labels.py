@@ -214,9 +214,26 @@ def exit_rows(times, x, trades, settings, checkpoints=8, rng=None, lam=None):
     return p, state.astype(np.float32), names, (final - now) * 100 - lam * more / 60
 
 
-def exit_paths(times, x, trades, settings, step=5):
-    """Whole test trades for checking the exit AI the way the bot uses it: every `step` minutes from minute `step`
-    while the trade is still open under the stop/break-even rule. Returns (row minute indices, state matrix, trade
+def checkpoint_minutes(end, step, fast=0):
+    """Minutes after the entry when the exit AI decides, before minute `end`: every minute up to `fast` (exclusive),
+    then every `step` minutes (owner 27.10: GRASS hit +2.2 % in its first 5 minutes, before the first 5-minute check)."""
+    return np.concatenate([np.arange(1, min(fast, end)), np.arange(max(fast, step), end, step)]).astype(np.int64)
+
+
+def checkpoint_index(m, step, fast=0):
+    """Position of checkpoint minute m (from checkpoint_minutes) among a trade's checkpoints."""
+    m = np.asarray(m, np.int64)
+    s0 = max(fast, step)
+    return np.where(m < fast, m - 1, max(fast - 1, 0) + (m - s0) // step)
+
+
+def is_checkpoint(m, step, fast=0):
+    return m < fast or m % step == 0
+
+
+def exit_paths(times, x, trades, settings, step=5, fast=0):
+    """Whole test trades for checking the exit AI the way the bot uses it: at checkpoint_minutes (every minute up to
+    `fast`, then every `step` minutes) while the trade is still open under the stop/break-even rule. Returns (row minute indices, state matrix, trade
     number per row, result in % if closed at that row, result in % of the rule exit per trade, minutes of the rule exit
     per trade). Trades live up to exit_trade_min; ones whose path runs past the data are left out. Costs are left out:
     a trade pays them once whichever way it ends."""
@@ -236,7 +253,7 @@ def exit_paths(times, x, trades, settings, step=5):
     rule = sign * (price / entry - 1) * 100
     rows, states, tid, now = [], [], [], []
     for n in np.flatnonzero(m > 0):
-        k = np.arange(step, m[n], step)   # still open after minute k (it ends at minute m)
+        k = checkpoint_minutes(m[n], step, fast)   # still open after minute k (it ends at minute m)
         if not len(k):
             continue
         a, s, e = i[n], sign[n], entry[n]
@@ -282,15 +299,18 @@ def trade_windows(x, trades, settings):
     return out
 
 
-def trail_sim(win, tid, start, best, stop, trig, cost, trail, only_profit, decide=None, step=5):
+def trail_sim(win, tid, start, best, stop, trig, cost, trail, only_profit, decide=None, step=5, fast=0):
     """Rest of trades under the stop / break-even rule plus a trailing stop `trail` (fraction of price) behind the best
     price, from minute `start` (the minute already passed) to the end of the window. Vectorized over rows: win
     (trades x minutes x 3) from trade_windows, tid the trade of each row, best / stop the state at `start` (fractions
     relative to the entry), trig the break-even trigger, cost the break-even stop. only_profit: the trailing stop never
     goes below break-even (it starts once it would lock in a profit). trail may be a scalar or per row; np.inf = no
-    trailing. decide(rows, minute) -> (close now, new trail) is asked every `step` minutes after the entry for the
-    open rows (the exit AI: close at the minute's close, or set the trailing distance). Inside a minute the stop is
-    checked first, like simulate(). Returns (result fraction, minute of the exit)."""
+    trailing. decide(rows, minute) -> (close now, new trail) is asked at checkpoint_minutes(step, fast) for the open
+    rows (the exit AI: close at the minute's close, or set the trailing distance; the new distance moves the stop at
+    once, like the bot). Inside a minute the stop is checked first, like simulate(). A trailing stop moved (at the
+    minute's close, like the bot) to or past that close closes the trade at the close, not at the stop level (owner
+    27.10, GRASS: such a stop would trigger at once, the exchange refuses it and the bot closes at market). Returns (result fraction, minute of the
+    exit)."""
     rows = len(tid)
     horizon = win.shape[1]
     start = np.asarray(start, np.int64)
@@ -320,12 +340,17 @@ def trail_sim(win, tid, start, best, stop, trig, cost, trail, only_profit, decid
             level = np.where(level >= cost, level, -np.inf)
         stop[live] = np.fmax(s, level)
         end = (m == horizon) | np.isnan(clo)
-        if decide is not None and m % step == 0:
+        if decide is not None and is_checkpoint(m, step, fast):
             ask = ~end
             if ask.any():
                 close, new = decide(live[ask], m)       # new NaN: keep the trailing distance
                 trail[live[ask]] = np.where(np.isnan(new), trail[live[ask]], new)
                 end[np.flatnonzero(ask)[close]] = True
+                level = b - trail[live]
+                if only_profit:
+                    level = np.where(level >= cost, level, -np.inf)
+                stop[live] = np.fmax(stop[live], level)
+        end |= level >= clo           # the trailing stop moved to / past the price: closed at market (not at its level)
         done = live[end]
         result[done], minute[done] = np.nan_to_num(clo[end], nan=0.0), m
         active[done] = False

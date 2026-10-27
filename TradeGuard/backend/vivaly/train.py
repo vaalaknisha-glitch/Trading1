@@ -74,7 +74,11 @@ LONG_REPORT = HOME / 'training_long.json'
 LONG_ROWS = 400_000          # at most this many decision rows per long variant (x2 sides) to fit in memory
 # Exit AI is checked every EXIT_STEP minutes (owner 26.10: checked every minute it closed 193 of 199 paper trades
 # after a median 6 minutes); it closes when it expects holding (minus the time cost) to lose more than a threshold.
+# Owner 27.10: every minute during the first EXIT_FAST minutes of a trade (GRASS reached +2.2 % before the first
+# 5-minute check and closed at -0.4 %; the trades last ~7 minutes now). Every 5 minutes after that keeps the training
+# rows (features) within the hour. The thresholds are picked on these checks, so a too eager closer loses there.
 EXIT_STEP = 5
+EXIT_FAST = 30
 # Exit AI loss functions that compete every hour (same trades, threshold picked on the first half of the test, the
 # better value there wins, the second half is the reported check). huber (alpha 1) learns roughly the MEDIAN of
 # "hold on": for scalping trades that is below zero even when the mean is not (most trades drift a little against,
@@ -111,7 +115,8 @@ EXIT_PICK_SHARE = 0.3        # exit_picks: share of a coin's candidate rows the 
 EXIT_MIN_TEST_TRADES = 200   # fewer trades the bot would take in the test -> check on the entry AI's top scores
 EXIT_MIN_ROWS = 2000         # checkpoints that end before the test, needed to compare the exit goals
 EXIT_ROWS = 300_000          # about this many checkpoints of whole trades for the exit AI (memory / time)
-EXIT_ROWS_PER_TRADE = 100    # checkpoints per trade on the owner's data 26.10 (~98), to pick the share of trades
+EXIT_ROWS_PER_TRADE = 125    # checkpoints per trade (owner's data 26.10: ~98 every 5 minutes; +25 for the 1-minute
+                             # first EXIT_FAST minutes), to pick the share of trades
 EXIT_THRESHOLDS = (0.0, 0.1, 0.2, 0.3, 0.5, 0.75, 1.0, 1.5, 2.0)
 MAX_POSITIONS = 10
 KEEP_MODELS = 72             # champion folders kept (one per hour = 3 days); older ones are removed
@@ -566,7 +571,7 @@ def exit_replay(data, rows, side, level, exit_ai, settings, target='rel'):
         t, raw = data.load(sym)
         x = fill(raw)
         trades = (minute, side[sel].astype(float), np.asarray(STOP_GRID_PCT)[level[sel]])
-        p, st, tid, now, _, mins = labels.exit_paths(t, x, trades, hz, step=EXIT_STEP)
+        p, st, tid, now, _, mins = labels.exit_paths(t, x, trades, hz, step=EXIT_STEP, fast=EXIT_FAST)
         if not len(p):
             continue
         fnames, m = features.compute(t, raw, p, data.ref['btc'], data.ref['eth'])
@@ -614,14 +619,14 @@ def trail_replay(booster, cols, X, fnames, tid, mins, trail, threshold, win, pct
 
     def decide(live, m):
         ok = (first[live] >= 0) & (m < mins[live])
-        r = np.where(ok, first[live] + m // EXIT_STEP - 1, 0)
+        r = np.where(ok, first[live] + labels.checkpoint_index(m, EXIT_STEP, EXIT_FAST), 0)
         close = ok & (best_val[r] < -threshold)
         return close, np.where(ok, mults[best_i[r]] * scale[r], np.nan)
 
     n = np.arange(len(win))
     return labels.trail_sim(win, n, np.zeros(len(n), np.int64), np.full(len(n), -np.inf), -pct,
                             pct * settings.be_at_r, settings.round_trip_cost(), np.inf, bool(trail.get('after_profit')),
-                            decide, EXIT_STEP)
+                            decide, EXIT_STEP, EXIT_FAST)
 
 
 def exit_ai_of(champ, info, settings):
@@ -1096,7 +1101,7 @@ def exit_test(data, model, model_names, mask, settings, rng, share=1.0, windows=
     closed there per row, rule result per trade, rule minutes per trade, entry time per trade)."""
     rows, states, tids, nows, rules, mins, starts = [], [], [], [], [], [], []
     for sym, t, x, trades in exit_picks(data, model, model_names, mask, settings, rng, share, mode):
-        p, st, tid, now, rule, m = labels.exit_paths(t, x, trades, settings, step=EXIT_STEP)
+        p, st, tid, now, rule, m = labels.exit_paths(t, x, trades, settings, step=EXIT_STEP, fast=EXIT_FAST)
         if windows is not None:                  # minute paths of the trades, same order as the rule results
             windows.append(labels.trade_windows(x, trades, settings))
         base = sum(len(r) for r in rules)
@@ -1129,13 +1134,15 @@ def exit_targets(paths, lam=0.0, horizon=None):
     hours = np.vstack(states)[:, STATE.index('pos_hours')]
     if horizon is None:
         return rule[tid] - now - lam * (mins[tid] / 60 - hours)
-    # `horizon` minutes more: the checkpoint that far ahead (a trade's checkpoints are consecutive, EXIT_STEP apart),
-    # or the rule result when the trade ends before it
-    ahead = np.arange(len(tid)) + horizon // EXIT_STEP
-    at = np.minimum(ahead, len(tid) - 1)
-    open_then = (ahead < len(tid)) & (tid[at] == tid)
+    # `horizon` minutes more: the last checkpoint at or before that minute (a trade's checkpoints are consecutive,
+    # labels.checkpoint_minutes), or the rule result when the trade ends before it
+    minute = np.rint(hours * 60).astype(np.int64)
+    key = tid.astype(np.int64) * 1_000_000 + minute             # increasing: rows by trade, then by minute
+    target = minute + horizon
+    at = np.searchsorted(key, tid.astype(np.int64) * 1_000_000 + target, side='right') - 1
+    open_then = target < mins[tid]
     future = np.where(open_then, now[at], rule[tid])
-    held = np.where(open_then, horizon / 60, mins[tid] / 60 - hours)
+    held = np.where(open_then, (np.rint(hours[at] * 60) - minute) / 60, mins[tid] / 60 - hours)
     return future - now - lam * held
 
 
@@ -1192,13 +1199,14 @@ def trail_check(win, paths, part, pred, atr, mults, only_profit, settings, thres
         def decide(live, m):
             n = trades[live]
             ok = (first[n] >= 0) & (m < mins[n])
-            r = np.where(ok, first[n] + m // EXIT_STEP - 1, 0)
+            r = np.where(ok, first[n] + labels.checkpoint_index(m, EXIT_STEP, EXIT_FAST), 0)
             close = ok & (best_val[r] < -th)
             new = np.where(ok, mults[best_i[r]] * atr[r], np.nan)
             return close, new
         sp = np.nan_to_num(stop_pct[trades], nan=0.02)
         res, end = labels.trail_sim(win, trades, np.zeros(len(trades), np.int64), np.full(len(trades), -np.inf),
-                                    -sp, sp * settings.be_at_r, cost, np.inf, only_profit, decide, EXIT_STEP)
+                                    -sp, sp * settings.be_at_r, cost, np.inf, only_profit, decide, EXIT_STEP,
+                                    EXIT_FAST)
         res = res * 100 + (shift[trades] if shift is not None else 0)
         hours = end / 60
         return dict(total=round(float(res.sum()), 3), value=round(float((res - lam * hours).sum()), 3),
