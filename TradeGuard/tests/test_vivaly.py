@@ -786,12 +786,14 @@ def test_hourly_training_end_to_end(tmp_path, monkeypatch):
     first = train.run(s, store, now=end - 3600, universe=syms)
     assert 'error' not in first, first
     assert set(first['scores']) == {'d3', 'd4_t0', 'd3_g', 'goal_d3', 'fast_d3'} and first['basis'] in ('test', 'test_sum')
-    # each target on its own test hours: the goal labels need 4 h, so its test ends 2 h before the others'
+    # owner 27.10: all targets on one common test window, the one of the longest trade (goal labels need 4 h)
     assert first['scores']['goal_d3']['target'] == 'goal' and first['scores']['fast_d3']['target'] == 'fast'
     assert first['scores']['goal_d3']['test'][1] == end - 3600 - 240 * 60
-    assert first['scores']['d3']['test'][1] == end - 3600 - 120 * 60
-    # fast entries are scored as ordinary trades (rel labels), so on the same test hours as the rel recipes
-    assert first['scores']['fast_d3']['test'] == first['scores']['d3']['test']
+    assert first['scores']['d3']['test'] == first['scores']['goal_d3']['test'] == first['scores']['fast_d3']['test']
+    # the fast recipe trades a model up to now - 15 min; the forward test scores the one up to now - 2 h
+    assert train.working('fast_d3')[1]['fit_end'] == end - 3600 - 15 * 60
+    assert train.working('fast_d3', scored=True)[1]['fit_end'] == end - 3600 - 120 * 60
+    assert train.working('d3', scored=True)[1]['fit_end'] == train.working('d3')[1]['fit_end']
     assert 'take_pct' not in train.working('fast_d3')[1] and train.working('goal_d3')[1]['target'] == 'goal'
     champ = json.loads((home / 'models' / 'champion.json').read_text())
     assert champ['version'] == 'v1.0' and champ['target'] == train.target_of(first['recipe'])
@@ -820,7 +822,8 @@ def test_hourly_training_end_to_end(tmp_path, monkeypatch):
     assert {g[0] for g in train.TRAIL_GOALS} <= set(ex['objectives'])
     assert ex['objective'] == ex['pick']['goal'] and train.RULE_GOAL in ex['pick']['mean']
     assert set(ex['objectives']) | {train.RULE_GOAL} == set(ex['goal_titles'])
-    assert m['fit_end'] == end - 3600 - 120 * 60                       # trained up to now - label horizon
+    # trained up to now - label horizon (fast: now - 15 min)
+    assert m['fit_end'] == end - 3600 - {'rel': 120, 'goal': 240, 'fast': 15}[train.target_of(first['recipe'])] * 60
     assert not any(n.endswith('_known') for n in m['names'] + (m['exit_names'] or []))
     assert not any(n.startswith('book_') or n.startswith('liq_') for n in m['names'])   # never recorded here
     long = train.run_long(s, store, now=end - 3600, universe=syms)
@@ -837,6 +840,7 @@ def test_hourly_training_end_to_end(tmp_path, monkeypatch):
     ledger = json.loads((home / 'ledger.json').read_text())
     assert ledger['d3']['entries'] and ledger['d3']['entries'][-1]['hi'] == end - 120 * 60
     assert ledger['goal_d3']['until'] == end - 240 * 60             # scored only where its 4 h labels are complete
+    assert ledger['fast_d3']['until'] == end - 120 * 60 and ledger['fast_d3']['entries']
     champ2 = json.loads((home / 'models' / 'champion.json').read_text())
     assert champ2['version'] == ('v1.1' if second['recipe'] == first['recipe'] else 'v2.0')
     assert ledger['d5']['entries']                                    # long model: forward test after its training
