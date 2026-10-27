@@ -33,9 +33,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from .binance import Client, LiveError, quantize
 from . import keystore
 from .config import HOME, Settings
-from .paper import Store
+from .paper import Store, stop_reason
 
 PAUSE_AFTER_LOSS_S = 3600
+TRAIL_MIN_MOVE = 0.0002       # real.trail: smaller stop moves (fraction of the entry price) wait for the next minute
 REJECT_PAUSE_S = 900
 FALLBACK_MMR = 0.025
 FINAL = ('FILLED', 'CANCELED', 'EXPIRED', 'REJECTED', 'EXPIRED_IN_MATCH')
@@ -452,8 +453,8 @@ class Real:
             if exc.code == -2021:          # the stop would trigger at once: price is already there
                 # also when moving to break-even: price fell back past it before the new stop was placed; leaving
                 # the old stop would keep the initial risk while the bot shows break-even (audit 26.10)
-                if not p.get('guard') or p['be_on']:
-                    await self.close_position(p['symbol'], 'BREAKEVEN' if p['be_on'] else 'STOP')
+                if not p.get('guard') or p['be_on'] or p.get('trailed'):
+                    await self.close_position(p['symbol'], stop_reason(p))
                 return
             raise
         status = created.get('algoStatus') if isinstance(created, dict) else None
@@ -504,6 +505,12 @@ class Real:
             p = self.state['positions'].get(symbol)
             if not p or p['be_on'] or p.get('closing') or not self.client:
                 return
+            d = 1 if p['side'] == 'LONG' else -1
+            old = p['stop']
+            if d * (p['be_stop'] - old) <= 0:     # a trailing stop is already past break-even: nothing to place
+                p['be_on'] = True
+                self.save()
+                return
             p['stop'], p['be_on'] = p['be_stop'], True
             self.store.event('REAL_BREAKEVEN', dict(symbol=symbol, t=now, stop=p['stop']))
             try:
@@ -511,8 +518,29 @@ class Real:
             except LiveError as exc:
                 self.store.event('REAL_PROTECTION_FAILURE', dict(symbol=symbol, error=str(exc)))
                 p['be_on'] = False        # the old stop stays on the exchange; retried in 10 s
-                p['stop'] = p['initial_stop']
+                p['stop'] = old
                 p['be_retry'] = time.time() + 10
+            self.save()
+
+    async def trail(self, symbol, level):
+        """Trailing exit AI (owner 27.10: the bot may move stops on the exchange): the exchange stop moves to `level`
+        (only tighter, engine.trail_level). At most once a minute (the exit AI runs every minute) and only for a move
+        of at least TRAIL_MIN_MOVE of the price, so Binance gets no stream of tiny stop changes."""
+        async with self.lock:
+            p = self.state['positions'].get(symbol)
+            if not p or p.get('closing') or not self.client:
+                return
+            d = 1 if p['side'] == 'LONG' else -1
+            if d * (level - p['stop']) <= abs(p['entry']) * TRAIL_MIN_MOVE:
+                return
+            old, was = p['stop'], p.get('trailed')
+            p['stop'], p['trailed'] = level, True
+            try:
+                await self.protect(p)
+                self.store.event('REAL_TRAIL', dict(symbol=symbol, stop=p['stop'], before=old))
+            except LiveError as exc:
+                self.store.event('REAL_PROTECTION_FAILURE', dict(symbol=symbol, error=str(exc)))
+                p['stop'], p['trailed'] = old, was      # the old stop stays on the exchange
             self.save()
 
     async def ai_close(self, symbol, reason='AI_EXIT'):
@@ -642,10 +670,10 @@ class Real:
         self.state['pauses'] = {s: u for s, u in self.state['pauses'].items() if u > now}
         # any losing trade the bot closed counts, the exchange stop and the exit AI alike (owner 27.10); also when it was
         # booked right after a restart, before entries came back on
-        if reason in ('STOP', 'AI_EXIT', 'EXCHANGE_CLOSE') and pnl < 0 and self.limits.stop_after_stop \
+        if reason in ('STOP', 'TRAIL', 'AI_EXIT', 'EXCHANGE_CLOSE') and pnl < 0 and self.limits.stop_after_stop \
                 and (self.armed or self.store.get('entries_on')):
             self.disarm(protective=True)
-            how = {'STOP': 'стоп на бирже', 'AI_EXIT': 'выход ИИ'}.get(reason, 'закрыта не ботом')
+            how = {'STOP': 'стоп на бирже', 'TRAIL': 'стоп ИИ-трейлинга', 'AI_EXIT': 'выход ИИ'}.get(reason, 'закрыта не ботом')
             self.note = f'Остановлено после стопа: убыточная сделка {p["symbol"].removesuffix("USDT")} ({how}, {pnl:+.2f} USDT), ' \
                         'ваша настройка. Нажмите «Запустить», чтобы продолжить'
             self.store.event('REAL_STOPPED_AFTER_STOP', dict(symbol=p['symbol'], pnl=pnl, reason=reason))
@@ -659,7 +687,7 @@ class Real:
         profit, is not a stop (audit 27.10). Stop fills can slip past the level, which stays on the stop side here."""
         d = 1 if p['side'] == 'LONG' else -1
         if exit_price is None or d * (exit_price - p['stop']) <= abs(p['stop']) * 0.003:
-            return 'BREAKEVEN' if p['be_on'] else 'STOP'
+            return stop_reason(p)
         return 'EXCHANGE_CLOSE'
 
     async def loop(self, wait=20):

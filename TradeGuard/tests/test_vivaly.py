@@ -252,7 +252,8 @@ def test_exit_target_is_hold_to_the_end_of_the_trade():
 
 def test_live_exit_goal_is_the_best_mean_check(tmp_path):
     """Owner 27.10: the live exit goal is picked by the mean CHECK (unseen half) over the last trainings, not by the
-    half its threshold was fitted on; trailing goals (live=False) and old reports keyed by loss function are ignored."""
+    half its threshold was fitted on; goals the bot cannot run (live=False) and old reports keyed by loss function are
+    ignored; trailing goals compete too (owner 27.10, step 2)."""
     from backend.vivaly import train
     hist = tmp_path / 'training_history.jsonl'
     rows = [dict(exit_scores=dict(objectives=dict(l2=dict(check=dict(value=99.0))))),            # before #122
@@ -261,13 +262,16 @@ def test_live_exit_goal_is_the_best_mean_check(tmp_path):
                                                   trail_keep_profit=dict(check=dict(value=999.0)))))]
     hist.write_text('\n'.join(json.dumps(r) for r in rows) + '\n', encoding='utf8')
     past = train.past_exit_checks(path=hist)
-    assert past == {'whole': [200.0], 'h15': [-50.0]}
+    assert past == {'whole': [200.0], 'h15': [-50.0], 'trail_keep_profit': [999.0]}
     goals = dict(whole=dict(live=True, check=dict(value=0.0), choice=dict(value=800.0)),
                  h15=dict(live=True, check=dict(value=10.0), choice=dict(value=1800.0)),
-                 trail_keep_profit=dict(live=False, check=dict(value=5000.0), choice=dict(value=9000.0)))
+                 h60=dict(live=False, check=dict(value=5000.0), choice=dict(value=9000.0)))
     pick = train.pick_exit_goal(goals, past)
     assert pick['goal'] == 'whole' and pick['runs'] == 2
     assert pick['mean'] == {'whole': 100.0, 'h15': -20.0}
+    goals['trail_keep_profit'] = dict(live=True, check=dict(value=1.0), choice=dict(value=0.0))
+    assert train.pick_exit_goal(goals, past)['goal'] == 'trail_keep_profit'     # mean (999 + 1) / 2 = 500
+    del goals['trail_keep_profit']
     assert train.past_exit_checks(path=tmp_path / 'none.jsonl') == {}
     # audit P4: the rule (no exit AI) competes with its own check, and wins when its mean check is best
     rows.append(dict(exit_scores=dict(rule=dict(value=600.0), objectives=dict(whole=dict(check=dict(value=100.0))))))
@@ -812,12 +816,16 @@ def test_hourly_training_end_to_end(tmp_path, monkeypatch):
     ex = first['exit_scores']
     if m['exit_goal'] == train.RULE_GOAL:      # the rule (no exit AI) can win the mean check too (audit P4)
         assert exit_ is None and m['exit_mode'] == 'RULE' and ex['loss'] is None
+    elif m['exit_goal'] in train.TRAIL_NAMES:   # a trailing goal won: its distance menu goes to the bot
+        assert exit_ is not None and m['exit_trail']['goal'] == m['exit_goal'] and m['exit_names'][-1] == 'trail_distance'
+        assert m['exit_objective'] == 'l2' and ex['target'] == 'trailing'
     else:
         assert exit_ is not None and m['exit_mode'] == 'AI' and m['exit_goal'] in dict(train.EXIT_GOALS)
         assert m['exit_objective'] in train.EXIT_OBJECTIVES and ex['loss'] in train.EXIT_OBJECTIVES
+        assert m['exit_trail'] is None
     assert first['exit_rows']['rows'] > 0 and first['exit_rows']['test_picks'] in ('bot', 'top')
     live = {g for g, r in ex['objectives'].items() if r.get('live', True)}
-    assert live == set(dict(train.EXIT_GOALS)) and ex['objective'] in live | {train.RULE_GOAL}, ex
+    assert live == set(dict(train.EXIT_GOALS)) | train.TRAIL_NAMES and ex['objective'] in live | {train.RULE_GOAL}, ex
     assert 'trail_error' not in first, first.get('trail_error')
     assert {g[0] for g in train.TRAIL_GOALS} <= set(ex['objectives'])
     assert ex['objective'] == ex['pick']['goal'] and train.RULE_GOAL in ex['pick']['mean']
@@ -1016,3 +1024,46 @@ def test_stale_train_lock_of_a_gone_process_is_taken_over(tmp_path, monkeypatch)
     old = train.time.time() - 7 * 3600
     os.utime(train.LOCK, (old, old))
     assert not train.lock_holder_alive()
+
+
+def test_trailing_exit_goal_moves_the_paper_stop(paper):
+    """Owner 27.10 (step 2): with a trailing goal live the exit AI picks the distance of its best hold value every
+    EXIT_STEP minutes; every minute the stop follows the best price (only tighter, after_profit: from break-even on),
+    break-even never loosens it, and a hit is booked as TRAIL."""
+    import asyncio
+    from types import SimpleNamespace
+    from backend.vivaly import train
+    from backend.vivaly.engine import Engine
+    t0 = 1_790_000_100
+    p = paper.open('A', 'XUSDT', 'LONG', 99.99, 100.01, 1.0, t0, dict(t=t0))
+    names = ['m15_atr_14', 'f1']
+    vec = np.array([0.004, 1.0], np.float32)
+
+    class Booster:
+        def predict(self, x):         # last column = menu distance: 0.3 % holds best
+            return np.where(x[:, -1] == 0.3, 0.5, 0.1)
+
+    e = Engine.__new__(Engine)
+    now = [t0 + 300]
+    quotes = {'XUSDT': dict(bid=101.0, ask=101.02, t=t0 + 300)}
+    e.feed = SimpleNamespace(now=lambda: now[0], quotes=quotes)
+    e.paper, e.store, e.pool, e.rings = paper, paper.store, None, {'XUSDT': None}
+    e.real = SimpleNamespace(state=dict(positions={}))
+    e.load_model = lambda: None
+    e.market_row = lambda s: (names, vec, 101.0, now[0])
+    e.model = dict(exit=Booster(), exit_threshold=0.2, exit_goal='trail_keep_profit_pct', version='v1.0',
+                   exit_trail=dict(goal='trail_keep_profit_pct', mults=[0.3, 0.6], unit='pct', after_profit=True),
+                   meta=dict(exit_names=names + train.STATE + ['trail_distance']))
+    paper.mark(p, 100.2)                                          # best 100.2: 0.3 % behind is below break-even
+    asyncio.run(e.exits(t0 + 300))
+    assert p['trail'] == pytest.approx(0.003) and not p.get('trailed') and p['stop'] < 100
+    paper.mark(p, 101.0)
+    now[0] = quotes['XUSDT']['t'] = t0 + 360
+    asyncio.run(e.exits(t0 + 360))                                # not a check minute: the stop still follows
+    assert p['trailed'] and p['stop'] == pytest.approx(100.0 * (1 + (101.0 / 100.0 - 1) - 0.003), rel=1e-6)
+    assert e.last_exit['decisions'][0]['action'] == 'TRAIL'
+    stop = p['stop']
+    paper.tick('XUSDT', 101.5, 101.52, t0 + 370)                  # +1R: break-even is below the trailing stop
+    assert p['be_on'] and p['stop'] == stop
+    (t,) = paper.tick('XUSDT', 100.5, 100.52, t0 + 380)
+    assert t['reason'] == 'TRAIL' and t['pnl'] > 0

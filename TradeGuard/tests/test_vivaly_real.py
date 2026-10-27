@@ -524,3 +524,34 @@ def test_close_left_in_part_keeps_a_stop_for_the_rest_and_finishes_on_sync(setup
         (t,) = r.store.trades('REAL')
         assert t['reason'] == 'AI_EXIT'
     run(go())
+
+
+def test_trailing_exit_ai_moves_the_exchange_stop_only_tighter(setup):
+    """Owner 27.10 (step 2): the trailing exit AI moves the stop on the exchange; the old stop is replaced, a move
+    back is ignored, break-even later never loosens it, and a stop hit is booked as TRAIL."""
+    r, fake = setup
+
+    async def go():
+        await r.connect('k', 's')
+        await r.arm(True)
+        assert await r.enter('ABCUSDT', 'LONG', 2.0, {'model': 'm'})
+        await r.trail('ABCUSDT', 99.5)
+        (algo,) = fake.algos.values()
+        p = r.state['positions']['ABCUSDT']
+        assert float(algo['triggerPrice']) == 99.5 and p['trailed'] and p['stop'] == 99.5
+        await r.trail('ABCUSDT', 99.0)                       # looser: ignored
+        await r.trail('ABCUSDT', 99.501)                     # tiny move: waits for a bigger one
+        assert float(next(iter(fake.algos.values()))['triggerPrice']) == 99.5
+        await r.trail('ABCUSDT', 100.5)                      # past break-even (entry + fees)
+        r.on_quote('ABCUSDT', 102.1, 102.1, 1.0)             # +1R: break-even would be looser than the trailing stop
+        await asyncio.gather(*list(r.be_tasks.values()))
+        (algo,) = fake.algos.values()
+        assert float(algo['triggerPrice']) == 100.5 and p['be_on']
+        fake.price = 100.5                                   # the exchange stop fires
+        await fake.call('POST', '/fapi/v1/order', dict(symbol='ABCUSDT', side='SELL', quantity=p['qty'],
+                                                       positionSide='BOTH', newClientOrderId='trail1'))
+        fake.algos.clear()
+        await r.reconcile()
+        (t,) = r.store.trades('REAL')
+        assert t['reason'] == 'TRAIL' and t['pnl'] > 0
+    run(go())

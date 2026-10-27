@@ -8,6 +8,11 @@ import time
 from .config import HOME, Settings, liquidation_distance
 
 
+def stop_reason(p):
+    """Why the stop closed a trade: moved by the trailing exit AI, at break-even, or the initial stop."""
+    return 'TRAIL' if p.get('trailed') else 'BREAKEVEN' if p['be_on'] else 'STOP'
+
+
 class Store:
     def __init__(self, path=None):
         HOME.mkdir(parents=True, exist_ok=True)
@@ -130,11 +135,12 @@ class Paper:
             price = bid if d == 1 else ask
             p['last_quote'] = now
             if d * (price - p['stop']) <= 0:
-                closed.append(self.close(account, symbol, price, 'BREAKEVEN' if p['be_on'] else 'STOP', now))
+                closed.append(self.close(account, symbol, price, stop_reason(p), now))
                 continue
             self.mark(p, price)
             if not p['be_on'] and d * (price - p['be_trigger']) >= 0:
-                p['stop'], p['be_on'] = p['be_stop'], True
+                # a trailing stop may already be past break-even: never loosen it
+                p['stop'], p['be_on'] = (p['be_stop'] if d * (p['be_stop'] - p['stop']) > 0 else p['stop']), True
                 self.store.event('BREAKEVEN', dict(account=account, symbol=symbol, t=now, stop=p['stop']))
                 self.save()
         self.save(force=False)
@@ -161,7 +167,7 @@ class Paper:
                 closed.append(self.close(account, symbol, p['liquidation'], 'LIQUIDATION', now, slip=False))
             elif d * (adverse - p['stop']) <= 0:
                 fill = o if d * (o - p['stop']) <= 0 else p['stop']
-                closed.append(self.close(account, symbol, fill, 'BREAKEVEN' if p['be_on'] else 'STOP', now))
+                closed.append(self.close(account, symbol, fill, stop_reason(p), now))
         return closed
 
     def funding(self, symbol, rate, mark, now):
