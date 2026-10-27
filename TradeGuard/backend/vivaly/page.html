@@ -20,12 +20,26 @@ main{display:grid;gap:12px;padding-top:12px;padding-bottom:24px}
 .big{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums;margin:2px 0 6px}
 .kv{display:grid;grid-template-columns:1fr auto;color:var(--muted)}.kv>*{padding:3px 0;border-bottom:1px dashed var(--line)}.kv b{color:var(--text);text-align:right;font-weight:500}
 table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}th,td{padding:5px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
-th{color:var(--muted);font-weight:500}.train-kv{margin-bottom:8px}.train-kv>span{white-space:nowrap;padding-right:24px}h3.sub{font-size:15px;font-weight:600;margin:14px 0 6px;color:var(--text)}tr.best td{font-weight:600}.goal{border-top:1px solid var(--line);margin-top:14px;padding-top:2px}.goal.on h3.sub{color:var(--acc)}.goal .tag{font-size:12px;font-weight:600;color:var(--up);border:1px solid var(--up);border-radius:6px;padding:0 6px;margin-left:6px;vertical-align:2px}.stack{display:grid;gap:12px}.goal.card{border-top:1px solid var(--line);margin:0;padding-top:14px}.goal.card h3.sub{margin-top:0}.goal.card.on{border-color:var(--acc)}[hidden]{display:none!important}.about{margin:2px 0 6px;font-size:13px;max-width:900px}.about.rule{color:var(--muted)}.about.rule b{color:var(--text);font-weight:600}th.srt{cursor:pointer;user-select:none}th.srt:hover{color:var(--text)}th[data-dir=desc]::after{content:" ▼";font-size:10px}th[data-dir=asc]::after{content:" ▲";font-size:10px}#chips:empty{display:none}td:first-child,th:first-child{text-align:left}.scroll{overflow-x:auto}
+th{color:var(--muted);font-weight:500;white-space:normal;vertical-align:bottom}td.ai{text-align:left}.train-kv{margin-bottom:8px}.train-kv>span{white-space:nowrap;padding-right:24px}h3.sub{font-size:15px;font-weight:600;margin:14px 0 6px;color:var(--text)}tr.best td{font-weight:600}.goal{border-top:1px solid var(--line);margin-top:14px;padding-top:2px}.goal.on h3.sub{color:var(--acc)}.goal .tag{font-size:12px;font-weight:600;color:var(--up);border:1px solid var(--up);border-radius:6px;padding:0 6px;margin-left:6px;vertical-align:2px}.stack{display:grid;gap:12px}.goal.card{border-top:1px solid var(--line);margin:0;padding-top:14px}.goal.card h3.sub{margin-top:0}.goal.card.on{border-color:var(--acc)}[hidden]{display:none!important}.about{margin:2px 0 10px;font-size:14px;line-height:1.55}.about.rule{color:var(--muted)}.about.rule b{color:var(--text);font-weight:600}th.srt{cursor:pointer;user-select:none}th.srt:hover{color:var(--text)}th[data-dir=desc]::after{content:" ▼";font-size:10px}th[data-dir=asc]::after{content:" ▲";font-size:10px}#chips:empty{display:none}td:first-child,th:first-child{text-align:left}.scroll{overflow-x:auto}
 .up{color:var(--up)}.down{color:var(--down)}.muted{color:var(--muted)}details summary{cursor:pointer;color:var(--muted)}
 .tplus{border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:6px;padding:0 7px;margin-right:6px;font:600 13px/20px system-ui;cursor:pointer}.tplus:hover{border-color:var(--acc);color:var(--acc)}
 tr.tx td{white-space:normal;text-align:left;background:var(--bg)}.tx svg{display:block;width:100%;height:auto;max-height:340px;touch-action:none;user-select:none}.tx .cv{cursor:grab}.tx .cv.drag{cursor:grabbing}.tx .axis{cursor:ns-resize}
 .tfs{display:flex;gap:4px;align-items:center;margin:2px 0 6px;flex-wrap:wrap}.tfs button{border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:6px;padding:1px 9px;font:500 12px/18px system-ui;cursor:pointer}.tfs button.on{border-color:var(--acc);color:var(--acc)}.tfs .hint{margin-left:auto;font-size:11px;color:var(--muted)}.tx .cap{font-size:12px;color:var(--muted);margin:4px 0 0}
 @media(max-width:700px){.grid{grid-template-columns:1fr}}
+/* owner 27.10: AI tabs in the look of the real trading tab: head with the model, tiles, short numbered steps */
+.card.hero{padding:0;overflow:hidden;border-radius:14px}.h-top{display:flex;flex-wrap:wrap;align-items:center;gap:12px 16px;padding:18px 20px;border-bottom:1px solid var(--line)}
+.h-ico{flex:none;width:44px;height:44px;border-radius:12px;display:grid;place-items:center;background:var(--bg);color:var(--muted);border:1px solid var(--line)}.hero.on .h-ico{background:rgba(76,195,138,.14);border-color:transparent;color:var(--up)}
+.h-st{flex:1;min-width:240px}.h-st b{font-size:17px;font-weight:650;display:flex;align-items:center;gap:8px;flex-wrap:wrap}.h-st small{display:block;color:var(--muted);font-size:13px;margin-top:2px}
+.pill{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;padding:2px 9px;border-radius:999px;background:var(--bg);color:var(--muted);border:1px solid var(--line)}.pill.on{background:var(--up);border-color:var(--up);color:#fff}
+.h-next{text-align:right;font-size:12px;color:var(--muted)}.h-next b{display:block;font-size:17px;font-weight:650;color:var(--text)}
+.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-bottom:1px solid var(--line)}.tiles>div{padding:12px 20px;border-right:1px solid var(--line);border-top:1px solid var(--line);min-width:0;margin-top:-1px}.tiles>div:nth-child(3n){border-right:0}
+.tiles>div>span{display:block;font-size:12px;color:var(--muted);margin-bottom:2px}.tiles b{font-weight:600;font-size:14px;line-height:1.45}.tiles b .muted{font-weight:400;font-size:13px}
+.tiles.flat{border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-top:12px}.card.hero>.tiles:last-child{border-bottom:0}
+.how{padding:14px 20px 16px}.how h4,h4.tsub{margin:0 0 6px;font-size:12px;font-weight:500;color:var(--muted);letter-spacing:.01em}h4.tsub{margin:14px 0 2px;font-size:13px;color:var(--text);font-weight:600}h4.tsub .muted{font-weight:400}
+.how ol{margin:0;padding-left:22px;display:grid;gap:5px;font-size:14px;line-height:1.5}.how li::marker{color:var(--muted)}
+td.nm,th.nm{text-align:left;white-space:nowrap;width:1%;padding-right:18px}.chip2{display:inline-block;font-size:11px;font-weight:400;color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:0 6px;margin-left:6px;line-height:17px}
+td.ai{line-height:1.3;font-size:12px}td.ai small{display:block;font-size:12px;color:var(--muted)}td.nm .tag{margin-left:8px;vertical-align:1px}.gn{display:inline-block;min-width:22px;color:var(--muted);font-weight:600}table.narrow{width:auto}table.narrow td.nm,table.narrow th.nm{width:auto}table.narrow td,table.narrow th{padding-left:22px}table.narrow td:first-child,table.narrow th:first-child{padding-left:8px}.tiles.auto{grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}.tiles.auto>div{border-right:1px solid var(--line)}table.eg{table-layout:fixed}table.eg td.nm,table.eg th.nm{width:40%;white-space:normal}
+@media(max-width:820px){.tiles{grid-template-columns:1fr 1fr}.tiles>div:nth-child(3n){border-right:1px solid var(--line)}.tiles>div:nth-child(2n){border-right:0}}
 .pager{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px;font-size:13px;color:var(--muted)}
 .pager .pg-q{flex:0 1 220px;min-width:140px;padding:5px 9px;border:1px solid var(--line);border-radius:7px;background:var(--card);color:var(--text);font:inherit}
 .pager .pg-info{margin-left:auto}.pager select{margin-left:4px;padding:3px 6px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--text);font:inherit}
@@ -45,10 +59,10 @@ html{color-scheme:light dark;background:var(--bg);scrollbar-color:var(--line) va
   <div class="grid" id="accounts" data-v="scan"></div>
   <div class="card" data-v="scan"><h2>Открытые сделки</h2><div class="scroll"><table id="open"></table></div></div>
   <div class="card" data-v="scan"><h2>Закрытые сделки</h2><div class="scroll"><table id="trades"></table></div><div class="pager" data-for="trades"></div></div>
-  <div class="card" data-v="entry"><h2>Обучение по расписанию</h2><div id="training"></div></div>
+  <div class="card hero" data-v="entry" id="training"></div>
   <div id="goals" data-v="entry" class="stack"></div>
-  <div class="card" data-v="exit"><h2>ИИ выхода сейчас</h2><div id="exitNow"></div></div>
-  <div class="card" data-v="exit"><h2>Соревнование выходов на проверке <span class="muted">· после каждого обучения</span></h2><div id="exitGoals"></div></div>
+  <div class="card hero" data-v="exit" id="exitNow"></div>
+  <div class="card" data-v="exit"><h2>Соревнование целей выхода <span class="muted">· проверка после каждого обучения</span></h2><div id="exitGoals"></div></div>
   <div class="card" data-v="exit"><h2>Открытые сделки: что думает ИИ выхода <span class="muted">· стратегия A</span></h2><div class="scroll"><table id="exitOpen"></table></div></div>
   <div class="card" data-v="exit"><h2>Чем закрывались сделки <span class="muted">· стратегия A</span></h2><div id="exitPaper"></div></div>
 </main>
@@ -89,7 +103,15 @@ const recipeText=(m)=>{const r=m.recipe||m.entry_variant||'';if(/^(?:(?:goal|fas
 // owner 27.10: how much history the working model learned on, short, in brackets
 const histDays=m=>{const d=(String(m.recipe||m.entry_variant||'').match(/d(\d+)/)||[])[1];return d?` (обучена на истории ${d} ${plural(+d,'дня','дней','дней')})`:'';};
 const modelText=(m,fmt)=>m?`<b>${m.version||'—'}</b>${histDays(m)}${recipeText(m)?' · '+recipeText(m):''}${m.target?' · '+TARGET_TITLE[m.target]:''} · от ${fmt(m.trained)} · <span class="up">в работе</span>`:'ещё нет';
-const ver=d=>d&&d.version?`<span title="${(VARIANT[d.recipe]||d.recipe||'')+(d.target?' · '+TARGET_TITLE[d.target]:'')}">${d.version}</span>`:'—';
+// owner 27.10: every trade (scanner and real) names its entry AI (version + target) and exit AI (goal), short; details on hover
+const TGT_SHORT={rel:'лучше рынка',goal:'чистый плюс',fast:'+1 % быстро'},EXIT_SHORT={whole:'до конца',h60:'час',h15:'15 мин',RULE:'без ИИ'};
+let NOW_EXIT=null,EXIT_SC={};  // the exit goal working now (open trades opened before 27.10 carry none) and the goal titles
+const aiIn=d=>{if(!d||!d.version)return '—';const k=d.target||goalOf(d.recipe||''),dd=tagDays(d.recipe||'');
+  return `<span title="ИИ входа ${d.version}: ${TARGET_TITLE[k]||k}${dd?', обучена на '+dd+' днях истории':''}">${d.version} · ${TGT_SHORT[k]||k}</span>`;};
+const aiOut=(t,closed)=>{const by=t.exit_by||(closed?null:NOW_EXIT);if(!by||!by.goal)return '—';if(by.goal==='RULE')return '<span title="ИИ выхода не было: закрывают стоп и безубыток">без ИИ</span>';
+  const g=exitGoal(by.goal,EXIT_SC),sh=EXIT_SHORT[by.goal]||(/^trail/.test(by.goal)?'трейлинг':g.name);
+  return `<span title="${g.title}${by.version?' · модель '+by.version:''}">${g.num<99?'цель '+g.num+' · ':''}${sh}</span>`;};
+const aiCell=(t,closed)=>`<td class="ai">${aiIn(t.decision)}<small>выход: ${aiOut(t,closed)}</small></td>`;
 const stopText='ставит ИИ входа: 0,4–7 % от цены';
 const exitText=m=>m&&m.exit_mode==='AI'?`каждые 5 минут, закрывает, если ждёт ещё −${NUM(m.exit_threshold)} %`:'выключен — сделку закрывают стоп и безубыток';
 function chips(s){  // only what is not normal: the model, training and coins are in «Обучение» below
@@ -124,13 +146,13 @@ function accounts(s){
 }
 function openTable(s){
   const rows=((s.accounts||{}).A||{positions:[]}).positions.map(p=>({...p,name:'A'}));  // owner: tables show strategy A only, B is in its card
-  $('open').innerHTML='<tr><th>Монета</th><th>Сторона</th><th>Цена входа</th><th>Стоп, %</th><th>Безубыток</th><th>Сейчас, USDT</th><th title="Прогноз ИИ входа в момент входа: сколько заработает вся сделка, % от цены после комиссий, если держать до стопа или безубытка (горизонт до 6 ч)">Прогноз на входе, %</th><th title="Прогноз ИИ выхода сейчас, раз в 5 минут: сколько ещё даст сделка от текущей цены за следующие 4 ч, % от цены. Если ниже минус порога, который подбирает обучение (виден в разделе «Обучение»), ИИ закрывает сделку">Прогноз на остаток, %</th><th title="Версия модели, которая открыла сделку (наведите: версия обучения и цель)">Модель</th><th>Открыта</th></tr>'+
-    (rows.length?rows.map(p=>`<tr data-k="${key(p)}"><td>${plus(p,false)}${coin(p.symbol)}</td><td>${side(p.side)}</td><td>${px(p.entry)}</td><td>${n(p.stop_pct,1)}</td><td>${p.be_on?'да':'нет'}</td><td>${sgn(p.unrealized)}</td><td>${sgn(p.decision&&p.decision.expected_pct,2)}</td><td>${sgn(p.exit_ai_pct,2)}</td><td>${ver(p.decision)}</td><td>${time(p.opened)}</td></tr>`).join(''):'<tr><td colspan="10" class="muted">открытых сделок нет</td></tr>');
+  $('open').innerHTML='<tr><th>Монета</th><th>Сторона</th><th>Цена входа</th><th>Стоп, %</th><th>Безубыток</th><th>Сейчас, USDT</th><th title="Прогноз ИИ входа в момент входа: сколько заработает вся сделка, % от цены после комиссий, если держать до стопа или безубытка (горизонт до 6 ч)">Прогноз на входе, %</th><th title="Прогноз ИИ выхода сейчас, раз в 5 минут: сколько ещё даст сделка от текущей цены за следующие 4 ч, % от цены. Если ниже минус порога, который подбирает обучение (виден в разделе «Обучение»), ИИ закрывает сделку">Прогноз на остаток, %</th><th title="Сверху — версия ИИ входа, которая открыла сделку, и её цель. Снизу — цель ИИ выхода, которая ведёт сделку (у закрытой — которая вела её до закрытия). Наведите — подробнее">ИИ вход / выход</th><th>Открыта</th></tr>'+
+    (rows.length?rows.map(p=>`<tr data-k="${key(p)}"><td>${plus(p,false)}${coin(p.symbol)}</td><td>${side(p.side)}</td><td>${px(p.entry)}</td><td>${n(p.stop_pct,1)}</td><td>${p.be_on?'да':'нет'}</td><td>${sgn(p.unrealized)}</td><td>${sgn(p.decision&&p.decision.expected_pct,2)}</td><td>${sgn(p.exit_ai_pct,2)}</td>${aiCell(p,false)}<td>${time(p.opened)}</td></tr>`).join(''):'<tr><td colspan="10" class="muted">открытых сделок нет</td></tr>');
 }
 function tradesTable(s){
   const tA=TA||(s.trades||[]).filter(t=>t.account==='A');  // all of strategy A from /api/trades; the status keeps only the last 100
-  $('trades').innerHTML='<tr><th>Монета</th><th>Сторона</th><th>Закрыта по</th><th>Ход цены, %</th><th>Итог, USDT</th><th>% от маржи</th><th>Фандинг, USDT</th><th title="Версия модели, которая открыла сделку (наведите: версия обучения и цель)">Модель</th><th>Время</th></tr>'+
-    (tA.length?tA.map(t=>`<tr data-k="${key(t)}"><td>${plus(t,true)}${coin(t.symbol)}</td><td>${side(t.side)}</td><td>${REASON[t.reason]||t.reason}</td><td>${sgn(t.move_pct)}</td><td>${sgn(t.pnl,3)}</td><td>${sgn(t.pnl_pct_margin,1)}</td><td>${n(t.funding,4)}</td><td>${ver(t.decision)}</td><td>${time(t.opened)} → ${time(t.closed)}</td></tr>`).join(''):'<tr><td colspan="9" class="muted">пока нет</td></tr>');
+  $('trades').innerHTML='<tr><th>Монета</th><th>Сторона</th><th>Закрыта по</th><th>Ход цены, %</th><th>Итог, USDT</th><th>% от маржи</th><th>Фандинг, USDT</th><th title="Сверху — версия ИИ входа, которая открыла сделку, и её цель. Снизу — цель ИИ выхода, которая ведёт сделку (у закрытой — которая вела её до закрытия). Наведите — подробнее">ИИ вход / выход</th><th>Время</th></tr>'+
+    (tA.length?tA.map(t=>`<tr data-k="${key(t)}"><td>${plus(t,true)}${coin(t.symbol)}</td><td>${side(t.side)}</td><td>${REASON[t.reason]||t.reason}</td><td>${sgn(t.move_pct)}</td><td>${sgn(t.pnl,3)}</td><td>${sgn(t.pnl_pct_margin,1)}</td><td>${n(t.funding,4)}</td>${aiCell(t,true)}<td>${time(t.opened)} → ${time(t.closed)}</td></tr>`).join(''):'<tr><td colspan="9" class="muted">пока нет</td></tr>');
 }
 // owner 27.10: the training card is grouped by entry target ("Цель 1 / 2 / 3"): what the target is, which history
 // lengths it learned on and % of the deposit per day of each. A new target = one more entry in GOALS (its recipe tags
@@ -163,98 +185,126 @@ const ruleText=(r,set)=>{const h=set.test_hours||48,lm=set.ledger_min_hours||24;
 const longLine=t=>{const lr=t.long_report;
   if(t.running&&t.kind==='long')return 'идёт сейчас';
   return lr&&lr.started?`раз в сутки · последнее ${time(lr.started)}${lr.seconds?' · заняло '+n(lr.seconds/60,0)+' мин':''}`:'ещё не было';};
+// owner 27.10: the AI tabs look like the real trading tab — a head with the working model, tiles, short numbered steps
+const I_AI='<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>';
+const I_OUT='<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14 4h5a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-5"/><path d="M10 8l-4 4 4 4M6 12h10"/></svg>';
+const hero=(on,ico,title,pill,sub,nextLab,next)=>`<div class="h-top"><div class="h-ico">${ico}</div>
+  <div class="h-st"><b>${title}${pill?`<span class="pill${on?' on':''}">${pill}</span>`:''}</b><small>${sub}</small></div>
+  <div class="h-next">${nextLab}<b>${next}</b></div></div>`;
+const tiles=list=>`<div class="tiles">${list.map(([k,v,tip])=>`<div${tip?` title="${tip}"`:''}><span>${k}</span><b>${v}</b></div>`).join('')}</div>`;
+const how=(title,steps)=>`<div class="how"><h4>${title}</h4><ol>${steps.map(x=>`<li>${x}</li>`).join('')}</ol></div>`;
+const nextTrain=(t,set,first)=>t.running?'идёт сейчас':t.last_start?'≈ '+hm(t.last_start+(set.train_every_s||3600)):first;
 function training(s){
   const t=s.training||{},r=t.last_report,set=s.settings||{},m=s.model;
-  const every=Math.round((set.train_every_s||3600)/60);
-  const next=t.running?'идёт сейчас':t.last_start?'около '+hm(t.last_start+(set.train_every_s||3600)):(s.backfill||{}).state==='READY'?'в течение минуты':'после загрузки истории монет';
-  const head=`<div class="kv train-kv"><span>Расписание</span><b>7, 14 и 30 дней истории — каждые ${every} минут · 60 дней и больше — ${longLine(t)}</b>
-    <span>Текущая модель</span><b>${modelText(m,time)}</b>
-    <span>Стоп</span><b>${stopText}, не ближе ${NUM(set.stop_floor_atr15||2)} ATR 15 мин · безубыток после +${NUM(set.be_at_r||1)}R</b>
-    <span>Вход</span><b>если ИИ ждёт от сделки не меньше +${NUM(set.min_edge_pct||0.1)} % после комиссий</b>
-    <span>Последнее обучение</span><b>${r?time(r.started)+' · '+trainText(r):'ещё не было'}</b>
-    <span>Следующее</span><b>${next}</b></div>`;
-  if(!r||!r.scores){$('training').innerHTML=head+'<div class="muted">Первое обучение начнётся, когда загрузится история всех монет.</div>';$('goals').innerHTML='';return}
-  const sc=r.scores,fw=r.forward||{},bl=r.baselines||{},hours=set.test_hours||48,days=hours/24,lm=set.ledger_min_hours||24;
-  const lsh=v=>v.long==null?'—':`${v.long} / ${v.short}`;
+  const every=Math.round((set.train_every_s||3600)/60),hours=set.test_hours||48,lm=set.ledger_min_hours||24;
+  const next=nextTrain(t,set,(s.backfill||{}).state==='READY'?'в течение минуты':'после загрузки истории');
+  const tg=m&&(m.target||goalOf(m.recipe||'')),gi=GOALS.findIndex(g=>g.key===tg),hd=m&&tagDays(m.recipe||m.entry_variant||'');
+  const sub=m?[gi>=0?`Цель ${gi+1}: ${GOALS[gi].title}`:'',hd?`обучена на ${hd} ${plural(hd,'дне','днях','днях')} истории`:'',recipeText(m),'от '+time(m.trained)].filter(Boolean).join(' · '):'Первое обучение начнётся, когда загрузится история всех монет.';
+  const basis=!r?'—':r.basis==='forward'?'по новым часам':r.basis==='test'?`по проверке на ${hours} ч`:`по сумме за ${hours} ч`;
+  $('training').classList.toggle('on',!!m);
+  $('training').innerHTML=hero(!!m,I_AI,m?`Модель в работе: ${m.version||'—'}`:'Модели ещё нет',m?'в работе':'',sub,'Следующее обучение',next)+
+    tiles([['Последнее обучение',r?time(r.started)+' · '+trainText(r):'ещё не было'],
+      ['Расписание',`7, 14, 30 дней — каждые ${every} мин<br><span class="muted">60 дней и больше — ${longLine(t)}</span>`],
+      ['Выбор версии сейчас',basis],
+      ['Вход',`если ИИ ждёт ≥ +${NUM(set.min_edge_pct||0.1)} % после комиссий`],
+      ['Стоп',`ставит ИИ входа: 0,4–7 % от цены, не ближе ${NUM(set.stop_floor_atr15||2)} ATR 15 мин`],
+      ['Безубыток',`после +${NUM(set.be_at_r||1)}R`]])+
+    how('Как выбирается версия',[
+      `Каждый час все версии всех целей сравниваются по <b>% депозита в сутки</b> (депозит поделён на 10 равных сделок).`,
+      `Главное — <b>новые часы</b>: как торговала уже работающая модель версии после обучения, на рынке, которого не видела. Считается, когда хотя бы у двух версий ≥${lm} ч и ≥30 сделок.`,
+      `Пока так не набралось — <b>проверка на последних ${hours} ч</b>. В ней участвуют версии, у которых за ${hours} ч ≥20 сделок.`,
+      `Новая версия включается, только если лучше текущей хотя бы на <b>${NUM(set.switch_margin_day_pct||0.1)} % депозита в сутки</b>.`]);
+  if(!r||!r.scores){$('goals').innerHTML='';return}
+  const sc=r.scores,fw=r.forward||{},bl=r.baselines||{},days=hours/24,fwd=r.basis==='forward';
   const tags=[...new Set([...Object.keys(sc),...Object.keys(fw),...Object.keys(r.variants||{})])];
-  // forward: % of the deposit per day; under 12 h or few trades it is shown grey (too early to trust)
-  const fwCell=f=>!f?'—':!f.trades?`<span class="muted">0 сд. · ${n(f.hours,0)} ч</span>`:
-    `${pctDay(f.deposit_day_pct,f.hours<12)} <span class="muted">· ${f.trades} сд. · ${n(f.hours,0)} ч</span>`;
   const testDay=v=>v&&v.total!=null?v.total/days/10:null;
-  const row=k=>{const v=sc[k],f=fw[k],best=k===r.recipe,long=tagDays(k)>=60,tip=variantTip(k,set);
-    const name=`<td style="text-align:left;white-space:normal"${tip?` title="${tip}"`:''}>${variantText(k)}${best?' ✓ в работе':''}${long?' <span class="muted">· раз в сутки</span>':''}</td>`;
-    const test=v?`<td>${v.trades}</td><td>${lsh(v)}</td><td>${sgn(v.total)}</td><td>${sgn(v.mean,3)}</td><td>${v.win==null?'—':n(100*v.win,0)+' %'}</td><td>${pctDay(testDay(v),(v.trades||0)<20)}</td>`:
-      `<td colspan="6" class="muted" style="text-align:center" title="Версии на 60 дней и больше обучаются раз в сутки на всём до «сейчас − 6 ч», поэтому эти ${hours} ч уже были в их обучении: проверять на них нечестно. Их сравнивают только по новым часам (столбец справа).">эти ${hours} ч были в её обучении</td>`;
-    return `<tr${best?' class="best"':''}>${name}${test}<td>${fwCell(f)}</td></tr>`;};
-  const thead=`<tr><th style="text-align:left" title="Сколько последних дней истории видела модель. 7, 14 и 30 дней переобучаются каждый час, 60 дней и больше — раз в сутки">Обучена на истории</th><th>Сделок за ${hours} ч</th><th>Лонг / шорт</th><th title="Сумма % всех сделок, после комиссий">Сумма, %</th><th>В среднем, %</th><th>В плюс</th><th title="Сумма за ${hours} ч / ${days} / 10 сделок депозита. Серым — меньше 20 сделок: в выборе не участвует">${r.basis==='forward'?'':'★ '}Депозита в сутки, ${hours} ч</th><th title="Что делала работающая модель этой версии в часы после своего обучения, за последние ${set.ledger_hours||72} ч. Серым — меньше 12 ч">${r.basis==='forward'?'★ ':''}Депозита в сутки, новые часы</th></tr>`;
+  const fwDay=f=>!f||!f.trades?'<span class="muted">—</span>':pctDay(f.deposit_day_pct,f.hours<12);
+  const fwN=f=>!f?'—':`<span class="muted">${f.trades} сд. · ${n(f.hours,0)} ч</span>`;
+  const chip=k=>{const t=String(k).match(/_t(\d+)$/);return (t?`<span class="chip2">${t[1]==='0'?'без платы за время':'плата '+(t[1]/100).toLocaleString('ru-RU')+' %/ч'}</span>`:'')+(/_g$/.test(k)?'<span class="chip2">фильтр «чистый плюс»</span>':'');};
+  const name=k=>{const d=tagDays(k),tip=variantTip(k,set),on=k===r.recipe;
+    return `<td class="nm"${tip?` title="${tip}"`:''}>${d} ${plural(d,'день','дня','дней')}${chip(k)}${on?'<span class="tag">в работе</span>':''}</td>`;};
+  const head=`<tr><th class="nm" title="Сколько последних дней истории видела модель">История</th><th>Сделок за ${hours} ч</th><th>Лонг / шорт</th><th title="Сумма % всех сделок после комиссий">Сумма, %</th><th>В среднем, %</th><th>В плюс</th>`+
+    `<th title="Сумма за ${hours} ч / ${days} / 10 сделок депозита. Серым — меньше 20 сделок: в выборе не участвует">${fwd?'':'★ '}В сутки, ${hours} ч</th>`+
+    `<th title="Что делала работающая модель этой версии в часы после своего обучения, за последние ${set.ledger_hours||72} ч. Серым — меньше 12 ч">${fwd?'★ ':''}В сутки, новые часы</th><th>Новые часы</th></tr>`;
+  const row=k=>{const v=sc[k],f=fw[k];
+    return `<tr${k===r.recipe?' class="best"':''}>${name(k)}${v?`<td>${v.trades}</td><td>${v.long==null?'—':v.long+' / '+v.short}</td><td>${sgn(v.total)}</td><td>${sgn(v.mean,3)}</td><td>${v.win==null?'—':n(100*v.win,0)+' %'}</td><td>${pctDay(testDay(v),(v.trades||0)<20)}</td>`:'<td colspan="6" class="muted">—</td>'}<td>${fwDay(f)}</td><td>${fwN(f)}</td></tr>`;};
+  // 60 days and more learn once a day on everything up to «now − 6 h»: the 48 h check was in their training, only new hours count
+  const longHead=`<tr><th class="nm">История</th><th title="Что делала работающая модель этой версии в часы после своего обучения">В сутки, новые часы</th><th>Сделок</th><th>Часов</th></tr>`;
+  const longRow=k=>{const f=fw[k];return `<tr${k===r.recipe?' class="best"':''}>${name(k)}<td>${fwDay(f)}</td><td>${f?f.trades:'—'}</td><td>${f?n(f.hours,0):'—'}</td></tr>`;};
+  const table=list=>{const hr=list.filter(k=>tagDays(k)<60),lg=list.filter(k=>tagDays(k)>=60);
+    return (hr.length?`<div class="scroll"><table>${head}${hr.map(row).join('')}</table></div>`:'')+
+      (lg.length?`<h4 class="tsub">Раз в сутки: ${lg.map(tagDays).join(', ')} дней <span class="muted">· проверка на ${hours} ч для них нечестна (эти часы были в обучении), сравниваются только по новым часам</span></h4><div class="scroll"><table class="narrow">${longHead}${lg.map(longRow).join('')}</table></div>`:'');};
+  const order=list=>list.sort((a,b)=>tagDays(a)-tagDays(b)||a.length-b.length||(a<b?-1:1));
   const known=new Set(GOALS.map(g=>g.key));
-  const sections=GOALS.map((g,i)=>({g,i,list:tags.filter(k=>goalOf(k)===g.key)})).filter(x=>x.list.length).map(({g,i,list})=>{
-    const on=m&&(m.target||goalOf(m.recipe||''))===g.key;
-    list.sort((a,b)=>tagDays(a)-tagDays(b)||a.length-b.length||(a<b?-1:1));
-    const hist=[...new Set(list.map(tagDays))].sort((a,b)=>a-b).join(', ');
-    return `<div class="card goal${on?' on':''}"><h3 class="sub">Цель ${i+1}: ${g.title}${on?' <span class="tag">в работе</span>':''}</h3>
-      <p class="about">${g.about(set)}</p><p class="about muted">Обучена на истории: ${hist} дней.</p>
-      <div class="scroll"><table>${thead}${list.map(row).join('')}</table></div></div>`;});
-  const other=tags.filter(k=>!known.has(goalOf(k)));
-  if(other.length)sections.push(`<div class="card goal"><h3 class="sub">Другие версии</h3><div class="scroll"><table>${thead}${other.map(row).join('')}</table></div></div>`);
-  const base=[['all_long','все сделки в лонг'],['all_short','все сделки в шорт']].filter(([k])=>bl[k]).map(([k,t])=>`${t}: ${sgn(bl[k].total)} % за ${bl[k].trades} сделок`).join(' · ');
-  $('training').innerHTML=head+`<div class="about rule">${ruleText(r,set)}</div>`;
+  const sections=GOALS.map((g,i)=>({g,i,list:order(tags.filter(k=>goalOf(k)===g.key))})).filter(x=>x.list.length).map(({g,i,list})=>{
+    const on=tg===g.key;
+    return `<div class="card goal${on?' on':''}"><h3 class="sub">Цель ${i+1} · ${g.title}${on?' <span class="tag">в работе</span>':''}</h3>
+      <p class="about">${g.about(set)}</p>${table(list)}</div>`;});
+  const other=order(tags.filter(k=>!known.has(goalOf(k))));
+  if(other.length)sections.push(`<div class="card goal"><h3 class="sub">Другие версии</h3>${table(other)}</div>`);
   // the exit AI has its own tab «ИИ выход» (owner 27.10)
-  sections.push(`<div class="card"><h3 class="sub" style="margin-top:0">Для сравнения</h3>
-   ${base?`<div class="muted" title="Если бы на тех же ${hours} ч бот входил во все монеты в одну сторону">Без ИИ входа за ${hours} ч: ${base}</div>`:''}
-   ${sc[r.recipe]&&sc[r.recipe].slots1?`<div class="muted" title="Те же входы версии в работе, но открыто не больше 1 или 3 сделок сразу — как в реальной торговле с 1 или 3 ботами">Если сделок сразу не больше 1 (как реал с 1 ботом): ${sgn(sc[r.recipe].slots1.total)} % за ${sc[r.recipe].slots1.trades} сделок · не больше 3: ${sgn(sc[r.recipe].slots3.total)} % за ${sc[r.recipe].slots3.trades}</div>`:''}
-   ${r.side_check&&r.side_check.warning?`<div class="muted" title="Версия в работе на проверке почти всё взяла в одну сторону. За одно окно в 48 ч так бывает, когда рынок шёл в одну сторону. Надёжнее смотреть на новые часы.">Внимание: на проверке ${r.side_check.warning.startsWith('LONG')?'лонги':'шорты'} — ${r.side_check.warning.split(' ')[1]} % сделок версии в работе</div>`:''}</div>`);
+  const cmp=[...[['all_long','Все сделки в лонг'],['all_short','Все сделки в шорт']].filter(([k])=>bl[k]).map(([k,t])=>[t+', без ИИ',`${sgn(bl[k].total)} % · ${deals(bl[k].trades)}`,`Если бы за ${hours} ч бот входил во все монеты в одну сторону`]),
+    ...(sc[r.recipe]&&sc[r.recipe].slots1?[['Не больше 1 сделки сразу',`${sgn(sc[r.recipe].slots1.total)} % · ${deals(sc[r.recipe].slots1.trades)}`,'Те же входы версии в работе, но открыто не больше 1 сделки сразу — как реал с 1 ботом'],
+      ['Не больше 3 сделок сразу',`${sgn(sc[r.recipe].slots3.total)} % · ${deals(sc[r.recipe].slots3.trades)}`,'То же, не больше 3 сделок сразу']]:[])];
+  const warn=r.side_check&&r.side_check.warning?`<p class="about muted" style="margin:10px 0 0">Внимание: на проверке ${r.side_check.warning.startsWith('LONG')?'лонги':'шорты'} — ${r.side_check.warning.split(' ')[1]} % сделок версии в работе. За одно окно в ${hours} ч так бывает, когда рынок шёл в одну сторону; надёжнее смотреть на новые часы.</p>`:'';
+  if(cmp.length||warn)sections.push(`<div class="card hero"><div class="how" style="padding-bottom:0"><h4>Для сравнения · за последние ${hours} ч</h4></div>${cmp.length?tiles(cmp).replace('class="tiles"','class="tiles auto"'):''}${warn?`<div class="how" style="padding-top:0">${warn}</div>`:''}</div>`);
   $('goals').innerHTML=sections.join('');
 }
-// «ИИ выход» (owner 27.10): what the exit AI does now, how its variants competed on the check of the last training
-// and how paper trades of strategy A were closed. A new exit goal = one entry in EXIT_GOALS (key = name in
-// exit_scores.objectives); unknown keys are shown with exit_scores.goal_titles / goal_about, or their key.
-const EXIT_GOALS=[
-  {key:'l2',title:'по среднему результату',
-   about:'Прогнозирует средний итог остатка сделки. Большие выигрыши и большие потери весят полностью, поэтому охотнее держит сделку, которая может дать много.'},
-  {key:'huber',title:'по типичному результату',
-   about:'То же, но редкие очень большие выигрыши и потери весят меньше (ближе к «обычной» сделке). Осторожнее, чаще закрывает раньше.'},
-];
-const exitGoal=(k,es)=>EXIT_GOALS.find(g=>g.key===k)||{key:k,title:((es||{}).goal_titles||{})[k]||k,about:((es||{}).goal_about||{})[k]||''};
+// «ИИ выход» (owner 27.10): what the exit AI does now, how its goals competed on the check of the last training
+// and how paper trades of strategy A were closed. Goals come from exit_scores.objectives with titles «Цель N: …»
+// (exit_scores.goal_titles); EXIT_TITLE is the fallback when a report has no titles.
+const EXIT_TITLE={whole:'Цель 1: до конца сделки',h60:'Цель 2: ближайший час',h15:'Цель 3: ближайшие 15 минут',RULE:'стоп и безубыток'};
+const exitGoal=(k,es)=>{const t=((es||{}).goal_titles||{})[k]||EXIT_TITLE[k]||k,m=String(t).match(/^Цель (\d+):\s*(.*)$/);
+  return {key:k,title:t,num:m?+m[1]:99,name:m?m[2]:t,about:((es||{}).goal_about||{})[k]||''};};
 const thrOf=m=>m&&m.exit_threshold!=null?+m.exit_threshold:null;
+const thrText=v=>v==null?'—':+v?'−'+NUM(v)+' %':'0 %';
 function exitView(s){
   const t=s.training||{},r=t.last_report,set=s.settings||{},m=s.model,es=(r&&r.exit_scores)||{},thr=thrOf(m);
-  const every=Math.round((set.train_every_s||3600)/60),hmax=NUM((set.exit_trade_min||720)/60),lam=es.lam;
-  const next=t.running?'идёт сейчас':t.last_start?'около '+hm(t.last_start+(set.train_every_s||3600)):'после первого обучения';
-  const on=m&&m.exit_mode==='AI';
-  $('exitNow').innerHTML=`<div class="kv train-kv">
-    <span>Состояние</span><b>${!m?'ещё нет модели':on?'<span class="up">включён</span>':'выключен — сделку закрывают стоп и безубыток'}</b>
-    <span>Как решает</span><b style="white-space:normal">каждые 5 минут по каждой открытой сделке прогнозирует, сколько она ещё даст до конца (до стопа или безубытка, не дольше ${hmax} ч), и закрывает, если прогноз ниже ${thr==null?'порога':'−'+NUM(thr)+' %'}</b>
-    <span>Порог закрытия</span><b>${thr==null?'—':'прогноз ниже −'+NUM(thr)+' % от цены · подбирает обучение'}</b>
-    <span>Чему учится</span><b style="white-space:normal">итог всей сделки, если держать её дальше (стоп, безубыток), минус то, что есть сейчас${lam?` и минус плата за время ${NUM(lam)} %/ч`:''}</b>
-    <span>Вариант в работе</span><b>${es.objective?exitGoal(es.objective,es).title:'—'}</b>
-    <span>Всегда работают</span><b>стоп (ставит ИИ входа) и безубыток после +${NUM(set.be_at_r||1)}R; ИИ выхода может закрыть раньше</b>
-    <span>Обучение по расписанию</span><b>вместе с ИИ входа, каждые ${every} минут · последнее ${r?time(r.started):'ещё не было'} · следующее ${next}</b></div>`;
-  // competition: each variant picks its threshold on the 1st half of the check trades, the 2nd half (unseen) is the result
-  const objs=es.objectives||{},keys=Object.keys(objs),rule=es.rule;
+  const hmax=NUM((set.exit_trade_min||720)/60),lam=es.lam,on=m&&m.exit_mode==='AI';
+  const live=(m&&m.exit_goal&&m.exit_goal!=='RULE'?m.exit_goal:null)||(es.pick||{}).goal||es.objective,g=live?exitGoal(live,es):null;
+  const runs=(es.pick||{}).runs;
+  $('exitNow').classList.toggle('on',!!on);
+  $('exitNow').innerHTML=hero(on,I_OUT,!m?'Модели ещё нет':on?'ИИ выхода включён':'ИИ выхода выключен',m?on?'в работе':'выкл':'',
+      on?`${g?g.title:'—'} · закрывает, если прогноз на остаток ниже ${thrText(thr)}`:'Сделки закрывают стоп и безубыток.','Следующее обучение',nextTrain(t,set,'после первого обучения'))+
+    tiles([['Цель в работе',g?g.title:'—'],['Порог закрытия',`${thrText(thr)} от цены · подбирает обучение`],['Проверяет','каждые 5 минут, каждую открытую сделку'],
+      ['Всегда работают',`стоп (ставит ИИ входа) и безубыток после +${NUM(set.be_at_r||1)}R`],
+      ['Выбор цели',`лучшая средняя проверка${runs?` за ${runs} ${plural(runs,'обучение','обучения','обучений')}`:''} (до 6)`],
+      ['Последнее обучение',r?time(r.started):'ещё не было']])+
+    how('Как работает',[
+      `Каждые 5 минут ИИ прогнозирует, сколько сделка ещё даст от текущей цены (до стопа или безубытка, не дольше ${hmax} ч).`,
+      `Если прогноз ниже порога закрытия — закрывает сделку по рынку. Иначе держит дальше.`,
+      `Учится на том, чем закончилась бы сделка, если держать её дальше, минус то, что есть сейчас${lam?`, и минус плата за время ${NUM(lam)} %/ч`:''}.`,
+      `Цели 1–3 смотрят на разный срок: до конца сделки, час, 15 минут. Цели 4–11 — ИИ-трейлинг: стоп подтягивается за ценой.`]);
+  const objs=es.objectives||{},keys=Object.keys(objs),rule=es.rule,mean=(es.pick||{}).mean||{};
   if(!keys.length){$('exitGoals').innerHTML=`<div class="muted">${r?'В последнем обучении проверки выхода не было (мало сделок для проверки). Работает прежняя модель выхода.':'Ещё не было обучения.'}</div>`;}
   else{
-    keys.sort((a,b)=>{const ia=EXIT_GOALS.findIndex(g=>g.key===a),ib=EXIT_GOALS.findIndex(g=>g.key===b);return (ia<0?99:ia)-(ib<0?99:ib)||(a<b?-1:1);});
-    const row=(name,tip,c,ch,best,m)=>`<tr${best?' class="best"':''}><td style="text-align:left;white-space:normal"${tip?` title="${tip}"`:''}>${name}${best?' ✓ в работе':''}</td>
-      <td>${ch&&ch.threshold!=null?'−'+NUM(ch.threshold)+' %':'—'}</td><td>${ch?sgn(ch.total):'—'}</td><td>${c?sgn(c.total):'—'}</td><td>${m!=null?sgn(m):'—'}</td><td>${c?c.trades:'—'}</td><td>${c&&c.closes!=null?c.closes:'—'}</td><td>${c&&c.hours!=null?n(c.hours,1):'—'}</td></tr>`;
-    const head=`<tr><th style="text-align:left">Вариант</th><th title="Подобран на первой половине сделок проверки">Порог закрытия</th><th title="Первая половина сделок проверки: на ней подбирается порог">Подбор, сумма %</th><th title="Вторая половина сделок проверки, которую подбор не видел — честный результат">Проверка, сумма %</th><th title="Средняя проверка за последние обучения (до 6), за вычетом платы за время удержания; по ней выбирается вариант в работе">★ Средняя проверка, %</th><th>Сделок</th><th>Закрыл ИИ</th><th>Держал в среднем, ч</th></tr>`;
-    const body=keys.map((k,i)=>{const g=exitGoal(k,es);return row(/^Цель/.test(g.title)?g.title:`Вариант ${i+1}: ${g.title}`,g.about,objs[k].check,objs[k].choice,k===es.objective,((es.pick||{}).mean||{})[k]);}).join('')+
-      (rule?`<tr><td style="text-align:left;white-space:normal" title="Те же сделки без ИИ выхода: только стоп и безубыток">Без ИИ выхода (стоп и безубыток)</td><td>—</td><td>—</td><td>${sgn(rule.total)}</td><td>—</td><td>${rule.trades}</td><td>—</td><td>${rule.hours!=null?n(rule.hours,1):'—'}</td></tr>`:'');
-    const win=objs[es.objective]&&objs[es.objective].check,d=win&&rule?win.total-rule.total:null;
-    $('exitGoals').innerHTML=`<p class="about rule">После каждого обучения варианты ИИ выхода проверяются на сделках версии входа в работе за последние ${set.test_hours||48} ч. На первой половине сделок каждый вариант подбирает свой порог. Вторая половина — проверка на сделках, которых подбор не видел. Побеждает вариант с лучшей средней проверкой за последние ${(es.pick||{}).runs||1} обучений (до 6); он закрывает сделки до следующего обучения.</p>
-      <div class="scroll"><table>${head}${body}</table></div>
-      ${d!=null?`<p class="about">На проверке ИИ выхода ${d>=0?'<span class="up">лучше</span>':'<span class="down">хуже</span>'}, чем без него, на ${n(Math.abs(d))} % (сумма % всех сделок после комиссий).</p>`:''}`;
+    const G=keys.map(k=>exitGoal(k,es)).sort((a,b)=>a.num-b.num||(a.key<b.key?-1:1));
+    const head=`<tr><th class="nm">Цель</th><th title="Подобран на первой половине сделок проверки">Порог</th><th title="Первая половина сделок проверки: на ней подбирается порог">Подбор, %</th><th title="Вторая половина сделок, которую подбор не видел — честный результат. Сумма % всех сделок после комиссий">Проверка, %</th><th title="Средняя проверка за последние обучения (до 6), за вычетом платы за время удержания; по ней выбирается цель в работе">★ Средняя, %</th><th>Сделок</th><th>Закрыл ИИ</th><th>Держал, ч</th></tr>`;
+    const row=x=>{const o=objs[x.key],c=o.check,ch=o.choice,best=x.key===live;
+      return `<tr${best?' class="best"':''}><td class="nm"${x.about?` title="${x.about}"`:''}><span class="gn">${x.num<99?x.num:'·'}</span>${x.name}${best?'<span class="tag">в работе</span>':''}</td>
+        <td>${ch?thrText(ch.threshold):'—'}</td><td>${ch?sgn(ch.total):'—'}</td><td>${c?sgn(c.total):'—'}</td><td>${mean[x.key]!=null?sgn(mean[x.key]):'—'}</td><td>${c?c.trades:'—'}</td><td>${c&&c.closes!=null?c.closes:'—'}</td><td>${c&&c.hours!=null?n(c.hours,1):'—'}</td></tr>`;};
+    const ruleRow=rule?`<tr><td class="nm" title="Те же сделки без ИИ выхода: только стоп и безубыток"><span class="gn">—</span>без ИИ выхода: стоп и безубыток</td><td>—</td><td>—</td><td>${sgn(rule.total)}</td><td>—</td><td>${rule.trades}</td><td>—</td><td>${rule.hours!=null?n(rule.hours,1):'—'}</td></tr>`:'';
+    const main=G.filter(x=>!/^trail/.test(x.key)),trail=G.filter(x=>/^trail/.test(x.key)),trailOff=trail.length&&trail.every(x=>objs[x.key].live===false);
+    const win=objs[live]&&objs[live].check,d=win&&rule?win.total-rule.total:null;
+    const top=G.filter(x=>objs[x.key].check).sort((a,b)=>objs[b.key].check.total-objs[a.key].check.total)[0];
+    $('exitGoals').innerHTML=`<p class="about">Каждая цель проверяется на сделках версии входа в работе за последние ${set.test_hours||48} ч: на первой половине подбирает свой порог, на второй (её подбор не видел) — честный результат.</p>
+      ${main.length?`<h4 class="tsub">Прогноз остатка сделки</h4><div class="scroll"><table class="eg">${head}${main.map(row).join('')}${ruleRow}</table></div>`:''}
+      ${trail.length?`<h4 class="tsub">ИИ-трейлинг${trailOff?' <span class="muted">· пока только проверка, сделки не ведёт</span>':''}</h4><div class="scroll"><table class="eg">${head}${trail.map(row).join('')}${main.length?'':ruleRow}</table></div>`:''}
+      <div class="tiles flat">${[
+        ['В работе против «без ИИ выхода»',d==null?'—':`${d>=0?'<span class="up">лучше</span>':'<span class="down">хуже</span>'} на ${n(Math.abs(d))} %`],
+        ['Лучшая на этой проверке',top?`${top.title} · ${sgn(objs[top.key].check.total)} %`:'—'],
+        ['Без ИИ выхода',rule?`${sgn(rule.total)} % · ${deals(rule.trades)}`:'—']].map(([k,v])=>`<div><span>${k}</span><b>${v}</b></div>`).join('')}</div>`;
   }
   // open trades of strategy A: the exit AI forecast and how far it is from closing
   const P=((s.accounts||{}).A||{positions:[]}).positions;
-  $('exitOpen').innerHTML='<tr><th>Монета</th><th>Сторона</th><th>Сейчас, USDT</th><th title="Сколько сделка ещё даст от текущей цены, по мнению ИИ выхода (обновляется раз в 5 минут)">Прогноз на остаток, %</th><th title="Прогноз минус порог закрытия: когда станет ниже нуля, ИИ закроет сделку">Запас до закрытия, %</th><th>Безубыток</th><th>Держим</th></tr>'+
-    (P.length?P.map(p=>`<tr><td>${coin(p.symbol)}</td><td>${side(p.side)}</td><td>${sgn(p.unrealized)}</td><td>${sgn(p.exit_ai_pct,2)}</td><td>${p.exit_ai_pct!=null&&thr!=null?sgn(p.exit_ai_pct+thr,2):'—'}</td><td>${p.be_on?'да':'нет'}</td><td>${dur(Date.now()/1000-p.opened)}</td></tr>`).join(''):'<tr><td colspan="7" class="muted">открытых сделок нет</td></tr>');
+  $('exitOpen').innerHTML='<tr><th>Монета</th><th>Сторона</th><th>Сейчас, USDT</th><th title="Сколько сделка ещё даст от текущей цены, по мнению ИИ выхода (обновляется раз в 5 минут)">Прогноз на остаток, %</th><th title="Прогноз минус порог закрытия: когда станет ниже нуля, ИИ закроет сделку">Запас до закрытия, %</th><th>Безубыток</th><th>ИИ вход</th><th>Держим</th></tr>'+
+    (P.length?P.map(p=>`<tr><td>${coin(p.symbol)}</td><td>${side(p.side)}</td><td>${sgn(p.unrealized)}</td><td>${sgn(p.exit_ai_pct,2)}</td><td>${p.exit_ai_pct!=null&&thr!=null?sgn(p.exit_ai_pct+thr,2):'—'}</td><td>${p.be_on?'да':'нет'}</td><td>${aiIn(p.decision)}</td><td>${dur(Date.now()/1000-p.opened)}</td></tr>`).join(''):'<tr><td colspan="8" class="muted">открытых сделок нет</td></tr>');
   // how paper trades of strategy A were closed (all its history from /api/trades)
-  const tA=TA||(s.trades||[]).filter(x=>x.account==='A'),since=Date.now()/1000-86400,G={};
-  for(const x of tA){const g=G[x.reason]||(G[x.reason]={k:0,w:0,mv:0,pnl:0,h:0,d:0});g.k++;if(x.pnl>0)g.w++;g.mv+=x.move_pct||0;g.pnl+=x.pnl||0;g.h+=(x.closed-x.opened)/3600;if(x.closed>=since)g.d++;}
-  const order=['AI_EXIT','STOP','BREAKEVEN','MANUAL_CLOSE'],rs=Object.keys(G).sort((a,b)=>{const ia=order.indexOf(a),ib=order.indexOf(b);return (ia<0?99:ia)-(ib<0?99:ib);});
-  $('exitPaper').innerHTML=rs.length?`<div class="scroll"><table><tr><th>Закрыта по</th><th>Сделок</th><th>За 24 ч</th><th>В плюс</th><th>Средний ход цены, %</th><th>Итог, USDT</th><th>Держали в среднем</th></tr>${rs.map(k=>{const g=G[k];
-    return `<tr${k==='AI_EXIT'?' class="best"':''}><td>${REASON[k]||k}</td><td>${g.k}</td><td>${g.d}</td><td>${n(100*g.w/g.k,0)} %</td><td>${sgn(g.mv/g.k,2)}</td><td>${sgn(g.pnl,2)}</td><td>${dur(g.h/g.k*3600)}</td></tr>`;}).join('')}</table></div>
+  const tA=TA||(s.trades||[]).filter(x=>x.account==='A'),since=Date.now()/1000-86400,R={};
+  for(const x of tA){const q=R[x.reason]||(R[x.reason]={k:0,w:0,mv:0,pnl:0,h:0,d:0});q.k++;if(x.pnl>0)q.w++;q.mv+=x.move_pct||0;q.pnl+=x.pnl||0;q.h+=(x.closed-x.opened)/3600;if(x.closed>=since)q.d++;}
+  const order=['AI_EXIT','STOP','BREAKEVEN','MANUAL_CLOSE'],rs=Object.keys(R).sort((a,b)=>{const ia=order.indexOf(a),ib=order.indexOf(b);return (ia<0?99:ia)-(ib<0?99:ib);});
+  $('exitPaper').innerHTML=rs.length?`<div class="scroll"><table><tr><th>Закрыта по</th><th>Сделок</th><th>За 24 ч</th><th>В плюс</th><th>Средний ход цены, %</th><th>Итог, USDT</th><th>Держали в среднем</th></tr>${rs.map(k=>{const q=R[k];
+    return `<tr${k==='AI_EXIT'?' class="best"':''}><td>${REASON[k]||k}</td><td>${q.k}</td><td>${q.d}</td><td>${n(100*q.w/q.k,0)} %</td><td>${sgn(q.mv/q.k,2)}</td><td>${sgn(q.pnl,2)}</td><td>${dur(q.h/q.k*3600)}</td></tr>`;}).join('')}</table></div>
     <p class="about muted">Все закрытые сделки стратегии A на бумаге. «Решение ИИ выхода» — сделки, которые ИИ закрыл раньше стопа и безубытка.</p>`:'<div class="muted">Закрытых сделок пока нет.</div>';
 }
 const CHART_COLORS={up:'up',down:'down',acc:'acc'},CHART_REASON=REASON;
@@ -395,6 +445,8 @@ document.querySelectorAll('[data-v]').forEach(e=>e.hidden=e.dataset.v!==VIEW);
 {const t=({scan:'Сканер',entry:'ИИ вход',exit:'ИИ выход'})[VIEW];$('title').textContent=t;document.title='Vivaly T-Bot — '+t.toLowerCase();}
 async function tick(){
   try{const s=await (await fetch('/api/status')).json();chips(s);problems(s);
+    const m=s.model,es=((s.training||{}).last_report||{}).exit_scores||{};EXIT_SC=es;
+    NOW_EXIT=m?(m.exit_goal?{goal:m.exit_goal,version:m.version}:m.exit_mode==='AI'?{goal:(es.pick||{}).goal||es.objective,version:m.version}:{goal:'RULE'}):null;
     if(VIEW==='scan'){await loadTA(s);accounts(s);openTable(s);tradesTable(s);restoreCharts();}
     else if(VIEW==='entry')training(s);
     else{await loadTA(s);exitView(s);}

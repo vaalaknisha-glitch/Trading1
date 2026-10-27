@@ -61,7 +61,7 @@ table.tt{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric
 .tag{font-size:12px;padding:1px 8px;border-radius:999px;background:var(--bg);color:var(--muted);margin-left:4px}
 .tag.long{background:rgba(26,127,75,.12);color:var(--ok)}.tag.short{background:rgba(180,35,24,.12);color:var(--bad)}
 .tt th.s{cursor:pointer;user-select:none}.tt th.s:hover{color:var(--text)}.tt th.s i{font-style:normal;color:var(--accent)}
-.tt td.w{white-space:nowrap}
+.tt td.w{white-space:nowrap}.tt td.ai{text-align:left;line-height:1.3;font-size:12px}.tt td.ai small{font-size:12px}.tt th{white-space:normal;vertical-align:bottom}
 .info{display:flex;gap:10px;background:var(--card);border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:10px;padding:12px 14px;margin:14px 0;color:var(--muted);font-size:13px}
 .info>b{flex:none;width:20px;height:20px;border-radius:50%;background:var(--accent);color:#fff;font:600 13px/20px Georgia,serif;text-align:center}
 .info ul{margin:0;padding-left:16px}.info li{margin:4px 0}.info li b{color:var(--text);font-weight:600}
@@ -491,6 +491,20 @@ const RERR={ALREADY_CONNECTED:'Ключ уже подключён.',CONNECT_KEY_
 const rErr=e=>{const k=Object.keys(RERR).find(k=>String(e).includes(k));return k?RERR[k]:String(e||'Ошибка');};
 const PH_IN='Прогноз ИИ входа в момент входа: сколько заработает вся сделка, % от цены после комиссий, если держать до стопа или безубытка (горизонт до 6 ч)',
   PH_LEFT='Прогноз ИИ выхода сейчас, раз в 5 минут: сколько ещё даст сделка от текущей цены за следующие 4 ч, % от цены. Если ниже минус порога, который подбирает обучение (виден в разделе «Обучение»), ИИ закрывает сделку';
+// owner 27.10: like the scanner, every real trade names its entry AI (version + target) and exit AI (goal); details on hover.
+// The exit goal is stamped on the trade by the scanner (exit_by); an open trade without it is led by the goal working now.
+const R_TGT={rel:['лучше рынка','цель 1: лучше средней монеты'],goal:['чистый плюс','цель 2: чистый плюс'],fast:['+1 % быстро','цель 3: +1 % быстро']};
+const R_EXIT={whole:'до конца',h60:'час',h15:'15 мин'},R_EXIT_T={whole:'Цель 1: до конца сделки',h60:'Цель 2: ближайший час',h15:'Цель 3: ближайшие 15 минут'};
+function rNowExit(){const m=viv&&viv.model;if(!m)return null;const es=((viv.training||{}).last_report||{}).exit_scores||{};
+  return m.exit_goal?{goal:m.exit_goal,version:m.version}:m.exit_mode==='AI'?{goal:(es.pick||{}).goal||es.objective,version:m.version}:{goal:'RULE'};}
+function rAi(t,closed){const d=t.decision||{},k=d.target||((String(d.recipe||'').match(/^([a-z]+)_d\d+/)||[])[1])||'rel',dd=(String(d.recipe||'').match(/d(\d+)/)||[])[1];
+  const tg=R_TGT[k]||[k,k],inn=d.version?`<span title="ИИ входа ${d.version}: ${tg[1]}${dd?', обучена на '+dd+' днях истории':''}">${d.version} · ${tg[0]}</span>`:'—';
+  const by=t.exit_by||(closed?null:rNowExit());let out='—';
+  if(by&&by.goal==='RULE')out='<span title="ИИ выхода не было: закрывают стоп и безубыток">без ИИ</span>';
+  else if(by&&by.goal){const ti=((((viv||{}).training||{}).last_report||{}).exit_scores||{}).goal_titles||{},full=ti[by.goal]||R_EXIT_T[by.goal]||by.goal,m=full.match(/^Цель (\d+):\s*(.*)$/);
+    out=`<span title="${esc(full)}${by.version?' · модель '+by.version:''}">${m?'цель '+m[1]+' · ':''}${R_EXIT[by.goal]||(/^trail/.test(by.goal)?'трейлинг':esc(m?m[2]:full))}</span>`;}
+  return `<td class="ai">${inn}<small>выход: ${out}</small></td>`;}
+const PH_AI='Сверху — версия ИИ входа, которая открыла сделку, и её цель. Снизу — цель ИИ выхода, которая ведёт сделку (у закрытой — которая вела её до закрытия). Наведите — подробнее';
 const RREASON={STOP:'стоп',BREAKEVEN:'безубыток',AI_EXIT:'ИИ выхода',TAKE:'тейк',TIME:'лимит времени',MANUAL_CLOSE:'вашей кнопкой',PROTECTION_FAILURE:'биржа не подтвердила стоп'};
 const coin=s=>esc(String(s||'').replace(/USDT$/,''));
 const sideTag=s=>`<span class="tag ${s==='LONG'?'long':'short'}">${s==='LONG'?'лонг':'шорт'}</span>`;
@@ -551,11 +565,11 @@ function renderReal(){
     `<div class="wide"><span>Сделки</span><b>${dealsLine(A)}</b></div>`].join('');
   // open positions
   const TH=(t,h)=>`<th${h?` title="${h}"`:''}>${t}</th>`;
-  $('#rcPos').innerHTML=P.length?`<table class="tt" id="rcPosT"><thead><tr>${TH('Монета')}${TH('Сторона')}${TH('Цена входа')}${TH('Стоп, %')}${TH('Безубыток')}${TH('Маржа')}${TH('Сейчас, USDT')}${TH('% от маржи')}${TH('Прогноз на входе, %',PH_IN)}${TH('Прогноз на остаток, %',PH_LEFT)}${TH('Открыта')}</tr></thead><tbody>${P.map(p=>
-    `<tr data-k="${key(p)}"><td>${plus(p,false)}${coin(p.symbol)}</td><td>${sideTag(p.side)}</td><td>${px(p.entry)}</td><td>${num(p.stop_pct,1)}</td><td>${p.be_on?'да':'нет'}</td><td>${num(p.margin)} × ${p.leverage}x</td><td>${sgn(p.unrealized,'')}</td><td>${p.margin?sgp(p.unrealized/p.margin*100):'—'}</td><td>${p.decision&&p.decision.expected_pct!=null?sgp(p.decision.expected_pct):'—'}</td><td>${p.exit_ai_pct!=null?sgp(p.exit_ai_pct):'—'}</td><td>${dtm(p.opened)}</td></tr>`).join('')}</tbody></table>`
+  $('#rcPos').innerHTML=P.length?`<table class="tt" id="rcPosT"><thead><tr>${TH('Монета')}${TH('Сторона')}${TH('Цена входа')}${TH('Стоп, %')}${TH('Безубыток')}${TH('Маржа')}${TH('Сейчас, USDT')}${TH('% от маржи')}${TH('Прогноз на входе, %',PH_IN)}${TH('Прогноз на остаток, %',PH_LEFT)}${TH('ИИ вход / выход',PH_AI)}${TH('Открыта')}</tr></thead><tbody>${P.map(p=>
+    `<tr data-k="${key(p)}"><td>${plus(p,false)}${coin(p.symbol)}</td><td>${sideTag(p.side)}</td><td>${px(p.entry)}</td><td>${num(p.stop_pct,1)}</td><td>${p.be_on?'да':'нет'}</td><td>${num(p.margin)} × ${p.leverage}x</td><td>${sgn(p.unrealized,'')}</td><td>${p.margin?sgp(p.unrealized/p.margin*100):'—'}</td><td>${p.decision&&p.decision.expected_pct!=null?sgp(p.decision.expected_pct):'—'}</td><td>${p.exit_ai_pct!=null?sgp(p.exit_ai_pct):'—'}</td>${rAi(p,false)}<td>${dtm(p.opened)}</td></tr>`).join('')}</tbody></table>`
     :'<div class="note" style="margin:0">Открытых сделок нет.</div>';
-  $('#rcTrades').innerHTML=tr.length?`<table class="tt" id="rcTradesT"><thead><tr>${TH('Монета')}${TH('Сторона')}${TH('Закрыта по')}${TH('Ход цены, %')}${TH('Маржа')}${TH('Итог, USDT')}${TH('% от маржи')}${TH('Комиссии, USDT')}${TH('Фандинг, USDT')}${TH('Время')}</tr></thead><tbody>${tr.map(t=>
-    `<tr data-k="${key(t)}"><td>${plus(t,true)}${coin(t.symbol)}</td><td>${sideTag(t.side)}</td><td>${RREASON[t.reason]||esc(t.reason)}</td><td>${t.move_pct!=null?sgp(t.move_pct):'—'}</td><td>${num(t.margin)} × ${t.leverage}x</td><td>${sgn(t.pnl,'')}</td><td>${sgp(t.pnl_pct_margin)}</td><td>${num(t.fees,3)}</td><td>${num(t.funding,4)}</td><td>${dtm(t.opened)} → ${dtm(t.closed)}</td></tr>`).join('')}</tbody></table>`
+  $('#rcTrades').innerHTML=tr.length?`<table class="tt" id="rcTradesT"><thead><tr>${TH('Монета')}${TH('Сторона')}${TH('Закрыта по')}${TH('Ход цены, %')}${TH('Маржа')}${TH('Итог, USDT')}${TH('% от маржи')}${TH('Комиссии, USDT')}${TH('Фандинг, USDT')}${TH('ИИ вход / выход',PH_AI)}${TH('Время')}</tr></thead><tbody>${tr.map(t=>
+    `<tr data-k="${key(t)}"><td>${plus(t,true)}${coin(t.symbol)}</td><td>${sideTag(t.side)}</td><td>${RREASON[t.reason]||esc(t.reason)}</td><td>${t.move_pct!=null?sgp(t.move_pct):'—'}</td><td>${num(t.margin)} × ${t.leverage}x</td><td>${sgn(t.pnl,'')}</td><td>${sgp(t.pnl_pct_margin)}</td><td>${num(t.fees,3)}</td><td>${num(t.funding,4)}</td>${rAi(t,true)}<td>${dtm(t.opened)} → ${dtm(t.closed)}</td></tr>`).join('')}</tbody></table>`
     :'<div class="note" style="margin:0">Сделок пока нет. Итог считается после комиссий и фандинга.</div>';
   restoreCharts();
   const sk=(R.skipped||[]).slice().reverse();
