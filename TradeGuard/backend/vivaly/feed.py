@@ -6,11 +6,13 @@ import io
 import json
 import time
 import zipfile
-from collections import defaultdict
+import zlib
+from collections import defaultdict, deque
 import httpx
 import numpy as np
 import websockets
 from .bars import C, COLS, BarStore
+from .config import HOME
 
 REST = 'https://fapi.binance.com'
 ARCHIVE = 'https://data.binance.vision/data/futures/um/daily/metrics'
@@ -19,6 +21,10 @@ KLINES_MONTHLY = 'https://data.binance.vision/data/futures/um/monthly/klines'
 CANDLE_COLS = ('open', 'high', 'low', 'close', 'volume', 'quote_volume', 'trades', 'taker_buy_base', 'taker_buy_quote')
 # Binance shares 2400 weight/min per IP between all bots on the PC; this bot keeps itself well below half of it.
 WEIGHT_PER_MIN = 900
+# Streams per route are spread over several connections (Binance advises splitting the traffic): until 27.10 one
+# connection carried all 200 quote streams and every drop (2-3 a minute that day) left all 100 coins without quotes.
+CONNECTIONS = {'public': 4, 'market': 2}
+WS_LOG = HOME / 'ws.log'
 
 
 def book_levels(bids, asks):
@@ -88,17 +94,20 @@ class Feed:
         self.settled: dict = {}         # last settled funding (minute, rate) per coin, written into that minute's row
         self.deriv: dict = {}           # oi value, ratios (REST every 5 min)
         self.liq = defaultdict(lambda: [0.0, 0.0])   # current minute liquidations (long, short USDT)
-        self.ws_state = {'public': 'INIT', 'market': 'INIT'}
+        self.ws_state = {f'{r}{i}': 'INIT' for r, n in CONNECTIONS.items() for i in range(n)}
         self.on_quote = None            # callbacks set by the service
         self.on_minute = None
         self.on_funding = None
         self.offset = 0.0
-        self.changed = {r: asyncio.Event() for r in ('public', 'market')}
+        self.changed = {name: asyncio.Event() for name in self.ws_state}
         self.tasks = []
         self.errors = defaultdict(int)
         self.counts = defaultdict(int)
         self.last_error = {}
         self.ws_url = {}
+        self.down_since = {}            # connection -> time it lost the data (drop or start)
+        self.drops = deque(maxlen=500)  # recent drops: dict(t, conn, error, ...) (also in data/vivaly/ws.log)
+        self.lags = deque(maxlen=7200)  # (time, event-loop delay s) every 0.5 s: one hour
 
     def now(self):
         return time.time() + self.offset
@@ -361,37 +370,136 @@ class Feed:
                 self.on_minute(s, t, row)
 
     @staticmethod
-    def streams(route, symbols):
+    def streams(route, symbols, part=0):
+        """Streams of one connection: a coin always goes to the same connection of its route (stable when the coin list
+        changes, so a daily list update moves no other coin)."""
         kinds = ('bookTicker', 'depth20@500ms') if route == 'public' else ('kline_1m', 'markPrice@1s', 'forceOrder')
-        return [f'{s.lower()}@{k}' for s in sorted(symbols) for k in kinds]
+        n = CONNECTIONS[route]
+        mine = [s for s in sorted(symbols) if zlib.crc32(s.encode()) % n == part]
+        return [f'{s.lower()}@{k}' for s in mine for k in kinds]
 
     async def subscribe(self, symbols):
         self.symbols = list(dict.fromkeys(symbols))
         for ev in self.changed.values():
             ev.set()
         if not self.tasks:
-            self.tasks = [asyncio.create_task(self.stream(r)) for r in ('public', 'market')]
+            self.tasks = [asyncio.create_task(self.stream(r, i)) for r, n in CONNECTIONS.items() for i in range(n)]
             self.tasks.append(asyncio.create_task(self.snapshots()))
+            self.tasks.append(asyncio.create_task(self.lag_watch()))
 
-    async def stream(self, route):
+    # ------------------------------------------------------------------ connection health (27.10)
+    async def lag_watch(self):
+        """How late the event loop wakes up: a busy loop reads the sockets late, the exchange then sees a slow reader."""
+        while True:
+            t = time.monotonic()
+            await asyncio.sleep(0.5)
+            lag = time.monotonic() - t - 0.5
+            self.lags.append((time.time(), lag))
+            if lag >= 2:
+                self.log(dict(kind='LOOP_LAG', lag_s=round(lag, 2)))
+
+    def lag_max(self, seconds):
+        since = time.time() - seconds
+        return round(max((v for t, v in self.lags if t >= since), default=0.0), 2)
+
+    def log(self, row):
+        """One JSON line per drop / long loop delay in data/vivaly/ws.log (time also in PC time), 2 MB then .1."""
+        row = dict(utc=time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime()), pc=time.strftime('%H:%M:%S'), **row)
+        try:
+            if WS_LOG.exists() and WS_LOG.stat().st_size > 2_000_000:
+                WS_LOG.replace(WS_LOG.with_suffix('.log.1'))
+            with WS_LOG.open('a', encoding='utf8') as f:
+                f.write(json.dumps(row, ensure_ascii=False) + '\n')
+        except OSError:
+            pass
+
+    @staticmethod
+    def close_info(exc):
+        """Who closed the connection and why: the exchange's close frame (rcvd) or ours (sent, e.g. 1011 keepalive ping
+        timeout = no answer to our ping within ping_timeout)."""
+        out = {}
+        for side in ('rcvd', 'sent'):
+            frame = getattr(exc, side, None)
+            if frame is not None:
+                out[side] = f'{frame.code} {frame.reason}'.strip()
+        return out
+
+    def health(self, symbols):
+        """For the status / page: share of coins with a fresh quote, what is down and for how long, drops in the last
+        hour, loop delays. The page warns only when quotes are really missing, not on every short reconnect."""
+        now, wall = self.now(), time.time()
+        fresh = sum(1 for s in symbols if (q := self.quotes.get(s)) and now - q['t'] <= 10)
+        down = {c: round(wall - t) for c, t in self.down_since.items()}
+        return dict(coins=len(symbols), quotes_fresh=fresh, down=down, down_s=max(down.values(), default=0),
+                    drops_1h=sum(1 for d in self.drops if d['t'] >= wall - 3600),
+                    drops_1h_by_conn={c: sum(1 for d in self.drops if d['t'] >= wall - 3600 and d['conn'] == c)
+                                      for c in self.ws_state},
+                    loop_lag_1m=self.lag_max(60), loop_lag_1h=self.lag_max(3600),
+                    last_drops=[dict(d, t=time.strftime('%H:%M:%S', time.localtime(d['t']))) for d in list(self.drops)[-5:]])
+
+    # ------------------------------------------------------------------ REST fallback for the live data (27.10)
+    async def last_minutes(self, symbol, start, end):
+        """Closed 1m candles [start, end) from REST as stream rows (candle columns only), for minutes a stream drop
+        lost. At most 99 minutes per call (REST weight 1)."""
+        rows = await self.get('/fapi/v1/klines', weight=1, symbol=symbol, interval='1m', startTime=start * 1000,
+                              endTime=end * 1000 - 1, limit=99)
+        out = []
+        for r in rows:
+            if r[6] >= (self.now() - 1) * 1000:
+                continue          # still open
+            row = np.full(len(COLS), np.nan)
+            for c, v in zip(CANDLE_COLS, (r[1], r[2], r[3], r[4], r[5], r[7], r[8], r[9], r[10])):
+                row[C[c]] = float(v)
+            out.append((int(r[0]) // 1000, row))
+        return out
+
+    async def rest_quotes(self, symbols):
+        """Best bid / ask of every coin from REST (weight 5) for coins whose stream quote is older than 10 s.
+        Returns how many were refreshed."""
+        data = await self.get('/fapi/v1/ticker/bookTicker', weight=5)
+        now, want, got = self.now(), set(symbols), 0
+        for r in data:
+            s = r.get('symbol')
+            q = self.quotes.get(s)
+            if s not in want or (q and now - q['t'] <= 10):
+                continue
+            bid, ask = float(r['bidPrice']), float(r['askPrice'])
+            if 0 < bid <= ask:
+                self.quotes[s] = dict(bid=bid, ask=ask, t=now)
+                got += 1
+                if self.on_quote:
+                    self.on_quote(s, bid, ask, now)
+        return got
+
+    async def stream(self, route, part):
         # Binance split futures streams into /public and /market URLs; if a URL gives no data, try the other form.
+        name = f'{route}{part}'
         urls = [f'wss://fstream.binance.com/{route}/stream', 'wss://fstream.binance.com/stream']
         failures = 0
+        self.down_since[name] = time.time()
         while True:
+            if not self.streams(route, self.symbols, part):
+                self.ws_state[name] = 'IDLE'        # no coin falls into this connection now
+                self.down_since.pop(name, None)
+                await self.changed[name].wait()
+                self.changed[name].clear()
+                continue
             url = urls[(failures // 2) % len(urls)]
-            got = self.counts[route + '_data']
+            got = self.counts[name + '_data']
+            opened = last_data = time.time()
             try:
-                self.ws_state[route] = 'CONNECTING'
-                self.ws_url[route] = url
+                self.ws_state[name] = 'CONNECTING'
+                self.ws_url[name] = url
                 async with websockets.connect(url, ping_interval=20,
                                               ping_timeout=20, max_queue=4096, max_size=2 ** 22) as ws:
-                    self.ws_state[route] = 'LIVE'
+                    self.ws_state[name] = 'LIVE'
+                    opened = last_data = time.time()
                     subscribed = set()
                     ident = 0
 
                     async def sync():
                         nonlocal subscribed, ident
-                        want = set(self.streams(route, self.symbols))
+                        want = set(self.streams(route, self.symbols, part))
                         for method, items in (('UNSUBSCRIBE', subscribed - want), ('SUBSCRIBE', want - subscribed)):
                             items = sorted(items)
                             for i in range(0, len(items), 100):
@@ -401,18 +509,21 @@ class Feed:
                         subscribed = want
 
                     await sync()
-                    self.changed[route].clear()
+                    self.changed[name].clear()
                     while True:
-                        if self.changed[route].is_set():
-                            self.changed[route].clear()
+                        if self.changed[name].is_set():
+                            self.changed[name].clear()
                             await sync()
                         raw = await asyncio.wait_for(ws.recv(), timeout=30)
                         payload = json.loads(raw)
                         self.counts[route] += 1
                         if 'error' in payload or 'code' in payload:
-                            self.last_error[route] = str(payload)[:200]
+                            self.last_error[name] = str(payload)[:200]
                         if 'data' in payload:
                             self.counts[route + '_data'] += 1
+                            self.counts[name + '_data'] += 1
+                            last_data = time.time()
+                            self.down_since.pop(name, None)
                             failures = 0
                             try:
                                 self.message(payload['data'])
@@ -421,8 +532,16 @@ class Feed:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                self.ws_state[route] = 'RECONNECTING: ' + type(exc).__name__
+                now = time.time()
+                self.ws_state[name] = 'RECONNECTING: ' + type(exc).__name__
                 self.errors['ws_' + route] += 1
-                if self.counts[route + '_data'] == got:
+                self.down_since.setdefault(name, now)
+                if self.counts[name + '_data'] == got:
                     failures += 1
-            await asyncio.sleep(5)
+                drop = dict(t=now, conn=name, error=f'{type(exc).__name__}: {str(exc)[:160]}', **self.close_info(exc),
+                            connected_s=round(now - opened, 1), silent_s=round(now - last_data, 1),
+                            loop_lag_1m=self.lag_max(60), streams=len(self.streams(route, self.symbols, part)))
+                self.drops.append(drop)
+                self.log(dict(kind='DROP', **{k: v for k, v in drop.items() if k != 't'}))
+            # quick first retry after a working connection, slower while the exchange keeps refusing
+            await asyncio.sleep(1 if failures == 0 else 5)
