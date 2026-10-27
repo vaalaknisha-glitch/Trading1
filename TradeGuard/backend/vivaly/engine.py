@@ -634,9 +634,14 @@ class Engine:
                 x = np.concatenate([vec, np.array(state, dtype=np.float32)])[None, cols]
                 hold = float(self.model['exit'].predict(x)[0])
                 p['exit_ai_pct'] = round(hold, 3)
-                # checked like in training: on whole minutes EXIT_STEP after the entry (entries are on 5m boundaries)
-                due = boundary is None or round((boundary - p['opened']) / 60) % train.EXIT_STEP == 0
-                close = due and hold < -threshold and now - p['opened'] >= 300
+                # checked like in training: on whole minutes EXIT_STEP after the entry (entries are on 5m boundaries),
+                # first at minute EXIT_STEP. Counted from the round's boundary: the trade opens 5-25 s after it (the
+                # round takes that long), so until 27.10 "now - opened >= 300" failed at minute 5 and the first check
+                # was at minute 10.
+                start = (p.get('decision') or {}).get('t') or p['opened']
+                age = round(((boundary or now) - start) / 60)
+                due = age >= train.EXIT_STEP and age % train.EXIT_STEP == 0
+                close = due and hold < -threshold
                 decisions.append(dict(account=account, symbol=sym, hold_value_pct=round(hold, 3), action='CLOSE' if close else 'HOLD'))
                 if close and account == 'REAL':
                     try:
