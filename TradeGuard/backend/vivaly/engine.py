@@ -93,6 +93,7 @@ class Engine:
         self.training = dict(running=False, last_start=None, last_report=None)
         self.pool = ThreadPoolExecutor(max_workers=max(2, min(4, (os.cpu_count() or 2))))
         self.errors: dict[str, str] = {}
+        self.repaired = dict(coins=0, last=None)       # minutes reloaded from REST after stream drops (gap_repair)
         self.started = time.time()
         self.trainer = None
 
@@ -408,11 +409,39 @@ class Engine:
         if not self.model:
             self.last_round = dict(t=boundary, candidates=[], opened=[], note='ИИ ещё не обучен: копим историю')
             return
-        coins = [s for s in self.universe if s in self.ready and self.rings[s].last == boundary - MINUTE]
+        started = time.time()
+        coins = [s for s in self.universe if s in self.ready and s in self.rings]
+        # 27.10: when the candle stream dropped around the minute close, the coins had no closed minute and the round
+        # was skipped without a word (12:40 and 12:45 PC time that day). Now: wait a few seconds for late candles, then
+        # load the missing minute from REST; quotes older than 10 s are refreshed from REST as well.
+        late = [s for s in coins if self.rings[s].last != boundary - MINUTE]
+        for _ in range(6):
+            if not late:
+                break
+            await asyncio.sleep(1)
+            late = [s for s in late if self.rings[s].last != boundary - MINUTE]
+        late_n = len(late)
+        if late:
+            await self.repair(late, boundary - 10 * MINUTE, boundary)
+        coins = [s for s in coins if self.rings[s].last == boundary - MINUTE]
+        stale = [s for s in coins if not (q := self.feed.quotes.get(s)) or self.feed.now() - q['t'] > 10]
+        rest_quotes = 0
+        if stale:
+            try:
+                rest_quotes = await self.feed.rest_quotes(stale)
+                self.errors.pop('quotes', None)
+            except Exception as exc:
+                self.errors['quotes'] = type(exc).__name__ + ': ' + str(exc)[:160]
         loop = asyncio.get_running_loop()
         rows = await asyncio.gather(*(loop.run_in_executor(self.pool, self.market_row, s) for s in coins))
         got = [(s, r) for s, r in zip(coins, rows) if r is not None]
+        info = dict(late_candles=late_n, rest_candles=late_n - len([s for s in late if self.rings[s].last != boundary - MINUTE]),
+                    stale_quotes=len(stale), rest_quotes=rest_quotes)
         if not got:
+            self.last_round = dict(t=boundary, candidates=[], opened=[], coins=0, **info,
+                                   note='нет свежих свечей ни по одной монете (биржа не отдала минуту): раунд пропущен')
+            self.round_log(dict(boundary=boundary, coins=0, opened=0, seconds=round(time.time() - started, 1), **info,
+                                skipped=True))
             return
         names = got[0][1][0]
         matrix = np.vstack([r[1] for _, r in got])
@@ -483,7 +512,73 @@ class Engine:
                 self.real.error(exc)
                 break
         self.last_round = dict(t=boundary, candidates=table[:30], opened=opened, coins=len(got),
-                               above_edge=int((pred.max(1) >= self.settings.min_edge_pct).sum()), note=None)
+                               above_edge=int((pred.max(1) >= self.settings.min_edge_pct).sum()), note=None, **info)
+        self.round_log(dict(boundary=boundary, coins=len(got), opened=len(opened),
+                            real=sum(1 for o in opened if o['account'] == 'REAL'), seconds=round(time.time() - started, 1),
+                            **info))
+
+    def round_log(self, row):
+        """One line per entry round in data/vivaly/rounds.log (27.10): coins checked, late candles / quotes and what REST
+        filled, trades opened, how long the round took. Shows at once whether a round was skipped and why."""
+        row = dict(pc=time.strftime('%Y-%m-%d %H:%M', time.localtime(row.pop('boundary'))), **row)
+        path = HOME / 'rounds.log'
+        try:
+            if path.exists() and path.stat().st_size > 2_000_000:
+                path.replace(path.with_suffix('.log.1'))
+            with path.open('a', encoding='utf8') as f:
+                f.write(json.dumps(row, ensure_ascii=False) + '\n')
+        except OSError:
+            pass
+
+    async def repair(self, symbols, start, end):
+        """Minutes [start, end) a stream drop lost, from REST (weight 1 per coin, 8 coins at a time), written like a
+        stream minute: ring, bar files, paper stop check. Returns the number of coins that got candles."""
+        gate = asyncio.Semaphore(8)
+
+        async def one(sym):
+            async with gate:
+                try:
+                    rows = await self.feed.last_minutes(sym, start, end)
+                    self.errors.pop('repair', None)
+                except Exception as exc:
+                    self.errors['repair'] = type(exc).__name__ + ': ' + str(exc)[:160]
+                    return 0
+                ring, added = self.rings.get(sym), 0
+                for t, row in rows:
+                    if ring is not None and ring.n and t <= ring.last:
+                        i = ring.n - 1 - (ring.last - t) // MINUTE
+                        if i < 0 or np.isfinite(ring.x[i, C['close']]):
+                            continue           # the stream had this minute
+                    self.on_minute(sym, t, row)
+                    added += 1
+                return 1 if added else 0
+
+        return sum(await asyncio.gather(*(one(s) for s in symbols)))
+
+    async def gap_repair(self):
+        """Every minute (at :30): holes in the last 90 minutes of a coin's live minutes (stream drops) are loaded from
+        REST. Until 27.10 they stayed NaN until the next restart, so the features of those coins saw holes."""
+        while True:
+            now = self.feed.now()
+            await asyncio.sleep(max(1.0, (int(now) // MINUTE + 1) * MINUTE + 30 - now))
+            try:
+                end = int(self.feed.now()) // MINUTE * MINUTE - MINUTE      # the last closed minute stays to the stream
+                start = end - 90 * MINUTE
+                holes = []
+                live = set(self.feed.symbols)
+                for sym, ring in list(self.rings.items()):
+                    if not ring.n or sym not in live:
+                        continue
+                    a = max(0, ring.n - 95)
+                    t, x = ring.t[a:ring.n], ring.x[a:ring.n, C['close']]
+                    if ring.last < end - MINUTE or np.isnan(x[(t >= start) & (t < end)]).any():
+                        holes.append(sym)
+                if holes:
+                    filled = await self.repair(holes, start, end)
+                    self.repaired['coins'] += filled
+                    self.repaired['last'] = dict(t=time.time(), coins=len(holes), filled=filled)
+            except Exception as exc:
+                self.errors['repair'] = type(exc).__name__ + ': ' + str(exc)[:160]
 
     def position_state(self, p, mid):
         """Trade state for the exit AI as in training: from the mid price at entry and the mid now (training uses candle
@@ -617,7 +712,7 @@ class Engine:
 
     async def run(self):
         tasks = [self.universe_loop(), self.fill_history(), self.clockwork(), self.trainer_loop(), self.flusher(),
-                 self.status_loop(), self.real.loop()]
+                 self.status_loop(), self.real.loop(), self.gap_repair()]
         await asyncio.gather(*tasks)
 
     # ------------------------------------------------------------------ status
@@ -633,6 +728,7 @@ class Engine:
         return dict(now=now, started=self.started, universe=len(self.universe), ready=len(self.ready),
                     backfill=self.backfill, deep=self.deep, ws=self.feed.ws_state, ws_messages=dict(self.feed.counts),
                     ws_errors=self.feed.last_error, ws_url=self.feed.ws_url, feed_errors=dict(self.feed.errors), errors=self.errors,
+                    feed_health=dict(self.feed.health(self.universe), repaired=self.repaired),
                     model=dict(id=m['id'], exit_mode=m['meta'].get('exit_mode'), entry_variant=m['meta'].get('entry_variant'),
                                trained=m['meta'].get('trained'), features=len(m['meta']['names']),
                                exit_threshold=m.get('exit_threshold'), version=m.get('version'), recipe=m.get('recipe'),

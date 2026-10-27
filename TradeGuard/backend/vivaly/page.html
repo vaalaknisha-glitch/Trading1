@@ -70,7 +70,7 @@ const VARIANT=new Proxy({},{get:(o,k)=>{if(typeof k!=='string')return undefined;
   const t=k.match(/^(goal|fast)_d(\d+)$/);if(t)return TARGET_NAME[t[1]]+', '+t[2]+' дней';
   const m=k.match(/^d(\d+)(?:_t(\d+))?$/);
   return m?m[1]+' дней'+(m[2]==null?'':m[2]==='0'?', без штрафа за время':', штраф '+(m[2]/100).toLocaleString('ru-RU')+' %/ч'):undefined}});
-const ERR={model:'Загрузка модели',decide:'Выбор входа',exit:'ИИ выхода',train:'Обучение',universe:'Список монет',status:'Отчёт о состоянии',flush:'Сохранение истории'};
+const ERR={model:'Загрузка модели',decide:'Выбор входа',exit:'ИИ выхода',train:'Обучение',universe:'Список монет',status:'Отчёт о состоянии',flush:'Сохранение истории',quotes:'Цены с биржи напрямую',repair:'Догрузка пропущенных минут'};
 // owner 26.10: short — accepted or rejected, details are in the test table below
 function trainText(r){
   if(!r)return 'ещё не было';
@@ -102,7 +102,11 @@ function dealsLine(all){if(!all.trades)return 'пока нет';const w=all.wins
   return `всего ${all.trades} · <span class="up">${w} в плюс</span> · <span class="down">${l} в минус</span> · ${n(100*w/all.trades,0)} % в плюс`;}
 function problems(s){
   const list=Object.entries(s.errors||{}).map(([k,v])=>`${ERR[k]||k}: ${v}`);
-  if(!Object.values(s.ws||{}).every(v=>v==='LIVE')&&(s.backfill||{}).state==='READY')list.push('Нет связи с биржей: котировки не приходят, сканер переподключается сам.');
+  // 27.10: a short reconnect (seconds, part of the coins) is not a problem: warn only when quotes are really missing
+  const h=s.feed_health;
+  if(h&&(s.backfill||{}).state==='READY'&&h.coins&&(h.quotes_fresh<0.8*h.coins||h.down_s>30))
+    list.push(`Нет связи с биржей: свежие цены у ${h.quotes_fresh} из ${h.coins} монет${h.down_s>30?`, соединение нет уже ${h.down_s} с`:''}. Сканер переподключается сам, входы берут цены и свечи с биржи напрямую (обрывов за час: ${h.drops_1h}).`);
+  else if(!h&&!Object.values(s.ws||{}).every(v=>v==='LIVE')&&(s.backfill||{}).state==='READY')list.push('Нет связи с биржей: котировки не приходят, сканер переподключается сам.');
   $('problems').style.display=list.length?'':'none';
   $('problemList').innerHTML=list.map(x=>`<div class="muted" style="color:var(--text)">• ${String(x).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))}</div>`).join('');
 }
