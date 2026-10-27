@@ -27,3 +27,6 @@ _research/bybit_funding_pack.tgz
 # Local backups (scripts/backup_project.py)
 _backups/
 _to_delete_*/
+
+# Downloaded helper tools (Setup-Autologon.bat)
+TradeGuard/tools/
