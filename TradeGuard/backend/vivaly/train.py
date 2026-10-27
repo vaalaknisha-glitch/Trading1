@@ -130,7 +130,9 @@ PARAMS = dict(objective='huber', alpha=1.0, learning_rate=0.05, num_leaves=31, m
 
 
 def threads():
-    return max(1, (os.cpu_count() or 2) // 2)
+    # owner 27.10: the PC had half its cores idle during training. The trainer runs at below-normal priority (engine
+    # starts it so), so the live bot still gets the CPU first: all cores but one (was half of them)
+    return max(1, (os.cpu_count() or 2) - 1)
 
 
 def target_of(tag):
