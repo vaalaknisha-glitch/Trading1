@@ -78,7 +78,7 @@ EXIT_OBJECTIVES = ('l2', 'huber')
 # Exit goals that compete every hour like the entry goals (owner 27.10): each answers "hold or close now" for its own
 # horizon; minutes None = to the end of the trade (stop / break-even, at most exit_trade_min).
 EXIT_GOALS = (('whole', None), ('h60', 60), ('h15', 15))
-EXIT_GOAL_TITLES = {'whole': 'Цель 1: до конца сделки', 'h60': 'Цель 2: ближайший час', 'h15': 'Цель 3: ближайшие 15 минут',
+EXIT_GOAL_TITLES = {'rule': 'Без ИИ выхода (стоп и безубыток)', 'whole': 'Цель 1: до конца сделки', 'h60': 'Цель 2: ближайший час', 'h15': 'Цель 3: ближайшие 15 минут',
                     'trail_keep_profit': 'Цель 4: держать прибыль, трейлинг 1/1.5 ATR после плюса',
                     'trail_keep_entry': 'Цель 5: держать прибыль, трейлинг 1/1.5 ATR с входа',
                     'trail_run_profit': 'Цель 6: дать расти, трейлинг 2/3 ATR после плюса',
@@ -100,6 +100,9 @@ TRAIL_ROWS = 60_000          # training checkpoints per trailing goal (each copi
 # owner 27.10: the live exit goal = best MEAN CHECK (the half its threshold did not see) over this and the last
 # EXIT_PICK_RUNS - 1 hourly trainings; the first half alone picked a goal that lost on the check (+1827 vs -5).
 EXIT_PICK_RUNS = 6
+RULE_GOAL = 'rule'           # no exit AI: stop and break-even only (competes in the mean check, audit P4)
+EXIT_PICK_SHARE = 0.3        # exit_picks: share of a coin's candidate rows the exit AI learns on
+EXIT_MIN_TEST_TRADES = 200   # fewer trades the bot would take in the test -> check on the entry AI's top scores
 EXIT_MIN_ROWS = 2000         # checkpoints that end before the test, needed to compare the exit goals
 EXIT_ROWS = 300_000          # about this many checkpoints of whole trades for the exit AI (memory / time)
 EXIT_ROWS_PER_TRADE = 100    # checkpoints per trade on the owner's data 26.10 (~98), to pick the share of trades
@@ -737,11 +740,12 @@ def read_ledger():
         return {}
 
 
-def update_ledger(ledger, data, upto, settings, tags, exit_ai=None, end_data=None):
+def update_ledger(ledger, data, upto, settings, tags, exit_ai=None, end_data=None, rule_tags=()):
     """Score each recipe's working model on the decisions after it was trained and not scored yet (up to `upto`),
     closed by exit_ai (the champion's exit AI: trained before these hours) like the bot, see evaluate_entry.
     end_data: the last minute of data; a target with a longer label (goal: 12 h) is scored only up to end_data minus
-    its horizon, so a decision is scored once its whole trade is in the data."""
+    its horizon, so a decision is scored once its whole trade is in the data.
+    rule_tags: recipes also scored without exit AI on the same hours (the one in work; twice the time per recipe)."""
     keep_from = upto - settings.ledger_hours * 3600
     for tag in tags:
         got = working(tag)
@@ -762,8 +766,16 @@ def update_ledger(ledger, data, upto, settings, tags, exit_ai=None, end_data=Non
             r = evaluate_entry(model, meta['names'], data, mask, settings, lam, carry=carry,
                                gate=gate_of(tag, meta), bias=meta.get('level_bias'), exit_ai=exit_ai, target=target)
             if r.get('total') is not None:
-                book['entries'].append(dict(lo=lo, hi=until, model=meta.get('trained'), exit=r.get('exit'), **{k: r[k] for k in (
-                    'total', 'trades', 'value', 'long', 'short', 'long_total', 'short_total')}))
+                entry = dict(lo=lo, hi=until, model=meta.get('trained'), exit=r.get('exit'), **{k: r[k] for k in (
+                    'total', 'trades', 'value', 'long', 'short', 'long_total', 'short_total')})
+                if exit_ai is not None and tag in rule_tags:     # the same hours without exit AI (stop / break-even), to compare (audit P7)
+                    plain = book.setdefault('open_rule', dict(ends=[], busy={}))
+                    plain['ends'] = [e for e in plain.get('ends', []) if e > lo]
+                    plain['busy'] = {k: v for k, v in plain.get('busy', {}).items() if v > lo}
+                    q = evaluate_entry(model, meta['names'], data, mask, settings, lam, carry=plain, gate=gate_of(tag, meta),
+                                       bias=meta.get('level_bias'), target=target)
+                    entry.update(rule_total=q.get('total') or 0.0, rule_trades=q.get('trades') or 0)
+                book['entries'].append(entry)
             book['until'] = until
         book['entries'] = [e for e in book['entries'] if e['hi'] > keep_from]
     return ledger
@@ -778,6 +790,17 @@ def ledger_score(book):
     if not hours:
         return None, 0.0
     return round(sum(e['total'] for e in entries) / hours * 24, 3), round(hours, 1)
+
+
+def ledger_exit(book):
+    """Forward hours closed by the exit AI vs the same hours without it (entries scored both ways, audit P7):
+    dict(ai, rule: sum of % per 24 h, hours) or None."""
+    entries = [e for e in (book.get('entries', []) if book else []) if e.get('rule_total') is not None]
+    hours = sum(e['hi'] - e['lo'] for e in entries) / 3600
+    if not hours:
+        return None
+    return dict(ai=round(sum(e['total'] for e in entries) / hours * 24, 3),
+                rule=round(sum(e['rule_total'] for e in entries) / hours * 24, 3), hours=round(hours, 1))
 
 
 def ledger_trades(book):
@@ -799,10 +822,14 @@ def pick(scores, current, margin):
 
 
 # ------------------------------------------------------------------ exit AI
-def exit_picks(data, model, model_names, mask, settings, rng, share=1.0):
-    """Trades for the exit AI: the entries the entry AI likes most (top 30 % of its scores), or random candidates
-    when there is no entry AI; a random `share` of them. Yields (symbol, minutes, filled rows, (entry minute, side,
-    stop %))."""
+def exit_picks(data, model, model_names, mask, settings, rng, share=1.0, mode='top'):
+    """Trades for the exit AI, a random `share` of them. Yields (symbol, minutes, filled rows, (entry minute, side,
+    stop %)). Without entry AI: random candidates. mode (audit P5, owner 27.10):
+    'top'   - the entries the entry AI likes most (top EXIT_PICK_SHARE of its scores; before 27.10 for all);
+    'bot'   - the entries the bot would take (expected value >= min_edge_pct), the check;
+    'learn' - those first, filled up with random other candidates to EXIT_PICK_SHARE of the coin's rows (learning
+              also sees other trades).
+    Both keep at most EXIT_PICK_SHARE of the coin's rows (a random part of the takes when the bot would take more)."""
     for sym, at, offset in data.x_parts:
         sel = np.flatnonzero(mask[offset:offset + len(at)])
         if not len(sel):
@@ -810,8 +837,17 @@ def exit_picks(data, model, model_names, mask, settings, rng, share=1.0):
         use = offset + sel
         pred = entry_predict(model, model_names, data.names, data.matrix[use]) if model is not None else None
         if pred is not None:
-            side, level, value, _ = choose(pred, settings, stop_floor(data.names, data.matrix[use], settings.stop_floor_atr15))
-            pick_ = np.flatnonzero(value >= np.quantile(value, 0.7))
+            side, level, value, take = choose(pred, settings, stop_floor(data.names, data.matrix[use], settings.stop_floor_atr15))
+            room = int(np.ceil(EXIT_PICK_SHARE * len(use)))      # bounds the time / memory like before
+            yes, rest = np.flatnonzero(take), np.flatnonzero(~take)
+            if mode in ('bot', 'learn') and len(yes) >= room:
+                pick_ = np.sort(rng.choice(yes, room, replace=False))
+            elif mode == 'bot':
+                pick_ = yes
+            elif mode == 'learn':
+                pick_ = np.sort(np.concatenate([yes, rng.choice(rest, room - len(yes), replace=False)]))
+            else:
+                pick_ = np.flatnonzero(value >= np.quantile(value, 1 - EXIT_PICK_SHARE))
         else:
             side = rng.choice([1, -1], size=len(use))
             level = rng.integers(0, len(STOP_GRID_PCT), size=len(use))
@@ -824,12 +860,12 @@ def exit_picks(data, model, model_names, mask, settings, rng, share=1.0):
         yield sym, t, fill(raw), (at[sel[pick_]], side[pick_].astype(float), np.asarray(STOP_GRID_PCT)[level[pick_]])
 
 
-def exit_test(data, model, model_names, mask, settings, rng, share=1.0, windows=None):
+def exit_test(data, model, model_names, mask, settings, rng, share=1.0, windows=None, mode='top'):
     """Whole trades, checked every EXIT_STEP minutes like the bot does: the test trades, and the training trades of
     the exit AI (see exit_targets; a random `share` of them). Returns (rows, states, trade number per row, result if
     closed there per row, rule result per trade, rule minutes per trade, entry time per trade)."""
     rows, states, tids, nows, rules, mins, starts = [], [], [], [], [], [], []
-    for sym, t, x, trades in exit_picks(data, model, model_names, mask, settings, rng, share):
+    for sym, t, x, trades in exit_picks(data, model, model_names, mask, settings, rng, share, mode):
         p, st, tid, now, rule, m = labels.exit_paths(t, x, trades, settings, step=EXIT_STEP)
         if windows is not None:                  # minute paths of the trades, same order as the rule results
             windows.append(labels.trade_windows(x, trades, settings))
@@ -1007,11 +1043,14 @@ def past_exit_checks(runs=EXIT_PICK_RUNS - 1, path=None):
         if found >= runs:
             break
         try:
-            objs = (json.loads(line).get('exit_scores') or {}).get('objectives') or {}
+            scores = json.loads(line).get('exit_scores') or {}
         except ValueError:
             continue
+        objs, rule = scores.get('objectives') or {}, scores.get('rule') or {}
         values = {g: (r.get('check') or {}).get('value') for g, r in objs.items() if isinstance(r, dict)}
         values = {g: v for g, v in values.items() if g in dict(EXIT_GOALS) and v is not None}
+        if values and rule.get('value') is not None:
+            values[RULE_GOAL] = rule['value']
         if values:
             found += 1
             for g, v in values.items():
@@ -1019,10 +1058,14 @@ def past_exit_checks(runs=EXIT_PICK_RUNS - 1, path=None):
     return out
 
 
-def pick_exit_goal(goals, past):
-    """Live exit goal: best mean check over this training and the past ones (only goals the bot can run)."""
+def pick_exit_goal(goals, past, rule=None):
+    """Live exit goal: best mean check over this training and the past ones (only goals the bot can run). rule = the
+    check without exit AI (stop / break-even): it competes too (owner 27.10, audit P4), RULE_GOAL = the bot runs it."""
     means = {}
-    for g, r in goals.items():
+    cands = dict(goals)
+    if rule is not None:
+        cands[RULE_GOAL] = dict(live=True, check=rule)
+    for g, r in cands.items():
         if r.get('live') and r.get('check') is not None:
             vals = [r['check']['value']] + past.get(g, [])
             means[g] = (round(float(np.mean(vals)), 3), len(vals))
@@ -1133,7 +1176,8 @@ def run(settings=None, store=None, now=None, universe=None):
         champ_exit = (champ[1], champ[2]['exit_names'],
                       float(first_set(info.get('exit_threshold'), champ[2].get('exit_threshold'), settings.exit_margin_pct)))
     ledger = update_ledger(read_ledger(), data, complete, settings, [t for t, _, _ in VARIANTS + LONG_VARIANTS],
-                           exit_ai=champ_exit, end_data=end_data)
+                           exit_ai=champ_exit, end_data=end_data, rule_tags=(current,))
+    report['exit_forward'] = ledger_exit(ledger.get(current)) if current else None
     evals, scores, works = {}, {}, {}
     for tag, days, lam in VARIANTS:
         lam = settings.hold_cost_pct_per_h if lam is None else lam
@@ -1251,12 +1295,18 @@ def run(settings=None, store=None, now=None, universe=None):
     # whole trades of the recipe (up to exit_trade_min); the evaluation model learns on the ones that end before the
     # test. About EXIT_ROWS checkpoints (a share of the trades) to bound the time and memory of the features.
     whole = data.time + settings.exit_trade_min * 60 <= end_data
-    picked = int(0.3 * (whole & (data.time <= complete)).sum())   # exit_picks: top 30 % of the entry scores
+    picked = int(EXIT_PICK_SHARE * (whole & (data.time <= complete)).sum())   # exit_picks 'learn': this share of rows
     share = min(1.0, EXIT_ROWS / max(1, picked * EXIT_ROWS_PER_TRADE))
     win_train, win_test = [], []
-    ex_train = exit_test(data, pm, pnames, whole & (data.time <= complete), settings, rng, share, win_train)
-    # test trades whose whole life (up to exit_trade_min) is in the data
-    ex_test = exit_test(data, pm, pnames, test & whole, settings, rng, windows=win_test)
+    ex_train = exit_test(data, pm, pnames, whole & (data.time <= complete), settings, rng, share, win_train, mode='learn')
+    # test trades whose whole life (up to exit_trade_min) is in the data: the ones the bot would take; too few of
+    # them (a recipe that rarely trades) -> the entry AI's top scores as before
+    ex_test = exit_test(data, pm, pnames, test & whole, settings, rng, windows=win_test, mode='bot')
+    test_picks = 'bot'
+    if len(ex_test[4]) < EXIT_MIN_TEST_TRADES:
+        win_test = []
+        ex_test = exit_test(data, pm, pnames, test & whole, settings, rng, windows=win_test)
+        test_picks = 'top'
     exit_model, exit_names, threshold, exit_scores, objective, goal = None, None, None, {}, None, None
     if ex_train[0]:
         names, parts = exit_matrix(data, ex_train[0], ex_train[1])
@@ -1272,7 +1322,7 @@ def run(settings=None, store=None, now=None, universe=None):
         objective = (champ[2].get('exit_objective') if champ else None) or EXIT_OBJECTIVES[0]
         goal = (champ[2].get('exit_goal') if champ else None) or EXIT_GOALS[0][0]
         report['exit_rows'] = dict(rows=int(len(X)), before_test=int(before.sum()), trades=int(len(ex_train[4])),
-                                   share=round(share, 3))
+                                   share=round(share, 3), test_trades=int(len(ex_test[4])), test_picks=test_picks)
         if ex_test[0] and before.sum() >= EXIT_MIN_ROWS:
             _, tparts = exit_matrix(data, ex_test[0], ex_test[1])
             order = np.argsort(ex_test[6], kind='stable')
@@ -1288,9 +1338,11 @@ def run(settings=None, store=None, now=None, universe=None):
                     tried[(g, obj)] = dict(goal=g, minutes=h, objective=obj, choice=choice, live=True,
                                            check=evaluate_exit(pred, ex_test, ~first, settings, choice['threshold'], lam))
                 goals[g] = max((tried[(g, o)] for o in EXIT_OBJECTIVES), key=lambda r: r['choice']['value'])
-            exit_pick = pick_exit_goal(goals, past_exit_checks())
-            best_try = goals[exit_pick['goal']]
-            goal, objective, threshold = best_try['goal'], best_try['objective'], best_try['choice']['threshold']
+            rule = evaluate_exit(None, ex_test, ~first, settings, lam=lam)
+            exit_pick = pick_exit_goal(goals, past_exit_checks(), rule)
+            best_try = goals.get(exit_pick['goal']) or dict(goal=RULE_GOAL, objective=None, choice=None, check=rule)
+            goal, objective = best_try['goal'], best_try['objective']
+            threshold = best_try['choice']['threshold'] if best_try['choice'] else None
             try:        # report only (step 1): an error here never stops the hourly training
                 goals.update(trail_goals(X, names, cols, use, before, ex_train, win_train, ex_test, win_test, tparts,
                                          first, settings, lam, rng))
@@ -1298,16 +1350,18 @@ def run(settings=None, store=None, now=None, universe=None):
                 report['trail_error'] = type(exc).__name__ + ': ' + str(exc)[:200]
             # panel (tab «ИИ выход»): objectives = the competing goals (best loss function of each), objective = winner
             exit_scores = dict(choice=best_try['choice'], check=best_try['check'],
-                               rule=evaluate_exit(None, ex_test, ~first, settings, lam=lam), lam=lam,
+                               rule=rule, lam=lam,
                                objective=goal, loss=objective, objectives=goals, goal_titles=EXIT_GOAL_TITLES, pick=exit_pick,
-                               losses={o: tried[(goal, o)] for o in EXIT_OBJECTIVES},
-                               target='whole_trade' if dict(EXIT_GOALS)[goal] is None else f'hold_{dict(EXIT_GOALS)[goal]}m')
-        if goal not in ys:
-            goal = EXIT_GOALS[0][0]
-        exit_model = train_exit(X[:, cols], ys[goal], use, objective)
-        exit_names = use
+                               losses={o: tried[(goal, o)] for o in EXIT_OBJECTIVES} if goal != RULE_GOAL else {},
+                               target=RULE_GOAL if goal == RULE_GOAL else 'whole_trade' if dict(EXIT_GOALS)[goal] is None
+                               else f'hold_{dict(EXIT_GOALS)[goal]}m')
+        if goal != RULE_GOAL:      # the rule won the mean check (or won it last time and there is no check now)
+            if goal not in ys:
+                goal = EXIT_GOALS[0][0]
+            exit_model = train_exit(X[:, cols], ys[goal], use, objective)
+            exit_names = use
         del X, ys
-    if exit_model is None and champ and champ[1] is not None:
+    if exit_model is None and goal != RULE_GOAL and champ and champ[1] is not None:
         exit_model, exit_names = champ[1], champ[2].get('exit_names')   # never without exit AI
         objective, goal = champ[2].get('exit_objective'), champ[2].get('exit_goal')
     if threshold is None:
