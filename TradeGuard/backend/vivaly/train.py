@@ -74,6 +74,11 @@ EXIT_STEP = 5
 # "hold on": for scalping trades that is below zero even when the mean is not (most trades drift a little against,
 # a few run far), so it closes winners early; l2 learns the MEAN, which is what the money follows.
 EXIT_OBJECTIVES = ('l2', 'huber')
+# Exit goals that compete every hour like the entry goals (owner 27.10): each answers "hold or close now" for its own
+# horizon; minutes None = to the end of the trade (stop / break-even, at most exit_trade_min).
+EXIT_GOALS = (('whole', None), ('h60', 60), ('h15', 15))
+EXIT_GOAL_TITLES = {'whole': 'Цель 1: до конца сделки', 'h60': 'Цель 2: ближайший час', 'h15': 'Цель 3: ближайшие 15 минут'}
+EXIT_MIN_ROWS = 2000         # checkpoints that end before the test, needed to compare the exit goals
 EXIT_ROWS = 300_000          # about this many checkpoints of whole trades for the exit AI (memory / time)
 EXIT_ROWS_PER_TRADE = 100    # checkpoints per trade on the owner's data 26.10 (~98), to pick the share of trades
 EXIT_THRESHOLDS = (0.0, 0.1, 0.2, 0.3, 0.5, 0.75, 1.0, 1.5, 2.0)
@@ -820,7 +825,7 @@ def exit_test(data, model, model_names, mask, settings, rng, share=1.0):
             np.concatenate(starts))
 
 
-def exit_targets(paths, lam=0.0):
+def exit_targets(paths, lam=0.0, horizon=None):
     """Target of every checkpoint of whole trades (exit_test output): what holding on to the end of the trade (stop /
     break-even, at most exit_trade_min) adds to the result compared with closing now (%), minus the time cost lam % per
     hour until then. Owner 26.10: the old target was "hold 4 h more" from random moments, learned with huber (about the
@@ -832,7 +837,16 @@ def exit_targets(paths, lam=0.0):
     if not len(tid):
         return np.empty(0)
     hours = np.vstack(states)[:, STATE.index('pos_hours')]
-    return rule[tid] - now - lam * (mins[tid] / 60 - hours)
+    if horizon is None:
+        return rule[tid] - now - lam * (mins[tid] / 60 - hours)
+    # `horizon` minutes more: the checkpoint that far ahead (a trade's checkpoints are consecutive, EXIT_STEP apart),
+    # or the rule result when the trade ends before it
+    ahead = np.arange(len(tid)) + horizon // EXIT_STEP
+    at = np.minimum(ahead, len(tid) - 1)
+    open_then = (ahead < len(tid)) & (tid[at] == tid)
+    future = np.where(open_then, now[at], rule[tid])
+    held = np.where(open_then, horizon / 60, mins[tid] / 60 - hours)
+    return future - now - lam * held
 
 
 def exit_matrix(data, rows, states):
@@ -1060,11 +1074,12 @@ def run(settings=None, store=None, now=None, universe=None):
     ex_train = exit_test(data, pm, pnames, whole & (data.time <= complete), settings, rng, share)
     # test trades whose whole life (up to exit_trade_min) is in the data
     ex_test = exit_test(data, pm, pnames, test & whole, settings, rng)
-    exit_model, exit_names, threshold, exit_scores, objective = None, None, None, {}, None
+    exit_model, exit_names, threshold, exit_scores, objective, goal = None, None, None, {}, None, None
     if ex_train[0]:
         names, parts = exit_matrix(data, ex_train[0], ex_train[1])
-        X, y = np.vstack(parts), np.clip(exit_targets(ex_train, lam), -10, 10)
+        X = np.vstack(parts)
         del parts
+        ys = {g: np.clip(exit_targets(ex_train, lam, h), -10, 10) for g, h in EXIT_GOALS}
         tid = ex_train[2]
         ends = ex_train[6] + ex_train[5] * 60       # entry time + minutes to the stop / break-even / limit
         before = ends[tid] <= test_start
@@ -1072,31 +1087,40 @@ def run(settings=None, store=None, now=None, universe=None):
         use = [n for n in use if n not in STATE] + STATE
         cols = columns(names, use)
         objective = (champ[2].get('exit_objective') if champ else None) or EXIT_OBJECTIVES[0]
-        report['exit_rows'] = dict(rows=int(len(y)), before_test=int(before.sum()), trades=int(len(ex_train[4])),
+        goal = (champ[2].get('exit_goal') if champ else None) or EXIT_GOALS[0][0]
+        report['exit_rows'] = dict(rows=int(len(X)), before_test=int(before.sum()), trades=int(len(ex_train[4])),
                                    share=round(share, 3))
-        if ex_test[0] and before.sum() >= 2000:
+        if ex_test[0] and before.sum() >= EXIT_MIN_ROWS:
             _, tparts = exit_matrix(data, ex_test[0], ex_test[1])
             order = np.argsort(ex_test[6], kind='stable')
             first = np.zeros(len(ex_test[4]), bool)
             first[order[:len(order) // 2]] = True
-            tried = {}
-            for obj in EXIT_OBJECTIVES:
-                ev = train_exit(X[before][:, cols], y[before], use, obj)
-                pred = exit_predict(ev, use, names, tparts)
-                choice = evaluate_exit(pred, ex_test, first, settings, lam=lam)
-                tried[obj] = dict(choice=choice,
-                                  check=evaluate_exit(pred, ex_test, ~first, settings, choice['threshold'], lam))
-            objective = max(tried, key=lambda o: tried[o]['choice']['value'])
-            threshold = tried[objective]['choice']['threshold']
-            exit_scores = dict(choice=tried[objective]['choice'], check=tried[objective]['check'],
+            # every goal x loss function on the same trades: threshold and winner on the first half, check on the second
+            tried, goals = {}, {}
+            for g, h in EXIT_GOALS:
+                for obj in EXIT_OBJECTIVES:
+                    ev = train_exit(X[before][:, cols], ys[g][before], use, obj)
+                    pred = exit_predict(ev, use, names, tparts)
+                    choice = evaluate_exit(pred, ex_test, first, settings, lam=lam)
+                    tried[(g, obj)] = dict(goal=g, minutes=h, objective=obj, choice=choice,
+                                           check=evaluate_exit(pred, ex_test, ~first, settings, choice['threshold'], lam))
+                goals[g] = max((tried[(g, o)] for o in EXIT_OBJECTIVES), key=lambda r: r['choice']['value'])
+            best_try = max(goals.values(), key=lambda r: r['choice']['value'])
+            goal, objective, threshold = best_try['goal'], best_try['objective'], best_try['choice']['threshold']
+            # panel (tab «ИИ выход»): objectives = the competing goals (best loss function of each), objective = winner
+            exit_scores = dict(choice=best_try['choice'], check=best_try['check'],
                                rule=evaluate_exit(None, ex_test, ~first, settings, lam=lam), lam=lam,
-                               objective=objective, objectives=tried, target='whole_trade')
-        exit_model = train_exit(X[:, cols], y, use, objective)
+                               objective=goal, loss=objective, objectives=goals, goal_titles=EXIT_GOAL_TITLES,
+                               losses={o: tried[(goal, o)] for o in EXIT_OBJECTIVES},
+                               target='whole_trade' if dict(EXIT_GOALS)[goal] is None else f'hold_{dict(EXIT_GOALS)[goal]}m')
+        if goal not in ys:
+            goal = EXIT_GOALS[0][0]
+        exit_model = train_exit(X[:, cols], ys[goal], use, objective)
         exit_names = use
-        del X, y
+        del X, ys
     if exit_model is None and champ and champ[1] is not None:
         exit_model, exit_names = champ[1], champ[2].get('exit_names')   # never without exit AI
-        objective = champ[2].get('exit_objective')
+        objective, goal = champ[2].get('exit_objective'), champ[2].get('exit_goal')
     if threshold is None:
         threshold = info.get('exit_threshold') or settings.exit_margin_pct
     report['exit_scores'] = exit_scores
@@ -1106,7 +1130,7 @@ def run(settings=None, store=None, now=None, universe=None):
                 gate_names=gate[1] if gate else None, level_bias=entry_meta.get('level_bias'),
                 fit_end=entry_meta['fit_end'], exit_mode='AI' if exit_model is not None else 'RULE', basis=basis,
                 test=report['test'], scores=scores, forward=forward, exit_scores=exit_scores,
-                exit_threshold=threshold, exit_objective=objective, trained=time.time(), settings=settings.model_dump(),
+                exit_threshold=threshold, exit_objective=objective, exit_goal=goal, trained=time.time(), settings=settings.model_dump(),
                 target=entry_meta.get('target') or target_of(best))
     model_id = save(entry_model, exit_model, meta, gate=gate[0] if gate else None)
     set_champion(model_id, dict(recipe=best, entry=best, target=meta['target'], exit='AI' if exit_model is not None else 'RULE',
