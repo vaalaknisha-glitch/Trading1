@@ -1151,6 +1151,39 @@ def test_relabel_exit_closes_like_the_exit_ai(tmp_path):
     assert np.allclose(y, res3[idx], equal_nan=True)
 
 
+def test_exit_labels_play_each_half_with_an_exit_ai_that_did_not_see_it(tmp_path, monkeypatch):
+    """Owner 27.10 (evening): the live exit AI learned on the same hours it closed for the entry labels (48 h test
+    +35...+210 %). Each half of the rows is played with the exit goal trained only on the other half; the older
+    one closes the 48 h test."""
+    from backend.vivaly import train
+    store, syms, end = synthetic_store(tmp_path, days=4)
+    s = Settings(history_days=2, label_horizon_min=120, goal_horizon_min=240)
+    data = train.Dataset(store, syms, end - 2 * 86400, end - 5 * 3600, s, targets=train.TARGETS)
+    names = data.names + train.STATE
+    close, keep = (_Const(-5.0), names, 0.0, None), (_Const(5.0), names, 0.0, None)
+    seen = []
+
+    def fake(data_, champ, settings, rng, lo, hi, end_data):
+        seen.append((lo, hi))
+        return keep if lo == -np.inf else close        # older-half model never closes, newer-half one always does
+
+    monkeypatch.setattr(train, 'unseen_exit', fake)
+    champ = (None, object(), dict(exit_goal='whole'))
+    rep = train.exit_labels(data, champ, close, s, np.random.default_rng(3), end, test_start=end - 3600)
+    assert 'error' not in rep and rep['trades']['rel'] > 100, rep
+    mid = rep['mid']
+    gap = max(train.horizon_min(t, s) for t in train.TARGETS) * 60
+    assert seen == [(-np.inf, mid), (mid + gap, end - 3600)]
+    lv, res, held = data.xlab['rel']['LONG']
+    ok = np.isfinite(res)
+    older, newer = ok & (data.time < mid), ok & (data.time >= mid)
+    long_ = data.held['LONG'][np.arange(len(res)), lv] > train.EXIT_LABEL_STEP
+    assert older.sum() > 50 and newer.sum() > 50
+    assert (held[older & long_] == train.EXIT_LABEL_STEP).mean() > 0.9        # older half: the newer model (closes)
+    assert (held[newer & long_] > train.EXIT_LABEL_STEP).mean() > 0.5          # newer half: the older one (holds)
+    assert data.test_exit is keep and data.xlab['fast'] is data.xlab['rel']
+
+
 def test_training_started_by_hand_shows_as_running(tmp_path, monkeypatch):
     """Owner 27.10: a training the scanner did not start (by hand, or left from before a restart) holds train.lock; the
     page shows it as running and the scanner does not start another one beside it."""

@@ -259,6 +259,7 @@ class Dataset:
         self.theld = {t: {'LONG': [], 'SHORT': []} for t in self.targets}
         self.x_parts = []
         self.xlab = {}          # target -> {side: (level, result %, minutes)} from relabel_exit (owner 27.10)
+        self.test_exit = None   # exit AI that did not see the 48 h test (exit_labels)
         self.settings = settings
         warm = settings.history_days * 86400
         ref = self.ref = {}
@@ -630,14 +631,15 @@ def exit_ai_of(champ, info, settings):
             champ[2].get('exit_trail'))
 
 
-def relabel_exit(data, exit_ai, settings, target, rng, upto):
+def relabel_exit(data, exit_ai, settings, target, rng, upto, lo=-np.inf, hi=np.inf, out=None):
     """Owner 27.10: the entry AI learns on trades closed the way the bot closes them, by the live exit AI (whichever
     exit goal won; a trailing goal moves the stop), not by the stop / break-even rule. For every row whose trade
     ends before `upto` and both sides: one random stop level (the level is an input of the entry model), the trade
     played with that exit AI, checked every EXIT_LABEL_STEP minutes on the coin's next decision rows (features
     already computed; the state features use the rule stop, like in training). Result after fees, slippage and half
     the spread (funding left out). Returns {side: (level per row, result % per row (NaN = not relabelled),
-    minutes held)} or None when the exit AI's features are not in the data."""
+    minutes held)} or None when the exit AI's features are not in the data. lo, hi: only rows with lo <= time < hi
+    (filled into `out`, the result of an earlier call on other rows: same levels)."""
     booster, enames, threshold, trail = (tuple(exit_ai) + (None,))[:4]
     hz = settings.model_copy(update=dict(exit_trade_min=horizon_min(trade_of(target), settings)))
     cols = columns(data.names + STATE + (['trail_distance'] if trail else []), enames)
@@ -646,11 +648,13 @@ def relabel_exit(data, exit_ai, settings, target, rng, upto):
     step, cost, n = EXIT_LABEL_STEP, settings.round_trip_cost(), len(data.time)
     mults = np.asarray(trail['mults'], np.float64) if trail else None
     atr = row_atr(data.names, data.matrix) if trail and trail.get('unit') != 'pct' else None
-    out = {side: (rng.integers(0, len(STOP_GRID_PCT), size=n), np.full(n, np.nan, np.float32),
-                  np.full(n, -1, np.int32)) for side in ('LONG', 'SHORT')}
+    if out is None:
+        out = {side: (rng.integers(0, len(STOP_GRID_PCT), size=n), np.full(n, np.nan, np.float32),
+                      np.full(n, -1, np.int32)) for side in ('LONG', 'SHORT')}
     rule_labs = data.lab(trade_of(target))[0]
     for sym, at, off in data.x_parts:
-        j = np.flatnonzero(data.time[off:off + len(at)] + hz.exit_trade_min * 60 <= upto)
+        tt = data.time[off:off + len(at)]
+        j = np.flatnonzero((tt + hz.exit_trade_min * 60 <= upto) & (tt >= lo) & (tt < hi))
         if not len(j):
             continue
         t, raw = data.load(sym)
@@ -696,25 +700,80 @@ def relabel_exit(data, exit_ai, settings, target, rng, upto):
     return out
 
 
-def exit_labels(data, champ, champ_exit, settings, rng, upto):
-    """Owner 27.10: entry recipes learn on trades closed by the live exit AI (whichever exit goal won last hour), not
-    by the stop / break-even rule (data.xlab); with no exit AI (the rule won) the rule labels stay. Report entry."""
+def unseen_exit(data, champ, settings, rng, lo, hi, end_data):
+    """The champion's exit goal (same goal, loss, threshold and trailing menu) trained again only on trades that start
+    at lo or later and end before hi, picked like in the hourly run (the champion's entry AI, mode 'learn'). The
+    entry labels of other hours are played with it, so the exit AI never closes a trade it learned on (owner 27.10:
+    the live exit AI saw these hours and closed them too well). None when there are too few trades."""
+    meta = champ[2]
+    goal, trail = meta.get('exit_goal'), meta.get('exit_trail')
+    lam = meta.get('lam')
+    lam = settings.hold_cost_pct_per_h if lam is None else lam
+    mask = (data.time >= lo) & (data.time + settings.exit_trade_min * 60 <= min(hi, end_data))
+    picked = int(EXIT_PICK_SHARE * mask.sum())
+    share = min(1.0, EXIT_ROWS / 2 / max(1, picked * EXIT_ROWS_PER_TRADE))
+    wins = []
+    ex = exit_test(data, champ[0], meta.get('names'), mask, settings, rng, share, wins, mode='learn')
+    if not ex[0]:
+        return None
+    names, parts = exit_matrix(data, ex[0], ex[1])
+    X = np.vstack(parts)
+    del parts
+    if len(X) < EXIT_MIN_ROWS:
+        return None
+    use = select(names, X, rng)
+    use = [n for n in use if n not in STATE] + STATE
+    cols = columns(names, use)
+    threshold = float(first_set(meta.get('exit_threshold'), settings.exit_margin_pct))
+    if trail:
+        spec = next(t for t in TRAIL_GOALS if t[0] == trail['goal'])
+        model = trail_fit(X, names, cols, use, trail_rows(np.ones(len(X), bool), rng), np.concatenate(wins), ex,
+                          spec, settings, lam)
+        return model, use + ['trail_distance'], threshold, trail
+    horizon = dict(EXIT_GOALS).get(goal)
+    y = np.clip(exit_targets(ex, lam, horizon), -10, 10)
+    objective = meta.get('exit_objective') if meta.get('exit_objective') in EXIT_OBJECTIVES else EXIT_OBJECTIVES[0]
+    return train_exit(X[:, cols], y, use, objective), use, threshold, None
+
+
+def exit_labels(data, champ, champ_exit, settings, rng, upto, test_start=None):
+    """Owner 27.10: entry recipes learn on trades closed by the live exit AI's goal (whichever exit goal won last
+    hour), not by the stop / break-even rule (data.xlab); with no exit AI (the rule won) the rule labels stay.
+    Honest version (27.10 evening): the live exit AI learned on these same hours, so it closed them far too well (48 h
+    test +35...+210 %, ~500 trades per recipe). The rows are split in two halves by time; each half is played with the
+    exit goal trained only on the other half (a gap of the longest trade between them, and nothing from the 48 h
+    test). data.test_exit: the one trained on the older half, it closes the 48 h test trades. Report entry."""
+    data.test_exit = None
     if champ_exit is None:
         return dict(exit=RULE_GOAL)
     goal, started = champ[2].get('exit_goal'), time.time()
+    gap = max(horizon_min(t, settings) for t in TARGETS) * 60
+    ends = data.time + horizon_min('rel', settings) * 60
+    mid = float(np.median(data.time[ends <= upto])) if (ends <= upto).any() else None
     try:
+        if mid is None:
+            return dict(exit=goal, error='no complete rows')
+        old = unseen_exit(data, champ, settings, rng, -np.inf, mid, upto)
+        new = unseen_exit(data, champ, settings, rng, mid + gap, test_start or np.inf, upto)
+        if old is None or new is None:
+            return dict(exit=goal, error='too few exit trades in a half', mid=mid)
+        fitted = time.time()
         played = {}            # 'fast' trades are 'rel' ones: played once, the targets differ in the formula
         for tg in EXIT_LABEL_TARGETS:
             kind = trade_of(tg)
             if kind not in played:
-                played[kind] = relabel_exit(data, champ_exit, settings, tg, rng, upto)
+                got = relabel_exit(data, new, settings, tg, rng, upto, hi=mid)        # older half: the newer model
+                played[kind] = None if got is None else relabel_exit(data, old, settings, tg, rng, upto, lo=mid,
+                                                                     out=got)
             if played[kind] is not None:
                 data.xlab[tg] = played[kind]
     except Exception as exc:       # never stops the training: the rule labels stay this time
         data.xlab = {}
         return dict(exit=goal, error=type(exc).__name__ + ': ' + str(exc)[:200])
+    data.test_exit = old
     done = {tg: int(sum(np.isfinite(v[1]).sum() for v in d.values())) for tg, d in data.xlab.items()}
-    return dict(exit=goal, trades=done, seconds=round(time.time() - started))
+    return dict(exit=goal, trades=done, mid=mid, fit_seconds=round(fitted - started),
+                seconds=round(time.time() - started))
 
 
 def evaluate_entry(model, model_names, data, mask, settings, lam=None, carry=None, gate=None, bias=None, floors=False,
@@ -1370,7 +1429,11 @@ def run(settings=None, store=None, now=None, universe=None):
     ledger = update_ledger(read_ledger(), data, complete, settings, [t for t, _, _ in VARIANTS + LONG_VARIANTS],
                            exit_ai=champ_exit, end_data=end_data, rule_tags=(current,))
     report['exit_forward'] = ledger_exit(ledger.get(current)) if current else None
-    report['entry_labels'] = exit_labels(data, champ, champ_exit, settings, rng, end_data)
+    report['entry_labels'] = exit_labels(data, champ, champ_exit, settings, rng, end_data,
+                                         test_start=common_end - settings.test_hours * 3600)
+    # the 48 h test is closed by the exit goal trained only on older hours (or the champion's when there is none)
+    test_exit = data.test_exit or champ_exit
+    report['timing'] = dict(data=round(time.time() - started))   # seconds since the start, for the slow parts
     evals, scores, works = {}, {}, {}
     for tag, days, lam in VARIANTS:
         lam = settings.hold_cost_pct_per_h if lam is None else lam
@@ -1423,7 +1486,7 @@ def run(settings=None, store=None, now=None, universe=None):
                 del X, y
         evals[tag] = (model, names)
         scores[tag] = evaluate_entry(model, names, data, test_t, settings, lam, gate=gate, floors=True, target=target,
-                                     exit_ai=champ_exit)
+                                     exit_ai=test_exit)
         scores[tag].update(target=target, test=[t_start, common_end])
         # the evaluation model's optimism per choice on the test it did not see -> correction of the working model
         bias = level_bias(model, names, data, test_t, settings, lam, gate, target=target)
@@ -1451,7 +1514,7 @@ def run(settings=None, store=None, now=None, universe=None):
         if meta['fit_end'] + h_t <= t_start:   # it has not seen the test hours
             test_t = (data.time >= t_start) & (data.time < common_end)
             r = evaluate_entry(model, meta['names'], data, test_t, settings, meta.get('lam'), target=target,
-                               exit_ai=champ_exit)
+                               exit_ai=test_exit)
             if r.get('total') is not None:
                 r.update(target=target, test=[t_start, common_end])
                 scores[tag] = r
@@ -1460,6 +1523,7 @@ def run(settings=None, store=None, now=None, universe=None):
                 continue
         report['variants'][tag] = dict(rows=meta.get('rows'), trained=meta.get('trained'), note='forward test only')
     report['scores'] = scores
+    report['timing']['entry'] = round(time.time() - started)
     # comparison: forward test once enough recipes have it, else the 48 h test
     forward = {}
     for tag in [t for t, _, _ in VARIANTS + LONG_VARIANTS]:
@@ -1590,6 +1654,7 @@ def run(settings=None, store=None, now=None, universe=None):
     if threshold is None:
         threshold = first_set(info.get('exit_threshold'), settings.exit_margin_pct)
     report['exit_scores'] = exit_scores
+    report['timing']['exit'] = round(time.time() - started)
     LEDGER.write_text(json.dumps(ledger, default=str), encoding='utf8')
     gate = gate_of(best, entry_meta)
     meta = dict(names=entry_names, exit_names=exit_names, entry_variant=best, recipe=best, lam=entry_meta.get('lam'),
