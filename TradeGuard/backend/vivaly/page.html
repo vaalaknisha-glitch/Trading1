@@ -77,7 +77,9 @@ function trainText(r){
 const NUM=v=>(+v).toLocaleString('ru-RU',{maximumFractionDigits:2});
 // owner 26.10: short version name + recipe + target, so a model can be named in a talk ("v3.2")
 const TARGET_TITLE={rel:'цель 1: лучше средней монеты',goal:'цель 2: чистый плюс',fast:'цель 3: +1 % быстро'};
-const modelText=(m,fmt)=>m?`<b>${m.version||'—'}</b> · ${VARIANT[m.recipe||m.entry_variant]||m.recipe||m.entry_variant||''}${m.target?' · '+TARGET_TITLE[m.target]:''} · обучена ${fmt(m.trained)} · <span class="up">в работе</span>`:'ещё нет';
+// the target is named once (owner 27.10): goal_d14 -> '14 дней · цель 2: …'
+const recipeText=(m)=>{const r=m.recipe||m.entry_variant||'';const t=r.match(/^(goal|fast)_d(\d+)$/);return t&&m.target?t[2]+' дней':(VARIANT[r]||r);};
+const modelText=(m,fmt)=>m?`<b>${m.version||'—'}</b> · ${recipeText(m)}${m.target?' · '+TARGET_TITLE[m.target]:''} · обучена ${fmt(m.trained)} · <span class="up">в работе</span>`:'ещё нет';
 const ver=d=>d&&d.version?`<span title="${(VARIANT[d.recipe]||d.recipe||'')+(d.target?' · '+TARGET_TITLE[d.target]:'')}">${d.version}</span>`:'—';
 const stopText='ставит ИИ входа: 0,4–7 % от цены';
 const exitText=m=>m&&m.exit_mode==='AI'?`каждые 5 минут, закрывает, если ждёт ещё −${NUM(m.exit_threshold)} %`:'выключен — сделку закрывают стоп и безубыток';
