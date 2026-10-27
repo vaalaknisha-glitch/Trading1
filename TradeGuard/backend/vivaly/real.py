@@ -18,7 +18,11 @@ Safety, as in the old real module (the old scanner's binance_live.py; its Binanc
   owner 27.10: the bot kept trading after a losing exit-AI close) or closed from outside switches new entries off until
   «Запустить»; a start that finds such a trade while syncing refuses, so the owner sees it instead of it being overridden;
 - open trades are always managed (exchange stop, break-even, exit AI) whether entries are on or off; after a restart new
-  entries come back on by themselves only if they were on when the scanner stopped (owner 27.10) and the start checks pass.
+  entries come back on by themselves only if they were on when the scanner stopped (owner 27.10) and the start checks pass;
+- no internet / Binance not answering (owner 27.10: everything must come back by itself after an outage): a saved key is
+  connected again every minute until it works (also when the scanner starts while the internet is still down), and a
+  network failure or Binance 5xx only PAUSES new entries; they come back on by themselves through the same start checks
+  once a sync works again. A protection that fires meanwhile (a losing stop booked after the outage) still stops them.
 """
 import asyncio
 import time
@@ -57,6 +61,9 @@ class RealSettings(BaseModel):
 
 
 class Real:
+    RETRY_NET_S = 60             # saved key not connected: no internet / Binance down -> try again in 1 min
+    RETRY_OTHER_S = 600          # any other refusal (key, IP, permissions) -> in 10 min
+
     def __init__(self, settings: Settings, path=None):
         self.settings = settings
         self.store = Store(path or HOME / 'real.sqlite')
@@ -77,6 +84,8 @@ class Real:
         self.be_tasks = {}
         self.hedge = False
         self.stops = 0               # how often a protection switched new entries off (see arm())
+        self.link_down = None        # time the link to Binance failed while entries were on (see error())
+        self.auto_connect = True     # the saved key is (re)connected by loop() until the owner disconnects it
 
     def pside(self, side):
         return side if self.hedge else 'BOTH'
@@ -102,6 +111,7 @@ class Real:
     # ------------------------------------------------------------------ owner's controls
     def status(self):
         return dict(connected=self.client is not None, armed=self.armed, note=self.note, key_saved=keystore.saved(),
+                    link_down=self.link_down,
                     position_mode='HEDGE' if self.hedge else 'ONE_WAY',
                     settings=self.limits.model_dump(), available_usdt=self.available, last_sync=self.last_sync,
                     positions=list(self.state['positions'].values()), pending=len(self.state['intents']),
@@ -136,6 +146,7 @@ class Real:
                 self.client = None
                 await c.close()
                 raise
+            self.auto_connect = True
             if remember and keystore.available():
                 keystore.save(key, secret)
             if self.note == before:          # keep a note set while syncing (stopped after a stop, position changed, ...)
@@ -165,19 +176,25 @@ class Real:
             self.store.set('entries_on', True)
             self.note = 'Реальная торговля включена'
 
-    async def resume(self):
-        """After a restart: entries back on only if they were on when the scanner stopped."""
+    async def resume(self, after='перезапуска'):
+        """After a restart or a lost link: entries back on only if they were on before (same checks as «Запустить»)."""
         if not self.client or not self.store.get('entries_on'):
+            if self.client:
+                self.link_down = None          # entries were switched off meanwhile (a protection): nothing to resume
             return
         try:
             await self.arm(True)
         except Exception as exc:
+            if isinstance(exc, LiveError) and exc.unknown:     # the link failed again: loop() tries once more later
+                self.error(exc)
+                return
             self.disarm()
-            self.note = f'После перезапуска реальные входы не включились ({exc}); нажмите «Запустить»' + self.managed_note()
+            self.note = f'После {after} реальные входы не включились ({exc}); нажмите «Запустить»' + self.managed_note()
             self.store.event('REAL_RESUME_FAILED', dict(error=str(exc)[:200]))
             return
-        self.note = 'После перезапуска реальная торговля включена снова (была включена до перезапуска)' + self.managed_note()
-        self.store.event('REAL_RESUMED', dict(positions=len(self.state['positions'])))
+        self.link_down = None
+        self.note = f'После {after} реальная торговля включена снова (была включена до этого)' + self.managed_note()
+        self.store.event('REAL_RESUMED', dict(positions=len(self.state['positions']), after=after))
 
     async def configure(self, values):
         async with self.lock:
@@ -199,6 +216,8 @@ class Real:
     async def disconnect(self, forget=False):
         async with self.lock:
             self.disarm()
+            self.auto_connect = False
+            self.link_down = None
             if forget:
                 keystore.forget()
             if self.client and not self.state['positions']:
@@ -207,6 +226,17 @@ class Real:
                 self.note = 'Ключ отключён'
 
     def error(self, exc):
+        if isinstance(exc, LiveError) and exc.unknown and self.store.get('entries_on'):
+            # no internet, a timeout or Binance 5xx: entries only pause (until 27.10 one timeout switched real off until
+            # «Запустить», ~2 h on 26.10); loop() turns them on again after the next good sync, through arm()'s checks
+            self.armed = False
+            if not self.link_down:
+                self.link_down = time.time()
+                self.store.event('REAL_LINK_DOWN', dict(error=str(exc)[:200]))
+            self.note = f'Нет связи с Binance ({exc}); новые входы на паузе и включатся сами, когда связь вернётся' + \
+                '; стопы открытых сделок стоят на бирже'
+            return
+        self.link_down = None
         self.disarm()
         self.note = (str(exc) if isinstance(exc, LiveError) else 'Сбой реального режима') + \
             '; новые входы остановлены, стопы открытых сделок стоят на бирже'
@@ -605,24 +635,34 @@ class Real:
             return 'BREAKEVEN' if p['be_on'] else 'STOP'
         return 'EXCHANGE_CLOSE'
 
-    async def loop(self):
-        """Reconnect a saved key at start (entries back on only if they were on before) and keep the account in sync."""
-        if keystore.saved():
-            try:
-                await self.connect()
-                await self.resume()
-            except Exception as exc:
-                self.note = f'Сохранённый ключ не подключился: {exc}'
+    async def loop(self, wait=20):
+        """Connect the saved key (at start, and again every minute while it fails: e.g. the PC rebooted and the internet
+        is not up yet; every 10 min for other errors), entries back on only if they were on before; keep the account in
+        sync and turn paused entries on again once the link to Binance works (owner 27.10)."""
+        next_try = 0.0
         while True:
-            await asyncio.sleep(20)
+            if self.client is None and self.auto_connect and keystore.saved() and time.time() >= next_try:
+                try:
+                    await self.connect()
+                    await self.resume('перезапуска' if self.link_down is None else 'обрыва связи')
+                except Exception as exc:
+                    if self.client is None:
+                        net = isinstance(exc, LiveError) and exc.unknown
+                        next_try = time.time() + (self.RETRY_NET_S if net else self.RETRY_OTHER_S)
+                        self.note = f'Сохранённый ключ не подключился ({exc}); пробую снова через {1 if net else 10} мин' + \
+                            self.managed_note()
+            await asyncio.sleep(wait)
             if not self.client:
                 continue
             try:
                 async with self.lock:
                     await self.reconcile()
             except Exception as exc:
-                if self.armed or self.state['positions']:
+                if self.armed or self.state['positions'] or self.link_down:
                     self.error(exc)
+                continue
+            if self.link_down and not self.armed:
+                await self.resume('обрыва связи')
 
     async def shutdown(self):
         self.armed = False
