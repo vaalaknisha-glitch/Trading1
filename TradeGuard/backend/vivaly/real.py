@@ -27,6 +27,7 @@ Safety, as in the old real module (the old scanner's binance_live.py; its Binanc
 import asyncio
 import time
 import uuid
+from decimal import Decimal
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 from .binance import Client, LiveError, quantize
@@ -526,8 +527,28 @@ class Real:
         p['close_reason'] = reason
         p['closing'] = True
         self.save()
-        r = await self.market('exit', symbol, 'SELL' if p['side'] == 'LONG' else 'BUY', p['qty'], p['position_side'])
-        if r is None:                       # refused / nothing filled: the exchange stop may have closed it already
+        p.setdefault('entry_qty', p['qty'])
+        # Owner 27.10: a close order filled only in part must not leave a piece of the position open. The rest is sent
+        # again at market (at most 3 orders in all, no spam for Binance); what is still left after that keeps its own
+        # exchange stop and is closed again on the next sync.
+        left = Decimal(p['qty'])
+        for attempt in range(3):
+            r = await self.market('exit', symbol, 'SELL' if p['side'] == 'LONG' else 'BUY', format(left, 'f'),
+                                  p['position_side'])
+            if r is None:                   # refused / nothing filled: the exchange stop may have closed it already
+                break
+            left -= Decimal(str(r.get('executedQty', '0')))
+            if left <= 0:
+                break
+            self.store.event('REAL_PARTIAL_CLOSE', dict(symbol=symbol, left=format(left, 'f'), attempt=attempt + 1))
+        if left > 0:
+            if left != Decimal(p['qty']):
+                p['qty'] = format(left, 'f')
+                p.pop('exchange_stop', None)        # the stop is placed again for the rest
+                try:
+                    await self.protect(p)
+                except LiveError as exc:
+                    self.store.event('REAL_PROTECTION_FAILURE', dict(symbol=symbol, error=str(exc)))
             p['closing'] = False
             self.save()
         self.last_sync = 0
@@ -551,6 +572,12 @@ class Real:
             amount = float(row.get('positionAmt', 0))
             if amount == 0:
                 await self.book_close(p, now)
+                continue
+            if p.get('closing') and not self.state['intents']:
+                # a close that did not finish (its result was found only now, or it filled in part): close the rest
+                p['closing'] = False
+                p['qty'] = quantize(abs(amount), p['step'])
+                await self.close_position(sym, p.get('close_reason') or 'AI_EXIT')
                 continue
             expected = float(p['qty']) * (1 if p['side'] == 'LONG' else -1)
             if abs(amount - expected) > abs(expected) * 1e-6:

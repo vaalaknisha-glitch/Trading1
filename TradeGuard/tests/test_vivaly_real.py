@@ -470,3 +470,57 @@ def test_saved_key_is_connected_again_when_the_internet_comes_back(setup, monkey
         await _loop_for(again, 0.1)
         assert again.client is None and not again.armed
     run(go())
+
+
+def half_exits(fake, times):
+    """Exit market orders fill only half of the asked quantity (`times` of them)."""
+    real_call, left = fake.call, [times]
+
+    async def call(method, path, params=None, signed=True):
+        if path == '/fapi/v1/order' and method == 'POST' and fake.amt and left[0]:
+            left[0] -= 1
+            params = dict(params, quantity=real_mod.quantize(float(params['quantity']) / 2, '0.001'))
+        return await real_call(method, path, params, signed)
+
+    fake.call = call
+
+
+def test_partly_filled_close_sends_the_rest_at_market(setup):
+    """Owner 27.10: after a close order filled in part, the rest is closed at market, nothing stays open."""
+    r, fake = setup
+
+    async def go():
+        await r.connect('k', 's')
+        await r.arm(True)
+        assert await r.enter('ABCUSDT', 'LONG', 2.0, {})
+        half_exits(fake, 1)
+        fake.price = 101.0
+        await r.ai_close('ABCUSDT')
+        assert fake.amt == 0
+        await r.reconcile()
+        (t,) = r.store.trades('REAL')
+        assert t['reason'] == 'AI_EXIT' and t['pnl'] > 0 and r.armed
+    run(go())
+
+
+def test_close_left_in_part_keeps_a_stop_for_the_rest_and_finishes_on_sync(setup):
+    r, fake = setup
+
+    async def go():
+        await r.connect('k', 's')
+        await r.arm(True)
+        assert await r.enter('ABCUSDT', 'LONG', 2.0, {})
+        half_exits(fake, 3)                      # three orders in a row fill only half
+        await r.ai_close('ABCUSDT')
+        p = r.state['positions']['ABCUSDT']
+        assert fake.amt > 0 and float(p['qty']) == pytest.approx(fake.amt) and not p.get('closing')
+        (stop,) = fake.algos.values()
+        assert float(stop['quantity']) == pytest.approx(fake.amt)      # the exchange stop covers exactly the rest
+        p['closing'] = True                      # e.g. the scanner stopped right there: the next sync closes the rest
+        await r.reconcile()
+        assert fake.amt == pytest.approx(0) and r.armed
+        fake.amt = 0.0                           # float noise of the fake exchange
+        await r.reconcile()
+        (t,) = r.store.trades('REAL')
+        assert t['reason'] == 'AI_EXIT'
+    run(go())
