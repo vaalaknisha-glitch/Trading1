@@ -44,7 +44,7 @@ def test_stop_from_atr_is_clipped():
 
 
 def test_portfolio_three_slots_one_trade_per_coin_and_pause():
-    s = Settings()
+    s = Settings(scalp_positions=3)                     # paper has 10 slots since 28.10; the rule is the same
     times = np.array([0, 0, 0, 0, 0, 60, 900 + 60, 2000])
     syms = np.array(['A', 'A', 'B', 'C', 'D', 'E', 'A', 'A'])
     value = np.array([0.9, 0.8, 0.7, 0.6, 0.55, 0.9, 0.9, 0.9])
@@ -107,9 +107,10 @@ def test_paper_accounts_per_version_and_wick_stop(tmp_path):
     from backend.vivaly.paper import Paper, Store
     s = Settings()
     p = Paper(Store(tmp_path / 'v.sqlite'), s)
-    assert {'S7', 'S14', 'S30'} <= set(p.accounts) and s.min_listing_days == 30 and s.scalp_test_hours == 48
+    assert {'S7', 'S14', 'S30', 'F'} <= set(p.accounts) and s.min_listing_days == 30 and s.scalp_test_hours == 48
     acc = p.accounts['S7']
-    assert (acc.margin, acc.leverage, acc.max_positions) == (round(100 / 3, 4), 5, 3)
+    assert (acc.margin, acc.leverage, acc.max_positions) == (50, 5, 10)          # owner 28.10: 10 x 50 USDT, 5x
+    assert (p.accounts['F'].margin, p.accounts['F'].max_positions) == (50, 10)
     pos = p.open('S7', 'XUSDT', 'LONG', 100.0, 100.0, 2.0, 1000.0, dict(target='scalp15'))
     assert pos['be_trigger'] > 1e3                   # no break-even with «Скальп 15»
     assert not p.bar('XUSDT', 960, 100, 100, 97, 1001)   # the minute began before the entry: its wick is older
@@ -182,6 +183,10 @@ def test_engine_scalp_round_and_exit(tmp_path):
     assert book['AUSDT']['stop_pct'] == 1.0 and book['AUSDT']['decision']['target'] == scalp.TARGET
     assert set(paper.positions['S14']) == {'AUSDT'} and not paper.positions['S30']     # 0.54 / 0.42 and 0.09
     assert book['AUSDT']['decision']['days'] == 7 and paper.positions['S14']['AUSDT']['decision']['days'] == 14
+    # F: the real version (14 days) without the threshold, any prediction above 0: 0.54, 0.42 and 0.12
+    assert set(paper.positions['F']) == {'AUSDT', 'BUSDT', 'CUSDT'}
+    assert {p['decision']['days'] for p in paper.positions['F'].values()} == {14}
+    assert paper.positions['F']['AUSDT']['decision'] is not paper.positions['S14']['AUSDT']['decision']
     # no paper trades yet: real follows the best on the history check (14 days), the panel shows its predictions
     assert e.scalp_pick['days'] == 14 and e.scalp_now['real_days'] == 14
     assert np.isclose(e.scalp_now['best'], 0.54) and e.scalp_now['above'] == 1 and np.isclose(e.scalp_now['best_any'], 0.9)
@@ -216,15 +221,16 @@ def test_real_follows_the_best_version_on_paper(tmp_path):
     def trades(account, n, pnl, t):
         for k in range(n):
             e.store.add_trade(dict(account=account, symbol='X', opened=t, closed=t + k, pnl=pnl))
-    trades('S7', 2, 0.5, t0 + 60)                       # +1 USDT = +1 % of the 100 USDT paper deposit
+    trades('F', 40, 5.0, t0 + 30)                       # the account without the threshold never steers real
+    trades('S7', 2, 2.5, t0 + 60)                       # +5 USDT = +1 % of the 500 USDT paper deposit
     assert e.real_version(t0 + 3600)['days'] == 7 and 'нет 30 сделок' in e.scalp_pick['why']
-    trades('S14', 30, 0.1, t0 + 120)                    # +3 %, 30 trades: only S14 competes now
+    trades('S14', 30, 0.5, t0 + 120)                    # +3 %, 30 trades: only S14 competes now
     assert e.real_version(t0 + 7200)['days'] == 14
-    trades('S30', 30, 0.12, t0 + 180)                   # +3.6 %: ahead by 0.6 % < 1 %, real stays on 14
+    trades('S30', 30, 0.6, t0 + 180)                   # +3.6 %: ahead by 0.6 % < 1 %, real stays on 14
     assert e.real_version(t0 + 7300)['days'] == 14 and 'остаёмся' in e.scalp_pick['why']
-    trades('S30', 5, 0.1, t0 + 240)                     # +4.1 %: ahead by 1.1 %
+    trades('S30', 5, 0.5, t0 + 240)                     # +4.1 %: ahead by 1.1 %
     assert e.real_version(t0 + 7400)['days'] == 30
     assert e.store.get('scalp_real_version')['days'] == 30
     # after 3 days only the last 72 h count: the old trades drop out, nobody has 30 trades -> best % of the window
-    trades('S7', 1, 0.3, t0 + 80 * 3600)
+    trades('S7', 1, 1.5, t0 + 80 * 3600)
     assert e.real_version(t0 + 80 * 3600 + 60)['days'] == 7
