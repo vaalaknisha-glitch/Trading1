@@ -853,7 +853,8 @@ class Engine:
                 # for 90 % of the coins (one attempt per 6 h at most)
                 last_long = train.long_report()
                 ready = self.deep.get('days_ready', 0)
-                long_due = (ready >= 60 and time.time() - self.training.get('long_last_start', 0) >= 6 * 3600
+                self.training['long_off'] = not self.settings.long_training
+                long_due = (self.settings.long_training and ready >= 60 and time.time() - self.training.get('long_last_start', 0) >= 6 * 3600
                             and (time.time() - last_long.get('started', 0) >= self.settings.long_every_s
                                  or ready // 30 > last_long.get('depth', 0) // 30))
                 if not running and (due or long_due) and self.backfill['state'] == 'READY':

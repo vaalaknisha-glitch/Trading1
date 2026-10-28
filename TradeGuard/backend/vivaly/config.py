@@ -106,6 +106,9 @@ class Settings(BaseModel):
     # 30 days) and compete with 7/14/30 every hour.
     long_days: int = 365
     long_every_s: int = 172800
+    # Owner 28.10 (speed): the long run is off: all its variants lost on the new hours (-2 ... -11 % of the deposit a
+    # day, never above zero). Off = no long run and the hourly one neither tests nor ranks the long variants.
+    long_training: bool = False
     deep_parallel: int = 16              # coins downloaded at once for the long history (owner 27.10: 16; 1 took ~30 s/step)
     deep_retry_s: int = 900              # a coin whose download failed (connection, DNS) is tried again after 15 min
 

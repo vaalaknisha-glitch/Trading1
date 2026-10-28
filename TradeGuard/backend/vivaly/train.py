@@ -92,7 +92,8 @@ EXIT_FAST = 30
 EXIT_OBJECTIVES = ('l2', 'huber')
 # Exit goals that compete every hour like the entry goals (owner 27.10): each answers "hold or close now" for its own
 # horizon; minutes None = to the end of the trade (stop / break-even, at most exit_trade_min).
-EXIT_GOALS = (('whole', None), ('h60', 60), ('h15', 15))
+# Owner 28.10 (speed): 'h60' removed, its mean check was below the rest over 26 runs (-0.05 % per trade).
+EXIT_GOALS = (('whole', None), ('h15', 15))
 EXIT_GOAL_TITLES = {'rule': 'Без ИИ выхода (стоп и безубыток)', 'whole': 'Цель 1: до конца сделки', 'h60': 'Цель 2: ближайший час', 'h15': 'Цель 3: ближайшие 15 минут',
                     'trail_keep_profit': 'Цель 4: держать прибыль, трейлинг 1/1.5 ATR после плюса',
                     'trail_keep_entry': 'Цель 5: держать прибыль, трейлинг 1/1.5 ATR с входа',
@@ -107,10 +108,11 @@ EXIT_GOAL_TITLES = {'rule': 'Без ИИ выхода (стоп и безубы�
 # grow); "profit" = the trailing stop never goes below break-even, "entry" = it may also cut a loser early. Step 2 (owner
 # 27.10): they compete in the mean check like EXIT_GOALS; the winner moves the bot's stop (paper and real, engine.trail).
 # Distances: 'atr' = 15-minute ATRs of the coin, 'pct' = % of price (owner 27.10: both compete).
+# Owner 28.10 (speed): trail_run_profit (-0.15 % per trade on the mean check over 25 runs), trail_run_entry (-0.07) and
+# trail_run_profit_pct (-0.05) removed.
 TRAIL_GOALS = (('trail_keep_profit', True, (1.0, 1.5), 'atr'), ('trail_keep_entry', False, (1.0, 1.5), 'atr'),
-               ('trail_run_profit', True, (2.0, 3.0), 'atr'), ('trail_run_entry', False, (2.0, 3.0), 'atr'),
                ('trail_keep_profit_pct', True, (0.3, 0.6), 'pct'), ('trail_keep_entry_pct', False, (0.3, 0.6), 'pct'),
-               ('trail_run_profit_pct', True, (1.0, 2.0), 'pct'), ('trail_run_entry_pct', False, (1.0, 2.0), 'pct'))
+               ('trail_run_entry_pct', False, (1.0, 2.0), 'pct'))
 TRAIL_ROWS = 60_000          # training checkpoints per trailing goal (each copied once per menu distance)
 TRAIL_NAMES = {g for g, _, _, _ in TRAIL_GOALS}
 # owner 27.10: the live exit goal = best MEAN CHECK (the half its threshold did not see) over this and the last
@@ -1470,7 +1472,8 @@ def run(settings=None, store=None, now=None, universe=None):
     # forward test of last hour's working models (before they are replaced), closed by the champion's exit AI like
     # the bot (it was trained before these hours)
     champ_exit = exit_ai_of(champ, info, settings)
-    ledger = update_ledger(read_ledger(), data, complete, settings, [t for t, _, _ in VARIANTS + LONG_VARIANTS],
+    long_variants = LONG_VARIANTS if settings.long_training else ()
+    ledger = update_ledger(read_ledger(), data, complete, settings, [t for t, _, _ in VARIANTS + long_variants],
                            exit_ai=champ_exit, end_data=end_data, rule_tags=(current,))
     report['exit_forward'] = ledger_exit(ledger.get(current)) if current else None
     ledgered = round(time.time() - started)
@@ -1552,7 +1555,7 @@ def run(settings=None, store=None, now=None, universe=None):
         save_booster(work, RECIPE_MODELS / tag, wmeta)
         report['variants'][tag] = dict(rows=int(mask.sum()), lam=lam, level_bias=bias, gated=tag in GATED,
                                        **scores[tag])
-    for tag, days, lam in LONG_VARIANTS:
+    for tag, days, lam in long_variants:
         got = working(tag)
         if got is None:
             continue
@@ -1575,7 +1578,7 @@ def run(settings=None, store=None, now=None, universe=None):
     report['timing']['entry'] = round(time.time() - started)
     # comparison: forward test once enough recipes have it, else the 48 h test
     forward = {}
-    for tag in [t for t, _, _ in VARIANTS + LONG_VARIANTS]:
+    for tag in [t for t, _, _ in VARIANTS + long_variants]:
         per_day, hours = ledger_score(ledger.get(tag))
         if per_day is not None:
             trades, mean = ledger_trades(ledger.get(tag))
