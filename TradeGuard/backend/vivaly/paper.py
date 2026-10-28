@@ -76,6 +76,9 @@ class Paper:
     def __init__(self, store: Store, settings: Settings):
         self.store, self.settings = store, settings
         self.accounts = {a.name: a for a in settings.accounts}
+        if settings.scalp():
+            for a in settings.scalp_accounts():               # owner 28.10: every «Скальп 15» version on its own account
+                self.accounts[a.name] = a
         self.positions = store.get('positions', {name: {} for name in self.accounts})
         for name in self.accounts:
             self.positions.setdefault(name, {})
@@ -115,7 +118,7 @@ class Paper:
         dist = stop_pct / 100
         p = dict(account=account, symbol=symbol, side=side, entry=entry, qty=qty, margin=a.margin, leverage=a.leverage,
                  opened=now, stop=entry * (1 - d * dist), initial_stop=entry * (1 - d * dist), stop_pct=stop_pct,
-                 be_trigger=entry * (1 + d * dist * s.be_at_r), be_stop=entry * (1 + d * s.round_trip_cost()), be_on=False,
+                 be_trigger=entry * (1 + d * dist * s.be_r()), be_stop=entry * (1 + d * s.round_trip_cost()), be_on=False,
                  liquidation=entry * (1 - d * liquidation_distance(a.leverage, s.maintenance_margin)) if a.leverage > 1 else None,
                  best=(bid + ask) / 2, worst=entry, entry_fee=entry * qty * s.taker_fee, funding=0.0, last_quote=now,
                  decision=decision, unrealized=-entry * qty * s.taker_fee, fair_entry=(bid + ask) / 2)
@@ -154,11 +157,13 @@ class Paper:
         p['unrealized'] = d * (price - p['entry']) * p['qty'] - (price + p['entry']) * p['qty'] * self.settings.taker_fee + p['funding']
 
     def bar(self, symbol, t, o, h, l, now):
-        """Closed minute candle: catches a stop or liquidation crossed while quotes were missing (> 15 s)."""
+        """Closed minute candle: catches a stop or liquidation its wick crossed between the quotes (owner 28.10: like the
+        exchange, which sees every trade; until then only while quotes were missing > 15 s). The minute the trade was
+        opened in counts only after the opening (its wick may be older)."""
         closed = []
         for account, book in self.positions.items():
             p = book.get(symbol)
-            if not p or t + 60 <= p['opened'] or now - p['last_quote'] <= 15:
+            if not p or t < p['opened']:
                 continue
             d = 1 if p['side'] == 'LONG' else -1
             adverse = l if d == 1 else h

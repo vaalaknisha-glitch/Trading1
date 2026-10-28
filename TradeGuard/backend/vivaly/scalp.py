@@ -1,0 +1,570 @@
+"""«Скальп 15»: the one entry goal and its exit AI (owner 28.10.2026, agreed in the project chat).
+
+Replaces the entry goals 1-4 and the exit goals of train.py (kept there, switched off: Settings.entry_mode 'goals').
+
+Entry AI. Every scalp_every_min minutes per coin (every phase of the 5 and 15 minute candles, the bot decides every
+minute), for LONG and SHORT: the trade entered at the close of that minute (+- half the spread), closed at market
+scalp_hold_min (15) minutes later, or at its hard stop when that comes first. Stop = scalp_stop_atr15 (2) x the coin's
+15-minute ATR, at least scalp_stop_min_pct, at most scalp_stop_max_pct (10 %) of the price. The label is the net result
+after fees, slippage and funding, with losses x scalp_loss_mult (2) and stop-outs x scalp_stop_mult (3); profits as they
+are. Regression, the bigger the better. The bot enters when the prediction is at least scalp_min_pred_pct (+0.5 %).
+
+Exit AI (owner 28.10). Its cards are the trades the entry AI would take (prediction >= +0.5 %), predicted by an entry
+model that did not see those days (two halves of the window, each predicted by the model of the other half). Every
+minute 1 ... 59 of such a trade is a card: the coin's market features at that minute plus the trade's own state (net
+result now after fees, minutes in the trade, best and worst net result so far, the entry prediction, side, stop). The
+label = result of holding to the end (minute EXIT_MAX_MIN or the stop) minus result of closing now, after fees, with
+penalties: closing early would miss upside -> the missed part x2 (x3 above 2 %); holding loses -> the loss x2 (x3 when
+the stop is hit). The bot asks it every minute and closes when the prediction is below 0; at minute EXIT_MAX_MIN the
+trade is closed anyway. No trailing, no break-even; the exchange stop stays as protection.
+
+Every scalp_train_every_s (30 min); no extra training because nothing traded. The models are checked on the last
+scalp_test_hours that the checking models did not see (report only: the fresh models always go live).
+
+Run: python -m backend.vivaly.train   (the scanner starts it; Settings.entry_mode 'scalp15' runs this module)
+"""
+import json
+import os
+import shutil
+import time
+import numpy as np
+from .bars import BarStore, fill, C
+from .config import HOME, Settings
+from . import features, labels, train
+
+FOLDER = train.MODELS / 'scalp'
+REPORT = HOME / 'scalp_training.json'
+HISTORY = HOME / 'scalp_history.jsonl'
+TARGET = 'scalp15'
+TITLE = 'Скальп 15'
+SIDES = (('LONG', 1.0), ('SHORT', -1.0))
+ENTRY_EXTRA = ['side', 'stop_pct']
+EXIT_MAX_MIN = 60            # owner 28.10: the exit AI may hold a trade up to an hour, then it is closed at market
+EXIT_STATE = ['pos_net', 'pos_minutes', 'pos_best', 'pos_worst', 'pos_entry_pred', 'pos_side', 'pos_stop_pct',
+              'pos_to_stop']
+EXIT_MISSED_BIG = 2.0        # % of missed upside above which closing early counts x3
+EXIT_MIN_TRADES = 1000       # fewer entries >= +0.5 % in the window: the best predictions fill up to this many cards
+EXIT_MAX_TRADES = 4000       # at most this many trades (x 59 minutes) for the exit AI (memory / time)
+LABEL_CLIP = (-30.0, 20.0)
+ROUNDS = 300
+KEEP = 96                    # model folders kept (two a hour = two days)
+PARAMS = dict(train.PARAMS, objective='regression')   # l2: the mean, which is what the money follows
+
+
+def stop_pct(atr15, settings):
+    """Hard stop in % of the price from the 15-minute ATR (fraction of price); NaN when the ATR is unknown."""
+    with np.errstate(invalid='ignore'):
+        v = settings.scalp_stop_atr15 * np.asarray(atr15, np.float64) * 100
+        return np.where(np.isfinite(v), np.clip(v, settings.scalp_stop_min_pct, settings.scalp_stop_max_pct), np.nan)
+
+
+def paths(x, raw, at, sign, stop_frac, minutes):
+    """Trades entered at the close of minutes `at` (side sign, stop as a fraction of the entry), for `minutes` minutes.
+    Returns (entry price, close result n x m, best n x m, worst n x m, stop minute index (m = not hit), stop fill result,
+    bad rows: path past the data or unknown minutes). Results are fractions of the entry in the trade's direction,
+    before costs; a stop fills at its level or at the minute open beyond it (gap), checked before anything else."""
+    n = len(x)
+    at = np.asarray(at, np.int64)
+    gap = np.concatenate([[0], np.cumsum(np.isnan(raw[:, C['close']]))])
+    idx = at[:, None] + np.arange(1, minutes + 1)[None, :]
+    bad = (idx[:, -1] >= n) | (gap[np.minimum(at + minutes + 1, n)] - gap[np.minimum(at + 1, n)] > 0)
+    idx = np.minimum(idx, n - 1)
+    spread = np.nan_to_num(x[at, C['spread_bps']], nan=2.0) / 1e4
+    entry = x[at, C['close']] * (1 + sign * spread / 2)
+    e = entry[:, None]
+    hi, lo = x[idx, C['high']] / e - 1, x[idx, C['low']] / e - 1
+    fav, adv = (hi, lo) if sign > 0 else (-lo, -hi)
+    clo = sign * (x[idx, C['close']] / e - 1)
+    opn = sign * (x[idx, C['open']] / e - 1)
+    hit = adv <= -np.asarray(stop_frac)[:, None]
+    s = np.where(hit.any(1), hit.argmax(1), minutes)
+    rows = np.arange(len(at))
+    fill_ = np.minimum(-np.asarray(stop_frac), opn[rows, np.minimum(s, minutes - 1)])
+    best = np.maximum.accumulate(fav, axis=1)
+    worst = np.minimum.accumulate(adv, axis=1)
+    return entry, clo, best, worst, s, fill_, bad | ~np.isfinite(stop_frac)
+
+
+def entry_labels(t, x, raw, at, stop, settings):
+    """{side: (net %, label %, minutes held)} of the «Скальп 15» trade (module doc). stop: % of price per row."""
+    h, cost = settings.scalp_hold_min, settings.round_trip_cost()
+    out = {}
+    for side, sign in SIDES:
+        _, clo, _, _, s, fill_, bad = paths(x, raw, at, sign, stop / 100, h)
+        stopped = s < h
+        held = np.where(stopped, s + 1, h)
+        gross = np.where(stopped, fill_, clo[:, -1])
+        net = (gross - cost - labels.funding_paid(t, raw[:, C['funding_rate']], np.asarray(at), held, sign)) * 100
+        lab = np.where(net >= 0, net, net * np.where(stopped, settings.scalp_stop_mult, settings.scalp_loss_mult))
+        net, lab = np.where(bad, np.nan, net), np.where(bad, np.nan, lab)
+        out[side] = (net.astype(np.float32), lab.astype(np.float32), held.astype(np.int16))
+    return out
+
+
+def decision_minutes(t, raw, start, end, every):
+    at = np.flatnonzero((t >= start) & (t < end) & ((t + 60) % (every * 60) == 0) & np.isfinite(raw[:, C['close']]))
+    return at[at >= 1440]
+
+
+def coin_rows(item, store, span, start, end, settings, ref):
+    """One coin (train.coin_map): (symbol, decision minutes, times, feature names, features, stop %, labels) or None."""
+    sym, member_days = item
+    t, raw = store.load(sym, *span)
+    if not len(t) or np.isfinite(raw[:, C['close']]).sum() < 1440 * 3:
+        return None
+    at = decision_minutes(t, raw, start, end, settings.scalp_every_min)
+    if member_days is not None:      # only the days the coin was in the list (no survivors-only training)
+        at = at[np.isin((t[at] + 60) // 86400, np.fromiter(member_days, np.int64))]
+    if not len(at):
+        return None
+    names, m = features.compute(t, raw, at, ref['btc'], ref['eth'])
+    stop = stop_pct(m[:, names.index('m15_atr_14')], settings)
+    return sym, at, t[at] + 60, names, m, stop.astype(np.float32), entry_labels(t, fill(raw), raw, at, stop, settings)
+
+
+class Data:
+    """Decision rows of all coins: features (with the cross-coin ranks), stop %, «Скальп 15» net / label per side."""
+
+    def __init__(self, store, symbols, members, start, end, settings):
+        self.settings, self.store = settings, store
+        warm = settings.history_days * 86400
+        self.span = (start - warm, end + (EXIT_MAX_MIN + settings.scalp_hold_min + 2) * 60)
+        self.ref = {}
+        for tag, sym in (('btc', 'BTCUSDT'), ('eth', 'ETHUSDT')):
+            t, x = store.load(sym, *self.span)
+            self.ref[tag] = fill(x)[:, C['close']] if len(x) and np.isfinite(x[:, C['close']]).any() else None
+        items = [(s, None if members is None else tuple(members.get(s, ()))) for s in symbols]
+        mats, times, syms, stops, idx = [], [], [], [], []
+        lab = {s: ([], [], []) for s, _ in SIDES}
+        self.names = None
+        for got in train.coin_map(coin_rows, items, store, self.span, start, end, settings, self.ref):
+            if got is None:
+                continue
+            sym, at, tt, names, m, stop, lb = got
+            self.names = names
+            mats.append(m)
+            times.append(tt)
+            syms.extend([sym] * len(at))
+            stops.append(stop)
+            idx.append(at)
+            for s in lab:
+                for j in range(3):
+                    lab[s][j].append(lb[s][j])
+        if not mats:
+            self.matrix, self.time, self.symbol = np.empty((0, 0), np.float32), np.empty(0), np.empty(0, str)
+            return
+        self.time = np.concatenate(times)
+        self.names, self.matrix = features.cross_section(self.names, np.vstack(mats), self.time)
+        self.symbol = np.array(syms)
+        self.stop = np.concatenate(stops)
+        self.minute = np.concatenate(idx)
+        self.net = {s: np.concatenate(v[0]) for s, v in lab.items()}
+        self.label = {s: np.concatenate(v[1]) for s, v in lab.items()}
+        self.held = {s: np.concatenate(v[2]) for s, v in lab.items()}
+
+    def training(self, mask, rng):
+        """(X, y, names): one row per decision and side; y = the «Скальп 15» label."""
+        rows = np.flatnonzero(mask & np.isfinite(self.stop))
+        use = train.select(self.names, self.matrix[rows], rng)
+        cols = train.columns(self.names, use)
+        parts, ys = [], []
+        for side, sign in SIDES:
+            y = self.label[side][rows]
+            ok = np.isfinite(y)
+            base = self.matrix[rows[ok]][:, cols]
+            parts.append(np.hstack([base, np.column_stack([np.full(ok.sum(), sign), self.stop[rows[ok]]]).astype(np.float32)]))
+            ys.append(y[ok])
+        return np.vstack(parts), np.clip(np.concatenate(ys), *LABEL_CLIP), use + ENTRY_EXTRA
+
+
+def fit(X, y, names):
+    import lightgbm as lgb
+    ds = lgb.Dataset(X, y, feature_name=list(names), free_raw_data=True)
+    return lgb.train({**PARAMS, 'num_threads': train.threads()}, ds, num_boost_round=ROUNDS)
+
+
+def predict(booster, model_names, names, matrix, stop):
+    """Predicted «Скальп 15» value (rows x 2: LONG, SHORT) of an entry model; None when a feature is not computed."""
+    cols = train.columns(names, list(model_names[:-len(ENTRY_EXTRA)]))
+    if cols is None:
+        return None
+    if not len(matrix):
+        return np.empty((0, 2))
+    base = matrix[:, cols]
+    stop = np.asarray(stop, np.float32)[:, None]
+    out = [booster.predict(np.hstack([base, np.full_like(stop, sign), stop]), num_threads=train.threads())
+           for _, sign in SIDES]
+    return np.column_stack(out)
+
+
+def portfolio(times, symbols, value, minutes, settings, threshold):
+    """Rows the bot would take: decisions in time order (best value first), value >= threshold, at most scalp_positions
+    open, one per coin, the coin paused pause_after_close_s after its trade. minutes: how long each trade stays open."""
+    order = np.lexsort((-value, times))
+    open_, pause, taken = [], {}, []
+    for i in order:
+        if not value[i] >= threshold:
+            continue
+        t, sym = times[i], symbols[i]
+        open_ = [(e, s) for e, s in open_ if e > t]
+        if len(open_) >= settings.scalp_positions or any(s == sym for _, s in open_) or pause.get(sym, 0) > t:
+            continue
+        end = t + int(minutes[i]) * 60
+        open_.append((end, sym))
+        pause[sym] = end + settings.pause_after_close_s
+        taken.append(i)
+    return np.array(taken, np.int64)
+
+
+def summary(net, days, settings):
+    net = np.asarray(net, np.float64)
+    net = net[np.isfinite(net)]
+    if not len(net):
+        return dict(trades=0, mean=None, total=0.0, win=None, per_day=0.0, deposit_pct=0.0)
+    share = settings.scalp_leverage * settings.scalp_deposit_share       # % of the deposit per % of the price
+    return dict(trades=int(len(net)), mean=round(float(net.mean()), 4), total=round(float(net.sum()), 3),
+                win=round(float((net > 0).mean()), 3), per_day=round(len(net) / max(days, 1e-9), 2),
+                deposit_pct=round(float(net.sum()) * share, 3))
+
+
+def entry_check(data, model, names, test, settings):
+    """The 48 h-free test of the entry AI: what the bot would have taken there (15-minute trades) and how the
+    predictions looked (best per decision time, share above the threshold)."""
+    rows = np.flatnonzero(test & np.isfinite(data.stop))
+    pred = predict(model, names, data.names, data.matrix[rows], data.stop[rows])
+    best = pred.max(1)
+    side = np.where(pred[:, 0] >= pred[:, 1], 'LONG', 'SHORT')
+    held = np.where(side == 'LONG', data.held['LONG'][rows], data.held['SHORT'][rows])
+    net = np.where(side == 'LONG', data.net['LONG'][rows], data.net['SHORT'][rows])
+    ok = np.isfinite(net)
+    taken = portfolio(data.time[rows][ok], data.symbol[rows][ok], best[ok], held[ok], settings, settings.scalp_min_pred_pct)
+    days = settings.scalp_test_hours / 24
+    res = summary(net[ok][taken], days, settings)
+    tk = np.flatnonzero(ok)[taken]
+    res.update(long=int((side[tk] == 'LONG').sum()), short=int((side[tk] == 'SHORT').sum()),
+               stops=int((held[tk] < settings.scalp_hold_min).sum()), decisions=int(len(rows)),
+               above=int((best >= settings.scalp_min_pred_pct).sum()),
+               max_pred=round(float(best.max()), 3) if len(best) else None,
+               p99=round(float(np.quantile(best, 0.99)), 3) if len(best) else None,
+               # owner 28.10: the plain truth of the best-predicted decisions, also when none reaches the threshold
+               top100=summary(net[ok][np.argsort(-best[ok])[:100]], days, settings)['mean'])
+    trades = dict(row=rows[tk], side=np.where(side[tk] == 'LONG', 1.0, -1.0), pred=best[tk])
+    return res, trades
+
+
+# ------------------------------------------------------------------ exit AI
+def exit_coin(item, store, span, settings, ref):
+    """Exit cards of one coin's trades (train.coin_map). item: (symbol, decision times, sides, stop %, entry predictions,
+    trade numbers). Returns (feature names, features, state, label, trade numbers, minute, net now %, net of holding
+    to the end %, stopped) or None."""
+    sym, times, sides, stops, preds, tids = item
+    t, raw = store.load(sym, *span)
+    if not len(t):
+        return None
+    at = np.searchsorted(t, np.asarray(times) - 60)
+    ok = (at < len(t)) & (t[np.minimum(at, len(t) - 1)] == np.asarray(times) - 60)
+    x = fill(raw)
+    m, cost = EXIT_MAX_MIN, settings.round_trip_cost()
+    rows, state, lab, tid, mins, now_l, hold_l, stop_l = [], [], [], [], [], [], [], []
+    for sign in (1.0, -1.0):
+        sel = np.flatnonzero(ok & (np.asarray(sides) == sign))
+        if not len(sel):
+            continue
+        a = at[sel]
+        frac = np.asarray(stops)[sel] / 100
+        _, clo, best, worst, s, fill_, bad = paths(x, raw, a, sign, frac, m)
+        hold = np.where(s < m, fill_, clo[:, -1]) - cost                 # holding to the end, after fees
+        for j in np.flatnonzero(~bad):
+            k = np.arange(1, min(int(s[j]), m - 1) + 1)                   # still open after minute k (stop not hit)
+            if not len(k):
+                continue
+            now = clo[j, k - 1] - cost
+            diff = (hold[j] - now) * 100
+            mult = np.where(diff >= 0, np.where(diff > EXIT_MISSED_BIG, 3.0, 2.0), 3.0 if s[j] < m else 2.0)
+            rows.append(a[j] + k)
+            state.append(np.column_stack([now * 100, k, (best[j, k - 1] - cost) * 100, (worst[j, k - 1] - cost) * 100,
+                                          np.full(len(k), preds[sel[j]]), np.full(len(k), sign),
+                                          np.full(len(k), stops[sel[j]]), (clo[j, k - 1] + frac[j]) * 100]))
+            lab.append(diff * mult)
+            tid.append(np.full(len(k), tids[sel[j]]))
+            mins.append(k)
+            now_l.append(now * 100)
+            hold_l.append(np.full(len(k), hold[j] * 100))
+            stop_l.append(np.full(len(k), s[j] < m))
+    if not rows:
+        return None
+    r = np.concatenate(rows)
+    uniq, inv = np.unique(r, return_inverse=True)
+    names, f = features.compute(t, raw, uniq, ref['btc'], ref['eth'])
+    cat = lambda v: np.concatenate(v)
+    return (names, f[inv], np.vstack(state).astype(np.float32), cat(lab).astype(np.float32), cat(tid), cat(mins),
+            cat(now_l).astype(np.float32), cat(hold_l).astype(np.float32), cat(stop_l))
+
+
+def exit_cards(data, trades, settings):
+    """Cards of trades {'row', 'side', 'pred'} (rows of data). Returns a dict of arrays, or None."""
+    groups = {}
+    for n, (i, sd, pr) in enumerate(zip(trades['row'], trades['side'], trades['pred'])):
+        groups.setdefault(data.symbol[i], []).append((data.time[i], sd, data.stop[i], pr, n))
+    items = [(sym, *map(np.array, zip(*v))) for sym, v in groups.items()]
+    parts = [g for g in train.coin_map(exit_coin, items, data.store, data.span, settings, data.ref) if g is not None]
+    if not parts:
+        return None
+    names = parts[0][0]
+    keys = ('features', 'state', 'label', 'trade', 'minute', 'now', 'hold', 'stopped')
+    out = {k: np.concatenate([p[j + 1] for p in parts]) if k != 'features' else np.vstack([p[1] for p in parts])
+           for j, k in enumerate(keys)}
+    out['names'] = names
+    return out
+
+
+def exit_fit(cards, rng):
+    use = [n for n in train.select(cards['names'], cards['features'], rng)]
+    cols = train.columns(cards['names'], use)
+    X = np.hstack([cards['features'][:, cols], cards['state']])
+    return fit(X, np.clip(cards['label'], *LABEL_CLIP), use + EXIT_STATE), use + EXIT_STATE
+
+
+def exit_predict(booster, model_names, names, features_, state):
+    cols = train.columns(names, list(model_names[:-len(EXIT_STATE)]))
+    if cols is None:
+        return None
+    return booster.predict(np.hstack([np.atleast_2d(features_)[:, cols], np.atleast_2d(state)]), num_threads=1)
+
+
+def exit_check(cards, booster, names):
+    """Test trades closed by the exit AI (first minute its prediction is below 0, else held to the end) against holding
+    15 minutes and holding to the end. % of the price per trade after fees."""
+    pred = exit_predict(booster, names, cards['names'], cards['features'], cards['state'])
+    out = dict(trades=0)
+    if pred is None or not len(pred):
+        return out
+    res, closed, minute, h15 = [], 0, [], []
+    for n in np.unique(cards['trade']):
+        r = np.flatnonzero(cards['trade'] == n)
+        r = r[np.argsort(cards['minute'][r])]
+        hit = np.flatnonzero(pred[r] < 0)
+        if len(hit):
+            res.append(cards['now'][r[hit[0]]])
+            minute.append(int(cards['minute'][r[hit[0]]]))
+            closed += 1
+        else:
+            res.append(cards['hold'][r[0]])
+            minute.append(EXIT_MAX_MIN)
+        at15 = r[cards['minute'][r] == 15]
+        h15.append(cards['now'][at15[0]] if len(at15) else cards['hold'][r[0]])
+    hold = [cards['hold'][np.flatnonzero(cards['trade'] == n)[0]] for n in np.unique(cards['trade'])]
+    mean = lambda v: round(float(np.mean(v)), 4)
+    return dict(trades=len(res), ai=mean(res), hold15=mean(h15), hold60=mean(hold), ai_closed=closed,
+                minutes=round(float(np.median(minute)), 1))
+
+
+def oof_trades(data, fit_mask, settings, rng, end_exit):
+    """Entries the entry AI would take in the window, each predicted by a model that did not see its half (owner 28.10):
+    the first half by the model of the second, the second by the model of the first. Rows whose 60 minutes are not
+    over yet (end_exit) are left out."""
+    t = data.time
+    lo, hi = t[fit_mask].min(), t[fit_mask].max()
+    mid = (lo + hi) / 2
+    gap = settings.scalp_hold_min * 60
+    halves = [(fit_mask & (t < mid), fit_mask & (t >= mid + gap)), (fit_mask & (t >= mid) & (t < end_exit),
+                                                                    fit_mask & (t < mid - gap))]
+    rows, sides, preds = [], [], []
+    for target, learn in halves:
+        X, y, names = data.training(learn, rng)
+        model = fit(X, y, names)
+        del X, y
+        r = np.flatnonzero(target & np.isfinite(data.stop))
+        p = predict(model, names, data.names, data.matrix[r], data.stop[r])
+        rows.append(r)
+        sides.append(np.where(p[:, 0] >= p[:, 1], 1.0, -1.0))
+        preds.append(p.max(1))
+    rows, sides, preds = np.concatenate(rows), np.concatenate(sides), np.concatenate(preds)
+    take = np.flatnonzero(preds >= settings.scalp_min_pred_pct)
+    source = 'threshold'
+    if len(take) < EXIT_MIN_TRADES:
+        take = np.argsort(-preds)[:EXIT_MIN_TRADES]
+        source = 'top'
+    if len(take) > EXIT_MAX_TRADES:
+        take = np.sort(rng.choice(take, EXIT_MAX_TRADES, replace=False))
+    return dict(row=rows[take], side=sides[take], pred=preds[take]), dict(source=source, trades=int(len(take)),
+                                                                          above=int((preds >= settings.scalp_min_pred_pct).sum()))
+
+
+# ------------------------------------------------------------------ models on disk
+def champion_info():
+    try:
+        return json.loads((FOLDER / 'champion.json').read_text(encoding='utf8'))
+    except (OSError, ValueError):
+        return {}
+
+
+def save(entries, exit_, meta):
+    """entries: days -> entry booster (one per version); meta['entries']: days -> its feature names."""
+    stamp = time.strftime('%Y%m%d-%H%M%S', time.gmtime())
+    folder = FOLDER / stamp
+    folder.mkdir(parents=True, exist_ok=True)
+    for d, booster in entries.items():
+        booster.save_model(str(folder / f'entry_d{d}.txt'))
+    if exit_ is not None:
+        exit_.save_model(str(folder / 'exit.txt'))
+    old = champion_info()
+    n = int(old.get('n') or 0) + 1
+    meta = {**meta, 'id': stamp, 'version': f'v{n}', 'target': TARGET, 'target_title': TITLE}
+    (folder / 'meta.json').write_text(json.dumps(meta, ensure_ascii=False, indent=1, default=str), encoding='utf8')
+    tmp = FOLDER / 'champion.tmp'
+    tmp.write_text(json.dumps(dict(id=stamp, n=n, version=f'v{n}', target=TARGET, target_title=TITLE,
+                                   since=old.get('since') or time.time()), ensure_ascii=False), encoding='utf8')
+    tmp.replace(FOLDER / 'champion.json')
+    stamps = sorted(p.name for p in FOLDER.iterdir() if p.is_dir())
+    for name in stamps[:-KEEP]:
+        if name != stamp:
+            shutil.rmtree(FOLDER / name, ignore_errors=True)
+    return meta
+
+
+def load():
+    """The working «Скальп 15» models: dict(id, entries {days: booster}, exit, meta, version) or None."""
+    import lightgbm as lgb
+    info = champion_info()
+    if not info.get('id'):
+        return None
+    folder = FOLDER / info['id']
+    meta = json.loads((folder / 'meta.json').read_text(encoding='utf8'))
+    exit_ = lgb.Booster(model_file=str(folder / 'exit.txt')) if (folder / 'exit.txt').exists() else None
+    meta['entries'] = {int(d): names for d, names in meta['entries'].items()}     # JSON keys are text
+    entries = {d: lgb.Booster(model_file=str(folder / f'entry_d{d}.txt')) for d in meta['entries']}
+    return dict(id=info['id'], entries=entries, exit=exit_, meta=meta, version=info.get('version'))
+
+
+def last_report():
+    try:
+        return json.loads(REPORT.read_text(encoding='utf8'))
+    except (OSError, ValueError):
+        return None
+
+
+def finish(report):
+    report['seconds'] = round(time.time() - report['started'], 1)
+    HOME.mkdir(parents=True, exist_ok=True)
+    tmp = REPORT.with_suffix('.tmp')
+    tmp.write_text(json.dumps(report, ensure_ascii=False, indent=1, default=str), encoding='utf8')
+    tmp.replace(REPORT)
+    with HISTORY.open('a', encoding='utf8') as f:
+        f.write(json.dumps(report, ensure_ascii=False, default=str) + '\n')
+    return report
+
+
+# ------------------------------------------------------------------ the training run
+# owner 28.10: versions of the goal learned on the last 7, 14 and 30 days (Settings.scalp_days) all trade on paper, each
+# on its own account (S7, S14, S30); real follows one of them (engine.real_version). Every run checks each version on
+# the last scalp_test_hours that its checking model did not see (until the paper has trades, real follows the best of
+# that check: net result of the trades it would have taken, then the mean of its 100 best-predicted decisions).
+EXIT_DAYS = 14               # days of entries the exit AI's cards come from (one exit AI for all versions)
+
+
+def variant_score(res):
+    return (res.get('total') or 0.0, res.get('top100') if res.get('top100') is not None else -1e9)
+
+
+def steps(settings):
+    return 2 * len(settings.scalp_days) + 2, 3
+
+
+def run(settings=None, store=None, now=None, universe=None):
+    settings = settings or Settings()
+    store = store or BarStore()
+    rng = np.random.default_rng(int(time.time()))
+    started = time.time()
+    train.progress('entry', 0, steps(settings)[0], 'данные: признаки и метки', kind='scalp')
+    symbols, members = train.coins(store, universe, settings)
+    last = max((store.last_minute(s) or 0) for s in ['BTCUSDT', 'ETHUSDT'] + list(symbols[:5])) if symbols else 0
+    end_data = now or last + 60
+    hold = settings.scalp_hold_min * 60
+    complete = end_data - hold - 60                  # decisions before this have their 15-minute label
+    end_exit = end_data - (EXIT_MAX_MIN + 1) * 60     # ... and their whole hour for the exit AI
+    test_start = complete - settings.scalp_test_hours * 3600
+    eval_mask_end = test_start - hold
+    report = dict(kind='scalp', target=TARGET, started=started, symbols=len(symbols),
+                  test=[test_start, complete],
+                  settings={k: v for k, v in settings.model_dump().items() if k.startswith('scalp_')})
+    data = Data(store, symbols, members, eval_mask_end - max(settings.scalp_days) * 86400, complete, settings)
+    report.update(rows=int(len(data.time)), features=len(data.names or []))
+    timing = dict(data=round(time.time() - started))
+    if not len(data.time):
+        report['error'] = 'нет данных'
+        return finish(report)
+    t = data.time
+    # 1. checking entry models: each learns its days before the test and trades the test like the bot
+    days_list = list(settings.scalp_days)
+    n_entry, n_exit = steps(settings)
+    test = (t >= test_start) & (t < complete)
+    checks, report['variants'] = {}, {}
+    for i, d in enumerate(days_list):
+        train.progress('entry', 1 + i, n_entry, f'проверка версии {d} дн. на последних {settings.scalp_test_hours} ч')
+        X, y, names = data.training((t >= eval_mask_end - d * 86400) & (t < eval_mask_end), rng)
+        if len(y) < 2000:
+            report['variants'][d] = dict(skipped=f'{len(y)} строк')
+            continue
+        res, trades_d = entry_check(data, fit(X, y, names), names, test, settings)
+        del X, y
+        checks[d] = (res, trades_d)
+        report['variants'][d] = res
+    if not checks:
+        report['error'] = 'мало данных для обучения'
+        return finish(report)
+    best = max(checks, key=lambda d: variant_score(checks[d][0]))
+    report.update(best_test=best, test_entry=checks[best][0])
+    test_trades = checks[best][1]
+    # 2. entries for the exit AI's cards, predicted by models that did not see their days
+    train.progress('entry', len(days_list) + 1, n_entry, 'входы для карточек ИИ выхода (2 модели)')
+    exit_days = EXIT_DAYS * 86400
+    trades, report['exit_cards'] = oof_trades(data, (t >= complete - exit_days) & (t < complete), settings, rng, end_exit)
+    report['exit_cards']['days'] = EXIT_DAYS
+    # 3. the working entry models: every version on its days up to the last complete label
+    entries, names_of = {}, {}
+    for i, d in enumerate(days_list):
+        train.progress('entry', len(days_list) + 2 + i, n_entry, f'рабочая модель входа {d} дн.')
+        X, y, names = data.training((t >= complete - d * 86400) & (t < complete), rng)
+        if len(y) < 2000:
+            continue
+        entries[d], names_of[d] = fit(X, y, names), names
+        del X, y
+    timing['entry'] = round(time.time() - started)
+    if not entries:
+        report['error'] = 'мало данных для рабочих моделей'
+        return finish(report)
+    # 4. exit AI: cards, a checking model on the cards before the test, the working one on all of them
+    train.progress('exit', 0, n_exit, 'карточки ИИ выхода (минуты 1–59)')
+    cards = exit_cards(data, trades, settings)
+    exit_ = exit_names = None
+    if cards is not None and len(cards['label']) >= 2000:
+        report['exit_cards'].update(rows=int(len(cards['label'])))
+        train.progress('exit', 1, n_exit, 'проверка ИИ выхода на последних часах')
+        ttime = data.time[trades['row']]
+        before = ttime[cards['trade']] < test_start - (EXIT_MAX_MIN + 1) * 60
+        tt = test_trades
+        if len(tt['row']):
+            keep = data.time[tt['row']] < end_exit          # test trades whose hour is over
+            tt = {k: v[keep] for k, v in tt.items()}
+        tcards = exit_cards(data, tt, settings) if len(tt['row']) else None
+        if before.sum() >= 2000 and tcards is not None:
+            sub = {k: (v[before] if isinstance(v, np.ndarray) else v) for k, v in cards.items()}
+            ebooster, enames = exit_fit(sub, rng)
+            report['test_exit'] = exit_check(tcards, ebooster, enames)
+        else:
+            report['test_exit'] = dict(trades=0, note='мало сделок для проверки')
+        train.progress('exit', 2, n_exit, 'рабочая модель выхода')
+        exit_, exit_names = exit_fit(cards, rng)
+    else:
+        report['exit_cards'].update(rows=int(len(cards['label'])) if cards is not None else 0)
+        report['exit_note'] = 'мало карточек: выход по стопу и через 60 минут'
+    meta = dict(entries=names_of, exit_names=exit_names, trained=time.time(), fit_end=complete, recipe=TARGET,
+                best_test=best, min_pred=settings.scalp_min_pred_pct, hold_min=settings.scalp_hold_min,
+                exit_max_min=EXIT_MAX_MIN, variants=report['variants'], test_exit=report.get('test_exit'))
+    meta = save(entries, exit_, meta)
+    report.update(model=meta['id'], version=meta['version'])
+    timing['exit'] = round(time.time() - started)
+    report['timing'] = timing
+    report['result'] = f"модель {meta['version']} в работе: версии {', '.join(f'{d} дн.' for d in entries)}"
+    return finish(report)

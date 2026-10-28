@@ -7,6 +7,17 @@ from backend.vivaly import real as real_mod
 from backend.vivaly.config import Settings
 
 
+@pytest.fixture(autouse=True)
+def goals_mode():
+    """These tests cover the entry / exit goals, switched off by «Скальп 15» (owner 28.10): run them in 'goals' mode."""
+    field = Settings.model_fields['entry_mode']
+    field.default = 'goals'
+    Settings.model_rebuild(force=True)
+    yield
+    field.default = 'scalp15'
+    Settings.model_rebuild(force=True)
+
+
 class Fake:
     """Minimal Binance USDT-M: one coin, market orders fill at the book, algo stops are stored."""
 
@@ -136,7 +147,7 @@ def test_entry_has_exchange_stop_then_breakeven_then_close_books_trade(setup, he
         assert not r.state['positions'] and not fake.algos
         (t,) = r.store.trades('REAL')
         assert t['reason'] == 'AI_EXIT' and t['pnl'] < 0 and t['funding'] == pytest.approx(-0.01)
-        assert r.state['pauses']['ABCUSDT'] - time.time() > 3500  # 1 h pause after a loss
+        assert 850 < r.state['pauses']['ABCUSDT'] - time.time() <= 900  # owner 28.10: 15 min after a loss too
         assert not await r.enter('ABCUSDT', 'LONG', 2.0, {})
         assert r.skipped[-1]['reason'] == real_mod.TEXT['COIN_PAUSED']
     run(go())

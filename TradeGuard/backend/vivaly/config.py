@@ -31,7 +31,7 @@ class Settings(BaseModel):
     universe_size: int = Field(100, ge=10, le=150)
     min_turnover_usdt: float = 10e6
     vol_days: int = 14
-    min_listing_days: int = Field(7, ge=0)
+    min_listing_days: int = Field(30, ge=0)          # owner 28.10: coins younger than about a month are not traded
     accounts: list[Account] = [
         Account(name='A', margin=100, leverage=1),
         Account(name='B', margin=10, leverage=5),
@@ -120,6 +120,56 @@ class Settings(BaseModel):
     # 'recipe': only when another recipe wins, 'off': never. new_model_close_real: the same for the real account.
     new_model_close: Literal['version', 'recipe', 'off'] = 'version'
     new_model_close_real: bool = True
+
+    # Owner 28.10 (project chat, agreed spec): ONE entry goal «Скальп 15» replaces the entry goals 1-4 and the exit
+    # goals (their code is kept, switched off: entry_mode 'goals' brings them back). The entry AI learns, every minute
+    # per coin and for LONG and SHORT, the net result after costs of a trade closed at market scalp_hold_min minutes
+    # after the entry, or at its hard stop when that comes first: scalp_stop_atr15 x the coin's 15-minute ATR, at least
+    # scalp_stop_min_pct and at most scalp_stop_max_pct of the price. Losses count x scalp_loss_mult, stop-outs x
+    # scalp_stop_mult, profits as they are (regression, the bigger the better, no take grid). An entry needs a
+    # prediction of at least scalp_min_pred_pct. Training every scalp_train_every_s builds one entry model per version in
+    # scalp_days (trained on the last 7 / 14 / 30 days). Every version trades on paper at once, each on its own account
+    # S7 / S14 / S30: at most scalp_positions at once, scalp_leverage x, each position scalp_deposit_share of
+    # scalp_paper_deposit (no reinvest, owner 28.10). Real trades ONE version, the best on paper (engine.real_version):
+    # before paper trades the best on the scalp_test_hours check no model saw, then the % of deposit since the launch,
+    # after scalp_pick_window_h the last scalp_pick_window_h hours; once versions have scalp_pick_min_trades trades only
+    # those compete and the real version changes only for a lead of scalp_pick_margin_pct % of deposit. Real uses the
+    # owner's own real settings (margin, leverage, «активные боты»). No break-even, no trailing (owner 28.10).
+    # The exit AI (scalp.py, one for all versions) may hold a trade up to scalp.EXIT_MAX_MIN (60) minutes. Decision rows
+    # every scalp_every_min minutes (4: every phase of the 5 and 15 minute candles).
+    entry_mode: Literal['scalp15', 'goals'] = 'scalp15'
+    scalp_hold_min: int = Field(15, ge=2, le=240)
+    scalp_stop_atr15: float = Field(2.0, gt=0)
+    scalp_stop_min_pct: float = Field(0.4, gt=0)
+    scalp_stop_max_pct: float = Field(10.0, gt=0)
+    scalp_loss_mult: float = Field(2.0, ge=1)
+    scalp_stop_mult: float = Field(3.0, ge=1)
+    scalp_min_pred_pct: float = 0.5
+    scalp_positions: int = Field(3, ge=1, le=10)
+    scalp_leverage: int = Field(5, ge=1, le=20)
+    scalp_deposit_share: float = Field(1 / 3, gt=0, le=1)
+    scalp_paper_deposit: float = Field(100.0, gt=0)     # paper account S: fixed deposit, the owner raises it himself
+    scalp_train_every_s: int = Field(1800, ge=600)
+    scalp_every_min: int = Field(4, ge=1)
+    scalp_test_hours: int = Field(48, ge=6)
+    scalp_days: list[int] = [7, 14, 30]
+    scalp_pick_window_h: float = Field(72, gt=0)
+    scalp_pick_min_trades: int = Field(30, ge=1)
+    scalp_pick_margin_pct: float = Field(1.0, ge=0)
+    scalp_decision_every_s: int = Field(60, ge=60)
+
+    def scalp(self) -> bool:
+        return self.entry_mode == 'scalp15'
+
+    def scalp_accounts(self) -> list[Account]:
+        """Paper accounts of «Скальп 15», one per version: S7, S14, S30 (accounts A and B keep their history, they no
+        longer open trades)."""
+        return [Account(name=f'S{d}', margin=round(self.scalp_paper_deposit * self.scalp_deposit_share, 4),
+                        leverage=self.scalp_leverage, max_positions=self.scalp_positions) for d in self.scalp_days]
+
+    def be_r(self) -> float:
+        """Break-even trigger in R; «Скальп 15» has none (far away = never reached)."""
+        return 1000.0 if self.scalp() else self.be_at_r
 
     def round_trip_cost(self) -> float:
         return 2 * (self.taker_fee + self.slippage)
