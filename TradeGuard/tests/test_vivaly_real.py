@@ -575,3 +575,31 @@ def test_trailing_exit_ai_moves_the_exchange_stop_only_tighter(setup):
         (t,) = r.store.trades('REAL')
         assert t['reason'] == 'TRAIL' and t['pnl'] > 0
     run(go())
+
+
+def test_order_not_visible_yet_is_asked_again_and_real_stays_on(setup, monkeypatch):
+    """28.10 GRASS: the close filled, the GET right after it said -2013 (Binance did not show the order yet) and new
+    real entries were stopped. Now a fresh order's -2013 is asked again for a few seconds."""
+    r, fake = setup
+    real_call = fake.call
+    misses = []
+
+    async def call(method, path, params=None, signed=True):
+        if path == '/fapi/v1/order' and method == 'GET' and fake.amt == 0 and len(misses) < 2:
+            misses.append(1)
+            raise LiveError(-2013)
+        return await real_call(method, path, params, signed)
+
+    fake.call = call
+    monkeypatch.setattr(real_mod, 'ORDER_LOOKUP_WAITS', (0, 0, 0, None))
+
+    async def go():
+        await r.connect('k', 's')
+        await r.arm(True)
+        assert await r.enter('ABCUSDT', 'LONG', 2.0, {'model': 'm'})
+        await r.ai_close('ABCUSDT')
+        assert len(misses) == 2 and fake.amt == 0 and r.armed and not r.state['intents']
+        await r.reconcile()
+        (t,) = r.store.trades('REAL')
+        assert t['reason'] == 'AI_EXIT' and r.armed
+    run(go())
