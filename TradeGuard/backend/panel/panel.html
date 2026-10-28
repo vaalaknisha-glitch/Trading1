@@ -374,7 +374,8 @@ function renderSum(){
     $('#sumAi').innerHTML=card('ИИ «Скальп 15»','aiin',!!m,
       (m?row('Модель',`<b>${esc(m.version||'—')}</b> · версии ${(m.days||[]).join(', ')} дн. · обучена ${dtm(m.trained)} · <span class="pos">в работе</span>`)
         :row('Состояние','ещё не обучен — первое обучение после загрузки истории'))+
-      (pk.days?row('Реал торгует',`${pk.days} дн. · ${esc(pk.why||'')}`):'')+
+      (set.scalp_real_versions==='all'?row('Реал торгует',`все версии (${(m&&m.days||[]).join(' / ')} дн.), прогноз выше ${num(set.scalp_real_min_pred_pct||0,1)} %`)
+        :pk.days?row('Реал торгует',`${pk.days} дн. · ${esc(pk.why||'')}`):'')+
       row('Лучший прогноз сейчас',sn.best==null?'—':`${sgp(sn.best)} · ${esc(coin(sn.symbol))} ${sn.side==='LONG'?'лонг':'шорт'} · вход от +${num(thr,1)} %${sn.above?` · выше порога ${sn.above}`:''}`)+
       row('Выход','ИИ каждую минуту, закрывает при прогнозе ниже 0, не дольше 60 мин'))
      +card('Обучение по расписанию','aiin',!(rep&&rep.error),

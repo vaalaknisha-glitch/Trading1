@@ -145,6 +145,8 @@ const realDays=s=>((s.scalp||{}).pick||{}).days||(((s.scalp||{}).days)||[7])[0];
 const ACC=s=>s.scalp?(VER||'S'+realDays(s)):'A';
 const isS=k=>/^S\d+$/.test(k),isSF=k=>k==='F'||isS(k);
 const accW=k=>k==='F'?'лучшая версия без порога':dayW(+k.slice(1));
+// owner 28.10: real takes the signals of all versions above scalp_real_min_pred_pct; «лучшая» marks the pick (F follows it)
+const allReal=s=>((s.settings||{}).scalp_real_versions)==='all';
 function pickVer(k){VER=k;TA=null;taN=-1;tick();}
 function accounts(s){
   const list=Object.entries(s.accounts).filter(([k])=>s.scalp?isSF(k):!isSF(k)).sort((a,b)=>s.scalp?(a[0]==='F')-(b[0]==='F')||a[0].slice(1)-b[0].slice(1):0);
@@ -152,7 +154,7 @@ function accounts(s){
   $('accounts').innerHTML=list.map(([name,a])=>{
     const st=a.settings,all=a.all,today=a.today;
     const free=name==='F',used=all.trades*st.margin,d=isS(name)?+name.slice(1):free?rd:null;
-    const head=d?`Скальп 15 · ${accW(name)} (бумага)${!free&&d===rd?'<span class="chip2 real">реал</span>':''}${free?`<div class="muted" style="font-size:12px;font-weight:400">сейчас ${dayW(rd)}, как реал · вход при любом прогнозе выше ${n(((s.settings||{}).scalp_free_min_pred_pct)||0,1)} % · депозит ${n((s.settings||{}).scalp_free_deposit,0)} USDT · только бумага</div>`:''}<div class="muted" style="font-size:12px;font-weight:400">${st.max_positions} × ${n(st.margin,2)} USDT, плечо ${n(st.leverage,0)}x${name===shown?' · сделки ниже':' · нажмите, чтобы увидеть сделки'}</div>`
+    const head=d?`Скальп 15 · ${accW(name)} (бумага)${!free&&d===rd?`<span class="chip2 real">${allReal(s)?'лучшая':'реал'}</span>`:''}${free?`<div class="muted" style="font-size:12px;font-weight:400">сейчас ${dayW(rd)} · вход при любом прогнозе выше ${n(((s.settings||{}).scalp_free_min_pred_pct)||0,1)} % · депозит ${n((s.settings||{}).scalp_free_deposit,0)} USDT · только бумага</div>`:''}<div class="muted" style="font-size:12px;font-weight:400">${st.max_positions} × ${n(st.margin,2)} USDT, плечо ${n(st.leverage,0)}x${name===shown?' · сделки ниже':' · нажмите, чтобы увидеть сделки'}</div>`
       :`Стратегия ${name}: ${n(st.margin,0)} USDT, плечо ${n(st.leverage,0)}x`;
     return `<div class="card${name===shown?' sel':''}"${d?` onclick="pickVer('${name}')" style="cursor:pointer"`:''}><h2>${head}</h2>
       <div class="big ${cls(all.pnl)}">${all.pnl>0?'+':''}${n(all.pnl)} USDT</div>
@@ -617,7 +619,7 @@ function scalpEntry(s){
   const span=pick.since?`с ${time(pick.since)}`:'с запуска';
   $('goals').innerHTML=days.length?`<div class="card"><h2>Версии «Скальп 15» <span class="muted">· бумага ${span}, проверка на последних ${th} ч (обучение ${time(r.started)})</span></h2><div class="scroll"><table class="narrow"><tr><th class="nm" title="Сколько последних дней истории видела эта версия ИИ при обучении">История</th><th title="Сделок этой версии на бумаге в окне выбора реала (с запуска, через 3 дня — за последние 3 дня)">Бумага: сделок</th><th title="Итог бумаги этой версии в том же окне, % от депозита ${NUM(set.scalp_paper_deposit||100)} USDT">Бумага: % депозита</th><th title="Итог бумажного счёта этой версии за всё время, USDT · число сделок">Бумага всего, USDT</th><th title="Сколько сделок версия открыла бы на последних ${th} ч, которых не видела: вход от порога каждую минуту, ${set.scalp_positions||10} мест, закрытие через ${set.scalp_hold_min||15} минут или по стопу">Проверка: сделок</th><th title="Сумма всех сделок проверки в % от депозита: плечо ${set.scalp_leverage||5}x, на сделку ${NUM(100*(set.scalp_deposit_share||0.1))} % депозита (1 % цены = ${NUM((set.scalp_leverage||5)*(set.scalp_deposit_share||0.1))} % депозита), после комиссий">Проверка: % депозита</th><th title="Средние по сделкам проверки, % от цены после комиссий: самая высокая точка прибыли и самая низкая точка, пока сделка была открыта (до ${set.scalp_hold_min||15} минут или до стопа; у сделки по стопу просадка = стоп)">Проверка: макс. плюс / макс. просадка, %</th><th title="Самый высокий прогноз этой версии по всем монетам в последнюю минуту; вход от +${NUM(thr)} %">Прогноз сейчас, %</th><th title="Сколько монет сейчас дают прогноз от +${NUM(thr)} %">Выше порога</th></tr>`+
     days.map(d=>{const v=V[d]||{},p=st[d]||{},a=((A['S'+d]||{}).all)||{},w=vs[d]||{};
-      return `<tr${d===rd?' class="best"':''}><td class="nm">${dayW(d)}${d===rd?'<span class="chip2 real">реал</span>':''}</td><td>${p.trades??'—'}</td><td>${p.trades?pc(p.pct):'—'}</td><td>${a.trades?sgn(a.pnl)+' · '+a.trades:'—'}</td>`+
+      return `<tr${d===rd?' class="best"':''}><td class="nm">${dayW(d)}${d===rd?`<span class="chip2 real">${allReal(s)?'лучшая':'реал'}</span>`:''}</td><td>${p.trades??'—'}</td><td>${p.trades?pc(p.pct):'—'}</td><td>${a.trades?sgn(a.pnl)+' · '+a.trades:'—'}</td>`+
         (v.skipped?`<td colspan="3" class="muted">пропущена: ${v.skipped}</td>`:`<td>${v.trades??'—'}</td><td>${v.trades?pc(v.deposit_pct):'—'}</td><td>${v.trades&&v.best_mean!=null?`${pc(v.best_mean)} / ${pc(v.worst_mean)}`:'—'}</td>`)+
         `<td>${pc(w.best)}</td><td>${w.above==null?'—':w.above}</td></tr>`;}).join('')+'</table></div></div>':'';
 }

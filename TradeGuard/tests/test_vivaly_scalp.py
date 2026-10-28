@@ -234,3 +234,40 @@ def test_real_follows_the_best_version_on_paper(tmp_path):
     # after 3 days only the last 72 h count: the old trades drop out, nobody has 30 trades -> best % of the window
     trades('S7', 1, 1.5, t0 + 80 * 3600)
     assert e.real_version(t0 + 80 * 3600 + 60)['days'] == 7
+
+
+def test_real_takes_every_version_above_zero_once_per_coin(tmp_path):
+    """Owner 28.10: real enters on the signals of all versions above 0 (no +0.5 % threshold); a coin wanted by several
+    versions goes once, with the higher prediction; 'best' keeps the old scheme (the picked version from +0.5 %)."""
+    import asyncio
+    from types import SimpleNamespace
+
+    class Real:
+        armed, client = True, object()
+
+        def __init__(self):
+            self.state, self.got = dict(positions={}), []
+
+        def free_slots(self):
+            return 5 - len(self.got)
+
+        async def enter(self, sym, side, stop_pct, decision):
+            self.got.append((sym, side, decision['days'], round(decision['expected_pct'], 2)))
+            return True
+
+    names = ['f1', 'm15_atr_14']
+    matrix = np.array([[0.9, 0.005], [-0.3, 0.005], [0.05, 0.005]], np.float32)
+    coins = ['AUSDT', 'BUSDT', 'CUSDT']
+    entry_names = ['f1', 'side', 'stop_pct']
+    t0 = 1_790_000_040
+    for mode, want in (('all', [('AUSDT', 'LONG', 7, 0.9), ('BUSDT', 'SHORT', 7, 0.3), ('CUSDT', 'LONG', 7, 0.05)]),
+                       ('best', [('AUSDT', 'LONG', 14, 0.54)])):
+        s = Settings(scalp_real_versions=mode)
+        (tmp_path / mode).mkdir()
+        e = scalp_engine(tmp_path / mode, s, dict(id='m1', version='v1', entries={7: Entry(), 14: Entry(0.6)}, exit=None,
+                                                  meta=dict(entries={7: entry_names, 14: entry_names},
+                                                            variants={'7': dict(total=-1.0), '14': dict(total=2.0)})))
+        e.real = Real()
+        e.feed = SimpleNamespace(now=lambda: t0, quotes={c: dict(bid=10.0, ask=10.01, t=t0) for c in coins})
+        asyncio.run(e.enter_scalp(t0, t0, coins, names, matrix, {}, []))
+        assert e.real.got == want, mode

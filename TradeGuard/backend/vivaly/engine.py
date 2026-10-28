@@ -604,8 +604,9 @@ class Engine:
         """«Скальп 15» entry round (owner 28.10, every minute): every version's entry AI (7 / 14 / 30 days) predicts the
         net result of a 15-minute trade for LONG and SHORT of every coin (its own hard stop: scalp.stop_pct); a coin's
         better side enters when the prediction is at least Settings.scalp_min_pred_pct, best first. Every version trades
-        on its own paper account S7 / S14 / S30 (3 positions, 5x, 1/3 of its deposit); real trades only the version
-        real_version picks, with the owner's real settings. One side per coin, longs and shorts on different coins."""
+        on its own paper account S7 / S14 / S30 (10 positions × 50 USDT, 5x), F trades the real_version pick on any expected
+        profit; real takes every version's signal above Settings.scalp_real_min_pred_pct (scalp_real_versions 'all',
+        owner 28.10; 'best': only the real_version pick from the threshold), with the owner's real settings. One side per coin, longs and shorts on different coins."""
         s, m = self.settings, self.model
         atr = matrix[:, names.index('m15_atr_14')] if 'm15_atr_14' in names else np.full(len(matrix), np.nan)
         stop = scalp.stop_pct(atr, s)
@@ -642,12 +643,13 @@ class Engine:
                 q = self.feed.quotes.get(sym)
                 main = best[i] >= s.scalp_min_pred_pct
                 free = d == real_days and s.scalp_free_min_pred_pct is not None and best[i] > s.scalp_free_min_pred_pct
-                if not (main or free) or not q or now - q['t'] > 10:
+                real = best[i] > s.scalp_real_min_pred_pct if s.scalp_real_versions == 'all' else main and d == real_days
+                if not (main or free or real) or not q or now - q['t'] > 10:
                     continue
                 decision = dict(named, days=d, expected_pct=float(best[i]), stop_pct=row['stop_pct'], long=row['long_best'],
                                 short=row['short_best'])
-                if main and d == real_days and self.real.armed:
-                    real_wanted.append((float(best[i]), sym, side, row['stop_pct'], decision))
+                if real and self.real.armed:
+                    real_wanted.append((float(best[i]), sym, side, row['stop_pct'], dict(decision)))
                 # owner 28.10: S<d> with the threshold; F (paper only) the real version on any expected profit
                 for account in ([f'S{d}'] if main else []) + (['F'] if free else []):
                     if account not in self.paper.accounts:
@@ -663,9 +665,13 @@ class Engine:
                                     shorts=int((pred[:, 1] >= s.scalp_min_pred_pct).sum()))
             if d == real_days:
                 table = rows
+        tried = set()            # owner 28.10: several versions may want one coin: the higher prediction goes first, once
         for value, sym, side, stop_pct, decision in sorted(real_wanted, key=lambda r: -r[0]):
             if not self.real.armed or self.real.free_slots() <= 0:
                 break
+            if sym in tried:
+                continue
+            tried.add(sym)
             try:
                 if await self.real.enter(sym, side, stop_pct, decision):
                     opened.append(dict(account='REAL', symbol=sym, side=side, stop_pct=stop_pct, expected_pct=round(value, 3)))
