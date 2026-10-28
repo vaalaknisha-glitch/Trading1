@@ -1828,7 +1828,8 @@ def expected_phases(kind):
         r = long_report()
         return dict(entry=r['seconds'], exit=0, runs=1) if r.get('seconds') else {}
     try:
-        with HISTORY.open('rb') as f:
+        # «Скальп 15» (owner 28.10) keeps its own history (scalp.HISTORY)
+        with (HOME / 'scalp_history.jsonl' if kind == 'scalp' else HISTORY).open('rb') as f:
             f.seek(0, 2)
             f.seek(max(0, f.tell() - 400_000))      # a line is ~30 KB: the last runs are at the end
             lines = f.read().decode('utf8', 'replace').splitlines()[1:]
@@ -1841,7 +1842,7 @@ def expected_phases(kind):
         except ValueError:
             continue
         t = r.get('timing') or {}
-        if r.get('kind', 'hourly') == 'hourly' and t.get('exit') and t.get('entry'):
+        if r.get('kind', 'hourly') == (kind or 'hourly') and t.get('exit') and t.get('entry'):
             runs.append(t)
             if len(runs) >= PROGRESS_RUNS:
                 break
@@ -1963,7 +1964,11 @@ def main():
     os.write(fd, str(os.getpid()).encode())
     os.close(fd)
     try:
-        if '--long' in sys.argv:
+        if Settings().scalp() and '--long' not in sys.argv:
+            # owner 28.10: «Скальп 15» replaces the entry goals 1-4 and the exit goals (kept below, switched off)
+            from . import scalp
+            report = scalp.run()
+        elif '--long' in sys.argv:
             i = sys.argv.index('--long')
             report = run_long(depth=int(sys.argv[i + 1]) if len(sys.argv) > i + 1 else 0)
         else:

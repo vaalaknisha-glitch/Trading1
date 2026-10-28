@@ -3,7 +3,8 @@
 Owner's parameters: margin per trade (USDT), leverage, «активные боты» = how many positions at once (max 10, always
 different coins). Default 10 USDT, 1x, 1. The AI never lowers leverage or margin: a trade whose AI stop is beyond
 liquidation is skipped. Every position has a stop on the exchange from the first second (the AI stop); at +1R it is
-moved to break-even (entry + both fees). The exit AI may close earlier. After a losing trade the coin is paused 1 h.
+moved to break-even (entry + both fees; not with «Скальп 15»). The exit AI may close earlier. After any trade the coin is
+paused 15 min (owner 28.10; was 1 h after a loss).
 
 Safety, as in the old real module (the old scanner's binance_live.py; its Binance client now lives in binance.py):
 - the key lives in memory (optionally DPAPI-saved on this PC, keystore.py); it is never logged or returned;
@@ -35,8 +36,9 @@ from . import keystore
 from .config import HOME, Settings
 from .paper import Store, stop_reason
 
-PAUSE_AFTER_LOSS_S = 3600
-PAUSE_AFTER_CLOSE_S = 900     # any close blocks the coin 15 min, a losing one 1 h (owner 27.10)
+# owner 28.10: any close blocks the coin 15 min, a loss too (was 1 h after a loss since 27.10; he stops the bot himself)
+PAUSE_AFTER_CLOSE_S = 900
+PAUSE_AFTER_LOSS_S = PAUSE_AFTER_CLOSE_S
 TRAIL_MIN_MOVE = 0.0002       # real.trail: smaller stop moves (fraction of the entry price) wait for the next minute
 ORDER_LOOKUP_WAITS = (0.3, 0.7, 2.0, None)   # resolve: pauses between GETs of a fresh order that Binance does not show yet
 REJECT_PAUSE_S = 900
@@ -44,7 +46,7 @@ FALLBACK_MMR = 0.025
 FINAL = ('FILLED', 'CANCELED', 'EXPIRED', 'REJECTED', 'EXPIRED_IN_MATCH')
 TEXT = {'BELOW_EXCHANGE_MINIMUM': 'объём меньше биржевого минимума', 'STOP_BEYOND_LIQUIDATION': 'стоп ИИ дальше ликвидации',
         'LEVERAGE_NOT_CONFIRMED': 'биржа не подтвердила плечо', 'NOT_ENOUGH_BALANCE': 'не хватает свободного баланса',
-        'SYMBOL_UNAVAILABLE': 'монета не торгуется', 'COIN_PAUSED': 'пауза по монете: 15 мин после сделки, 1 ч после убытка',
+        'SYMBOL_UNAVAILABLE': 'монета не торгуется', 'COIN_PAUSED': 'пауза по монете: 15 мин после любой сделки',
         'EXCHANGE_NOTIONAL_LIMIT': 'объём выше биржевого предела для этого плеча',
         'ORDER_REJECTED': 'биржа отклонила ордер входа, монета пропущена на 15 мин'}
 
@@ -423,7 +425,7 @@ class Real:
                  margin=ctx['margin'], leverage=ctx['leverage'], stop_pct=ctx['stop_pct'],
                  position_side=ctx.get('position_side', 'BOTH'),
                  stop=price * (1 - d * dist), initial_stop=price * (1 - d * dist),
-                 be_trigger=price * (1 + d * dist * s.be_at_r), be_stop=price * (1 + d * s.round_trip_cost()), be_on=False,
+                 be_trigger=price * (1 + d * dist * s.be_r()), be_stop=price * (1 + d * s.round_trip_cost()), be_on=False,
                  tick=ctx['tick'], step=ctx['step'], best=price, worst=price, decision=ctx['decision'], unrealized=0.0)
         self.state['positions'][symbol] = p
         self.save()

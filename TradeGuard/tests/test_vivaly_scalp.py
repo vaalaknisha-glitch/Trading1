@@ -1,0 +1,225 @@
+"""«Скальп 15» (owner 28.10.2026): entry label, exit cards, the training run, paper and real rules."""
+import json
+import numpy as np
+from backend.vivaly.bars import BarStore, COLS, C
+from backend.vivaly.config import Settings
+from backend.vivaly import scalp, train
+from test_vivaly import walk
+
+
+def flat(n=200, price=100.0):
+    t = 1_790_000_000 // 86400 * 86400 + 60 * np.arange(n)
+    x = np.full((n, len(COLS)), np.nan)
+    for k in ('open', 'high', 'low', 'close'):
+        x[:, C[k]] = price
+    x[:, C['spread_bps']] = 0.0
+    return t, x
+
+
+def test_entry_label_15_minutes_and_penalties():
+    s = Settings()
+    cost = s.round_trip_cost() * 100
+    t, x = flat()
+    x[11:, C['close']] = x[11:, C['open']] = x[11:, C['high']] = x[11:, C['low']] = 101.0   # +1 % after the entry
+    lab = scalp.entry_labels(t, x, x, np.array([10]), np.array([2.0]), s)
+    net, y, held = lab['LONG']
+    assert np.isclose(net[0], 1.0 - cost, atol=1e-4) and np.isclose(y[0], net[0]) and held[0] == 15
+    net, y, held = lab['SHORT']                         # a loss without the stop: x2
+    assert np.isclose(net[0], -1.0 - cost, atol=1e-4) and np.isclose(y[0], 2 * net[0], atol=1e-4)
+    t, x = flat()
+    x[13, C['low']] = 97.0                               # the long's 2 % stop at minute 3: x3
+    net, y, held = scalp.entry_labels(t, x, x, np.array([10]), np.array([2.0]), s)['LONG']
+    assert held[0] == 3 and np.isclose(net[0], -2.0 - cost, atol=1e-4) and np.isclose(y[0], 3 * net[0], atol=1e-4)
+    t, x = flat()
+    x[14, C['close']] = np.nan                           # an unknown minute inside the 15: no label
+    assert np.isnan(scalp.entry_labels(t, x, x, np.array([10]), np.array([2.0]), s)['LONG'][0][0])
+
+
+def test_stop_from_atr_is_clipped():
+    s = Settings()
+    got = scalp.stop_pct(np.array([0.0001, 0.01, 0.2, np.nan]), s)
+    assert np.allclose(got[:3], [0.4, 2.0, 10.0]) and np.isnan(got[3])
+
+
+def test_portfolio_three_slots_one_trade_per_coin_and_pause():
+    s = Settings()
+    times = np.array([0, 0, 0, 0, 0, 60, 900 + 60, 2000])
+    syms = np.array(['A', 'A', 'B', 'C', 'D', 'E', 'A', 'A'])
+    value = np.array([0.9, 0.8, 0.7, 0.6, 0.55, 0.9, 0.9, 0.9])
+    minutes = np.full(len(times), 15)
+    taken = scalp.portfolio(times, syms, value, minutes, s, 0.5)
+    # three at 0 (A once), none at 60 (full), A again only after its trade + 15 min pause (900 + 900 s)
+    assert list(taken) == [0, 2, 3, 7]
+
+
+def test_exit_cards_hold_minus_close_with_penalties(tmp_path):
+    s = Settings(history_days=1)
+    store = BarStore(tmp_path)
+    t, x = flat(3 * 1440)
+    up = np.arange(len(t)) > 2000
+    for k in ('open', 'high', 'low', 'close'):
+        x[up, C[k]] = 102.0                            # +2 % after minute 2000
+    x[:, C['volume']] = x[:, C['quote_volume']] = 1.0
+    store.write('XUSDT', t, x)
+    span = (int(t[0]), int(t[-1]) + 60)
+    item = ('XUSDT', np.array([t[1990] + 60]), np.array([1.0]), np.array([1.0]), np.array([0.7]), np.array([0]))
+    got = scalp.exit_coin(item, store, span, s, {'btc': None, 'eth': None})
+    names, f, state, label, tid, minute, now, hold, stopped = got
+    assert len(minute) == scalp.EXIT_MAX_MIN - 1 and not stopped.any()
+    early = minute < 10                                  # before the jump: closing misses +2 % -> positive label
+    assert (label[early] > 0).all() and np.allclose(label[minute >= 11], 0, atol=1e-4)
+    assert np.allclose(state[:, scalp.EXIT_STATE.index('pos_entry_pred')], 0.7)
+    assert len(names) == f.shape[1]
+
+
+def test_scalp_run_end_to_end(tmp_path, monkeypatch):
+    monkeypatch.setattr(scalp, 'FOLDER', tmp_path / 'models' / 'scalp')
+    monkeypatch.setattr(scalp, 'REPORT', tmp_path / 'scalp_training.json')
+    monkeypatch.setattr(scalp, 'HISTORY', tmp_path / 'scalp_history.jsonl')
+    monkeypatch.setattr(train, 'PROGRESS', tmp_path / 'train_progress.json')
+    monkeypatch.setattr(scalp, 'EXIT_DAYS', 2)
+    monkeypatch.setattr(scalp, 'EXIT_MIN_TRADES', 300)
+    monkeypatch.setattr(scalp, 'ROUNDS', 20)
+    store = BarStore(tmp_path / 'bars')
+    syms = ['BTCUSDT', 'ETHUSDT'] + [f'C{i}USDT' for i in range(6)]
+    for k, sym in enumerate(syms):
+        t, x = walk(6 * 1440, seed=k + 3)
+        x[:, C['spread_bps']] = 2.0
+        store.write(sym, t, x)
+    s = Settings(history_days=2, scalp_test_hours=12, scalp_min_pred_pct=-1.0, scalp_days=[1, 2])
+    r = scalp.run(s, store, now=int(t[-1]) + 60, universe=syms)
+    assert r.get('error') is None and r['version'] == 'v1' and r['best_test'] in (1, 2)
+    assert set(r['variants']) == {1, 2} and r['test_entry']['trades'] > 0
+    assert r['exit_cards']['rows'] > 0 and r['timing']['exit'] >= r['timing']['entry']
+    m = scalp.load()
+    assert set(m['entries']) == {1, 2} and set(m['meta']['entries']) == {1, 2}
+    assert m['exit'] is not None and m['meta']['exit_names'][-len(scalp.EXIT_STATE):] == scalp.EXIT_STATE
+    assert json.loads(scalp.REPORT.read_text(encoding='utf8'))['model'] == m['id']
+    assert scalp.run(s, store, now=int(t[-1]) + 60, universe=syms)['version'] == 'v2'
+
+
+def test_paper_accounts_per_version_and_wick_stop(tmp_path):
+    from backend.vivaly.paper import Paper, Store
+    s = Settings()
+    p = Paper(Store(tmp_path / 'v.sqlite'), s)
+    assert {'S7', 'S14', 'S30'} <= set(p.accounts) and s.min_listing_days == 30 and s.scalp_test_hours == 48
+    acc = p.accounts['S7']
+    assert (acc.margin, acc.leverage, acc.max_positions) == (round(100 / 3, 4), 5, 3)
+    pos = p.open('S7', 'XUSDT', 'LONG', 100.0, 100.0, 2.0, 1000.0, dict(target='scalp15'))
+    assert pos['be_trigger'] > 1e3                   # no break-even with «Скальп 15»
+    assert not p.bar('XUSDT', 960, 100, 100, 97, 1001)   # the minute began before the entry: its wick is older
+    closed = p.bar('XUSDT', 1020, 100, 100.2, 97.5, 1081)  # quotes kept coming, the wick still hits the stop
+    assert closed and closed[0]['reason'] == 'STOP' and np.isclose(closed[0]['exit'], pos['stop'] * (1 - s.slippage))
+
+
+def test_real_coin_pause_is_15_minutes_after_a_loss_too():
+    from backend.vivaly import real
+    assert real.PAUSE_AFTER_LOSS_S == real.PAUSE_AFTER_CLOSE_S == 900
+
+
+def scalp_engine(tmp_path, s, model):
+    from types import SimpleNamespace
+    from backend.vivaly.engine import Engine
+    from backend.vivaly.paper import Paper, Store
+    paper = Paper(Store(tmp_path / 'p.sqlite'), s)
+    e = Engine.__new__(Engine)
+    e.paper, e.store, e.pool, e.settings = paper, paper.store, None, s
+    e.real = SimpleNamespace(armed=False, state=dict(positions={}), client=None)
+    e.scalp_now, e.scalp_history, e.scalp_pick, e.errors = None, [], None, {}
+    e.model = model
+    e.load_model = lambda: None
+    e.round_log = lambda row: None
+    return e
+
+
+class Entry:              # columns: f1, side, stop -> f1 * side * scale
+    def __init__(self, scale=1.0):
+        self.scale = scale
+
+    def predict(self, x, num_threads=1):
+        return x[:, 0] * x[:, 1] * self.scale
+
+
+def test_engine_scalp_round_and_exit(tmp_path):
+    """Entry round: every version on its own paper account, best side per coin from +0.5 %, one trade per coin, the
+    best prediction kept for the panel; exit: the exit AI closes below 0, minute 60 closes anyway, old goals' trades
+    are retired."""
+    import asyncio
+    from types import SimpleNamespace
+
+    class Exit:
+        def __init__(self):
+            self.value = 0.2
+
+        def predict(self, x, num_threads=1):
+            return np.full(len(x), self.value)
+
+    s = Settings()
+    t0 = 1_790_000_040
+    names = ['f1', 'm15_atr_14']
+    matrix = np.array([[0.9, 0.005], [-0.7, 0.005], [0.2, 0.005], [0.8, np.nan]], np.float32)
+    coins = ['AUSDT', 'BUSDT', 'CUSDT', 'DUSDT']
+    quotes = {c: dict(bid=10.0, ask=10.01, t=t0) for c in coins}
+    ex = Exit()
+    entry_names = ['f1', 'side', 'stop_pct']
+    e = scalp_engine(tmp_path, s, dict(id='m1', version='v1', entries={7: Entry(), 14: Entry(0.6), 30: Entry(0.1)}, exit=ex,
+                                       meta=dict(entries={7: entry_names, 14: entry_names, 30: entry_names},
+                                                 variants={'7': dict(total=-1.0, top100=0.1), '14': dict(total=2.0, top100=0.0),
+                                                           '30': dict(skipped='100 строк')},
+                                                 exit_names=['f1'] + scalp.EXIT_STATE)))
+    now = [t0]
+    e.feed = SimpleNamespace(now=lambda: now[0], quotes=quotes)
+    paper = e.paper
+    e.market_row = lambda sym: (names, matrix[coins.index(sym)], 10.0, now[0])
+    asyncio.run(e.enter_scalp(t0, t0, coins, names, matrix, {}, []))
+    book = paper.positions['S7']
+    assert set(book) == {'AUSDT', 'BUSDT'} and book['AUSDT']['side'] == 'LONG' and book['BUSDT']['side'] == 'SHORT'
+    assert book['AUSDT']['stop_pct'] == 1.0 and book['AUSDT']['decision']['target'] == scalp.TARGET
+    assert set(paper.positions['S14']) == {'AUSDT'} and not paper.positions['S30']     # 0.54 / 0.42 and 0.09
+    assert book['AUSDT']['decision']['days'] == 7 and paper.positions['S14']['AUSDT']['decision']['days'] == 14
+    # no paper trades yet: real follows the best on the history check (14 days), the panel shows its predictions
+    assert e.scalp_pick['days'] == 14 and e.scalp_now['real_days'] == 14
+    assert np.isclose(e.scalp_now['best'], 0.54) and e.scalp_now['above'] == 1 and np.isclose(e.scalp_now['best_any'], 0.9)
+    assert e.scalp_now['versions']['7']['above'] == 2 and e.last_round['candidates'][0]['symbol'] == 'AUSDT'
+    paper.positions['A']['ZUSDT'] = dict(book['AUSDT'], symbol='ZUSDT', account='A', decision=dict(target='goal'))
+    assert e.from_old_model(paper.positions['A']['ZUSDT']) and not e.from_old_model(book['AUSDT'])
+    del paper.positions['A']['ZUSDT']
+    now[0] = t0 + 120
+    for q in quotes.values():
+        q['t'] = now[0]
+    asyncio.run(e.exits(t0 + 120))                       # holding pays: kept
+    assert set(book) == {'AUSDT', 'BUSDT'} and book['AUSDT']['exit_ai_pct'] == 0.2
+    ex.value = -0.1
+    book['BUSDT']['decision']['t'] = t0 - 3600          # an hour old: closed whatever the AI says
+    asyncio.run(e.exits(t0 + 120))
+    closed = {t['symbol']: t['reason'] for t in paper.store.trades('S7')}
+    assert not book and closed == {'AUSDT': 'AI_EXIT', 'BUSDT': 'TIME_60'}
+    assert not paper.positions['S14']
+
+
+def test_real_follows_the_best_version_on_paper(tmp_path):
+    """Owner 28.10: % of deposit since the launch (later the last 3 days); with 30 trades only those versions compete
+    and real changes only for a lead of at least 1 % of deposit."""
+    s = Settings()
+    names = ['f1', 'side', 'stop_pct']
+    e = scalp_engine(tmp_path, s, dict(id='m1', version='v1', entries={7: Entry(), 14: Entry(), 30: Entry()}, exit=None,
+                                       meta=dict(entries={7: names, 14: names, 30: names},
+                                                 variants={'30': dict(total=1.0, top100=0.2)})))
+    t0 = 1_790_000_000
+    assert e.real_version(t0)['days'] == 30                                     # the history check
+
+    def trades(account, n, pnl, t):
+        for k in range(n):
+            e.store.add_trade(dict(account=account, symbol='X', opened=t, closed=t + k, pnl=pnl))
+    trades('S7', 2, 0.5, t0 + 60)                       # +1 USDT = +1 % of the 100 USDT paper deposit
+    assert e.real_version(t0 + 3600)['days'] == 7 and 'нет 30 сделок' in e.scalp_pick['why']
+    trades('S14', 30, 0.1, t0 + 120)                    # +3 %, 30 trades: only S14 competes now
+    assert e.real_version(t0 + 7200)['days'] == 14
+    trades('S30', 30, 0.12, t0 + 180)                   # +3.6 %: ahead by 0.6 % < 1 %, real stays on 14
+    assert e.real_version(t0 + 7300)['days'] == 14 and 'остаёмся' in e.scalp_pick['why']
+    trades('S30', 5, 0.1, t0 + 240)                     # +4.1 %: ahead by 1.1 %
+    assert e.real_version(t0 + 7400)['days'] == 30
+    assert e.store.get('scalp_real_version')['days'] == 30
+    # after 3 days only the last 72 h count: the old trades drop out, nobody has 30 trades -> best % of the window
+    trades('S7', 1, 0.3, t0 + 80 * 3600)
+    assert e.real_version(t0 + 80 * 3600 + 60)['days'] == 7

@@ -12,7 +12,7 @@ from .config import HOME, ROOT, STOP_GRID_PCT, Settings, liquidation_distance
 from .feed import Feed
 from .paper import Paper, Store
 from .real import Real
-from . import features, labels, train, universe
+from . import features, labels, scalp, train, universe
 
 MINUTE = 60
 
@@ -96,6 +96,10 @@ class Engine:
         self.repaired = dict(coins=0, last=None)       # minutes reloaded from REST after stream drops (gap_repair)
         self.started = time.time()
         self.trainer = None
+        # owner 28.10 («Скальп 15»): the best prediction of every entry round, so a quiet market shows on the panel
+        self.scalp_now = None
+        self.scalp_history = []
+        self.scalp_pick = None                         # which version real trades and why (real_version)
 
     # ------------------------------------------------------------------ callbacks from the feed
     def on_quote(self, s, bid, ask, now):
@@ -404,6 +408,8 @@ class Engine:
 
     # ------------------------------------------------------------------ AI
     def load_model(self):
+        if self.settings.scalp():
+            return self.load_scalp()
         p = train.MODELS / 'champion.json'
         if not p.exists():
             return
@@ -425,6 +431,25 @@ class Engine:
                               exit_trail=meta.get('exit_trail') if exit_ is not None else None)
             self.model_stamp = stamp
             self.store.event('MODEL', dict(id=cid, exit_mode=meta.get('exit_mode')))
+        except Exception as exc:
+            self.errors['model'] = type(exc).__name__ + ': ' + str(exc)[:160]
+
+    def load_scalp(self):
+        """«Скальп 15» models (scalp.FOLDER), reloaded when training writes a new version."""
+        p = scalp.FOLDER / 'champion.json'
+        if not p.exists():
+            return
+        stamp = p.stat().st_mtime
+        if stamp == self.model_stamp:
+            return
+        try:
+            got = scalp.load()
+            if not got:
+                return
+            self.model = dict(got, exit_threshold=0.0, target=scalp.TARGET, target_title=scalp.TITLE, recipe=scalp.TARGET,
+                              gate=None, exit_goal='scalp' if got['exit'] is not None else 'TIME', exit_trail=None)
+            self.model_stamp = stamp
+            self.store.event('MODEL', dict(id=got['id'], version=got.get('version'), target=scalp.TARGET))
         except Exception as exc:
             self.errors['model'] = type(exc).__name__ + ': ' + str(exc)[:160]
 
@@ -502,6 +527,8 @@ class Engine:
         names = got[0][1][0]
         matrix = np.vstack([r[1] for _, r in got])
         names, matrix = features.cross_section(names, matrix, np.full(len(matrix), boundary))
+        if self.settings.scalp():
+            return await self.enter_scalp(boundary, started, [s for s, _ in got], names, matrix, info, retired)
         meta = self.model['meta']
         # the model uses part of the computed features (those known in its training rows), found by name
         pred = train.entry_predict(self.model['entry'], meta['names'], names, matrix)
@@ -573,9 +600,143 @@ class Engine:
                             real=sum(1 for o in opened if o['account'] == 'REAL'), retired=len(retired),
                             seconds=round(time.time() - started, 1), **info))
 
+    async def enter_scalp(self, boundary, started, coins, names, matrix, info, retired):
+        """«Скальп 15» entry round (owner 28.10, every minute): every version's entry AI (7 / 14 / 30 days) predicts the
+        net result of a 15-minute trade for LONG and SHORT of every coin (its own hard stop: scalp.stop_pct); a coin's
+        better side enters when the prediction is at least Settings.scalp_min_pred_pct, best first. Every version trades
+        on its own paper account S7 / S14 / S30 (3 positions, 5x, 1/3 of its deposit); real trades only the version
+        real_version picks, with the owner's real settings. One side per coin, longs and shorts on different coins."""
+        s, m = self.settings, self.model
+        atr = matrix[:, names.index('m15_atr_14')] if 'm15_atr_14' in names else np.full(len(matrix), np.nan)
+        stop = scalp.stop_pct(atr, s)
+        ok = np.isfinite(stop)
+        preds = {}
+        for d, booster in sorted(m['entries'].items()):
+            pred = np.full((len(matrix), 2), -np.inf)
+            if ok.any():
+                p = scalp.predict(booster, m['meta']['entries'][d], names, matrix[ok], stop[ok])
+                if p is None:
+                    continue
+                pred[ok] = p
+            preds[d] = pred
+        if not preds:
+            self.last_round = dict(t=boundary, candidates=[], opened=[], note='модель обучена на других признаках: ждём переобучения')
+            return
+        now = self.feed.now()
+        pick = self.real_version(now)
+        real_days = pick['days'] if pick['days'] in preds else min(preds)
+        named = dict(model=m['id'], version=m.get('version'), recipe=scalp.TARGET, target=scalp.TARGET, t=boundary)
+        opened, real_wanted, versions, table = [], [], {}, []
+        for d, pred in preds.items():
+            best = pred.max(1)
+            rows = []
+            for i in np.argsort(-best):
+                if not np.isfinite(best[i]):
+                    continue
+                sym = coins[i]
+                side = 'LONG' if pred[i, 0] >= pred[i, 1] else 'SHORT'
+                row = dict(symbol=sym, side=side, stop_pct=round(float(stop[i]), 3), expected_pct=round(float(best[i]), 3),
+                           long_best=round(float(pred[i, 0]), 3), short_best=round(float(pred[i, 1]), 3),
+                           versions={str(k): round(float(v[i].max()), 3) for k, v in preds.items()})
+                rows.append(row)
+                q = self.feed.quotes.get(sym)
+                if best[i] < s.scalp_min_pred_pct or not q or now - q['t'] > 10:
+                    continue
+                decision = dict(named, days=d, expected_pct=float(best[i]), stop_pct=row['stop_pct'], long=row['long_best'],
+                                short=row['short_best'])
+                if d == real_days and self.real.armed:
+                    real_wanted.append((float(best[i]), sym, side, row['stop_pct'], decision))
+                account = f'S{d}'
+                if account not in self.paper.accounts:
+                    continue
+                got = self.paper.open(account, sym, side, q['bid'], q['ask'], row['stop_pct'], now, decision)
+                if got:
+                    opened.append(dict(account=account, symbol=sym, side=side, stop_pct=got['stop_pct'],
+                                       expected_pct=row['expected_pct']))
+            top = rows[0] if rows else None
+            versions[str(d)] = dict(best=top['expected_pct'] if top else None, symbol=top['symbol'] if top else None,
+                                    side=top['side'] if top else None, above=int((best >= s.scalp_min_pred_pct).sum()),
+                                    longs=int((pred[:, 0] >= s.scalp_min_pred_pct).sum()),
+                                    shorts=int((pred[:, 1] >= s.scalp_min_pred_pct).sum()))
+            if d == real_days:
+                table = rows
+        for value, sym, side, stop_pct, decision in sorted(real_wanted, key=lambda r: -r[0]):
+            if not self.real.armed or self.real.free_slots() <= 0:
+                break
+            try:
+                if await self.real.enter(sym, side, stop_pct, decision):
+                    opened.append(dict(account='REAL', symbol=sym, side=side, stop_pct=stop_pct, expected_pct=round(value, 3)))
+            except Exception as exc:
+                self.real.error(exc)
+                break
+        top = table[0] if table else None
+        above = versions[str(real_days)]['above']
+        overall = max((v['best'] for v in versions.values() if v['best'] is not None), default=None)
+        self.scalp_now = dict(t=boundary, best=top['expected_pct'] if top else None, symbol=top['symbol'] if top else None,
+                              side=top['side'] if top else None, threshold=s.scalp_min_pred_pct, above=above,
+                              longs=versions[str(real_days)]['longs'], shorts=versions[str(real_days)]['shorts'],
+                              coins=len(coins), real_days=real_days, best_any=overall, versions=versions)
+        self.scalp_history = (self.scalp_history + [[boundary, self.scalp_now['best'], overall]])[-240:]
+        self.last_round = dict(t=boundary, candidates=table[:30], opened=opened, coins=len(coins), retired=retired,
+                               above_edge=above, note=None, real_days=real_days, **info)
+        self.round_log(dict(boundary=boundary, coins=len(coins), opened=len(opened), best=self.scalp_now['best'],
+                            best_any=overall, real_days=real_days,
+                            real=sum(1 for o in opened if o['account'] == 'REAL'), retired=len(retired),
+                            seconds=round(time.time() - started, 1), **info))
+
+    def real_version(self, now):
+        """Which «Скальп 15» version real trades (owner 28.10): before any paper trade the best on the training's
+        check of the last scalp_test_hours; then the most % of deposit on paper since the launch (after
+        scalp_pick_window_h: over the last scalp_pick_window_h hours). Once versions have scalp_pick_min_trades trades
+        in that window only they compete, and the real version changes only when another leads it by at least
+        scalp_pick_margin_pct % of deposit. The choice is kept in the store (kv scalp_real_version)."""
+        s, m = self.settings, self.model
+        have = sorted(m['entries'])
+        launch = self.store.get('scalp_launch')
+        if not launch:
+            launch = now
+            self.store.set('scalp_launch', launch)
+        since = max(launch, now - s.scalp_pick_window_h * 3600)
+        stats = {}
+        for d in have:
+            st = self.store.summary(f'S{d}', since)
+            stats[d] = dict(trades=st['trades'], pnl=st['pnl'], pct=round(100 * st['pnl'] / s.scalp_paper_deposit, 3))
+        old = self.store.get('scalp_real_version') or {}
+        current = old.get('days') if old.get('days') in have else None
+        if not any(st['trades'] for st in stats.values()):
+            checks = m['meta'].get('variants') or {}
+            scored = {d: checks.get(str(d)) or checks.get(d) for d in have}
+            scored = {d: v for d, v in scored.items() if v and 'skipped' not in v}
+            pick = max(scored, key=lambda d: scalp.variant_score(scored[d])) if scored else have[0]
+            why = f'проверка на истории {s.scalp_test_hours} ч (сделок на бумаге ещё нет)'
+        else:
+            enough = [d for d in have if stats[d]['trades'] >= s.scalp_pick_min_trades]
+            lead = max(enough or have, key=lambda d: stats[d]['pct'])
+            hours = (now - since) / 3600
+            span = f'за {hours:.0f} ч' if hours < s.scalp_pick_window_h - 0.5 else f'за последние {s.scalp_pick_window_h:.0f} ч'
+            if enough and current in enough and lead != current \
+                    and stats[lead]['pct'] - stats[current]['pct'] < s.scalp_pick_margin_pct:
+                pick = current
+                why = f'{span}: лидер {lead} дн. впереди меньше чем на {s.scalp_pick_margin_pct:g} % депозита, остаёмся'
+            else:
+                pick = lead
+                why = (f'больше всего % депозита на бумаге {span}' + ('' if enough else
+                       f' (пока ни у одной версии нет {s.scalp_pick_min_trades} сделок)'))
+        pick = int(pick)
+        if pick != old.get('days'):
+            self.store.set('scalp_real_version', dict(days=pick, t=now, why=why))
+            self.store.event('REAL_VERSION', dict(days=pick, why=why, stats=stats))
+        self.scalp_pick = dict(days=pick, why=why, since=since, stats={str(d): v for d, v in stats.items()},
+                               min_trades=s.scalp_pick_min_trades, margin_pct=s.scalp_pick_margin_pct)
+        return self.scalp_pick
+
     def from_old_model(self, p):
         """Was the trade opened by an entry model older than the working one (settings.new_model_close)?"""
         mode, d = self.settings.new_model_close, p.get('decision') or {}
+        if self.settings.scalp():
+            # owner 28.10: trades of the old goals are closed once; a new «Скальп 15» version keeps the open trades
+            # (they last at most an hour and its exit AI manages them)
+            return d.get('target') != scalp.TARGET
         if mode == 'off' or not self.model:
             return False
         if mode == 'recipe':
@@ -736,8 +897,62 @@ class Engine:
             for p in book.values():
                 p['exit_by'] = by
 
+    async def exits_scalp(self, boundary=None):
+        """«Скальп 15» exit (owner 28.10): every minute the exit AI's prediction of holding to the end minus closing now
+        (after fees, with its penalties); below 0 -> closed at market. After scalp.EXIT_MAX_MIN minutes the trade is
+        closed anyway. No trailing, no break-even; the hard stop (paper / exchange) stays as protection."""
+        m, now = self.model, self.feed.now()
+        self.mark_exit(dict(goal='scalp' if m['exit'] is not None else 'TIME', version=m.get('version')))
+        books = list(self.paper.positions.items()) + [('REAL', self.real.state['positions'])]
+        held = sorted({sym for _, book in books for sym, p in book.items()
+                       if (p.get('decision') or {}).get('target') == scalp.TARGET and not p.get('closing')})
+        loop = asyncio.get_running_loop()
+        rows = dict(zip(held, await asyncio.gather(*(loop.run_in_executor(self.pool, self.market_row, s) for s in held))))
+        decisions, cost = [], self.settings.round_trip_cost()
+        for account, book in books:
+            for sym, p in list(book.items()):
+                d0 = p.get('decision') or {}
+                if d0.get('target') != scalp.TARGET or p.get('closing'):
+                    continue
+                q = self.feed.quotes.get(sym)
+                if not q or now - q['t'] > 10:
+                    continue
+                age = round(((boundary or now) - (d0.get('t') or p['opened'])) / 60)
+                d = 1 if p['side'] == 'LONG' else -1
+                base = (p.get('fair_entry') or p['entry']) if account != 'REAL' else p['entry']
+                mid = (q['bid'] + q['ask']) / 2
+                hold, reason = None, None
+                if age >= scalp.EXIT_MAX_MIN:
+                    reason = 'TIME_60'
+                elif m['exit'] is not None and age >= 1 and rows.get(sym) is not None:
+                    names, vec, _, _ = rows[sym]
+                    rel = lambda price: (d * (price / base - 1) - cost) * 100
+                    state = [rel(mid), age, max(rel(p['best']), rel(mid)), min(rel(p['worst']), rel(mid)),
+                             float(d0.get('expected_pct') or 0), d, p['stop_pct'], (d * (mid / base - 1) + p['stop_pct'] / 100) * 100]
+                    out = scalp.exit_predict(m['exit'], m['meta']['exit_names'], names, vec, np.array(state, np.float32))
+                    if out is not None:
+                        hold = float(out[0])
+                        p['exit_ai_pct'] = round(hold, 3)
+                        reason = 'AI_EXIT' if hold < 0 else None
+                decisions.append(dict(account=account, symbol=sym, minute=age, hold_value_pct=None if hold is None else round(hold, 3),
+                                      action='CLOSE' if reason else 'HOLD', reason=reason))
+                if not reason:
+                    continue
+                if account == 'REAL':
+                    try:
+                        await self.real.ai_close(sym, reason)
+                    except Exception as exc:
+                        self.real.error(exc)
+                else:
+                    trade = self.paper.close(account, sym, q['bid'] if d == 1 else q['ask'], reason, now)
+                    self.store.event('CLOSE', trade)
+        self.last_exit = dict(t=now, decisions=decisions, note=None if m['exit'] is not None else
+                              'ИИ выхода ещё не обучен: закрытие по стопу или через 60 минут')
+
     async def exits(self, boundary=None):
         self.load_model()
+        if self.settings.scalp() and self.model:
+            return await self.exits_scalp(boundary)
         if not self.model or self.model['exit'] is None:
             self.mark_exit(self.model and dict(goal='RULE', version=self.model.get('version')))
             self.last_exit = dict(t=self.feed.now(), decisions=[], note='выход по стопу и безубытку (ИИ выхода не лучше правила)')
@@ -823,7 +1038,8 @@ class Engine:
                 await self.exits(boundary)
             except Exception as exc:
                 self.errors['exit'] = type(exc).__name__ + ': ' + str(exc)[:160]
-            if boundary % self.settings.decision_every_s == 0:
+            every = self.settings.scalp_decision_every_s if self.settings.scalp() else self.settings.decision_every_s
+            if boundary % every == 0:
                 try:
                     await self.decide(boundary)
                 except Exception as exc:
@@ -837,24 +1053,26 @@ class Engine:
                 # try again in 10 minutes instead of the next hour / 6 h (27.10)
                 if self.trainer is not None and self.trainer.poll() == train.BUSY:
                     long = self.training.get('kind') == 'long'
-                    wait = 6 * 3600 if long else self.settings.train_every_s
+                    wait = 6 * 3600 if long else (self.settings.scalp_train_every_s if self.settings.scalp() else self.settings.train_every_s)
                     self.training['long_last_start' if long else 'last_start'] = time.time() - wait + 600
                     self.trainer = None
                 # owner 27.10: a training started by hand (or left from before a restart) holds train.lock too: show it as
                 # running and do not start another one beside it
                 outside = not running and train.lock_holder_alive()
                 if outside and not self.training.get('outside'):
-                    self.training['kind'] = 'hourly'
+                    self.training['kind'] = 'scalp' if self.settings.scalp() else 'hourly'
                 self.training['outside'] = outside
                 running = running or outside
                 self.training['running'] = running
-                due = not self.training['last_start'] or time.time() - self.training['last_start'] >= self.settings.train_every_s
+                # owner 28.10: «Скальп 15» trains every 30 min (scalp_train_every_s), not more often when nothing traded
+                every = self.settings.scalp_train_every_s if self.settings.scalp() else self.settings.train_every_s
+                due = not self.training['last_start'] or time.time() - self.training['last_start'] >= every
                 # long variants (60 ... 360 days): every settings.long_every_s (12 h), and as soon as another 30 days of history are loaded
                 # for 90 % of the coins (one attempt per 6 h at most)
                 last_long = train.long_report()
                 ready = self.deep.get('days_ready', 0)
                 self.training['long_off'] = not self.settings.long_training
-                long_due = (self.settings.long_training and ready >= 60 and time.time() - self.training.get('long_last_start', 0) >= 6 * 3600
+                long_due = (self.settings.long_training and not self.settings.scalp() and ready >= 60 and time.time() - self.training.get('long_last_start', 0) >= 6 * 3600
                             and (time.time() - last_long.get('started', 0) >= self.settings.long_every_s
                                  or ready // 30 > last_long.get('depth', 0) // 30))
                 if not running and (due or long_due) and self.backfill['state'] == 'READY':
@@ -864,10 +1082,12 @@ class Engine:
                     args = [sys.executable, '-m', 'backend.vivaly.train'] + (['--long', str(ready)] if long_due else [])
                     self.trainer = subprocess.Popen(args, cwd=str(ROOT), stdout=log, stderr=log, creationflags=flags)
                     self.training['long_last_start' if long_due else 'last_start'] = time.time()
-                    self.training['kind'] = 'long' if long_due else 'hourly'
+                    self.training['kind'] = 'long' if long_due else 'scalp' if self.settings.scalp() else 'hourly'
                 if train.LONG_REPORT.exists():
                     self.training['long_report'] = json.loads(train.LONG_REPORT.read_text(encoding='utf8'))
-                if train.REPORT.exists():
+                if self.settings.scalp():
+                    self.training['last_report'] = scalp.last_report()
+                elif train.REPORT.exists():
                     self.training['last_report'] = json.loads(train.REPORT.read_text(encoding='utf8'))
             except Exception as exc:
                 self.errors['train'] = type(exc).__name__ + ': ' + str(exc)[:160]
@@ -920,11 +1140,17 @@ class Engine:
                     ws_errors=self.feed.last_error, ws_url=self.feed.ws_url, feed_errors=dict(self.feed.errors), errors=self.errors,
                     feed_health=dict(self.feed.health(self.universe), repaired=self.repaired),
                     model=dict(id=m['id'], exit_mode=m['meta'].get('exit_mode'), entry_variant=m['meta'].get('entry_variant'),
-                               trained=m['meta'].get('trained'), features=len(m['meta']['names']),
+                               trained=m['meta'].get('trained'),
+                               features=len(m['meta']['names']) if 'names' in m['meta'] else
+                               max((len(v) for v in m['meta'].get('entries', {}).values()), default=0),
+                               days=sorted(m['entries']) if 'entries' in m else None,
                                exit_threshold=m.get('exit_threshold'), version=m.get('version'), recipe=m.get('recipe'),
                                target=m.get('target'), target_title=m.get('target_title'), exit_goal=m.get('exit_goal')) if m else None,
                     # owner 28.10: the running training's phase and step for the panel's progress bar
                     training=dict(self.training, progress=train.read_progress() if self.training.get('running') else None),
+                    scalp=dict(now=self.scalp_now, history=self.scalp_history, exit_max_min=scalp.EXIT_MAX_MIN,
+                               title=scalp.TITLE, pick=self.scalp_pick, days=list(self.settings.scalp_days),
+                               launch=self.store.get('scalp_launch')) if self.settings.scalp() else None,
                     accounts=accounts,
                     real=dict(connected=self.real.client is not None, armed=self.real.armed, note=self.real.note,
                               positions=len(self.real.state['positions']), settings=self.real.limits.model_dump()), last_round=self.last_round, last_exit=self.last_exit,

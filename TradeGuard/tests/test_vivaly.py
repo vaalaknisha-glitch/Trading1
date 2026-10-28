@@ -8,6 +8,17 @@ from backend.vivaly.paper import Paper, Store
 from backend.vivaly.engine import Ring
 
 
+@pytest.fixture(autouse=True)
+def goals_mode():
+    """These tests cover the entry / exit goals, switched off by «Скальп 15» (owner 28.10): run them in 'goals' mode."""
+    field = Settings.model_fields['entry_mode']
+    field.default = 'goals'
+    Settings.model_rebuild(force=True)
+    yield
+    field.default = 'scalp15'
+    Settings.model_rebuild(force=True)
+
+
 def walk(n=12000, seed=1):
     rng = np.random.default_rng(seed)
     t = 1_790_000_000 // 86400 * 86400 + 60 * np.arange(n)

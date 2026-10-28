@@ -337,9 +337,11 @@ function renderSum(){
     tile(sndOn?!snd.play_error:null,'Звук при сделках',sndOn?'включён':'выключен'),
   ].join('');
   // strategies = paper accounts of the new AI
-  const accs=v?Object.entries(v.accounts||{}):[];
+  // owner 28.10: with «Скальп 15» every version trades on its own paper account S7 / S14 / S30; A and B keep their history
+  const isS=n=>/^S\d+$/.test(n),realD=v&&v.scalp?((v.scalp.pick||{}).days||null):null;
+  const accs=v?Object.entries(v.accounts||{}).filter(([n])=>v.scalp?isS(n):!isS(n)).sort((a,b)=>v.scalp?a[0].slice(1)-b[0].slice(1):0):[];
   $('#sumAcc').innerHTML=accs.length?accs.map(([n,a])=>{const s=a.settings,all=a.all,t=a.today,used=all.trades*s.margin;
-    return card(`Стратегия ${n}: ${num(s.margin,0)} USDT, плечо ${num(s.leverage,0)}x`,'ai',!!v&&!Object.keys(v.errors||{}).length,
+    return card(isS(n)?`Скальп 15 · ${n.slice(1)} дн.${+n.slice(1)===realD?' · реал':''}: ${s.max_positions} × ${num(s.margin,2)} USDT, ${num(s.leverage,0)}x`:`Стратегия ${n}: ${num(s.margin,0)} USDT, плечо ${num(s.leverage,0)}x`,'ai',!!v&&!Object.keys(v.errors||{}).length,
       `<div class="big">${sgn(all.pnl)}</div>`+
       row('В среднем на сделку',used?sgp(all.pnl/used*100)+' от маржи':'—')+
       row('Сделки',dealsLine(all))+
@@ -362,11 +364,24 @@ function renderSum(){
     row('Плечо',rs.leverage==null?'—':rs.leverage+'x, '+(rs.margin_mode==='CROSSED'?'кросс':'изолированная'))+
     row('После стопа',rs.stop_after_stop?'остановить бота':'продолжать')+
     row('Сделок одновременно',rs.active_bots??'—')+
-    row('Вход и выход','ИИ сканера, стоп на бирже, безубыток после +1R'));
+    row('Вход и выход',v&&v.scalp?`«Скальп 15»${realD?`, версия ${realD} дн. (лучшая на бумаге)`:''}: выход ИИ каждую минуту, не дольше 60 мин, стоп на бирже`:'ИИ сканера, стоп на бирже, безубыток после +1R'));
   // AI and training
   const tr=v&&v.training||{}, rep=tr.last_report, set=v&&v.settings||{};
-  const every=Math.round((set.train_every_s||3600)/60);
-  const next=tr.running?'идёт сейчас':tr.last_start?'около '+hm(tr.last_start+(set.train_every_s||3600)):bf.state==='READY'?'в течение минуты':'после загрузки истории монет';
+  const evS=v&&v.scalp?set.scalp_train_every_s||1800:set.train_every_s||3600,every=Math.round(evS/60);
+  const next=tr.running?'идёт сейчас':tr.last_start?'около '+hm(tr.last_start+evS):bf.state==='READY'?'в течение минуты':'после загрузки истории монет';
+  if(v&&v.scalp){const sn=v.scalp.now||{},pk=v.scalp.pick||{},te=((rep||{}).variants||{})[pk.days]||(rep||{}).test_entry||{},thr=set.scalp_min_pred_pct;
+    $('#sumAi').innerHTML=card('ИИ «Скальп 15»','aiin',!!m,
+      (m?row('Модель',`<b>${esc(m.version||'—')}</b> · версии ${(m.days||[]).join(', ')} дн. · обучена ${dtm(m.trained)} · <span class="pos">в работе</span>`)
+        :row('Состояние','ещё не обучен — первое обучение после загрузки истории'))+
+      (pk.days?row('Реал торгует',`${pk.days} дн. · ${esc(pk.why||'')}`):'')+
+      row('Лучший прогноз сейчас',sn.best==null?'—':`${sgp(sn.best)} · ${esc(coin(sn.symbol))} ${sn.side==='LONG'?'лонг':'шорт'} · вход от +${num(thr,1)} %${sn.above?` · выше порога ${sn.above}`:''}`)+
+      row('Выход','ИИ каждую минуту, закрывает при прогнозе ниже 0, не дольше 60 мин'))
+     +card('Обучение по расписанию','aiin',!(rep&&rep.error),
+      row('Расписание',`каждые ${every} минут, все версии сразу`)+
+      row('Последнее',rep?`${dtm(rep.started)} · ${rep.error?'<span class="neg">'+esc(rep.error)+'</span>':esc(rep.result||'')}`:'ещё не было')+
+      row(`Проверка ${set.scalp_test_hours||48} ч`,te.trades?`${te.trades} сд. · в среднем ${sgp(te.mean)} · ${sgp(te.deposit_pct)} депозита`:'сделок не было'+(te.top100!=null?` · лучшие 100 прогнозов в среднем ${sgp(te.top100)}`:''))+
+      row('Следующее',next));
+  }else
   $('#sumAi').innerHTML=card('Модель ИИ','aiin',v?!!m:false,
     (m?row('Текущая модель',modelText(m,dtm))+row('Стоп',stopText(set))+row('Выход ИИ',exitText(m))
       :row('Состояние',v?'ещё не обучен — первое обучение после загрузки истории':'сканер не отвечает'))
@@ -378,7 +393,17 @@ function renderSum(){
   // settings of the scanner
   const S=set, f=x=>num(x*100,3).replace(/0+$/,'').replace(/,$/,'');
   const it=(k,v)=>`<div><span>${k}</span><b style="font-size:14px;font-weight:500">${v}</b></div>`;
-  $('#sumSet').innerHTML=v?[
+  $('#sumSet').innerHTML=v&&v.scalp?[
+    it('Монеты',`топ-${S.universe_size} по волатильности${S.min_turnover_usdt?`, оборот от ${num(S.min_turnover_usdt/1e6,0)} млн USDT в сутки`:''}, в листинге от ${S.min_listing_days} дн.`),
+    it('Цель ИИ входа',`«Скальп 15»: итог сделки через ${S.scalp_hold_min} мин после комиссий`),
+    it('Порог входа',`прогноз от +${num(S.scalp_min_pred_pct,1)} %, каждую минуту`),
+    it('Стоп',`${num(S.scalp_stop_atr15,0)} ATR(15м), от ${num(S.scalp_stop_min_pct,1)} до ${num(S.scalp_stop_max_pct,0)} %`),
+    it('Бумага',`${(S.scalp_days||[]).length} счёта (${(S.scalp_days||[]).join(' / ')} дн.), на каждом ${S.scalp_positions} сделки, ${num(S.scalp_leverage,0)}x, по 1/3 от ${num(S.scalp_paper_deposit,0)} USDT`),
+    it('Реал',`лучшая версия по бумаге: ${S.scalp_pick_min_trades}+ сделок, смена при перевесе от ${num(S.scalp_pick_margin_pct,0)} % депозита, окно ${num((S.scalp_pick_window_h||72)/24,0)} дня`),
+    it('Выход','ИИ каждую минуту, максимум 60 мин; без трейлинга и безубытка'),
+    it('Пауза монеты',`${Math.round((S.pause_after_close_s||0)/60)} мин после любой сделки`),
+    it('Комиссии',`${f(S.taker_fee)} % + проскальзывание ${f(S.slippage)} % на сторону`),
+  ].join(''):v?[
     it('Монеты',`топ-${S.universe_size} по волатильности${S.min_turnover_usdt?`, оборот от ${num(S.min_turnover_usdt/1e6,0)} млн USDT в сутки`:''}`),
     it('Вход',`ИИ, каждые ${Math.round((S.decision_every_s||300)/60)} минут`),
     it('Порог входа',`от +${num(S.min_edge_pct,2)} % после комиссий`),
@@ -506,12 +531,12 @@ const RERR={ALREADY_CONNECTED:'Ключ уже подключён.',CONNECT_KEY_
   INVALID_SETTINGS:'Неверное значение параметра.',KEY_AND_SECRET_TOGETHER:'Введите и API Key, и Secret.',FORBIDDEN:'Запрос отклонён: откройте пульт через «Vivaly BOT».',
   NETWORK:'Нет связи с Binance.',INVALID_KEY:'Binance не принял ключ.',IP_NOT_ALLOWED:'Ключ привязан к другому IP.'};
 const rErr=e=>{const k=Object.keys(RERR).find(k=>String(e).includes(k));return k?RERR[k]:String(e||'Ошибка');};
-const PH_IN='Прогноз ИИ входа в момент входа: сколько заработает вся сделка, % от цены после комиссий, если держать до стопа или безубытка (горизонт до 6 ч)',
-  PH_LEFT='Прогноз ИИ выхода сейчас, раз в 5 минут: сколько ещё даст сделка от текущей цены за следующие 4 ч, % от цены. Если ниже минус порога, который подбирает обучение (виден в разделе «Обучение»), ИИ закрывает сделку';
+const PH_IN='Прогноз ИИ входа в момент входа («Скальп 15»): чистый итог сделки через 15 минут, % от цены после комиссий, убытки в прогнозе считаются вдвое, стоп втрое',
+  PH_LEFT='Прогноз ИИ выхода сейчас, каждую минуту: насколько лучше держать сделку до конца (до 60-й минуты или стопа), чем закрыть сейчас, %. Ниже 0 — ИИ закрывает';
 // owner 27.10: like the scanner, every real trade names its entry AI (version + target) and exit AI (goal); details on hover.
 // The exit goal is stamped on the trade by the scanner (exit_by); an open trade without it is led by the goal working now.
-const R_TGT={rel:['лучше рынка','цель 1: лучше средней монеты'],goal:['чистый плюс','цель 2: чистый плюс'],fast:['+1 % быстро','цель 3: +1 % быстро'],grid:['сетка тейков','цель 4: сетка тейков']};
-const R_EXIT={whole:'до конца',h60:'час',h15:'15 мин'},R_EXIT_T={whole:'Цель 1: до конца сделки',h60:'Цель 2: ближайший час',h15:'Цель 3: ближайшие 15 минут'};
+const R_TGT={scalp15:['скальп 15','«Скальп 15»: итог сделки за 15 минут'],rel:['лучше рынка','цель 1: лучше средней монеты'],goal:['чистый плюс','цель 2: чистый плюс'],fast:['+1 % быстро','цель 3: +1 % быстро'],grid:['сетка тейков','цель 4: сетка тейков']};
+const R_EXIT={whole:'до конца',h60:'час',h15:'15 мин',scalp:'ИИ, каждую минуту',TIME:'60 мин'},R_EXIT_T={scalp:'ИИ выхода «Скальп 15»: каждую минуту, держит не дольше 60 мин',TIME:'ИИ выхода ещё нет: стоп или 60 минут',whole:'Цель 1: до конца сделки',h60:'Цель 2: ближайший час',h15:'Цель 3: ближайшие 15 минут'};
 function rNowExit(){const m=viv&&viv.model;if(!m)return null;const es=((viv.training||{}).last_report||{}).exit_scores||{};
   return m.exit_goal?{goal:m.exit_goal,version:m.version}:m.exit_mode==='AI'?{goal:(es.pick||{}).goal||es.objective,version:m.version}:{goal:'RULE'};}
 function rAi(t,closed){const d=t.decision||{},k=d.target||((String(d.recipe||'').match(/^([a-z]+)_d\d+/)||[])[1])||'rel',dd=(String(d.recipe||'').match(/d(\d+)/)||[])[1];
@@ -522,7 +547,7 @@ function rAi(t,closed){const d=t.decision||{},k=d.target||((String(d.recipe||'')
     out=`<span title="${esc(full)}${by.version?' · модель '+by.version:''}">${m?'цель '+m[1]+' · ':''}${R_EXIT[by.goal]||(/^trail/.test(by.goal)?'трейлинг':esc(m?m[2]:full))}</span>`;}
   return `<td class="ai">${inn}<small>выход: ${out}</small></td>`;}
 const PH_AI='Сверху — версия ИИ входа, которая открыла сделку, и её цель. Снизу — цель ИИ выхода, которая ведёт сделку (у закрытой — которая вела её до закрытия). Наведите — подробнее';
-const RREASON={STOP:'стоп',EXCHANGE_CLOSE:'закрыта не ботом',BREAKEVEN:'безубыток',TRAIL:'стоп ИИ-трейлинга',AI_EXIT:'ИИ выхода',TAKE:'тейк',TIME:'лимит времени',MANUAL_CLOSE:'вашей кнопкой',MODEL_CHANGE:'смена модели',PROTECTION_FAILURE:'биржа не подтвердила стоп'};
+const RREASON={STOP:'стоп',EXCHANGE_CLOSE:'закрыта не ботом',BREAKEVEN:'безубыток',TRAIL:'стоп ИИ-трейлинга',AI_EXIT:'ИИ выхода',TAKE:'тейк',TIME:'лимит времени',MANUAL_CLOSE:'вашей кнопкой',MODEL_CHANGE:'смена модели',TIME_60:'60 минут',PROTECTION_FAILURE:'биржа не подтвердила стоп'};
 const coin=s=>esc(String(s||'').replace(/USDT$/,''));
 const sideTag=s=>`<span class="tag ${s==='LONG'?'long':'short'}">${s==='LONG'?'лонг':'шорт'}</span>`;
 const px=v=>v==null?'—':(+v).toLocaleString('ru-RU',{maximumSignificantDigits:6});
