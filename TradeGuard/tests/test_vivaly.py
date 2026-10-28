@@ -836,7 +836,8 @@ def test_hourly_training_end_to_end(tmp_path, monkeypatch):
     monkeypatch.setattr(train, 'LONG_VARIANTS', (('d5', 5, None), ('goal_d5', 5, 0.0)))
     monkeypatch.setattr(train, 'EXIT_MIN_ROWS', 50)
     s = Settings(history_days=2, label_horizon_min=120, test_hours=12, exit_trade_min=180, exit_horizon_min=60,
-                 min_edge_pct=-5.0, ledger_min_hours=1, goal_horizon_min=240, fast_horizon_min=15)
+                 min_edge_pct=-5.0, ledger_min_hours=1, goal_horizon_min=240, fast_horizon_min=15,
+                 long_training=True)
     first = train.run(s, store, now=end - 3600, universe=syms)
     assert 'error' not in first, first
     assert set(first['scores']) == {'d3', 'd4_t0', 'd3_g', 'goal_d3', 'fast_d3'} and first['basis'] in ('test', 'test_sum')
@@ -881,7 +882,7 @@ def test_hourly_training_end_to_end(tmp_path, monkeypatch):
     assert 'trail_error' not in first, first.get('trail_error')
     assert {g[0] for g in train.TRAIL_GOALS} <= set(ex['objectives'])
     assert ex['objective'] == ex['pick']['goal'] and train.RULE_GOAL in ex['pick']['mean']
-    assert set(ex['objectives']) | {train.RULE_GOAL} == set(ex['goal_titles'])
+    assert set(ex['objectives']) | {train.RULE_GOAL} <= set(ex['goal_titles'])   # removed goals keep titles (old trades)
     # the bot's model learned up to now - its label (owner 28.10: 1 h, fast 15 min); the forward test scores the one
     # that learned up to where the scored trades are complete
     assert m['fit_end'] == end - 3600 - {'rel': 60, 'goal': 60, 'fast': 15}[train.target_of(first['recipe'])] * 60
@@ -1058,6 +1059,16 @@ def test_target_names():
     assert [train.target_of(k) for k in ('d14', 'd14_t0', 'd14_g', 'goal_d14', 'fast_d30', 'd90', 'grid_d90')] == \
         ['rel', 'rel', 'rel', 'goal', 'fast', 'rel', 'grid']
     assert train.learn_min('grid', Settings()) == 60 and train.TARGET_TITLE['grid'].startswith('цель 4')
+
+
+def test_training_trimmed_for_speed():
+    """Owner 28.10 (speed): the long run is off by default and the four weakest exit goals are gone."""
+    from backend.vivaly import train
+    assert Settings().long_training is False
+    goals = set(dict(train.EXIT_GOALS)) | train.TRAIL_NAMES
+    assert not goals & {'h60', 'trail_run_profit', 'trail_run_entry', 'trail_run_profit_pct'}
+    assert goals == {'whole', 'h15', 'trail_keep_profit', 'trail_keep_entry', 'trail_keep_profit_pct',
+                     'trail_keep_entry_pct', 'trail_run_entry_pct'}
 
 
 def test_grid_labels_takes_moving_stop_and_hour():
