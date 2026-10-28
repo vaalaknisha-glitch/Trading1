@@ -22,13 +22,15 @@ def test_entry_label_15_minutes_and_penalties():
     t, x = flat()
     x[11:, C['close']] = x[11:, C['open']] = x[11:, C['high']] = x[11:, C['low']] = 101.0   # +1 % after the entry
     lab = scalp.entry_labels(t, x, x, np.array([10]), np.array([2.0]), s)
-    net, y, held = lab['LONG']
+    net, y, held, best, worst = lab['LONG']
     assert np.isclose(net[0], 1.0 - cost, atol=1e-4) and np.isclose(y[0], net[0]) and held[0] == 15
-    net, y, held = lab['SHORT']                         # a loss without the stop: x2
+    assert np.isclose(best[0], 1.0 - cost, atol=1e-4) and np.isclose(worst[0], 1.0 - cost, atol=1e-4)
+    net, y, held, best, worst = lab['SHORT']                         # a loss without the stop: x2
     assert np.isclose(net[0], -1.0 - cost, atol=1e-4) and np.isclose(y[0], 2 * net[0], atol=1e-4)
     t, x = flat()
     x[13, C['low']] = 97.0                               # the long's 2 % stop at minute 3: x3
-    net, y, held = scalp.entry_labels(t, x, x, np.array([10]), np.array([2.0]), s)['LONG']
+    net, y, held, best, worst = scalp.entry_labels(t, x, x, np.array([10]), np.array([2.0]), s)['LONG']
+    assert np.isclose(worst[0], net[0], atol=1e-4) and np.isclose(best[0], -cost, atol=1e-4)   # a stop: worst = its loss
     assert held[0] == 3 and np.isclose(net[0], -2.0 - cost, atol=1e-4) and np.isclose(y[0], 3 * net[0], atol=1e-4)
     t, x = flat()
     x[14, C['close']] = np.nan                           # an unknown minute inside the 15: no label
@@ -90,6 +92,8 @@ def test_scalp_run_end_to_end(tmp_path, monkeypatch):
     r = scalp.run(s, store, now=int(t[-1]) + 60, universe=syms)
     assert r.get('error') is None and r['version'] == 'v1' and r['best_test'] in (1, 2)
     assert set(r['variants']) == {1, 2} and r['test_entry']['trades'] > 0
+    te = r['test_entry']
+    assert te['best_mean'] >= te['mean'] >= te['worst_mean']        # the close lies between the best and the worst point
     assert r['exit_cards']['rows'] > 0 and r['timing']['exit'] >= r['timing']['entry']
     assert r['test_rows'] > 3 * r['test_entry']['decisions'] // 4          # the test decides every minute
     m = scalp.load()

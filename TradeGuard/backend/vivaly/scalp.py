@@ -86,18 +86,25 @@ def paths(x, raw, at, sign, stop_frac, minutes):
 
 
 def entry_labels(t, x, raw, at, stop, settings):
-    """{side: (net %, label %, minutes held)} of the «Скальп 15» trade (module doc). stop: % of price per row."""
+    """{side: (net %, label %, minutes held, best %, worst %)} of the «Скальп 15» trade (module doc). stop: % of price
+    per row. best / worst (owner 28.10, statistics only): the highest and the lowest point of the trade while it was
+    open, after the round-trip costs; a stopped trade's worst is its stop fill."""
     h, cost = settings.scalp_hold_min, settings.round_trip_cost()
     out = {}
     for side, sign in SIDES:
-        _, clo, _, _, s, fill_, bad = paths(x, raw, at, sign, stop / 100, h)
+        _, clo, best, worst, s, fill_, bad = paths(x, raw, at, sign, stop / 100, h)
         stopped = s < h
         held = np.where(stopped, s + 1, h)
+        rows = np.arange(len(held))
+        mfe = (best[rows, held - 1] - cost) * 100
+        mae = (np.where(stopped, fill_, worst[rows, held - 1]) - cost) * 100
         gross = np.where(stopped, fill_, clo[:, -1])
         net = (gross - cost - labels.funding_paid(t, raw[:, C['funding_rate']], np.asarray(at), held, sign)) * 100
         lab = np.where(net >= 0, net, net * np.where(stopped, settings.scalp_stop_mult, settings.scalp_loss_mult))
         net, lab = np.where(bad, np.nan, net), np.where(bad, np.nan, lab)
-        out[side] = (net.astype(np.float32), lab.astype(np.float32), held.astype(np.int16))
+        mfe, mae = np.where(bad, np.nan, mfe), np.where(bad, np.nan, mae)
+        out[side] = (net.astype(np.float32), lab.astype(np.float32), held.astype(np.int16), mfe.astype(np.float32),
+                     mae.astype(np.float32))
     return out
 
 
@@ -135,7 +142,7 @@ class Data:
             self.ref[tag] = fill(x)[:, C['close']] if len(x) and np.isfinite(x[:, C['close']]).any() else None
         items = [(s, None if members is None else tuple(members.get(s, ()))) for s in symbols]
         mats, times, syms, stops, idx = [], [], [], [], []
-        lab = {s: ([], [], []) for s, _ in SIDES}
+        lab = {s: ([], [], [], [], []) for s, _ in SIDES}
         self.names = None
         for got in train.coin_map(coin_rows, items, store, self.span, start, end, settings, self.ref):
             if got is None:
@@ -148,7 +155,7 @@ class Data:
             stops.append(stop)
             idx.append(at)
             for s in lab:
-                for j in range(3):
+                for j in range(5):
                     lab[s][j].append(lb[s][j])
         if not mats:
             self.matrix, self.time, self.symbol = np.empty((0, 0), np.float32), np.empty(0), np.empty(0, str)
@@ -161,6 +168,8 @@ class Data:
         self.net = {s: np.concatenate(v[0]) for s, v in lab.items()}
         self.label = {s: np.concatenate(v[1]) for s, v in lab.items()}
         self.held = {s: np.concatenate(v[2]) for s, v in lab.items()}
+        self.best = {s: np.concatenate(v[3]) for s, v in lab.items()}
+        self.worst = {s: np.concatenate(v[4]) for s, v in lab.items()}
 
     def training(self, mask, rng):
         """(X, y, names): one row per decision and side; y = the «Скальп 15» label."""
@@ -234,13 +243,16 @@ def entry_check(data, model, names, test, settings):
     pred = predict(model, names, data.names, data.matrix[rows], data.stop[rows])
     best = pred.max(1)
     side = np.where(pred[:, 0] >= pred[:, 1], 'LONG', 'SHORT')
-    held = np.where(side == 'LONG', data.held['LONG'][rows], data.held['SHORT'][rows])
-    net = np.where(side == 'LONG', data.net['LONG'][rows], data.net['SHORT'][rows])
+    pick = lambda d: np.where(side == 'LONG', d['LONG'][rows], d['SHORT'][rows])
+    held, net, best_pt, worst_pt = pick(data.held), pick(data.net), pick(data.best), pick(data.worst)
     ok = np.isfinite(net)
     taken = portfolio(data.time[rows][ok], data.symbol[rows][ok], best[ok], held[ok], settings, settings.scalp_min_pred_pct)
     days = settings.scalp_test_hours / 24
     res = summary(net[ok][taken], days, settings)
     tk = np.flatnonzero(ok)[taken]
+    mean = lambda v: round(float(np.nanmean(v)), 3) if len(v) and np.isfinite(v).any() else None
+    # owner 28.10: the mean best and worst point of the test trades while open (after costs; a stop = its stop)
+    res.update(best_mean=mean(best_pt[tk]), worst_mean=mean(worst_pt[tk]))
     res.update(long=int((side[tk] == 'LONG').sum()), short=int((side[tk] == 'SHORT').sum()),
                stops=int((held[tk] < settings.scalp_hold_min).sum()), decisions=int(len(rows)),
                above=int((best >= settings.scalp_min_pred_pct).sum()),
