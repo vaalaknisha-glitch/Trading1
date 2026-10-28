@@ -711,7 +711,7 @@ def trail_replay(booster, cols, X, fnames, tid, mins, trail, threshold, win, pct
     n = np.arange(len(win))
     return labels.trail_sim(win, n, np.zeros(len(n), np.int64), np.full(len(n), -np.inf), -pct,
                             pct * settings.be_at_r, settings.round_trip_cost(), np.inf, bool(trail.get('after_profit')),
-                            decide, EXIT_STEP, EXIT_FAST)
+                            decide, EXIT_STEP, EXIT_FAST, settings.trail_floor())
 
 
 def exit_ai_of(champ, info, settings):
@@ -1193,7 +1193,8 @@ def trail_targets(win, paths, rows, atr, mult, only_profit, settings, lam=0.0):
     minute, best, stop, trig = trail_state(paths, settings)
     tid, now = paths[2], paths[3]
     res, end = labels.trail_sim(win, tid[rows], minute[rows], best[rows], stop[rows], trig[rows],
-                                settings.round_trip_cost(), mult * atr[rows], only_profit)
+                                settings.round_trip_cost(), mult * atr[rows], only_profit,
+                                min_trail=settings.trail_floor())
     return res * 100 - now[rows] - lam * (end - minute[rows]) / 60
 
 
@@ -1227,7 +1228,7 @@ def trail_check(win, paths, part, pred, atr, mults, only_profit, settings, thres
         sp = np.nan_to_num(stop_pct[trades], nan=0.02)
         res, end = labels.trail_sim(win, trades, np.zeros(len(trades), np.int64), np.full(len(trades), -np.inf),
                                     -sp, sp * settings.be_at_r, cost, np.inf, only_profit, decide, EXIT_STEP,
-                                    EXIT_FAST)
+                                    EXIT_FAST, settings.trail_floor())
         res = res * 100 + (shift[trades] if shift is not None else 0)
         hours = end / 60
         return dict(total=round(float(res.sum()), 3), value=round(float((res - lam * hours).sum()), 3),

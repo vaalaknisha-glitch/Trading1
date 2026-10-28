@@ -327,7 +327,7 @@ def trade_windows(x, trades, settings):
     return out
 
 
-def trail_sim(win, tid, start, best, stop, trig, cost, trail, only_profit, decide=None, step=5, fast=0):
+def trail_sim(win, tid, start, best, stop, trig, cost, trail, only_profit, decide=None, step=5, fast=0, min_trail=0.0):
     """Rest of trades under the stop / break-even rule plus a trailing stop `trail` (fraction of price) behind the best
     price, from minute `start` (the minute already passed) to the end of the window. Vectorized over rows: win
     (trades x minutes x 3) from trade_windows, tid the trade of each row, best / stop the state at `start` (fractions
@@ -337,13 +337,14 @@ def trail_sim(win, tid, start, best, stop, trig, cost, trail, only_profit, decid
     rows (the exit AI: close at the minute's close, or set the trailing distance; the new distance moves the stop at
     once, like the bot). Inside a minute the stop is checked first, like simulate(). A trailing stop moved (at the
     minute's close, like the bot) to or past that close closes the trade at the close, not at the stop level (owner
-    27.10, GRASS: such a stop would trigger at once, the exchange refuses it and the bot closes at market). Returns (result fraction, minute of the
-    exit)."""
+    27.10, GRASS: such a stop would trigger at once, the exchange refuses it and the bot closes at market). min_trail:
+    smallest trailing distance (owner 28.10, Settings.trail_floor; closer ones are widened to it). Returns (result
+    fraction, minute of the exit)."""
     rows = len(tid)
     horizon = win.shape[1]
     start = np.asarray(start, np.int64)
     best, stop = np.array(best, np.float64), np.array(stop, np.float64)
-    trail = np.array(np.broadcast_to(np.asarray(trail, np.float64), (rows,)))
+    trail = np.fmax(np.array(np.broadcast_to(np.asarray(trail, np.float64), (rows,))), min_trail)
     trig, cost = np.broadcast_to(np.asarray(trig, np.float64), (rows,)), float(cost)
     result, minute = np.full(rows, np.nan), np.full(rows, horizon, np.int64)
     active = start < horizon
@@ -372,7 +373,7 @@ def trail_sim(win, tid, start, best, stop, trig, cost, trail, only_profit, decid
             ask = ~end
             if ask.any():
                 close, new = decide(live[ask], m)       # new NaN: keep the trailing distance
-                trail[live[ask]] = np.where(np.isnan(new), trail[live[ask]], new)
+                trail[live[ask]] = np.where(np.isnan(new), trail[live[ask]], np.fmax(new, min_trail))
                 end[np.flatnonzero(ask)[close]] = True
                 level = b - trail[live]
                 if only_profit:

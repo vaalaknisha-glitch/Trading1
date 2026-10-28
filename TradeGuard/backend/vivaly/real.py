@@ -38,6 +38,7 @@ from .paper import Store, stop_reason
 PAUSE_AFTER_LOSS_S = 3600
 PAUSE_AFTER_CLOSE_S = 900     # any close blocks the coin 15 min, a losing one 1 h (owner 27.10)
 TRAIL_MIN_MOVE = 0.0002       # real.trail: smaller stop moves (fraction of the entry price) wait for the next minute
+ORDER_LOOKUP_WAITS = (0.3, 0.7, 2.0, None)   # resolve: pauses between GETs of a fresh order that Binance does not show yet
 REJECT_PAUSE_S = 900
 FALLBACK_MMR = 0.025
 FINAL = ('FILLED', 'CANCELED', 'EXPIRED', 'REJECTED', 'EXPIRED_IN_MATCH')
@@ -386,7 +387,7 @@ class Real:
     async def resolve(self, cid):
         it = self.state['intents'][cid]
         try:
-            r = await self.client.call('GET', '/fapi/v1/order', dict(symbol=it['symbol'], origClientOrderId=cid))
+            r = await self.order_status(it, cid)
         except LiveError as exc:
             if exc.code == -2013 and time.time() - it['created'] > 30:
                 self.state['intents'].pop(cid)
@@ -436,6 +437,17 @@ class Real:
         self.disarm()
         self.note = f'Биржа не подтвердила стоп по {symbol}: сделка закрыта, новые входы остановлены'
         await self.close_position(symbol, 'PROTECTION_FAILURE')
+
+    async def order_status(self, it, cid):
+        """GET of an order just sent. Binance may answer -2013 (no such order) for a moment after a fill (28.10 GRASS:
+        the trailing close filled, the GET right after said -2013 and new real entries were stopped); asked again for ~3 s."""
+        for wait in ORDER_LOOKUP_WAITS:
+            try:
+                return await self.client.call('GET', '/fapi/v1/order', dict(symbol=it['symbol'], origClientOrderId=cid))
+            except LiveError as exc:
+                if exc.code != -2013 or wait is None:
+                    raise
+            await asyncio.sleep(wait)
 
     async def protect(self, p):
         """Stop on the exchange at p['stop']. The previous stop is cancelled only after the new one is confirmed."""

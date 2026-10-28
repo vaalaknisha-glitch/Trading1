@@ -96,15 +96,23 @@ class Settings(BaseModel):
     history_parallel: int = 8            # coins loaded at once after a restart (until 27.10 one at a time: ~5 min)
     # Owner 26.10: also train on long history (other market regimes): a year is downloaded in the background in
     # 30-day steps after the normal history; variants 60 ... 360 days join as their history arrives, retrain every
-    # 12 h (owner 27.10: a new AI needs it more often than once a day; and after every new 30 days) and compete with
-    # 7/14/30 every hour.
+    # 2 days (owner 28.10: was 12 h; every long variant was negative and a run took ~3 h of CPU; and after every new
+    # 30 days) and compete with 7/14/30 every hour.
     long_days: int = 365
-    long_every_s: int = 43200
+    long_every_s: int = 172800
     deep_parallel: int = 16              # coins downloaded at once for the long history (owner 27.10: 16; 1 took ~30 s/step)
     deep_retry_s: int = 900              # a coin whose download failed (connection, DNS) is tried again after 15 min
 
+    # Owner 28.10: a trailing stop of the exit AI is never closer than this many round-trip costs (5 x 0.21 % = 1.05 %)
+    # to the best price; 0.3-0.6 % closed most trades within 1-3 minutes on noise and the fees ate the result.
+    trail_min_costs: float = 5.0
+
     def round_trip_cost(self) -> float:
         return 2 * (self.taker_fee + self.slippage)
+
+    def trail_floor(self) -> float:
+        """Smallest trailing distance (fraction of price), training and the bot alike."""
+        return self.trail_min_costs * self.round_trip_cost()
 
 
 def liquidation_distance(leverage: float, maintenance: float) -> float:

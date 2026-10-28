@@ -650,7 +650,8 @@ class Engine:
 
     def trail_decision(self, model, names, vec, state):
         """Trailing exit goal (owner 27.10, step 2): the hold value of every distance of the goal's menu; returns
-        (best value, its distance as a price fraction or None when the coin's ATR is unknown)."""
+        (best value, its distance as a price fraction or None when the coin's ATR is unknown). The distance is never
+        below Settings.trail_floor (owner 28.10: 5 round-trip costs), like training."""
         trail = model['exit_trail']
         cols = train.columns(names + train.STATE + ['trail_distance'], model['meta'].get('exit_names') or [])
         if cols is None:
@@ -665,7 +666,7 @@ class Engine:
         else:
             atr = float(vec[names.index('m15_atr_14')]) if 'm15_atr_14' in names else float('nan')
             scale = atr if np.isfinite(atr) and atr > 0 else None
-        return float(pred[i]), (mults[i] * scale if scale else None)
+        return float(pred[i]), (max(mults[i] * scale, self.settings.trail_floor()) if scale else None)
 
     @staticmethod
     def trail_level(p, base, after_profit):
