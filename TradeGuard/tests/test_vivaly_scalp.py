@@ -177,6 +177,7 @@ def test_engine_scalp_round_and_exit(tmp_path):
     e.feed = SimpleNamespace(now=lambda: now[0], quotes=quotes)
     paper = e.paper
     e.market_row = lambda sym: (names, matrix[coins.index(sym)], 10.0, now[0])
+    e.rings = {c: None for c in coins}
     asyncio.run(e.enter_scalp(t0, t0, coins, names, matrix, {}, []))
     book = paper.positions['S7']
     assert set(book) == {'AUSDT', 'BUSDT'} and book['AUSDT']['side'] == 'LONG' and book['BUSDT']['side'] == 'SHORT'
@@ -197,8 +198,10 @@ def test_engine_scalp_round_and_exit(tmp_path):
     now[0] = t0 + 120
     for q in quotes.values():
         q['t'] = now[0]
+    del e.rings['BUSDT']                                 # after a restart B's history is not loaded yet: B waits
     asyncio.run(e.exits(t0 + 120))                       # holding pays: kept
-    assert set(book) == {'AUSDT', 'BUSDT'} and book['AUSDT']['exit_ai_pct'] == 0.2
+    assert set(book) == {'AUSDT', 'BUSDT'} and book['AUSDT']['exit_ai_pct'] == 0.2 and 'exit_ai_pct' not in book['BUSDT']
+    e.rings['BUSDT'] = None
     ex.value = -0.1
     book['BUSDT']['decision']['t'] = t0 - 3600          # an hour old: closed whatever the AI says
     asyncio.run(e.exits(t0 + 120))
