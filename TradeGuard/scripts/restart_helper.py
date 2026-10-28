@@ -229,10 +229,12 @@ class Watchdog:
             age = None
         self.note("vivaly_status", "ok" if age is not None and age < STATUS_STALE_S else
                   f"ВНИМАНИЕ: сканер не обновлял свой статус {'?' if age is None else round(age / 60)} мин (завис?)")
-        try:
-            done = now - (VIVALY_HOME / "training.json").stat().st_mtime
-        except OSError:
+        # «Скальп 15» (28.10) writes scalp_training.json, the old goals training.json: the newest finished one counts
+        finished = [f.stat().st_mtime for f in (VIVALY_HOME / "training.json", VIVALY_HOME / "scalp_training.json")
+                    if f.exists()]
+        if not finished:
             return  # no training yet (fresh install)
+        done = now - max(finished)
         if (VIVALY_HOME / "train.lock").exists():
             self.note("training", "ok")
         else:
