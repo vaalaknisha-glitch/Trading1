@@ -1124,6 +1124,7 @@ def test_trailing_exit_goal_moves_the_paper_stop(paper):
     quotes = {'XUSDT': dict(bid=101.0, ask=101.02, t=t0 + 300)}
     e.feed = SimpleNamespace(now=lambda: now[0], quotes=quotes)
     e.paper, e.store, e.pool, e.rings = paper, paper.store, None, {'XUSDT': None}
+    e.settings = Settings(trail_min_costs=0.0)                   # the menu distances as they are (floor: below)
     e.real = SimpleNamespace(state=dict(positions={}))
     e.load_model = lambda: None
     e.market_row = lambda s: (names, vec, 101.0, now[0])
@@ -1143,6 +1144,10 @@ def test_trailing_exit_goal_moves_the_paper_stop(paper):
     assert p['be_on'] and p['stop'] == stop
     (t,) = paper.tick('XUSDT', 100.5, 100.52, t0 + 380)
     assert t['reason'] == 'TRAIL' and t['pnl'] > 0
+    # owner 28.10: the bot widens a menu distance to Settings.trail_floor (5 round-trip costs)
+    e.settings = Settings()
+    _, dist = e.trail_decision(e.model, names, vec, [0.0] * len(train.STATE))
+    assert dist == pytest.approx(e.settings.trail_floor())
 
 
 class _Const:
@@ -1288,3 +1293,23 @@ def test_training_started_by_hand_shows_as_running(tmp_path, monkeypatch):
         pass
     assert eng.training['running'] and eng.training['outside'] and eng.training['kind'] == 'hourly'
     assert not started and eng.trainer is None, eng.errors
+
+
+def test_trailing_stop_is_never_closer_than_five_round_trip_costs():
+    """Owner 28.10: a trailing distance of the exit AI is widened to Settings.trail_floor (5 x 0.21 % = 1.05 %) in the
+    labels and in the bot (0.3-0.6 % closed most trades within minutes on noise)."""
+    s = Settings()
+    assert s.trail_floor() == pytest.approx(5 * s.round_trip_cost()) and s.trail_floor() == pytest.approx(0.0105)
+    w = np.zeros((1, 60, 3), np.float32)
+    up = np.r_[np.linspace(0, 0.03, 20), np.linspace(0.03, -0.02, 40)]
+    w[0, :, 0], w[0, :, 1], w[0, :, 2] = up + 0.0005, up - 0.0005, up
+    one = lambda trail, floor: labels.trail_sim(w, np.array([0]), np.array([0]), np.array([-np.inf]),
+                                                np.array([-0.03]), 0.05, 0.002, trail, False, min_trail=floor)[0][0]
+    assert one(0.004, 0.0) == pytest.approx(0.0305 - 0.004, abs=0.0006)
+    assert one(0.004, s.trail_floor()) == pytest.approx(0.0305 - 0.0105, abs=0.0006)    # widened to the floor
+    assert one(0.02, s.trail_floor()) == pytest.approx(0.0305 - 0.02, abs=0.0006)       # wider ones stay
+    # a distance set by the AI at a check is widened too
+    res, _ = labels.trail_sim(w, np.array([0]), np.array([0]), np.array([-np.inf]), np.array([-0.03]), 0.05, 0.002,
+                              np.inf, False, lambda live, m: (np.zeros(len(live), bool), np.full(len(live), 0.003)),
+                              min_trail=s.trail_floor())
+    assert res[0] == pytest.approx(0.0305 - 0.0105, abs=0.0006)
