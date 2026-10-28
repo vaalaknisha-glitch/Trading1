@@ -781,13 +781,7 @@ def test_entry_test_can_close_by_the_exit_ai(tmp_path):
     """evaluate_entry(exit_ai=...): the trades taken are closed like the bot (first check where the exit AI says
     close); an exit AI that never closes leaves the stop / break-even result."""
     from backend.vivaly import train
-
-    class Fixed:
-        def __init__(self, v):
-            self.v = v
-
-        def predict(self, X, num_threads=1):
-            return np.full(len(X), self.v)
+    Fixed = _Const              # module level: the replay runs in coin_map processes (pickled)
 
     store, syms, end = synthetic_store(tmp_path, days=4)
     s = Settings(history_days=2, label_horizon_min=120, min_edge_pct=0.0, stop_floor_atr15=0)
@@ -1223,6 +1217,50 @@ def test_relabel_exit_in_processes_equals_one_process(tmp_path, monkeypatch):
             assert np.isfinite(o[side][1]).sum() > 50
             for k in range(3):
                 np.testing.assert_array_equal(m[side][k], o[side][k])
+
+
+def test_exit_paths_and_replay_in_processes_equal_one_process(tmp_path, monkeypatch):
+    """Owner 27.10 (speed): exit_test (the trades' paths) and exit_replay (trades closed by the exit AI, plain and
+    trailing) run their coins in the kept coin_map processes; the results equal one process."""
+    from backend.vivaly import train
+    store, syms, end = synthetic_store(tmp_path, coins=4, days=4)
+    s = Settings(history_days=2, label_horizon_min=120, goal_horizon_min=240)
+    data = train.Dataset(store, syms, end - 2 * 86400, end - 5 * 3600, s, targets=train.TARGETS)
+    trail = dict(goal='trail_keep_entry_pct', mults=[0.3, 0.6], unit='pct', after_profit=False)
+    mask = data.time + s.exit_trade_min * 60 <= end
+
+    def run():
+        wins = []
+        ex = train.exit_test(data, None, None, mask, s, np.random.default_rng(4), 0.5, wins)
+        names = train.exit_matrix(data, ex[0][:1], ex[1][:1])[0]       # the exit AI's inputs (no cross-section)
+        rng = np.random.default_rng(6)
+        rows = np.sort(rng.choice(len(data.time), 300, replace=False))
+        side = rng.choice([1, -1], 300)
+        level = rng.integers(0, len(train.STOP_GRID_PCT), 300)
+        plain = train.exit_replay(data, rows, side, level, (_Const(-0.5), names, 0.0, None), s)
+        trailed = train.exit_replay(data, rows, side, level,
+                                    (_Const(1.0, per_mult=True), names + ['trail_distance'], 0.0, trail), s)
+        return ex, wins, plain, trailed
+
+    monkeypatch.setattr(train, 'PARALLEL_MIN_COINS', 2)
+    monkeypatch.setattr(train, 'threads', lambda: 3)
+    many = run()
+    monkeypatch.setattr(train, 'threads', lambda: 1)
+    one = run()
+    (ex_m, w_m, p_m, t_m), (ex_o, w_o, p_o, t_o) = many, one
+    assert len(ex_o[4]) > 50 and [r[0] for r in ex_m[0]] == [r[0] for r in ex_o[0]]
+    for a, b in zip(ex_m[1:], ex_o[1:]):
+        if isinstance(a, list):
+            for x, y in zip(a, b):
+                np.testing.assert_array_equal(x, y)
+        else:
+            np.testing.assert_array_equal(a, b)
+    for x, y in zip(w_m, w_o):
+        np.testing.assert_array_equal(x, y)
+    for a, b in ((p_m, p_o), (t_m, t_o)):
+        np.testing.assert_array_equal(a[0], b[0])
+        np.testing.assert_array_equal(a[1], b[1])
+    assert not np.array_equal(p_o[0], t_o[0], equal_nan=True)   # the two exit AIs closed trades differently
 
 
 def test_exit_labels_play_each_half_with_an_exit_ai_that_did_not_see_it(tmp_path, monkeypatch):

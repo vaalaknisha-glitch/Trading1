@@ -20,6 +20,7 @@ Run: python -m backend.vivaly.train   (the service starts it every hour, below n
 import collections
 import json
 import os
+import pickle
 import shutil
 import sys
 import time
@@ -145,30 +146,47 @@ def threads():
     return max(1, int((os.cpu_count() or 2) * LOAD_SHARE))
 
 
-_SHARED = ()
 _IN_POOL = False
+_POOL = None
+_CALLS = [0]
+_SHARED = {}     # in a coin_map process: path of the last call's shared arguments -> those arguments
 
 
-def _share(shared):
-    global _SHARED, _IN_POOL
-    _SHARED, _IN_POOL = shared, True
+def _in_pool():
+    global _IN_POOL
+    _IN_POOL = True
 
 
-def _call(fn, item):
-    return fn(item, *_SHARED)
+def _call(fn, item, path):
+    if path not in _SHARED:
+        _SHARED.clear()
+        with open(path, 'rb') as f:
+            _SHARED[path] = pickle.load(f)
+    return fn(item, *_SHARED[path])
 
 
 def coin_map(fn, items, *shared):
     """[fn(item, *shared) for item in items], in order. Owner 27.10 (speed): the per-coin feature, label and replay
-    work is Python / numpy on one core, so with many coins it runs in threads() processes (the shared arguments are
-    sent to each process once). fn: a module-level function (it is sent to the processes by name)."""
+    work is Python / numpy on one core, so with many coins it runs in threads() processes. The processes are started
+    once per training and kept (starting them costs seconds on Windows, and exit_replay runs many times); the shared
+    arguments go to a temporary file that each process reads once per call. fn: a module-level function (it is sent
+    to the processes by name)."""
+    global _POOL
     items = list(items)
-    n = min(threads(), len(items))
-    if n < 2 or len(items) < PARALLEL_MIN_COINS:
+    if _IN_POOL or min(threads(), len(items)) < 2 or len(items) < PARALLEL_MIN_COINS:
         return [fn(item, *shared) for item in items]
+    import tempfile
     from concurrent.futures import ProcessPoolExecutor
-    with ProcessPoolExecutor(n, initializer=_share, initargs=(shared,)) as pool:
-        return list(pool.map(_call, [fn] * len(items), items))
+    if _POOL is None:
+        _POOL = ProcessPoolExecutor(threads(), initializer=_in_pool)
+    _CALLS[0] += 1
+    fd, path = tempfile.mkstemp(suffix='.pkl', prefix=f'vivaly_shared_{os.getpid()}_{_CALLS[0]}_')
+    try:
+        with os.fdopen(fd, 'wb') as f:
+            pickle.dump(shared, f, protocol=pickle.HIGHEST_PROTOCOL)
+        return list(_POOL.map(_call, [fn] * len(items), items, [path] * len(items)))
+    finally:
+        os.remove(path)
 
 
 def target_of(tag):
@@ -609,48 +627,58 @@ def exit_replay(data, rows, side, level, exit_ai, settings, target='rel'):
     res = np.where(side == 1, labs['LONG'][rows, level], labs['SHORT'][rows, level]).astype(np.float64)
     held = np.where(side == 1, helds['LONG'][rows, level], helds['SHORT'][rows, level]).astype(np.float64)
     hz = settings.model_copy(update=dict(exit_trade_min=horizon_min(target, settings)))
-    cost = settings.round_trip_cost() * 100
     where = {}
     for sym, at, offset in data.x_parts:
         where[sym] = (at, offset)
     sym_of = data.symbol[rows]
+    items = []
     for sym in np.unique(sym_of):
         sel = np.flatnonzero((sym_of == sym) & np.isfinite(res) & (held > 0))
         if not len(sel):
             continue
         at, offset = where[sym]
-        minute = at[rows[sel] - offset]
-        t, raw = data.load(sym)
-        x = fill(raw)
-        trades = (minute, side[sel].astype(float), np.asarray(STOP_GRID_PCT)[level[sel]])
-        p, st, tid, now, _, mins = labels.exit_paths(t, x, trades, hz, step=EXIT_STEP, fast=EXIT_FAST)
-        if not len(p):
-            continue
-        fnames, m = features.compute(t, raw, p, data.ref['btc'], data.ref['eth'])
-        if trail:
-            cols = columns(fnames + STATE + ['trail_distance'], names)
-            if cols is None:
-                continue
-            spread = np.nan_to_num(raw[minute, C['spread_bps']], nan=2.0) / 100
-            r, h = trail_replay(booster, cols, np.hstack([m, st]), fnames, tid, mins, trail, threshold,
-                                labels.trade_windows(x, trades, hz), trades[2] / 100, settings)
-            ok = np.isfinite(r)
-            res[sel[ok]] = r[ok] * 100 - cost - spread[ok] / 2
-            held[sel[ok]] = h[ok]
-            continue
-        cols = columns(fnames + STATE, names)
-        if cols is None:
-            continue
-        pred = booster.predict(np.hstack([m, st])[:, cols], num_threads=threads())
-        flag = np.flatnonzero(pred < -threshold)
-        if not len(flag):
-            continue
-        first, pos = np.unique(tid[flag], return_index=True)
-        k = flag[pos]
-        spread = np.nan_to_num(raw[minute[first], C['spread_bps']], nan=2.0) / 100
-        res[sel[first]] = now[k] - cost - spread / 2
-        held[sel[first]] = st[k, STATE.index('pos_hours')] * 60
+        items.append((sym, sel, (at[rows[sel] - offset], side[sel].astype(float), np.asarray(STOP_GRID_PCT)[level[sel]])))
+    # each coin played in coin_map processes (owner 27.10, speed)
+    for (sym, sel, _), got in zip(items, coin_map(coin_replay, items, data.store, data.span, data.ref, booster, names,
+                                                  threshold, trail, hz, settings)):
+        if got is not None:
+            k, r, h = got
+            res[sel[k]], held[sel[k]] = r, h
     return res, held
+
+
+def coin_replay(item, store, span, ref, booster, names, threshold, trail, hz, settings):
+    """One coin of exit_replay (run by coin_map): (positions in the coin's trades the exit AI changed, their result %
+    after costs, minutes held), or None. item: (symbol, rows of exit_replay, (entry minute, side, stop %))."""
+    sym, sel, trades = item
+    cost = settings.round_trip_cost() * 100
+    minute = trades[0]
+    t, raw = store.load(sym, *span)
+    x = fill(raw)
+    p, st, tid, now, _, mins = labels.exit_paths(t, x, trades, hz, step=EXIT_STEP, fast=EXIT_FAST)
+    if not len(p):
+        return None
+    fnames, m = features.compute(t, raw, p, ref['btc'], ref['eth'])
+    if trail:
+        cols = columns(fnames + STATE + ['trail_distance'], names)
+        if cols is None:
+            return None
+        spread = np.nan_to_num(raw[minute, C['spread_bps']], nan=2.0) / 100
+        r, h = trail_replay(booster, cols, np.hstack([m, st]), fnames, tid, mins, trail, threshold,
+                            labels.trade_windows(x, trades, hz), trades[2] / 100, settings)
+        ok = np.flatnonzero(np.isfinite(r))
+        return ok, r[ok] * 100 - cost - spread[ok] / 2, h[ok]
+    cols = columns(fnames + STATE, names)
+    if cols is None:
+        return None
+    pred = booster.predict(np.hstack([m, st])[:, cols], num_threads=threads())
+    flag = np.flatnonzero(pred < -threshold)
+    if not len(flag):
+        return None
+    first, pos = np.unique(tid[flag], return_index=True)
+    k = flag[pos]
+    spread = np.nan_to_num(raw[minute[first], C['spread_bps']], nan=2.0) / 100
+    return first, now[k] - cost - spread / 2, st[k, STATE.index('pos_hours')] * 60
 
 
 def trail_replay(booster, cols, X, fnames, tid, mins, trail, threshold, win, pct, settings):
@@ -1146,8 +1174,7 @@ def pick(scores, current, margin):
 
 # ------------------------------------------------------------------ exit AI
 def exit_picks(data, model, model_names, mask, settings, rng, share=1.0, mode='top'):
-    """Trades for the exit AI, a random `share` of them. Yields (symbol, minutes, filled rows, (entry minute, side,
-    stop %)). Without entry AI: random candidates. mode (audit P5, owner 27.10):
+    """Trades for the exit AI, a random `share` of them. Yields (symbol, (entry minute, side, stop %)). Without entry AI: random candidates. mode (audit P5, owner 27.10):
     'top'   - the entries the entry AI likes most (top EXIT_PICK_SHARE of its scores; before 27.10 for all);
     'bot'   - the entries the bot would take (expected value >= min_edge_pct), the check;
     'learn' - those first, filled up with random other candidates to EXIT_PICK_SHARE of the coin's rows (learning
@@ -1179,8 +1206,18 @@ def exit_picks(data, model, model_names, mask, settings, rng, share=1.0, mode='t
             pick_ = pick_[rng.random(len(pick_)) < share]
         if not len(pick_):
             continue
-        t, raw = data.load(sym)
-        yield sym, t, fill(raw), (at[sel[pick_]], side[pick_].astype(float), np.asarray(STOP_GRID_PCT)[level[pick_]])
+        yield sym, (at[sel[pick_]], side[pick_].astype(float), np.asarray(STOP_GRID_PCT)[level[pick_]])
+
+
+def coin_paths(item, store, span, settings, with_windows):
+    """One coin of exit_test (run by coin_map): labels.exit_paths of its trades, their entry times and (with_windows)
+    their minute paths. item: (symbol, (entry minute, side, stop %))."""
+    sym, trades = item
+    t, raw = store.load(sym, *span)
+    x = fill(raw)
+    p, st, tid, now, rule, m = labels.exit_paths(t, x, trades, settings, step=EXIT_STEP, fast=EXIT_FAST)
+    win = labels.trade_windows(x, trades, settings) if with_windows else None
+    return p, st, tid, now, rule, m, t[trades[0]], win
 
 
 def exit_test(data, model, model_names, mask, settings, rng, share=1.0, windows=None, mode='top'):
@@ -1188,14 +1225,16 @@ def exit_test(data, model, model_names, mask, settings, rng, share=1.0, windows=
     the exit AI (see exit_targets; a random `share` of them). Returns (rows, states, trade number per row, result if
     closed there per row, rule result per trade, rule minutes per trade, entry time per trade)."""
     rows, states, tids, nows, rules, mins, starts = [], [], [], [], [], [], []
-    for sym, t, x, trades in exit_picks(data, model, model_names, mask, settings, rng, share, mode):
-        p, st, tid, now, rule, m = labels.exit_paths(t, x, trades, settings, step=EXIT_STEP, fast=EXIT_FAST)
+    picks = list(exit_picks(data, model, model_names, mask, settings, rng, share, mode))
+    # the paths of each coin's trades in coin_map processes (owner 27.10, speed)
+    for (sym, trades), (p, st, tid, now, rule, m, start, win) in zip(
+            picks, coin_map(coin_paths, picks, data.store, data.span, settings, windows is not None)):
         if windows is not None:                  # minute paths of the trades, same order as the rule results
-            windows.append(labels.trade_windows(x, trades, settings))
+            windows.append(win)
         base = sum(len(r) for r in rules)
         rules.append(rule)
         mins.append(m)
-        starts.append(t[trades[0]])
+        starts.append(start)
         if len(p):
             rows.append((sym, p))
             states.append(st)
@@ -1498,6 +1537,7 @@ def run(settings=None, store=None, now=None, universe=None):
     fresh = end_data - horizon_min('fast', settings) * 60
     data = Dataset(store, symbols, train_end - 2 * extra - longest * 86400, fresh, settings, members=members,
                    targets=TARGETS)
+    built = round(time.time() - started)
     # Owner 27.10 (training audit): every recipe is tested on one common 48 h window, the one of the longest trade
     # (goal: ends at now - 12 h), so the targets are compared on the same hours
     common_end = min(complete, end_data - max(scored_horizon_min(t, settings) for t in TARGETS) * 60)
@@ -1531,11 +1571,13 @@ def run(settings=None, store=None, now=None, universe=None):
     ledger = update_ledger(read_ledger(), data, complete, settings, [t for t, _, _ in VARIANTS + LONG_VARIANTS],
                            exit_ai=champ_exit, end_data=end_data, rule_tags=(current,))
     report['exit_forward'] = ledger_exit(ledger.get(current)) if current else None
+    ledgered = round(time.time() - started)
     report['entry_labels'] = exit_labels(data, champ, champ_exit, settings, rng, end_data,
                                          test_start=common_end - settings.test_hours * 3600)
     # the 48 h test is closed by the exit goal trained only on older hours (or the champion's when there is none)
     test_exit = data.test_exit or champ_exit
-    report['timing'] = dict(data=round(time.time() - started))   # seconds since the start, for the slow parts
+    # seconds since the start, for the slow parts: features and labels, forward test (ledger), exit-AI entry labels
+    report['timing'] = dict(dataset=built, ledger=ledgered, data=round(time.time() - started))
     evals, scores, works = {}, {}, {}
     for tag, days, lam in VARIANTS:
         lam = settings.hold_cost_pct_per_h if lam is None else lam
