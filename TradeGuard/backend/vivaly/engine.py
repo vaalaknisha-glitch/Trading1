@@ -913,8 +913,10 @@ class Engine:
         m, now = self.model, self.feed.now()
         self.mark_exit(dict(goal='scalp' if m['exit'] is not None else 'TIME', version=m.get('version')))
         books = list(self.paper.positions.items()) + [('REAL', self.real.state['positions'])]
+        # 28.10: right after a restart a coin's history may not be loaded yet (KeyError 'QUSDT' stopped the whole exit
+        # round): such a trade waits for its ring, the 60-minute close and the stop still apply
         held = sorted({sym for _, book in books for sym, p in book.items()
-                       if (p.get('decision') or {}).get('target') == scalp.TARGET and not p.get('closing')})
+                       if (p.get('decision') or {}).get('target') == scalp.TARGET and not p.get('closing')} & set(self.rings))
         loop = asyncio.get_running_loop()
         rows = dict(zip(held, await asyncio.gather(*(loop.run_in_executor(self.pool, self.market_row, s) for s in held))))
         decisions, cost = [], self.settings.round_trip_cost()
@@ -1045,12 +1047,14 @@ class Engine:
             boundary = nxt
             try:
                 await self.exits(boundary)
+                self.errors.pop('exit', None)      # 28.10: a passing round clears an old error (it hung on after a restart)
             except Exception as exc:
                 self.errors['exit'] = type(exc).__name__ + ': ' + str(exc)[:160]
             every = self.settings.scalp_decision_every_s if self.settings.scalp() else self.settings.decision_every_s
             if boundary % every == 0:
                 try:
                     await self.decide(boundary)
+                    self.errors.pop('decide', None)
                 except Exception as exc:
                     self.errors['decide'] = type(exc).__name__ + ': ' + str(exc)[:160]
 
