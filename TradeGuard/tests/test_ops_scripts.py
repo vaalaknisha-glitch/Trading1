@@ -98,6 +98,12 @@ def test_watchdog_reports_hung_scanner_and_late_training(tmp_path, monkeypatch):
     (tmp_path / "status.json").write_text("{}", encoding="utf-8")
     dog.vivaly_fresh()
     assert dog.state["vivaly_status"] == "ok" and dog.state["training"] == "ok"
+    (tmp_path / "train.lock").unlink()                                 # «Скальп 15» writes scalp_training.json
+    dog.vivaly_fresh()
+    assert dog.state["training"].startswith("ВНИМАНИЕ")
+    (tmp_path / "scalp_training.json").write_text("{}", encoding="utf-8")
+    dog.vivaly_fresh()
+    assert dog.state["training"] == "ok"
 
 
 def test_git_sync_runs_hourly_and_logs_only_changes(tmp_path, monkeypatch):
