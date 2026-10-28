@@ -489,16 +489,19 @@ def run(settings=None, store=None, now=None, universe=None):
                   test=[test_start, complete],
                   settings={k: v for k, v in settings.model_dump().items() if k.startswith('scalp_')})
     data = Data(store, symbols, members, eval_mask_end - max(settings.scalp_days) * 86400, complete, settings)
-    report.update(rows=int(len(data.time)), features=len(data.names or []))
+    # owner 28.10: the test window decides every minute like the bot (training rows stay every scalp_every_min minutes;
+    # every 4 minutes the test saw ~2.5x fewer trades than the bot would take)
+    tdata = Data(store, symbols, members, test_start, complete, settings.model_copy(update=dict(scalp_every_min=1)))
+    report.update(rows=int(len(data.time)), features=len(data.names or []), test_rows=int(len(tdata.time)))
     timing = dict(data=round(time.time() - started))
-    if not len(data.time):
+    if not len(data.time) or not len(tdata.time):
         report['error'] = 'нет данных'
         return finish(report)
     t = data.time
     # 1. checking entry models: each learns its days before the test and trades the test like the bot
     days_list = list(settings.scalp_days)
     n_entry, n_exit = steps(settings)
-    test = (t >= test_start) & (t < complete)
+    test = np.ones(len(tdata.time), bool)
     checks, report['variants'] = {}, {}
     for i, d in enumerate(days_list):
         train.progress('entry', 1 + i, n_entry, f'проверка версии {d} дн. на последних {settings.scalp_test_hours} ч')
@@ -506,7 +509,7 @@ def run(settings=None, store=None, now=None, universe=None):
         if len(y) < 2000:
             report['variants'][d] = dict(skipped=f'{len(y)} строк')
             continue
-        res, trades_d = entry_check(data, fit(X, y, names), names, test, settings)
+        res, trades_d = entry_check(tdata, fit(X, y, names), names, test, settings)
         del X, y
         checks[d] = (res, trades_d)
         report['variants'][d] = res
@@ -545,9 +548,9 @@ def run(settings=None, store=None, now=None, universe=None):
         before = ttime[cards['trade']] < test_start - (EXIT_MAX_MIN + 1) * 60
         tt = test_trades
         if len(tt['row']):
-            keep = data.time[tt['row']] < end_exit          # test trades whose hour is over
+            keep = tdata.time[tt['row']] < end_exit          # test trades whose hour is over
             tt = {k: v[keep] for k, v in tt.items()}
-        tcards = exit_cards(data, tt, settings) if len(tt['row']) else None
+        tcards = exit_cards(tdata, tt, settings) if len(tt['row']) else None
         if before.sum() >= 2000 and tcards is not None:
             sub = {k: (v[before] if isinstance(v, np.ndarray) else v) for k, v in cards.items()}
             ebooster, enames = exit_fit(sub, rng)

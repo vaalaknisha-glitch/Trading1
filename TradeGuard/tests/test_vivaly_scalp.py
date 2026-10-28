@@ -86,11 +86,12 @@ def test_scalp_run_end_to_end(tmp_path, monkeypatch):
         t, x = walk(6 * 1440, seed=k + 3)
         x[:, C['spread_bps']] = 2.0
         store.write(sym, t, x)
-    s = Settings(history_days=2, scalp_test_hours=12, scalp_min_pred_pct=-1.0, scalp_days=[1, 2])
+    s = Settings(history_days=2, scalp_test_hours=24, scalp_min_pred_pct=-1.0, scalp_days=[1, 2])
     r = scalp.run(s, store, now=int(t[-1]) + 60, universe=syms)
     assert r.get('error') is None and r['version'] == 'v1' and r['best_test'] in (1, 2)
     assert set(r['variants']) == {1, 2} and r['test_entry']['trades'] > 0
     assert r['exit_cards']['rows'] > 0 and r['timing']['exit'] >= r['timing']['entry']
+    assert r['test_rows'] > 3 * r['test_entry']['decisions'] // 4          # the test decides every minute
     m = scalp.load()
     assert set(m['entries']) == {1, 2} and set(m['meta']['entries']) == {1, 2}
     assert m['exit'] is not None and m['meta']['exit_names'][-len(scalp.EXIT_STATE):] == scalp.EXIT_STATE
