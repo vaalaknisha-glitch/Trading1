@@ -5,6 +5,7 @@ stop, the exit AI decides when to close. Kept: break-even at +1R, 15 min pause o
 one trade per coin, honest fees/slippage/funding.
 """
 from pathlib import Path
+from typing import Literal
 from pydantic import BaseModel, Field
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -111,6 +112,11 @@ class Settings(BaseModel):
     # Owner 28.10: a trailing stop of the exit AI is never closer than this many round-trip costs (5 x 0.21 % = 1.05 %)
     # to the best price; 0.3-0.6 % closed most trades within 1-3 minutes on noise and the fees ate the result.
     trail_min_costs: float = 5.0
+    # Owner 28.10: when a new entry model takes over, the open trades of older models are closed at market (reason
+    # MODEL_CHANGE, no coin pause) and the new model opens its own. 'version': every new model (hourly retrain too),
+    # 'recipe': only when another recipe wins, 'off': never. new_model_close_real: the same for the real account.
+    new_model_close: Literal['version', 'recipe', 'off'] = 'version'
+    new_model_close_real: bool = True
 
     def round_trip_cost(self) -> float:
         return 2 * (self.taker_fee + self.slippage)

@@ -181,7 +181,7 @@ class Paper:
                 self.store.event('FUNDING', dict(account=account, symbol=symbol, t=now, rate=rate, paid=pay))
         self.save()
 
-    def close(self, account, symbol, price, reason, now, slip=True):
+    def close(self, account, symbol, price, reason, now, slip=True, pause=True):
         p = self.positions[account].pop(symbol)
         s = self.settings
         d = 1 if p['side'] == 'LONG' else -1
@@ -194,21 +194,21 @@ class Paper:
         trade = dict(p, closed=now, exit=exit_price, reason=reason, gross=gross, fees=fees, pnl=pnl,
                      pnl_pct_margin=100 * pnl / p['margin'], move_pct=100 * d * (exit_price / p['entry'] - 1))
         self.store.add_trade(trade)
-        if s.pause_after_close_s:
+        if s.pause_after_close_s and pause:
             self.pauses[f'{account}:{symbol}'] = now + s.pause_after_close_s
         self.save()
         return trade
 
-    def close_all(self, prices, now, reason='MANUAL_CLOSE'):
+    def close_all(self, prices, now, reason='MANUAL_CLOSE', only=None, pause=True):
         """Close every paper position at the given price (symbol -> (bid, ask)), e.g. the owner's «закрыть старые сделки».
-        Coins without a price are left open. Returns the closed trades."""
+        only(position) -> bool limits it to some positions. Coins without a price are left open. Returns the closed trades."""
         closed = []
         for account, book in self.positions.items():
             for symbol, p in list(book.items()):
                 q = prices.get(symbol)
-                if not q or not 0 < q[0] <= q[1]:
+                if not q or not 0 < q[0] <= q[1] or (only and not only(p)):
                     continue
-                closed.append(self.close(account, symbol, q[0] if p['side'] == 'LONG' else q[1], reason, now))
+                closed.append(self.close(account, symbol, q[0] if p['side'] == 'LONG' else q[1], reason, now, pause=pause))
         return closed
 
     def open_symbols(self):

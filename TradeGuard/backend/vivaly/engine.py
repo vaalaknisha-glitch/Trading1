@@ -487,6 +487,7 @@ class Engine:
                 self.errors.pop('quotes', None)
             except Exception as exc:
                 self.errors['quotes'] = type(exc).__name__ + ': ' + str(exc)[:160]
+        retired = await self.retire_old_trades()
         loop = asyncio.get_running_loop()
         rows = await asyncio.gather(*(loop.run_in_executor(self.pool, self.market_row, s) for s in coins))
         got = [(s, r) for s, r in zip(coins, rows) if r is not None]
@@ -566,11 +567,57 @@ class Engine:
             except Exception as exc:
                 self.real.error(exc)
                 break
-        self.last_round = dict(t=boundary, candidates=table[:30], opened=opened, coins=len(got),
+        self.last_round = dict(t=boundary, candidates=table[:30], opened=opened, coins=len(got), retired=retired,
                                above_edge=int((pred.max(1) >= self.settings.min_edge_pct).sum()), note=None, **info)
         self.round_log(dict(boundary=boundary, coins=len(got), opened=len(opened),
-                            real=sum(1 for o in opened if o['account'] == 'REAL'), seconds=round(time.time() - started, 1),
-                            **info))
+                            real=sum(1 for o in opened if o['account'] == 'REAL'), retired=len(retired),
+                            seconds=round(time.time() - started, 1), **info))
+
+    def from_old_model(self, p):
+        """Was the trade opened by an entry model older than the working one (settings.new_model_close)?"""
+        mode, d = self.settings.new_model_close, p.get('decision') or {}
+        if mode == 'off' or not self.model:
+            return False
+        if mode == 'recipe':
+            return d.get('recipe') != self.model.get('recipe')
+        return d.get('model') != self.model['id']
+
+    async def retire_old_trades(self):
+        """Owner 28.10: when a new entry model takes over, the open trades of older models are closed at market
+        (reason MODEL_CHANGE, no coin pause) before the entry round, so the new model trades on its own signals.
+        Real trades too while real entries are on (settings.new_model_close_real); their close is booked by the next sync. Returns the closes."""
+        paper = [(a, s) for a, book in self.paper.positions.items() for s, p in book.items() if self.from_old_model(p)]
+        real = [s for s, p in self.real.state['positions'].items() if not p.get('closing') and self.from_old_model(p)] \
+            if self.settings.new_model_close_real and self.real.armed and self.real.client else []
+        if not paper and not real:
+            return []
+        now = self.feed.now()
+        stale = sorted({s for _, s in paper if not (q := self.feed.quotes.get(s)) or now - q['t'] > 10})
+        if stale:
+            try:
+                await self.feed.rest_quotes(stale)
+            except Exception as exc:
+                self.errors['quotes'] = type(exc).__name__ + ': ' + str(exc)[:160]
+        now = self.feed.now()
+        prices = {s: (q['bid'], q['ask']) for s in {s for _, s in paper}
+                  if (q := self.feed.quotes.get(s)) and now - q['t'] <= 10}
+        out = []
+        for trade in self.paper.close_all(prices, now, 'MODEL_CHANGE', only=self.from_old_model, pause=False):
+            self.store.event('CLOSE', trade)
+            out.append(dict(account=trade['account'], symbol=trade['symbol'], version=trade['decision'].get('version'),
+                            pnl=round(trade['pnl'], 4)))
+        for sym in real:
+            try:
+                await self.real.ai_close(sym, 'MODEL_CHANGE')
+                out.append(dict(account='REAL', symbol=sym, version=(self.real.state['positions'].get(sym, {})
+                                                                     .get('decision') or {}).get('version')))
+            except Exception as exc:
+                self.real.error(exc)
+                break
+        if out:
+            self.store.event('MODEL_CHANGE_CLOSE', dict(model=self.model['id'], version=self.model.get('version'),
+                                                        trades=out))
+        return out
 
     def round_log(self, row):
         """One line per entry round in data/vivaly/rounds.log (27.10): coins checked, late candles / quotes and what REST

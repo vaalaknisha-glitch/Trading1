@@ -142,6 +142,25 @@ def test_entry_has_exchange_stop_then_breakeven_then_close_books_trade(setup, he
     run(go())
 
 
+def test_losing_model_change_close_keeps_real_on_and_the_coin_free(setup):
+    """Owner 28.10: a trade closed because a new entry model took over neither stops real nor pauses the coin."""
+    r, fake = setup
+
+    async def go():
+        await r.configure(dict(margin_usdt=10, leverage=1, active_bots=1, stop_after_stop=True))
+        await r.connect('k', 's')
+        await r.arm(True)
+        assert await r.enter('ABCUSDT', 'LONG', 2.0, {'model': 'm1'})
+        fake.price = 99.0
+        await r.ai_close('ABCUSDT', 'MODEL_CHANGE')
+        await r.reconcile()
+        (t,) = r.store.trades('REAL')
+        assert t['reason'] == 'MODEL_CHANGE' and t['pnl'] < 0 and r.armed
+        assert 'ABCUSDT' not in r.state['pauses']
+        assert await r.enter('ABCUSDT', 'LONG', 2.0, {'model': 'm2'})
+    run(go())
+
+
 def test_profitable_close_still_blocks_the_coin_for_15_minutes(setup):
     r, fake = setup
 
