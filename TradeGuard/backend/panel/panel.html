@@ -522,7 +522,7 @@ function rAi(t,closed){const d=t.decision||{},k=d.target||((String(d.recipe||'')
     out=`<span title="${esc(full)}${by.version?' · модель '+by.version:''}">${m?'цель '+m[1]+' · ':''}${R_EXIT[by.goal]||(/^trail/.test(by.goal)?'трейлинг':esc(m?m[2]:full))}</span>`;}
   return `<td class="ai">${inn}<small>выход: ${out}</small></td>`;}
 const PH_AI='Сверху — версия ИИ входа, которая открыла сделку, и её цель. Снизу — цель ИИ выхода, которая ведёт сделку (у закрытой — которая вела её до закрытия). Наведите — подробнее';
-const RREASON={STOP:'стоп',EXCHANGE_CLOSE:'закрыта не ботом',BREAKEVEN:'безубыток',TRAIL:'стоп ИИ-трейлинга',AI_EXIT:'ИИ выхода',TAKE:'тейк',TIME:'лимит времени',MANUAL_CLOSE:'вашей кнопкой',PROTECTION_FAILURE:'биржа не подтвердила стоп'};
+const RREASON={STOP:'стоп',EXCHANGE_CLOSE:'закрыта не ботом',BREAKEVEN:'безубыток',TRAIL:'стоп ИИ-трейлинга',AI_EXIT:'ИИ выхода',TAKE:'тейк',TIME:'лимит времени',MANUAL_CLOSE:'вашей кнопкой',MODEL_CHANGE:'смена модели',PROTECTION_FAILURE:'биржа не подтвердила стоп'};
 const coin=s=>esc(String(s||'').replace(/USDT$/,''));
 const sideTag=s=>`<span class="tag ${s==='LONG'?'long':'short'}">${s==='LONG'?'лонг':'шорт'}</span>`;
 const px=v=>v==null?'—':(+v).toLocaleString('ru-RU',{maximumSignificantDigits:6});

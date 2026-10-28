@@ -678,8 +678,10 @@ class Real:
                      fills=[{k: r.get(k) for k in ('orderId', 'price', 'qty', 'commission', 'commissionAsset', 'realizedPnl', 'time')} for r in fills])
         self.store.add_trade(trade)
         self.state['positions'].pop(p['symbol'])
-        until = now + (PAUSE_AFTER_LOSS_S if pnl < 0 else PAUSE_AFTER_CLOSE_S)
-        self.state['pauses'][p['symbol']] = max(self.state['pauses'].get(p['symbol'], 0), until)
+        # owner 28.10: a trade closed because a new entry model took over leaves the coin free for the new model
+        if reason != 'MODEL_CHANGE':
+            until = now + (PAUSE_AFTER_LOSS_S if pnl < 0 else PAUSE_AFTER_CLOSE_S)
+            self.state['pauses'][p['symbol']] = max(self.state['pauses'].get(p['symbol'], 0), until)
         self.state['pauses'] = {s: u for s, u in self.state['pauses'].items() if u > now}
         # any losing trade the bot closed counts, the exchange stop and the exit AI alike (owner 27.10); also when it was
         # booked right after a restart, before entries came back on

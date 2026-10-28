@@ -5,11 +5,13 @@ import json
 import time
 import numpy as np
 import pytest
+from types import SimpleNamespace
 from websockets.exceptions import ConnectionClosedError
 from websockets.frames import Close
 from backend.vivaly import engine as engine_mod
 from backend.vivaly import feed as feed_mod
 from backend.vivaly.bars import COLS, C
+from backend.vivaly.config import Settings
 from backend.vivaly.engine import Ring
 from backend.vivaly.feed import CONNECTIONS, Feed
 
@@ -102,9 +104,12 @@ def engine_stub(rings, feed):
     e = engine_mod.Engine.__new__(engine_mod.Engine)
     e.rings, e.feed, e.buffer, e.errors = rings, feed, {}, {}
     class P:
+        positions = {}
         def bar(self, *a):
             return []
     e.paper = P()
+    e.settings = Settings()
+    e.real = SimpleNamespace(state=dict(positions={}), armed=False, client=None)
     return e
 
 

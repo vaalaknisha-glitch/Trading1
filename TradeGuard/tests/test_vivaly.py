@@ -1314,3 +1314,44 @@ def test_trailing_stop_is_never_closer_than_five_round_trip_costs():
                               np.inf, False, lambda live, m: (np.zeros(len(live), bool), np.full(len(live), 0.003)),
                               min_trail=s.trail_floor())
     assert res[0] == pytest.approx(0.0305 - 0.0105, abs=0.0006)
+
+
+def test_new_model_closes_old_paper_and_real_trades(paper):
+    """Owner 28.10: a new entry model closes the open trades of older models at market (MODEL_CHANGE, no coin pause),
+    paper and real; 'recipe' closes only when another recipe took over, 'off' never."""
+    import asyncio
+    from types import SimpleNamespace
+    from backend.vivaly.engine import Engine
+    t0 = 1_790_000_100
+    paper.open('A', 'XUSDT', 'LONG', 99.99, 100.01, 1.0, t0, dict(model='m1', recipe='d14', version='v1.0'))
+    paper.open('A', 'YUSDT', 'SHORT', 49.99, 50.01, 1.0, t0, dict(model='m2', recipe='d14', version='v1.1'))
+    paper.open('B', 'XUSDT', 'LONG', 99.99, 100.01, 1.0, t0, dict(model='m2', recipe='d14', version='v1.1'))
+    asked = []
+
+    async def ai_close(sym, reason):
+        asked.append((sym, reason))
+
+    e = Engine.__new__(Engine)
+    quotes = {'XUSDT': dict(bid=101.0, ask=101.02, t=t0 + 300), 'YUSDT': dict(bid=49.0, ask=49.02, t=t0 + 300)}
+    e.feed = SimpleNamespace(now=lambda: t0 + 300, quotes=quotes)
+    e.paper, e.store, e.errors = paper, paper.store, {}
+    e.real = SimpleNamespace(state=dict(positions={'ZUSDT': dict(decision=dict(model='m1', recipe='d14')),
+                                                   'WUSDT': dict(decision=dict(model='m2', recipe='d14'))}),
+                             armed=True, client=object(), ai_close=ai_close)
+    e.model = dict(id='m2', recipe='d14', version='v1.1')
+    e.settings = Settings(new_model_close='off')
+    assert asyncio.run(e.retire_old_trades()) == [] and not asked
+    e.settings = Settings(new_model_close='recipe')
+    assert asyncio.run(e.retire_old_trades()) == []                  # same recipe retrained: trades stay
+    e.settings = Settings()                                          # default: every new model
+    out = asyncio.run(e.retire_old_trades())
+    assert [(o['account'], o['symbol']) for o in out] == [('A', 'XUSDT'), ('REAL', 'ZUSDT')]
+    assert asked == [('ZUSDT', 'MODEL_CHANGE')]
+    assert paper.open_symbols() == {'XUSDT', 'YUSDT'} and 'XUSDT' not in paper.positions['A']
+    closed = paper.store.trades('A')[0]
+    assert closed['reason'] == 'MODEL_CHANGE' and closed['exit'] == pytest.approx(101.0 * (1 - paper.settings.slippage))
+    assert not paper.paused('A', 'XUSDT', t0 + 301)                  # the new model may open the coin again at once
+    e.model = dict(id='m3', recipe='goal_d14', version='v2.0')
+    e.settings, asked[:] = Settings(new_model_close='recipe', new_model_close_real=False), []
+    out = asyncio.run(e.retire_old_trades())
+    assert len(out) == 2 and not paper.open_symbols() and not asked   # real left alone when switched off

@@ -76,7 +76,7 @@ const hm=t=>t?new Date(t*1000).toLocaleTimeString('ru-RU',{hour:'2-digit',minute
 const px=v=>{if(v==null||isNaN(v))return '—';const x=Math.abs(v),d=x>=100?2:x>=1?4:x>=0.01?6:8;return n(v,d)};
 const coin=s=>String(s||'').replace(/USDT$/,'');
 const side=s=>s==='LONG'?'<span class="up">лонг</span>':'<span class="down">шорт</span>';
-const REASON={STOP:'стоп',BREAKEVEN:'безубыток',TRAIL:'стоп ИИ-трейлинга',AI_EXIT:'решение ИИ выхода',LIQUIDATION:'ликвидация',TAKE:'тейк',TIME:'лимит времени',MANUAL_CLOSE:'закрыта вручную'};
+const REASON={STOP:'стоп',BREAKEVEN:'безубыток',TRAIL:'стоп ИИ-трейлинга',AI_EXIT:'решение ИИ выхода',LIQUIDATION:'ликвидация',TAKE:'тейк',TIME:'лимит времени',MANUAL_CLOSE:'закрыта вручную',MODEL_CHANGE:'смена модели'};
 // recipe tags: d14 = 14 days, d14_t0 = 14 days without time cost, d14_t15 = 14 days, 0.15 % per hour held;
 // goal_d14 / fast_d14: the other entry targets (owner 26.10)
 const TARGET_NAME={goal:'цель «чистый плюс»',fast:'цель «+1 % быстро»'};
@@ -306,7 +306,7 @@ function exitView(s){
   // how paper trades of strategy A were closed (all its history from /api/trades)
   const tA=TA||(s.trades||[]).filter(x=>x.account==='A'),since=Date.now()/1000-86400,R={};
   for(const x of tA){const q=R[x.reason]||(R[x.reason]={k:0,w:0,mv:0,pnl:0,h:0,d:0});q.k++;if(x.pnl>0)q.w++;q.mv+=x.move_pct||0;q.pnl+=x.pnl||0;q.h+=(x.closed-x.opened)/3600;if(x.closed>=since)q.d++;}
-  const order=['AI_EXIT','TRAIL','STOP','BREAKEVEN','MANUAL_CLOSE'],rs=Object.keys(R).sort((a,b)=>{const ia=order.indexOf(a),ib=order.indexOf(b);return (ia<0?99:ia)-(ib<0?99:ib);});
+  const order=['AI_EXIT','TRAIL','STOP','BREAKEVEN','MODEL_CHANGE','MANUAL_CLOSE'],rs=Object.keys(R).sort((a,b)=>{const ia=order.indexOf(a),ib=order.indexOf(b);return (ia<0?99:ia)-(ib<0?99:ib);});
   $('exitPaper').innerHTML=rs.length?`<div class="scroll"><table><tr><th>Закрыта по</th><th>Сделок</th><th>За 24 ч</th><th>В плюс</th><th>Средний ход цены, %</th><th>Итог, USDT</th><th>Держали в среднем</th></tr>${rs.map(k=>{const q=R[k];
     return `<tr${k==='AI_EXIT'?' class="best"':''}><td>${REASON[k]||k}</td><td>${q.k}</td><td>${q.d}</td><td>${n(100*q.w/q.k,0)} %</td><td>${sgn(q.mv/q.k,2)}</td><td>${sgn(q.pnl,2)}</td><td>${dur(q.h/q.k*3600)}</td></tr>`;}).join('')}</table></div>
     <p class="about muted">Все закрытые сделки стратегии A на бумаге. «Решение ИИ выхода» — сделки, которые ИИ закрыл раньше стопа и безубытка.</p>`:'<div class="muted">Закрытых сделок пока нет.</div>';
