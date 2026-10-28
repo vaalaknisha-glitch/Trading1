@@ -74,6 +74,11 @@ class Settings(BaseModel):
     # trades on the tests are still ordinary ones (stop, break-even, exit AI), scored with label_horizon_min /
     # goal_horizon_min.
     entry_label_min: int = Field(60, ge=5)
+    # Owner 28.10, goal 4 (only what the entry AI learns, the trades are closed by the exit AI like the others): a grid
+    # of grid_parts equal take orders at +1, +2 ... x grid_step_pct net, the stop one step behind the last take
+    # (first take -> break-even), the rest closed at market after entry_label_min (labels.grid_labels).
+    grid_parts: int = Field(50, ge=1)
+    grid_step_pct: float = Field(1.0, gt=0)
     exit_horizon_min: int = 240          # exit labels: value of holding 4 h more
     # Owner 26.10 (audit): a fast big result is good, a long hold to break-even is bad, a long hold is not good just
     # because it ends in a big result. Training values every trade as net result minus this much per hour held (the

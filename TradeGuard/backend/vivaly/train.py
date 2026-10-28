@@ -56,11 +56,16 @@ GATED = {}
 # recipes above: better than the typical coin), 'goal' (plain net result after costs, held with stop / break-even up
 # to goal_horizon_min) and 'fast' (+fast_take_pct net before the stop within fast_horizon_min, else closed at market).
 # Recipes are compared on % of the deposit per day, since the targets trade at different frequencies and hold times.
-TARGET_VARIANTS = (('goal_d14', 14, 0.0), ('goal_d30', 30, 0.0), ('fast_d14', 14, 0.0), ('fast_d30', 30, 0.0))
+TARGET_VARIANTS = (('goal_d14', 14, 0.0), ('goal_d30', 30, 0.0), ('fast_d14', 14, 0.0), ('fast_d30', 30, 0.0),
+                   ('grid_d14', 14, 0.0), ('grid_d30', 30, 0.0))
 VARIANTS = VARIANTS + TARGET_VARIANTS
-TARGETS = ('rel', 'goal', 'fast')
+# Owner 28.10: goal 4 'grid' (labels.grid_labels): a grid of take orders +1 ... +50 % net, the stop one step behind
+# the last take, 1 h; only what the entry AI learns, its trades are closed by the exit AI like the others.
+TARGETS = ('rel', 'goal', 'fast', 'grid')
+LEARN_ONLY = ('fast', 'grid')   # targets that only shape what the entry AI learns (their trades: trade_of)
 # owner 26.10: short names on the pages and in replies (numbered like he asked: "цель 1", ...)
-TARGET_TITLE = {'rel': 'цель 1: лучше средней монеты', 'goal': 'цель 2: чистый плюс', 'fast': 'цель 3: +1 % быстро'}
+TARGET_TITLE = {'rel': 'цель 1: лучше средней монеты', 'goal': 'цель 2: чистый плюс', 'fast': 'цель 3: +1 % быстро',
+                'grid': 'цель 4: сетка тейков'}
 MIN_TEST_TRADES = 20         # recipe choice: mean per trade counts only with this many trades on the 48 h test
 MIN_FORWARD_TRADES = 30      # ... and on the forward test
 BIAS_PRIOR = 50              # level_bias: a level's correction is shrunk as if it had this many more trades at 0
@@ -69,7 +74,7 @@ BIAS_PRIOR = 50              # level_bias: a level's correction is shrunk as if 
 # Owner 27.10 (training audit): d150 ... d330 removed, 0 forward trades and most of the long run's hour.
 LONG_VARIANTS = tuple((f'd{d}', d, None) for d in (60, 90, 120, 360))
 # owner 27.10: the other entry targets learn from the long history too
-LONG_VARIANTS += tuple((f'{t}_d{d}', d, 0.0) for t in ('goal', 'fast') for d in (90, 180, 360))
+LONG_VARIANTS += tuple((f'{t}_d{d}', d, 0.0) for t in ('goal', 'fast', 'grid') for d in (90, 180, 360))
 LONG = MODELS / 'long'
 LONG_REPORT = HOME / 'training_long.json'
 LONG_ROWS = 400_000          # at most this many decision rows per long variant (x2 sides) to fit in memory
@@ -188,7 +193,7 @@ def coin_map(fn, items, *shared):
 
 
 def target_of(tag):
-    """Entry target of a recipe tag: 'goal_d14' -> 'goal', 'fast_d30' -> 'fast', everything else 'rel'."""
+    """Entry target of a recipe tag: 'goal_d14' -> 'goal', 'fast_d30' -> 'fast', 'grid_d14' -> 'grid', else 'rel'."""
     head = str(tag or '').split('_')[0]
     return head if head in TARGETS else 'rel'
 
@@ -197,19 +202,19 @@ def horizon_min(target, settings):
     """Minutes a decision needs after it before its label of this target is complete ('rel' / 'goal': the scored
     trades, 'fast' and 'hour': what the entry AI learns)."""
     return {'goal': settings.goal_horizon_min, 'fast': settings.fast_horizon_min,
-            'hour': settings.entry_label_min}.get(target, settings.label_horizon_min)
+            'hour': settings.entry_label_min, 'grid': settings.entry_label_min}.get(target, settings.label_horizon_min)
 
 
 def learn_min(target, settings):
     """Minutes after a decision until the label the entry AI of this target learns is complete (owner 28.10)."""
-    return horizon_min('fast' if target == 'fast' else 'hour', settings)
+    return horizon_min(target if target in LEARN_ONLY else 'hour', settings)
 
 
 def trade_of(target):
     """Which trades score a target's entries: 'fast' is only what the entry AI learns (owner 26.10: price should go
     +1 % our way within 15 min); its trades are ordinary ones like the bot trades them (stop, break-even, exit AI), so
     they are scored with the 'rel' trade labels. 'goal' trades are held to its longer horizon."""
-    return 'rel' if target == 'fast' else target
+    return 'rel' if target in LEARN_ONLY else target
 
 
 def scored_horizon_min(target, settings):
@@ -313,6 +318,8 @@ def target_labels(targets, settings, t, x, at, raw):
             out[tg] = labels.entry_labels(t, x, at, STOP_GRID_PCT, s, raw)
         elif tg == 'fast':
             out[tg] = labels.fast_labels(t, x, at, STOP_GRID_PCT, settings, raw)
+        elif tg == 'grid':
+            out[tg] = labels.grid_labels(t, x, at, STOP_GRID_PCT, settings, raw)
     return out
 
 
@@ -462,9 +469,9 @@ class Dataset:
         after entry_label_min, no exit AI) minus the time cost. 'rel' (goal 1): minus the same for the typical (median)
         coin at that moment and the round-trip cost (a typical coin is worth "only the costs"). 'goal' (goal 2) and
         absolute (the gate model of a GATED recipe): the plain value. 'fast' (goal 3): the "+1 % within 15 min" trade
-        (labels.fast_labels) minus the time cost."""
+        (labels.fast_labels) minus the time cost. 'grid' (goal 4): the take grid trade (labels.grid_labels), the same."""
         lv = (idx, level)
-        labs, helds = self.lab('fast' if target == 'fast' else 'hour')
+        labs, helds = self.lab(target if target in LEARN_ONLY else 'hour')
         held = helds[side][lv].astype(np.float64)
         own = labs[side][lv] - lam * np.where(held >= 0, held, np.nan) / 60
         if absolute or target not in (None, 'rel'):
