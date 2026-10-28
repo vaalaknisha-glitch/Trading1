@@ -46,6 +46,11 @@ td.ai{line-height:1.3;font-size:12px}td.ai small{display:block;font-size:12px;co
 .pager .pg-nav{display:flex;gap:3px;align-items:center}.pager .pg-nav button{min-width:28px;padding:2px 7px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--text);font:inherit;cursor:pointer}
 .pager .pg-nav button.on{border-color:var(--acc);color:var(--acc);font-weight:600}.pager .pg-nav button:disabled{opacity:.4;cursor:default}
 .pager .pg-f{display:flex;gap:6px;flex-wrap:wrap}.pager .pg-f select{margin-left:0;padding:5px 8px;border-radius:7px;cursor:pointer}.pager .pg-f select.on{border-color:var(--acc);color:var(--acc)}
+/* owner 28.10: small progress bar of the running training (tabs «ИИ вход» / «ИИ выход») */
+.tp{padding:10px 20px 12px;border-bottom:1px solid var(--line);display:grid;gap:5px;font-size:13px}.tp-r{display:grid;grid-template-columns:72px minmax(80px,220px) 48px 1fr;align-items:center;gap:10px}.tp-r>span,.tp-r b{white-space:nowrap}
+.tp-r>span:first-child{color:var(--muted)}.tp-b{height:6px;border-radius:999px;background:var(--line);overflow:hidden}.tp-b i{display:block;height:100%;background:var(--acc);border-radius:999px;transition:width .6s}
+.tp-r.done .tp-b i{background:var(--up)}.tp-r b{font-weight:600;font-variant-numeric:tabular-nums;text-align:right}.tp-r small{color:var(--muted);font-size:12px}.tp>small{color:var(--muted);font-size:12px}
+@media(max-width:600px){.tp-r{grid-template-columns:66px 1fr 48px;gap:2px 10px}.tp-r small{grid-column:1/-1}}
 html{color-scheme:light dark;background:var(--bg);scrollbar-color:var(--line) var(--bg)}
 ::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}::-webkit-scrollbar-button{display:none}
 ::-webkit-scrollbar-thumb{background:var(--line);border-radius:10px;border:2px solid transparent;background-clip:padding-box}::-webkit-scrollbar-thumb:hover{background-color:var(--muted)}
@@ -198,6 +203,32 @@ const hero=(on,ico,title,pill,sub,nextLab,next)=>`<div class="h-top"><div class=
   <div class="h-next">${nextLab}<b>${next}</b></div></div>`;
 const tiles=list=>`<div class="tiles">${list.map(([k,v,tip])=>`<div${tip?` title="${tip}"`:''}><span>${k}</span><b>${v}</b></div>`).join('')}</div>`;
 const how=(title,steps)=>`<div class="how"><h4>${title}</h4><ol>${steps.map(x=>`<li>${x}</li>`).join('')}</ol></div>`;
+// owner 28.10: progress of the running training (train.py writes phase + step, the time left comes from the median
+// phase durations of the last trainings; a step slower than usual stretches the estimate instead of jumping past it)
+const mins=x=>x==null?'—':x<60?'< 1 мин':`≈ ${Math.round(x/60)} мин`;
+function phaseEst(p,ph,now){
+  const E=p.expected||{},q=(p.phases||{})[ph],exp=E[ph];
+  if(!q)return {pct:0,left:exp==null?null:exp,wait:true};
+  if(q.done)return {pct:100,left:0,done:true};
+  const e=Math.max(0,now-q.started),n=p.steps||1;let lo=p.step/n,hi=(p.step+1)/n;
+  if(ph==='entry'){const ds=E.data&&E.entry?Math.min(.6,E.data/E.entry):1/n;   // the data step is the slow first one
+    lo=p.step?ds+(1-ds)*(p.step-1)/(n-1):0;hi=p.step?ds+(1-ds)*p.step/(n-1):ds;}
+  const tf=exp?e/exp:null,f=Math.min(hi,Math.max(lo,tf==null?lo:tf));
+  const left=tf!=null&&tf>=lo&&tf<=hi?exp-e:f>0.03?e*(1-f)/f:exp?Math.max(0,exp-e):null;
+  return {pct:Math.min(99,Math.round(100*f)),left};}
+const STEP_TXT={data:'загрузка свечей, признаков и проверка вперёд',long:'проверка длинных версий',trades:'сделки для проверки выхода',final:'выбор цели и финальная модель выхода'};
+function stepText(p){const l=p.label;if(STEP_TXT[l])return STEP_TXT[l];
+  if(p.phase==='exit')return exitGoal(l,EXIT_SC).title;
+  const gi=GOALS.findIndex(g=>g.key===goalOf(l));return `${gi>=0?'Цель '+(gi+1)+' · ':''}${variantText(l)}`;}
+function trainProgress(t,first){
+  const p=t.running&&t.progress;if(!p||!p.phases)return '';
+  const now=Date.now()/1000,en=phaseEst(p,'entry',now),long=p.kind==='long',ex=long?null:phaseEst(p,'exit',now);
+  const fin=now+(en.left||0)+(ex?ex.left||0:0);
+  const row=(name,x,wait)=>`<div class="tp-r${x.done?' done':''}"><span>${name}</span><div class="tp-b"><i style="width:${x.pct}%"></i></div><b>${x.pct} %</b>`+
+    `<small>${x.done?'готово':x.wait?`${wait} · займёт ${mins(x.left)}`:x.left==null?'считаю…':`осталось ${mins(x.left)} · до ${hm(now+x.left)}`}</small></div>`;
+  const rows=[row(long?'ИИ вход (длинные)':'ИИ вход',en,'ждёт'),ex?row('ИИ выход',ex,'начнётся после входа'):''];
+  if(first==='exit')rows.reverse();
+  return `<div class="tp">${rows.join('')}<small>Обучение идёт с ${hm(p.started)} · сейчас: ${stepText(p)} (шаг ${p.step+1} из ${p.steps}) · всё закончится ≈ ${hm(fin)}${(p.expected||{}).runs?'':' · время пока примерное: нет прошлых обучений'}</small></div>`;}
 const nextTrain=(t,set,first)=>t.running?'идёт сейчас':t.last_start?'≈ '+hm(t.last_start+(set.train_every_s||3600)):first;
 function training(s){
   const t=s.training||{},r=t.last_report,set=s.settings||{},m=s.model;
@@ -207,7 +238,7 @@ function training(s){
   const sub=m?[gi>=0?`Цель ${gi+1}: ${GOALS[gi].title}`:'',hd?`обучена на ${hd} ${plural(hd,'дне','днях','днях')} истории`:'',recipeText(m),'от '+time(m.trained)].filter(Boolean).join(' · '):'Первое обучение начнётся, когда загрузится история всех монет.';
   const basis=!r?'—':r.basis==='forward'?'по новым часам':r.basis==='test'?`по проверке на ${hours} ч`:`по сумме за ${hours} ч`;
   $('training').classList.toggle('on',!!m);
-  $('training').innerHTML=hero(!!m,I_AI,m?`Модель в работе: ${m.version||'—'}`:'Модели ещё нет',m?'в работе':'',sub,'Следующее обучение',next)+
+  $('training').innerHTML=hero(!!m,I_AI,m?`Модель в работе: ${m.version||'—'}`:'Модели ещё нет',m?'в работе':'',sub,'Следующее обучение',next)+trainProgress(t,'entry')+
     tiles([['Последнее обучение',r?time(r.started)+' · '+trainText(r):'ещё не было'],
       ['Расписание',`7, 14, 30 дней — каждые ${every} мин<br><span class="muted">60 дней и больше — ${longLine(t)}</span>`],
       ['Выбор версии сейчас',basis],
@@ -272,7 +303,7 @@ function exitView(s){
   const runs=(es.pick||{}).runs;
   $('exitNow').classList.toggle('on',!!on);
   $('exitNow').innerHTML=hero(on,I_OUT,!m?'Модели ещё нет':on?'ИИ выхода включён':'ИИ выхода выключен',m?on?'в работе':'выкл':'',
-      on?`${g?g.title:'—'} · закрывает, если прогноз на остаток ниже ${thrText(thr)}`:'Сделки закрывают стоп и безубыток.','Следующее обучение',nextTrain(t,set,'после первого обучения'))+
+      on?`${g?g.title:'—'} · закрывает, если прогноз на остаток ниже ${thrText(thr)}`:'Сделки закрывают стоп и безубыток.','Следующее обучение',nextTrain(t,set,'после первого обучения'))+trainProgress(t,'exit')+
     tiles([['Цель в работе',g?g.title:'—'],['Порог закрытия',`${thrText(thr)} от цены · подбирает обучение`],['Проверяет','каждые 5 минут, каждую открытую сделку'],
       ['Всегда работают',`стоп (ставит ИИ входа) и безубыток после +${NUM(set.be_at_r||1)}R`],
       ['Выбор цели',`лучшая средняя проверка${runs?` за ${runs} ${plural(runs,'обучение','обучения','обучений')}`:''} (до 6)`],
