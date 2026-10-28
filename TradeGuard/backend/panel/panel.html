@@ -338,11 +338,11 @@ function renderSum(){
   ].join('');
   // strategies = paper accounts of the new AI
   // owner 28.10: with «Скальп 15» every version trades on its own paper account S7 / S14 / S30; A and B keep their history
-  // F: the real version on paper without the +0.5 % threshold (owner 28.10)
-  const isS=n=>n==='F'||/^S\d+$/.test(n),realD=v&&v.scalp?((v.scalp.pick||{}).days||null):null;
+  // F7 / F14 / F30: the same versions on paper without the +0.5 % threshold (owner 28.10)
+  const isS=n=>/^[SF]\d+$/.test(n),realD=v&&v.scalp?((v.scalp.pick||{}).days||null):null;
   const accs=v?Object.entries(v.accounts||{}).filter(([n])=>v.scalp?isS(n):!isS(n)).sort((a,b)=>v.scalp?(a[0]==='F')-(b[0]==='F')||a[0].slice(1)-b[0].slice(1):0):[];
   $('#sumAcc').innerHTML=accs.length?accs.map(([n,a])=>{const s=a.settings,all=a.all,t=a.today,used=all.trades*s.margin;
-    return card(n==='F'?`Скальп 15 · лучшая версия${realD?` (${realD} дн.)`:''} без порога:`:isS(n)?`Скальп 15 · ${n.slice(1)} дн.${+n.slice(1)===realD?' · реал':''}: ${s.max_positions} × ${num(s.margin,2)} USDT, ${num(s.leverage,0)}x`:`Стратегия ${n}: ${num(s.margin,0)} USDT, плечо ${num(s.leverage,0)}x`,'ai',!!v&&!Object.keys(v.errors||{}).length,
+    return card(n[0]==='F'?`Скальп 15 · ${n.slice(1)} дн. без порога:`:isS(n)?`Скальп 15 · ${n.slice(1)} дн.${+n.slice(1)===realD?' · лучшая':''}: ${s.max_positions} × ${num(s.margin,2)} USDT, ${num(s.leverage,0)}x`:`Стратегия ${n}: ${num(s.margin,0)} USDT, плечо ${num(s.leverage,0)}x`,'ai',!!v&&!Object.keys(v.errors||{}).length,
       `<div class="big">${sgn(all.pnl)}</div>`+
       row('В среднем на сделку',used?sgp(all.pnl/used*100)+' от маржи':'—')+
       row('Сделки',dealsLine(all))+

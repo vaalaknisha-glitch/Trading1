@@ -145,10 +145,10 @@ class Settings(BaseModel):
     scalp_loss_mult: float = Field(2.0, ge=1)
     scalp_stop_mult: float = Field(3.0, ge=1)
     scalp_min_pred_pct: float = 0.5
-    # Owner 28.10: one extra paper account F trades the version real follows (engine.real_version) without the threshold:
-    # it enters on any prediction above scalp_free_min_pred_pct (0: any expected profit), deposit scalp_free_deposit,
-    # same positions / leverage / exit AI / coin pause as S7 / S14 / S30. It never steers real or the choice of the real
-    # version. None switches it off.
+    # Owner 28.10 (19:14 PC): every version also trades on paper WITHOUT the threshold, accounts F7 / F14 / F30: entry on
+    # any prediction above scalp_free_min_pred_pct (0: any expected profit), deposit scalp_free_deposit, same positions /
+    # leverage / exit AI / coin pause as S7 / S14 / S30 (was one account F for the real version). They never steer real
+    # or the choice of the real version. None switches them off.
     scalp_free_min_pred_pct: float | None = 0.0
     scalp_free_deposit: float = Field(500.0, gt=0)
     # Owner 28.10 15:55 UTC (few trades, he wants to see real work): real takes the signals of ALL versions above
@@ -173,13 +173,13 @@ class Settings(BaseModel):
         return self.entry_mode == 'scalp15'
 
     def scalp_accounts(self) -> list[Account]:
-        """Paper accounts of «Скальп 15», one per version: S7, S14, S30, and F: the real version without the threshold
-        (accounts A and B keep their history, they no longer open trades)."""
+        """Paper accounts of «Скальп 15», two per version: S7, S14, S30 from the threshold and F7, F14, F30 without it
+        (accounts A, B and F keep their history, they no longer open trades)."""
         out = [Account(name=f'S{d}', margin=round(self.scalp_paper_deposit * self.scalp_deposit_share, 4),
                        leverage=self.scalp_leverage, max_positions=self.scalp_positions) for d in self.scalp_days]
-        if self.scalp_free_min_pred_pct is not None:          # owner 28.10: the real version without the threshold
-            out.append(Account(name='F', margin=round(self.scalp_free_deposit * self.scalp_deposit_share, 4),
-                               leverage=self.scalp_leverage, max_positions=self.scalp_positions))
+        if self.scalp_free_min_pred_pct is not None:          # owner 28.10: every version without the threshold too
+            out += [Account(name=f'F{d}', margin=round(self.scalp_free_deposit * self.scalp_deposit_share, 4),
+                            leverage=self.scalp_leverage, max_positions=self.scalp_positions) for d in self.scalp_days]
         return out
 
     def be_r(self) -> float:

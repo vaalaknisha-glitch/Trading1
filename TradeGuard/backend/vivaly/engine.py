@@ -604,8 +604,7 @@ class Engine:
         """«Скальп 15» entry round (owner 28.10, every minute): every version's entry AI (7 / 14 / 30 days) predicts the
         net result of a 15-minute trade for LONG and SHORT of every coin (its own hard stop: scalp.stop_pct); a coin's
         better side enters when the prediction is at least Settings.scalp_min_pred_pct, best first. Every version trades
-        on its own paper account S7 / S14 / S30 (10 positions × 50 USDT, 5x), F trades the real_version pick on any expected
-        profit; real takes every version's signal above Settings.scalp_real_min_pred_pct (scalp_real_versions 'all',
+        on its own paper account S7 / S14 / S30 (10 positions × 50 USDT, 5x) and on F7 / F14 / F30 on any expected profit; real takes every version's signal above Settings.scalp_real_min_pred_pct (scalp_real_versions 'all',
         owner 28.10; 'best': only the real_version pick from the threshold), with the owner's real settings. One side per coin, longs and shorts on different coins."""
         s, m = self.settings, self.model
         atr = matrix[:, names.index('m15_atr_14')] if 'm15_atr_14' in names else np.full(len(matrix), np.nan)
@@ -642,7 +641,7 @@ class Engine:
                 rows.append(row)
                 q = self.feed.quotes.get(sym)
                 main = best[i] >= s.scalp_min_pred_pct
-                free = d == real_days and s.scalp_free_min_pred_pct is not None and best[i] > s.scalp_free_min_pred_pct
+                free = s.scalp_free_min_pred_pct is not None and best[i] > s.scalp_free_min_pred_pct
                 real = best[i] > s.scalp_real_min_pred_pct if s.scalp_real_versions == 'all' else main and d == real_days
                 if not (main or free or real) or not q or now - q['t'] > 10:
                     continue
@@ -650,8 +649,8 @@ class Engine:
                                 short=row['short_best'])
                 if real and self.real.armed:
                     real_wanted.append((float(best[i]), sym, side, row['stop_pct'], dict(decision)))
-                # owner 28.10: S<d> with the threshold; F (paper only) the real version on any expected profit
-                for account in ([f'S{d}'] if main else []) + (['F'] if free else []):
+                # owner 28.10: S<d> from the threshold; F<d> (paper only) on any expected profit
+                for account in ([f'S{d}'] if main else []) + ([f'F{d}'] if free else []):
                     if account not in self.paper.accounts:
                         continue
                     got = self.paper.open(account, sym, side, q['bid'], q['ask'], row['stop_pct'], now, dict(decision))
