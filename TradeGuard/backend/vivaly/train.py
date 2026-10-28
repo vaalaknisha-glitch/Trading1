@@ -20,6 +20,7 @@ Run: python -m backend.vivaly.train   (the service starts it every hour, below n
 import collections
 import json
 import os
+import pickle
 import shutil
 import sys
 import time
@@ -122,12 +123,10 @@ MAX_POSITIONS = 10
 KEEP_MODELS = 72             # champion folders kept (one per hour = 3 days); older ones are removed
 STOP_FLOOR_CHECK = (0.0, 1.0, 1.5, 2.0, 3.0)   # evaluate_entry also reports the test with these stop floors (x ATR15)
 REPLAY_ROUNDS = 12          # evaluate_entry with the exit AI: replay rounds of newly taken trades (see there)
-# Owner 27.10: the entry AI learns on trades closed by the live exit AI (relabel_exit), not by the stop / break-even
-# rule. It checks them every this many minutes: the dataset's decision rows, whose features are already computed.
-EXIT_LABEL_STEP = 15
-# Owner 27.10 17:50: all three entry goals learn on trades closed by the live exit AI; 'fast' trades are ordinary
-# ones (trade_of), so its label is the net result of that trade minus the time cost, like 'goal' on the 6 h horizon
-EXIT_LABEL_TARGETS = ('rel', 'goal', 'fast')
+# Owner 28.10 (replaces 27.10 "entry learns on trades closed by the live exit AI"): the trailing exit closed good
+# entries on noise, so goals 1 and 2 learn the trade of their first hour (stop, break-even, market close after
+# settings.entry_label_min, no exit AI: label 'hour') and goal 3 again "+1 % within 15 min" (labels.fast_labels).
+# The tests still close the trades like the bot (exit AI).
 FEW_SLOTS = (1, 3)           # evaluate_entry also reports the portfolio with this many slots (real: 1 bot)
 SIDE_LIMIT = 0.85            # side_check: one side above this share of the chosen recipe's test trades is flagged
 LOAD_SHARE = 0.8             # owner 27.10: training may use about 80 % of the PC's cores (threads(), coin_map())
@@ -145,30 +144,47 @@ def threads():
     return max(1, int((os.cpu_count() or 2) * LOAD_SHARE))
 
 
-_SHARED = ()
 _IN_POOL = False
+_POOL = None
+_CALLS = [0]
+_SHARED = {}     # in a coin_map process: path of the last call's shared arguments -> those arguments
 
 
-def _share(shared):
-    global _SHARED, _IN_POOL
-    _SHARED, _IN_POOL = shared, True
+def _in_pool():
+    global _IN_POOL
+    _IN_POOL = True
 
 
-def _call(fn, item):
-    return fn(item, *_SHARED)
+def _call(fn, item, path):
+    if path not in _SHARED:
+        _SHARED.clear()
+        with open(path, 'rb') as f:
+            _SHARED[path] = pickle.load(f)
+    return fn(item, *_SHARED[path])
 
 
 def coin_map(fn, items, *shared):
     """[fn(item, *shared) for item in items], in order. Owner 27.10 (speed): the per-coin feature, label and replay
-    work is Python / numpy on one core, so with many coins it runs in threads() processes (the shared arguments are
-    sent to each process once). fn: a module-level function (it is sent to the processes by name)."""
+    work is Python / numpy on one core, so with many coins it runs in threads() processes. The processes are started
+    once per training and kept (starting them costs seconds on Windows, and exit_replay runs many times); the shared
+    arguments go to a temporary file that each process reads once per call. fn: a module-level function (it is sent
+    to the processes by name)."""
+    global _POOL
     items = list(items)
-    n = min(threads(), len(items))
-    if n < 2 or len(items) < PARALLEL_MIN_COINS:
+    if _IN_POOL or min(threads(), len(items)) < 2 or len(items) < PARALLEL_MIN_COINS:
         return [fn(item, *shared) for item in items]
+    import tempfile
     from concurrent.futures import ProcessPoolExecutor
-    with ProcessPoolExecutor(n, initializer=_share, initargs=(shared,)) as pool:
-        return list(pool.map(_call, [fn] * len(items), items))
+    if _POOL is None:
+        _POOL = ProcessPoolExecutor(threads(), initializer=_in_pool)
+    _CALLS[0] += 1
+    fd, path = tempfile.mkstemp(suffix='.pkl', prefix=f'vivaly_shared_{os.getpid()}_{_CALLS[0]}_')
+    try:
+        with os.fdopen(fd, 'wb') as f:
+            pickle.dump(shared, f, protocol=pickle.HIGHEST_PROTOCOL)
+        return list(_POOL.map(_call, [fn] * len(items), items, [path] * len(items)))
+    finally:
+        os.remove(path)
 
 
 def target_of(tag):
@@ -178,8 +194,15 @@ def target_of(tag):
 
 
 def horizon_min(target, settings):
-    """Minutes a decision needs after it before its label of this target is complete."""
-    return {'goal': settings.goal_horizon_min, 'fast': settings.fast_horizon_min}.get(target, settings.label_horizon_min)
+    """Minutes a decision needs after it before its label of this target is complete ('rel' / 'goal': the scored
+    trades, 'fast' and 'hour': what the entry AI learns)."""
+    return {'goal': settings.goal_horizon_min, 'fast': settings.fast_horizon_min,
+            'hour': settings.entry_label_min}.get(target, settings.label_horizon_min)
+
+
+def learn_min(target, settings):
+    """Minutes after a decision until the label the entry AI of this target learns is complete (owner 28.10)."""
+    return horizon_min('fast' if target == 'fast' else 'hour', settings)
 
 
 def trade_of(target):
@@ -285,8 +308,8 @@ def target_labels(targets, settings, t, x, at, raw):
     """{target: (labels, minutes held)} of the extra targets for the rows `at` (x: filled minutes)."""
     out = {}
     for tg in targets:
-        if tg == 'goal':
-            s = settings.model_copy(update=dict(label_horizon_min=settings.goal_horizon_min))
+        if tg in ('goal', 'hour'):
+            s = settings.model_copy(update=dict(label_horizon_min=horizon_min(tg, settings)))
             out[tg] = labels.entry_labels(t, x, at, STOP_GRID_PCT, s, raw)
         elif tg == 'fast':
             out[tg] = labels.fast_labels(t, x, at, STOP_GRID_PCT, settings, raw)
@@ -299,6 +322,7 @@ def chunked(targets, ref, t, raw, at, settings, chunk_days):
     longest = max([settings.label_horizon_min] + [horizon_min(tg, settings) for tg in targets])
     warm, after = settings.history_days * 1440, longest + 2
     parts, labs, helds, names = [], {'LONG': [], 'SHORT': []}, {'LONG': [], 'SHORT': []}, None
+    paths = {'LONG': [], 'SHORT': []}
     extra = {tg: ({'LONG': [], 'SHORT': []}, {'LONG': [], 'SHORT': []}) for tg in targets}
     for seg in np.split(at, np.flatnonzero(np.diff(at // (chunk_days * 1440))) + 1):
         lo, hi = max(0, int(seg[0]) - warm), min(len(t), int(seg[-1]) + after)
@@ -307,22 +331,25 @@ def chunked(targets, ref, t, raw, at, settings, chunk_days):
         xf = fill(raw[lo:hi])
         lab, held = labels.entry_labels(t[lo:hi], xf, seg - lo, STOP_GRID_PCT, settings, raw[lo:hi])
         parts.append(m)
+        path = labels.hour_path(xf, seg - lo, settings.entry_label_min, raw[lo:hi])
         for k in labs:
             labs[k].append(lab[k])
             helds[k].append(held[k])
+            paths[k].append(path[k])
         for tg, (tl, th) in target_labels(targets, settings, t[lo:hi], xf, seg - lo, raw[lo:hi]).items():
             for k in tl:
                 extra[tg][0][k].append(tl[k])
                 extra[tg][1][k].append(th[k])
     return (names, np.vstack(parts), {k: np.vstack(v) for k, v in labs.items()},
-            {k: np.vstack(v) for k, v in helds.items()},
+            {k: np.vstack(v) for k, v in helds.items()}, {k: np.vstack(v) for k, v in paths.items()},
             {tg: ({k: np.vstack(v) for k, v in a.items()}, {k: np.vstack(v) for k, v in b.items()})
              for tg, (a, b) in extra.items()})
 
 
 def coin_rows(item, store, span, start, end, settings, every_min, sparse_before, sparse_min, chunk_days, ref, targets):
     """One coin of a Dataset (run by coin_map): (symbol, decision minutes, decision times, feature names, features,
-    labels, minutes held, extra targets' labels) or None when it has no decision rows. item: (symbol, days it was in
+    labels, minutes held, first-hour path (labels.hour_path), extra targets' labels) or None when it has no decision
+    rows. item: (symbol, days it was in
     the list or None)."""
     sym, member_days = item
     t, raw = store.load(sym, *span)
@@ -340,29 +367,32 @@ def coin_rows(item, store, span, start, end, settings, every_min, sparse_before,
         names, m = features.compute(t, raw, at, ref['btc'], ref['eth'])
         xf = fill(raw)
         lab, held = labels.entry_labels(t, xf, at, STOP_GRID_PCT, settings, raw)
+        path = labels.hour_path(xf, at, settings.entry_label_min, raw)
         extra = target_labels(targets, settings, t, xf, at, raw)
     else:
-        names, m, lab, held, extra = chunked(targets, ref, t, raw, at, settings, chunk_days)
-    return sym, at, t[at] + 60, names, m, lab, held, extra
+        names, m, lab, held, path, extra = chunked(targets, ref, t, raw, at, settings, chunk_days)
+    return sym, at, t[at] + 60, names, m, lab, held, path, extra
 
 
 class Dataset:
     """Feature rows at decision times for all coins, with labels (net % after costs, minutes held) for every side and
     stop level and the average of all coins at the same moment.
-    targets: the entry targets to label besides 'rel' (the stop / break-even labels of label_horizon_min, which the
-    median-relative target and the exit AI use): 'goal' (the same with goal_horizon_min) and 'fast' (labels.fast_labels).
+    targets: the entry targets to label besides 'rel' (the stop / break-even trades of label_horizon_min, which score
+    the 'rel' and 'fast' entries on the tests): 'goal' (the same with goal_horizon_min) and 'fast' (labels.fast_labels).
+    'hour' (the first hour's trade that goals 1 and 2 learn, owner 28.10) is always labelled, and path holds the
+    first hour's best price, drawdown before it and its minute (labels.hour_path) per side.
     """
 
     def __init__(self, store, symbols, start, end, settings, every_min=15, sparse_before=None, sparse_min=60,
                  chunk_days=30, members=None, targets=('rel',)):
         self.names, self.rows, self.times, self.symbols = None, [], [], []
         self.labels, self.held = {'LONG': [], 'SHORT': []}, {'LONG': [], 'SHORT': []}
-        self.targets = tuple(t for t in targets if t != 'rel')
+        self.targets = tuple(t for t in targets if t not in ('rel', 'hour')) + ('hour',)
         self.tlabels = {t: {'LONG': [], 'SHORT': []} for t in self.targets}
         self.theld = {t: {'LONG': [], 'SHORT': []} for t in self.targets}
+        self.path = {'LONG': [], 'SHORT': []}
         self.x_parts = []
-        self.xlab = {}          # target -> {side: (level, result %, minutes)} from relabel_exit (owner 27.10)
-        self.test_exit = None   # exit AI that did not see the 48 h test (exit_labels)
+        self.test_exit = None   # exit AI that did not see the 48 h test (test_exit_ai)
         self.settings = settings
         warm = settings.history_days * 86400
         ref = self.ref = {}
@@ -376,7 +406,7 @@ class Dataset:
                             sparse_min, chunk_days, ref, self.targets):
             if got is None:
                 continue
-            sym, at, tt, names, m, lab, held, extra = got
+            sym, at, tt, names, m, lab, held, path, extra = got
             self.names = names
             self.rows.append(m)
             self.times.append(tt)
@@ -384,6 +414,7 @@ class Dataset:
             for s in lab:
                 self.labels[s].append(lab[s].astype(np.float32))
                 self.held[s].append(np.clip(held[s], -1, 32000).astype(np.int16))
+                self.path[s].append(path[s].astype(np.float32))
             for tg, (tl, th) in extra.items():
                 for s in tl:
                     self.tlabels[tg][s].append(tl[s].astype(np.float32))
@@ -395,11 +426,16 @@ class Dataset:
             self.names, self.matrix = features.cross_section(self.names, self.matrix, self.time)
             self.labels = {s: np.vstack(v) for s, v in self.labels.items()}
             self.held = {s: np.vstack(v) for s, v in self.held.items()}
+            self.path = {s: np.vstack(v) for s, v in self.path.items()}
             self.tlabels = {t: {s: np.vstack(v) for s, v in d.items()} for t, d in self.tlabels.items()}
             self.theld = {t: {s: np.vstack(v) for s, v in d.items()} for t, d in self.theld.items()}
             hours = {s: np.where(self.held[s] >= 0, self.held[s], np.nan).astype(np.float32) / 60 for s in self.held}
             self.market = {s: group_median(self.time, self.labels[s]) for s in self.labels}
             self.market_hours = {s: group_median(self.time, hours[s]) for s in self.labels}
+            hlab, hheld = self.tlabels['hour'], self.theld['hour']
+            self.hmarket = {s: group_median(self.time, hlab[s]) for s in hlab}
+            self.hmarket_hours = {s: group_median(self.time, np.where(hheld[s] >= 0, hheld[s], np.nan).astype(
+                np.float32) / 60) for s in hheld}
         else:
             self.matrix, self.time = np.empty((0, 0), np.float32), np.empty(0)
         self.symbol = np.array(self.symbols)
@@ -422,30 +458,18 @@ class Dataset:
         return t, raw
 
     def target(self, side, idx, level, lam, absolute=False, target='rel'):
-        """Training target: (net - time cost) of this coin minus the same for the typical (median) coin at that moment,
-        minus the round-trip cost (a typical coin is worth "only the costs"). absolute: the plain net result minus the
-        time cost (the gate model of a GATED recipe). target 'goal' / 'fast': that target's plain net result minus the
-        time cost (owner 26.10: no typical coin subtracted)."""
+        """Training target (owner 28.10): the entry's first-hour trade ('hour' labels: stop, break-even, market close
+        after entry_label_min, no exit AI) minus the time cost. 'rel' (goal 1): minus the same for the typical (median)
+        coin at that moment and the round-trip cost (a typical coin is worth "only the costs"). 'goal' (goal 2) and
+        absolute (the gate model of a GATED recipe): the plain value. 'fast' (goal 3): the "+1 % within 15 min" trade
+        (labels.fast_labels) minus the time cost."""
         lv = (idx, level)
-        got = None if absolute else self.xlab.get(target or 'rel')
-        if got is not None:
-            # the trade closed by the live exit AI (relabel_exit, owner 27.10) at the level relabel_exit drew
-            _, res, mins = got[side]
-            held = mins[idx].astype(np.float64)
-            own = res[idx] - lam * np.where(held >= 0, held, np.nan) / 60
-            if target not in (None, 'rel'):
-                return own
-            market = group_median(self.time[idx], own[:, None])[:, 0]
-            return own - market - self.settings.round_trip_cost() * 100
-        if target not in (None, 'rel'):
-            labs, helds = self.lab(target)
-            held = helds[side][lv].astype(np.float64)
-            return labs[side][lv] - lam * np.where(held >= 0, held, np.nan) / 60
-        held = self.held[side][lv].astype(np.float64)
-        own = self.labels[side][lv] - lam * np.where(held >= 0, held, np.nan) / 60
-        if absolute:
+        labs, helds = self.lab('fast' if target == 'fast' else 'hour')
+        held = helds[side][lv].astype(np.float64)
+        own = labs[side][lv] - lam * np.where(held >= 0, held, np.nan) / 60
+        if absolute or target not in (None, 'rel'):
             return own
-        market = self.market[side][lv] - lam * self.market_hours[side][lv]
+        market = self.hmarket[side][lv] - lam * self.hmarket_hours[side][lv]
         return own - market - self.settings.round_trip_cost() * 100
 
     def entry_training(self, mask, rng, lam, limit=None, absolute=False, target='rel'):
@@ -457,9 +481,8 @@ class Dataset:
         use = select(self.names, self.matrix[idx], rng)
         cols = columns(self.names, use)
         parts, ys = [], []
-        got = None if absolute else self.xlab.get(target or 'rel')
         for side, sign in (('LONG', 1.0), ('SHORT', -1.0)):
-            lv = rng.integers(0, len(STOP_GRID_PCT), size=len(idx)) if got is None else got[side][0][idx]
+            lv = rng.integers(0, len(STOP_GRID_PCT), size=len(idx))
             y = self.target(side, idx, lv, lam, absolute, target)
             ok = np.isfinite(y)
             base = self.matrix[idx[ok]][:, cols]
@@ -609,48 +632,58 @@ def exit_replay(data, rows, side, level, exit_ai, settings, target='rel'):
     res = np.where(side == 1, labs['LONG'][rows, level], labs['SHORT'][rows, level]).astype(np.float64)
     held = np.where(side == 1, helds['LONG'][rows, level], helds['SHORT'][rows, level]).astype(np.float64)
     hz = settings.model_copy(update=dict(exit_trade_min=horizon_min(target, settings)))
-    cost = settings.round_trip_cost() * 100
     where = {}
     for sym, at, offset in data.x_parts:
         where[sym] = (at, offset)
     sym_of = data.symbol[rows]
+    items = []
     for sym in np.unique(sym_of):
         sel = np.flatnonzero((sym_of == sym) & np.isfinite(res) & (held > 0))
         if not len(sel):
             continue
         at, offset = where[sym]
-        minute = at[rows[sel] - offset]
-        t, raw = data.load(sym)
-        x = fill(raw)
-        trades = (minute, side[sel].astype(float), np.asarray(STOP_GRID_PCT)[level[sel]])
-        p, st, tid, now, _, mins = labels.exit_paths(t, x, trades, hz, step=EXIT_STEP, fast=EXIT_FAST)
-        if not len(p):
-            continue
-        fnames, m = features.compute(t, raw, p, data.ref['btc'], data.ref['eth'])
-        if trail:
-            cols = columns(fnames + STATE + ['trail_distance'], names)
-            if cols is None:
-                continue
-            spread = np.nan_to_num(raw[minute, C['spread_bps']], nan=2.0) / 100
-            r, h = trail_replay(booster, cols, np.hstack([m, st]), fnames, tid, mins, trail, threshold,
-                                labels.trade_windows(x, trades, hz), trades[2] / 100, settings)
-            ok = np.isfinite(r)
-            res[sel[ok]] = r[ok] * 100 - cost - spread[ok] / 2
-            held[sel[ok]] = h[ok]
-            continue
-        cols = columns(fnames + STATE, names)
-        if cols is None:
-            continue
-        pred = booster.predict(np.hstack([m, st])[:, cols], num_threads=threads())
-        flag = np.flatnonzero(pred < -threshold)
-        if not len(flag):
-            continue
-        first, pos = np.unique(tid[flag], return_index=True)
-        k = flag[pos]
-        spread = np.nan_to_num(raw[minute[first], C['spread_bps']], nan=2.0) / 100
-        res[sel[first]] = now[k] - cost - spread / 2
-        held[sel[first]] = st[k, STATE.index('pos_hours')] * 60
+        items.append((sym, sel, (at[rows[sel] - offset], side[sel].astype(float), np.asarray(STOP_GRID_PCT)[level[sel]])))
+    # each coin played in coin_map processes (owner 27.10, speed)
+    for (sym, sel, _), got in zip(items, coin_map(coin_replay, items, data.store, data.span, data.ref, booster, names,
+                                                  threshold, trail, hz, settings)):
+        if got is not None:
+            k, r, h = got
+            res[sel[k]], held[sel[k]] = r, h
     return res, held
+
+
+def coin_replay(item, store, span, ref, booster, names, threshold, trail, hz, settings):
+    """One coin of exit_replay (run by coin_map): (positions in the coin's trades the exit AI changed, their result %
+    after costs, minutes held), or None. item: (symbol, rows of exit_replay, (entry minute, side, stop %))."""
+    sym, sel, trades = item
+    cost = settings.round_trip_cost() * 100
+    minute = trades[0]
+    t, raw = store.load(sym, *span)
+    x = fill(raw)
+    p, st, tid, now, _, mins = labels.exit_paths(t, x, trades, hz, step=EXIT_STEP, fast=EXIT_FAST)
+    if not len(p):
+        return None
+    fnames, m = features.compute(t, raw, p, ref['btc'], ref['eth'])
+    if trail:
+        cols = columns(fnames + STATE + ['trail_distance'], names)
+        if cols is None:
+            return None
+        spread = np.nan_to_num(raw[minute, C['spread_bps']], nan=2.0) / 100
+        r, h = trail_replay(booster, cols, np.hstack([m, st]), fnames, tid, mins, trail, threshold,
+                            labels.trade_windows(x, trades, hz), trades[2] / 100, settings)
+        ok = np.flatnonzero(np.isfinite(r))
+        return ok, r[ok] * 100 - cost - spread[ok] / 2, h[ok]
+    cols = columns(fnames + STATE, names)
+    if cols is None:
+        return None
+    pred = booster.predict(np.hstack([m, st])[:, cols], num_threads=threads())
+    flag = np.flatnonzero(pred < -threshold)
+    if not len(flag):
+        return None
+    first, pos = np.unique(tid[flag], return_index=True)
+    k = flag[pos]
+    spread = np.nan_to_num(raw[minute[first], C['spread_bps']], nan=2.0) / 100
+    return first, now[k] - cost - spread / 2, st[k, STATE.index('pos_hours')] * 60
 
 
 def trail_replay(booster, cols, X, fnames, tid, mins, trail, threshold, win, pct, settings):
@@ -690,111 +723,6 @@ def exit_ai_of(champ, info, settings):
             champ[2].get('exit_trail'))
 
 
-def relabel_exit(data, exit_ai, settings, target, rng, upto, lo=-np.inf, hi=np.inf, out=None):
-    """Owner 27.10: the entry AI learns on trades closed the way the bot closes them, by the live exit AI (whichever
-    exit goal won; a trailing goal moves the stop), not by the stop / break-even rule. For every row whose trade
-    ends before `upto` and both sides: one random stop level (the level is an input of the entry model), the trade
-    played with that exit AI, checked every EXIT_LABEL_STEP minutes on the coin's next decision rows (features
-    already computed; the state features use the rule stop, like in training). Result after fees, slippage and half
-    the spread (funding left out). Returns {side: (level per row, result % per row (NaN = not relabelled),
-    minutes held)} or None when the exit AI's features are not in the data. lo, hi: only rows with lo <= time < hi
-    (filled into `out`, the result of an earlier call on other rows: same levels).
-    Coins are played in coin_map processes (owner 27.10, speed); they read the feature rows from a temporary copy of
-    the matrix on disk (memory-mapped) instead of each getting their own copy."""
-    booster, enames, threshold, trail = (tuple(exit_ai) + (None,))[:4]
-    hz = settings.model_copy(update=dict(exit_trade_min=horizon_min(trade_of(target), settings)))
-    cols = columns(data.names + STATE + (['trail_distance'] if trail else []), enames)
-    if cols is None or not len(data.time):
-        return None
-    n = len(data.time)
-    atr = row_atr(data.names, data.matrix) if trail and trail.get('unit') != 'pct' else None
-    if out is None:
-        out = {side: (rng.integers(0, len(STOP_GRID_PCT), size=n), np.full(n, np.nan, np.float32),
-                      np.full(n, -1, np.int32)) for side in ('LONG', 'SHORT')}
-    rule_labs = data.lab(trade_of(target))[0]
-    items = []
-    for sym, at, off in data.x_parts:
-        tt = data.time[off:off + len(at)]
-        j = np.flatnonzero((tt + hz.exit_trade_min * 60 <= upto) & (tt >= lo) & (tt < hi))
-        if not len(j):
-            continue
-        lv = {side: out[side][0][off + j] for side in out}
-        ok = {side: np.isfinite(rule_labs[side][off + j, lv[side]]) for side in out}
-        items.append((sym, at, off, j, lv, ok, None if atr is None else atr[off:off + len(at)]))
-    if not items:
-        return out
-    parallel = min(threads(), len(items)) >= 2 and len(items) >= PARALLEL_MIN_COINS
-    matrix, path = data.matrix, None
-    if parallel:
-        import tempfile
-        fd, path = tempfile.mkstemp(suffix='.npy', prefix='vivaly_relabel_')
-        os.close(fd)
-        np.save(path, data.matrix)
-        matrix = path
-    try:
-        got = coin_map(relabel_coin, items, matrix, booster, cols, threshold, trail, hz, settings, data.store,
-                       data.span)
-    finally:
-        if path:
-            os.remove(path)
-    for (sym, at, off, j, *_), played in zip(items, got):
-        for side, (r, mins) in played.items():
-            out[side][1][off + j] = r
-            out[side][2][off + j] = mins
-    return out
-
-
-def relabel_coin(item, matrix, booster, cols, threshold, trail, hz, settings, store, span):
-    """One coin of relabel_exit (run by coin_map): {side: (result % per row j (NaN = not relabelled), minutes held)}.
-    matrix: the Dataset's feature rows, or the path of their copy on disk."""
-    sym, at, off, j, lv, rule_ok, atr = item
-    if isinstance(matrix, str):
-        matrix = np.load(matrix, mmap_mode='r')
-    rows = matrix[off:off + len(at)]
-    step, cost = EXIT_LABEL_STEP, settings.round_trip_cost()
-    mults = np.asarray(trail['mults'], np.float64) if trail else None
-    t, raw = store.load(sym, *span)
-    x = fill(raw)
-    spread = np.nan_to_num(raw[at[j], C['spread_bps']], nan=2.0) / 1e4
-    played = {}
-    for side, sign in (('LONG', 1.0), ('SHORT', -1.0)):
-        pct = np.asarray(STOP_GRID_PCT)[lv[side]] / 100
-        win = labels.trade_windows(x, (at[j], np.full(len(j), sign)), hz)
-        best_acc = np.fmax.accumulate(np.nan_to_num(win[:, :, 0], nan=-np.inf), axis=1)
-
-        def decide(live, m):
-            want = at[j[live]] + m
-            jj = np.minimum(np.searchsorted(at, want), len(at) - 1)
-            ok = at[jj] == want                       # the coin's decision row m minutes later
-            cur = win[live, m - 1, 2].astype(np.float64)
-            ok &= np.isfinite(cur)
-            cur = np.nan_to_num(cur)
-            best = best_acc[live, m - 1].astype(np.float64)
-            p_ = pct[live]
-            be_on = best >= p_ * settings.be_at_r
-            stop = np.where(be_on, cost, -p_)          # rule stop, fraction in the trade's direction
-            to_stop = sign * ((1 + sign * cur) / (1 + sign * stop) - 1) * 100
-            state = np.column_stack([cur * 100, best * 100, np.full(len(live), m / 60), p_ * 100, to_stop,
-                                     be_on, np.full(len(live), sign)]).astype(np.float32)
-            X = np.hstack([np.asarray(rows[jj]), state])
-            if trail:
-                pred = np.column_stack([booster.predict(np.hstack([X, np.full((len(X), 1), mm, np.float32)])[:, cols],
-                                                        num_threads=threads()) for mm in mults])
-                value, pick_ = pred.max(1), pred.argmax(1)
-                scale = np.full(len(live), 0.01) if atr is None else atr[jj]
-                close = ok & (value < -threshold)
-                return close, np.where(ok & ~close, mults[pick_] * scale, np.nan)
-            value = booster.predict(X[:, cols], num_threads=threads())
-            return ok & (value < -threshold), np.full(len(live), np.nan)
-
-        r, mins = labels.trail_sim(win, np.arange(len(j)), np.zeros(len(j), np.int64), np.full(len(j), -np.inf),
-                                   -pct, pct * settings.be_at_r, cost, np.inf,
-                                   bool(trail and trail.get('after_profit')), decide, step, min_trail=settings.trail_floor())
-        good = rule_ok[side] & np.isfinite(win[:, -1, 2])
-        played[side] = (np.where(good, (r - cost - spread / 2) * 100, np.nan), np.where(good, mins, -1))
-    return played
-
-
 def unseen_exit(data, champ, settings, rng, lo, hi, end_data):
     """The champion's exit goal (same goal, loss, threshold and trailing menu) trained again only on trades that start
     at lo or later and end before hi, picked like in the hourly run (the champion's entry AI, mode 'learn'). The
@@ -831,44 +759,22 @@ def unseen_exit(data, champ, settings, rng, lo, hi, end_data):
     return train_exit(X[:, cols], y, use, objective), use, threshold, None
 
 
-def exit_labels(data, champ, champ_exit, settings, rng, upto, test_start=None):
-    """Owner 27.10: entry recipes learn on trades closed by the live exit AI's goal (whichever exit goal won last
-    hour), not by the stop / break-even rule (data.xlab); with no exit AI (the rule won) the rule labels stay.
-    Honest version (27.10 evening): the live exit AI learned on these same hours, so it closed them far too well (48 h
-    test +35...+210 %, ~500 trades per recipe). The rows are split in two halves by time; each half is played with the
-    exit goal trained only on the other half (a gap of the longest trade between them, and nothing from the 48 h
-    test). data.test_exit: the one trained on the older half, it closes the 48 h test trades. Report entry."""
+def test_exit_ai(data, champ, champ_exit, settings, rng, upto, test_start):
+    """data.test_exit: the champion's exit goal trained again only on trades that end before the 48 h test, so the
+    test trades are closed by an exit AI that never saw those hours (owner 27.10: the live exit AI learned on them
+    and closed them far too well). None (the live one closes them) without an exit AI or with too few trades.
+    Report entry."""
     data.test_exit = None
     if champ_exit is None:
         return dict(exit=RULE_GOAL)
     goal, started = champ[2].get('exit_goal'), time.time()
-    gap = max(horizon_min(t, settings) for t in TARGETS) * 60
-    ends = data.time + horizon_min('rel', settings) * 60
-    mid = float(np.median(data.time[ends <= upto])) if (ends <= upto).any() else None
     try:
-        if mid is None:
-            return dict(exit=goal, error='no complete rows')
-        old = unseen_exit(data, champ, settings, rng, -np.inf, mid, upto)
-        new = unseen_exit(data, champ, settings, rng, mid + gap, test_start or np.inf, upto)
-        if old is None or new is None:
-            return dict(exit=goal, error='too few exit trades in a half', mid=mid)
-        fitted = time.time()
-        played = {}            # 'fast' trades are 'rel' ones: played once, the targets differ in the formula
-        for tg in EXIT_LABEL_TARGETS:
-            kind = trade_of(tg)
-            if kind not in played:
-                got = relabel_exit(data, new, settings, tg, rng, upto, hi=mid)        # older half: the newer model
-                played[kind] = None if got is None else relabel_exit(data, old, settings, tg, rng, upto, lo=mid,
-                                                                     out=got)
-            if played[kind] is not None:
-                data.xlab[tg] = played[kind]
-    except Exception as exc:       # never stops the training: the rule labels stay this time
-        data.xlab = {}
+        data.test_exit = unseen_exit(data, champ, settings, rng, -np.inf, test_start, upto)
+    except Exception as exc:       # never stops the training: the live exit AI closes the test this time
         return dict(exit=goal, error=type(exc).__name__ + ': ' + str(exc)[:200])
-    data.test_exit = old
-    done = {tg: int(sum(np.isfinite(v[1]).sum() for v in d.values())) for tg, d in data.xlab.items()}
-    return dict(exit=goal, trades=done, mid=mid, fit_seconds=round(fitted - started),
-                seconds=round(time.time() - started))
+    if data.test_exit is None:
+        return dict(exit=goal, error='too few exit trades before the test')
+    return dict(exit=goal, seconds=round(time.time() - started))
 
 
 def evaluate_entry(model, model_names, data, mask, settings, lam=None, carry=None, gate=None, bias=None, floors=False,
@@ -914,7 +820,10 @@ def evaluate_entry(model, model_names, data, mask, settings, lam=None, carry=Non
             res, held = res.copy(), held.copy()
             res[new], held[new] = r, h
             replayed[new] = True
-    out = portfolio(data.time[idx], data.symbol[idx], value, take, res, held, side=side, lam=lam, carry=carry, pause=pause)
+    taken = []
+    out = portfolio(data.time[idx], data.symbol[idx], value, take, res, held, side=side, lam=lam, carry=carry,
+                    pause=pause, picked_out=taken)
+    out['hour_path'] = hour_path(data, idx[taken], side[taken])
     out['above_edge'] = int(take.sum())
     out['exit'] = 'AI' if exit_ai is not None else 'rule'
     if replayed is not None:
@@ -935,6 +844,19 @@ def evaluate_entry(model, model_names, data, mask, settings, lam=None, carry=Non
             f = portfolio(data.time[idx], data.symbol[idx], v, tk, r, h, lam=lam, pause=pause)
             out['floors'][str(k)] = {key: f[key] for key in ('total', 'trades', 'mean', 'win', 'hours')}
     return out
+
+
+def hour_path(data, rows, side):
+    """Owner 28.10: how good the taken entries were within their first hour (labels.hour_path): mean best price (%
+    from the entry close, before costs), mean drawdown before it, median minute it came. None without such trades."""
+    if not len(rows):
+        return None
+    p = np.where((np.asarray(side) == 1)[:, None], data.path['LONG'][rows], data.path['SHORT'][rows])
+    p = p[np.isfinite(p[:, 0])]
+    if not len(p):
+        return None
+    return dict(trades=len(p), peak=round(float(p[:, 0].mean()), 3), drawdown=round(float(p[:, 1].mean()), 3),
+                minutes=float(np.median(p[:, 2])))
 
 
 def baselines(data, mask, settings, rng):
@@ -1146,8 +1068,7 @@ def pick(scores, current, margin):
 
 # ------------------------------------------------------------------ exit AI
 def exit_picks(data, model, model_names, mask, settings, rng, share=1.0, mode='top'):
-    """Trades for the exit AI, a random `share` of them. Yields (symbol, minutes, filled rows, (entry minute, side,
-    stop %)). Without entry AI: random candidates. mode (audit P5, owner 27.10):
+    """Trades for the exit AI, a random `share` of them. Yields (symbol, (entry minute, side, stop %)). Without entry AI: random candidates. mode (audit P5, owner 27.10):
     'top'   - the entries the entry AI likes most (top EXIT_PICK_SHARE of its scores; before 27.10 for all);
     'bot'   - the entries the bot would take (expected value >= min_edge_pct), the check;
     'learn' - those first, filled up with random other candidates to EXIT_PICK_SHARE of the coin's rows (learning
@@ -1179,8 +1100,18 @@ def exit_picks(data, model, model_names, mask, settings, rng, share=1.0, mode='t
             pick_ = pick_[rng.random(len(pick_)) < share]
         if not len(pick_):
             continue
-        t, raw = data.load(sym)
-        yield sym, t, fill(raw), (at[sel[pick_]], side[pick_].astype(float), np.asarray(STOP_GRID_PCT)[level[pick_]])
+        yield sym, (at[sel[pick_]], side[pick_].astype(float), np.asarray(STOP_GRID_PCT)[level[pick_]])
+
+
+def coin_paths(item, store, span, settings, with_windows):
+    """One coin of exit_test (run by coin_map): labels.exit_paths of its trades, their entry times and (with_windows)
+    their minute paths. item: (symbol, (entry minute, side, stop %))."""
+    sym, trades = item
+    t, raw = store.load(sym, *span)
+    x = fill(raw)
+    p, st, tid, now, rule, m = labels.exit_paths(t, x, trades, settings, step=EXIT_STEP, fast=EXIT_FAST)
+    win = labels.trade_windows(x, trades, settings) if with_windows else None
+    return p, st, tid, now, rule, m, t[trades[0]], win
 
 
 def exit_test(data, model, model_names, mask, settings, rng, share=1.0, windows=None, mode='top'):
@@ -1188,14 +1119,16 @@ def exit_test(data, model, model_names, mask, settings, rng, share=1.0, windows=
     the exit AI (see exit_targets; a random `share` of them). Returns (rows, states, trade number per row, result if
     closed there per row, rule result per trade, rule minutes per trade, entry time per trade)."""
     rows, states, tids, nows, rules, mins, starts = [], [], [], [], [], [], []
-    for sym, t, x, trades in exit_picks(data, model, model_names, mask, settings, rng, share, mode):
-        p, st, tid, now, rule, m = labels.exit_paths(t, x, trades, settings, step=EXIT_STEP, fast=EXIT_FAST)
+    picks = list(exit_picks(data, model, model_names, mask, settings, rng, share, mode))
+    # the paths of each coin's trades in coin_map processes (owner 27.10, speed)
+    for (sym, trades), (p, st, tid, now, rule, m, start, win) in zip(
+            picks, coin_map(coin_paths, picks, data.store, data.span, settings, windows is not None)):
         if windows is not None:                  # minute paths of the trades, same order as the rule results
-            windows.append(labels.trade_windows(x, trades, settings))
+            windows.append(win)
         base = sum(len(r) for r in rules)
         rules.append(rule)
         mins.append(m)
-        starts.append(t[trades[0]])
+        starts.append(start)
         if len(p):
             rows.append((sym, p))
             states.append(st)
@@ -1499,6 +1432,7 @@ def run(settings=None, store=None, now=None, universe=None):
     fresh = end_data - horizon_min('fast', settings) * 60
     data = Dataset(store, symbols, train_end - 2 * extra - longest * 86400, fresh, settings, members=members,
                    targets=TARGETS)
+    built = round(time.time() - started)
     # Owner 27.10 (training audit): every recipe is tested on one common 48 h window, the one of the longest trade
     # (goal: ends at now - 12 h), so the targets are compared on the same hours
     common_end = min(complete, end_data - max(scored_horizon_min(t, settings) for t in TARGETS) * 60)
@@ -1532,22 +1466,26 @@ def run(settings=None, store=None, now=None, universe=None):
     ledger = update_ledger(read_ledger(), data, complete, settings, [t for t, _, _ in VARIANTS + LONG_VARIANTS],
                            exit_ai=champ_exit, end_data=end_data, rule_tags=(current,))
     report['exit_forward'] = ledger_exit(ledger.get(current)) if current else None
-    report['entry_labels'] = exit_labels(data, champ, champ_exit, settings, rng, end_data,
-                                         test_start=common_end - settings.test_hours * 3600)
+    ledgered = round(time.time() - started)
+    report['test_exit'] = test_exit_ai(data, champ, champ_exit, settings, rng, end_data,
+                                       common_end - settings.test_hours * 3600)
     # the 48 h test is closed by the exit goal trained only on older hours (or the champion's when there is none)
     test_exit = data.test_exit or champ_exit
-    report['timing'] = dict(data=round(time.time() - started))   # seconds since the start, for the slow parts
+    # seconds since the start, for the slow parts: features and labels, forward test (ledger), the test's exit AI
+    report['timing'] = dict(dataset=built, ledger=ledgered, data=round(time.time() - started))
     evals, scores, works = {}, {}, {}
     for tag, days, lam in VARIANTS:
         lam = settings.hold_cost_pct_per_h if lam is None else lam
         target = target_of(tag)
-        # each target's own label horizon: the working model learns up to where its labels are complete (goal:
-        # now - 12 h), the evaluation model up to the common test window
+        # the evaluation model learns on labels that end before the common test window; the working model the
+        # forward test scores up to where the scored trades are complete (goal: now - 12 h), the one the bot trades
+        # up to where its own label is (owner 28.10: 1 h, fast 15 min)
         h_t = scored_horizon_min(target, settings) * 60
+        l_t = learn_min(target, settings) * 60
         t_end = min(complete, end_data - h_t)
         t_start = common_end - settings.test_hours * 3600
         test_t = (data.time >= t_start) & (data.time < common_end)
-        mask = (data.time >= t_start - h_t - days * 86400) & (data.time + h_t <= t_start)
+        mask = (data.time >= t_start - l_t - days * 86400) & (data.time + l_t <= t_start)
         fit = (data.time >= t_end - days * 86400) & (data.time <= t_end)
         gate = gate_work = None
         if tag in GATED:
@@ -1579,11 +1517,12 @@ def run(settings=None, store=None, now=None, universe=None):
             work = train_entry(X, y, wnames)
             del X, y
             works[tag] = (work, wnames)
-            fresh_work = None      # exit-AI labels of the last 6 h are not complete: the model above is the freshest
-            if target == 'fast' and 'fast' not in data.xlab:
-                # Owner 27.10 (training audit): the bot trades a fast model that learned up to the last minutes; the
-                # one above (up to now - 6 h, the end of a whole trade) stays for the forward test (see SCORED)
-                fit_fresh = (data.time >= fresh - days * 86400) & (data.time <= fresh)
+            # Owner 27.10 (training audit): the bot trades a model that learned up to the last complete label; the
+            # one above (up to the end of a whole scored trade) stays for the forward test (see SCORED)
+            fresh_end = end_data - l_t
+            fresh_work = None
+            if fresh_end > t_end:
+                fit_fresh = (data.time >= fresh_end - days * 86400) & (data.time <= fresh_end)
                 X, y, fnames = data.entry_training(fit_fresh, rng, lam, target=target)
                 fresh_work = (train_entry(X, y, fnames), fnames) if len(y) >= 5000 else None
                 del X, y
@@ -1598,10 +1537,10 @@ def run(settings=None, store=None, now=None, universe=None):
         if gate_work is not None:
             wmeta['gate_names'] = gate_work[1]
             save_booster(gate_work[0], RECIPE_MODELS / tag, wmeta, name='gate')
-        if target == 'fast':
+        if tag not in GATED:
             save_booster(work, RECIPE_MODELS / tag / SCORED, wmeta)
             if fresh_work is not None:
-                wmeta = dict(wmeta, names=fresh_work[1], fit_end=fresh, rows=int(fit_fresh.sum()))
+                wmeta = dict(wmeta, names=fresh_work[1], fit_end=fresh_end, rows=int(fit_fresh.sum()))
                 work = fresh_work[0]
         save_booster(work, RECIPE_MODELS / tag, wmeta)
         report['variants'][tag] = dict(rows=int(mask.sum()), lam=lam, level_bias=bias, gated=tag in GATED,
@@ -1824,13 +1763,6 @@ def run_long(settings=None, store=None, now=None, universe=None, depth=0):
     if not len(data.time):
         report['error'] = 'no data'
     else:
-        info = champion_info()
-        try:
-            champ = load(info['id']) if info.get('id') else None
-        except Exception:
-            champ = None
-        report['entry_labels'] = exit_labels(data, champ, exit_ai_of(champ, info, settings), settings, rng,
-                                             now or last + 60)
         first = float(data.time.min())
         for tag, days, lam in LONG_VARIANTS:
             lam = settings.hold_cost_pct_per_h if lam is None else lam

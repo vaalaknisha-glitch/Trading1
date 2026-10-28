@@ -164,6 +164,34 @@ def fast_labels(times, x, at, grid_pct, settings, raw=None):
     return out, held
 
 
+def hour_path(x, at, minutes, raw=None):
+    """Owner 28.10: how good an entry was within its first `minutes` (shown on the test, not learned): for LONG and
+    SHORT entries at the close of minute `at`, the best price reached (% from the entry close, before costs), the worst
+    price before that best one (% , <= 0) and the minute it came. Returns side -> (len(at) x 3) float32, NaN where the
+    path is too short or has unknown minutes."""
+    raw = x if raw is None else raw
+    at = np.asarray(at, dtype=np.int64)
+    n = len(x)
+    out = {side: np.full((len(at), 3), np.nan, np.float32) for side in ('LONG', 'SHORT')}
+    if not len(at) or minutes < 1:
+        return out
+    gap = np.concatenate([[0], np.cumsum(np.isnan(raw[:, C['close']]))])
+    idx = at[:, None] + np.arange(1, minutes + 1)[None, :]
+    bad = (idx[:, -1] >= n) | (gap[np.minimum(at + minutes + 1, n)] - gap[np.minimum(at + 1, n)] > 0)
+    idx = np.minimum(idx, n - 1)
+    entry = x[at, C['close']][:, None]
+    high, low = x[idx, C['high']] / entry - 1, x[idx, C['low']] / entry - 1
+    rows = np.arange(len(at))
+    for side, fav, adv in (('LONG', high, low), ('SHORT', -low, -high)):
+        k = np.argmax(np.where(np.isfinite(fav), fav, -np.inf), axis=1)
+        worst = np.minimum.accumulate(np.where(np.isfinite(adv), adv, np.inf), axis=1)[rows, k]
+        o = out[side]
+        o[:, 0] = np.where(bad, np.nan, fav[rows, k] * 100)
+        o[:, 1] = np.where(bad, np.nan, np.minimum(worst, 0) * 100)
+        o[:, 2] = np.where(bad, np.nan, k + 1)
+    return out
+
+
 def exit_rows(times, x, trades, settings, checkpoints=8, rng=None, lam=None):
     """Rows for the exit AI. trades: arrays (entry index, sign, stop pct). For random moments while the trade is still
     open under the stop/break-even rule (trades live up to exit_trade_min, longer than the entry labels, so the AI also

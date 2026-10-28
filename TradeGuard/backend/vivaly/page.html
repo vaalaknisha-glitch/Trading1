@@ -161,9 +161,9 @@ function tradesTable(s){
 // start with `<key>_`); tags of an unknown target are shown in «Другие версии» until it is added here.
 const GOALS=[
   {key:'rel',title:'лучше средней монеты',
-   about:s=>`ИИ входа ищет монету и сторону (лонг или шорт), которые за следующие часы дадут больше, чем типичная монета из сотни в это же время. Из результата вычитается плата за время в сделке (обычно ${NUM(s.hold_cost_pct_per_h)} % за час), чтобы бот не держал сделку часами ради копеек. Сделку учит держать до ${NUM(s.label_horizon_min/60)} ч.`},
+   about:s=>`ИИ входа ищет монету и сторону (лонг или шорт), где сделка за первый час даст больше, чем у типичной монеты из сотни в это же время. Учится на сделке длиной до ${s.entry_label_min||60} мин: стоп, безубыток, потом закрытие по рынку, без ИИ выхода, чтобы шум выхода не портил оценку входа. Из результата вычитается плата за время в сделке (обычно ${NUM(s.hold_cost_pct_per_h)} % за час). Торгует как обычно: стоп, безубыток, ИИ выхода.`},
   {key:'goal',title:'чистый плюс',
-   about:s=>`ИИ входа учится на чистом результате самой сделки после комиссий, без сравнения с рынком: вход хорош, если сделка заработала. Сделку учит держать до ${NUM(s.goal_horizon_min/60)} ч, за время не штрафует.`},
+   about:s=>`ИИ входа учится на чистом результате сделки за первый час после комиссий, без сравнения с рынком: стоп, безубыток, через ${s.entry_label_min||60} мин закрытие по рынку, без ИИ выхода. Вход хорош, если такая сделка заработала. За время не штрафует. Торгует как обычно: стоп, безубыток, ИИ выхода.`},
   {key:'fast',title:'+1 % быстро',
    about:s=>`ИИ входа учится находить входы, где цена за ${s.fast_horizon_min} минут уходит на +${NUM(s.fast_take_pct)} % в нашу сторону (после комиссий) раньше, чем дойдёт до стопа. Это только то, чему он учится: торгует он как остальные, без тейка и без лимита времени.`},
 ];
@@ -221,15 +221,17 @@ function training(s){
   const tags=[...new Set([...Object.keys(sc),...Object.keys(fw),...Object.keys(r.variants||{})])];
   const testDay=v=>v&&v.total!=null?v.total/days/10:null;
   const fwDay=f=>!f||!f.trades?'<span class="muted">—</span>':pctDay(f.deposit_day_pct,f.hours<12);
+  const hourPath=p=>!p?'<span class="muted">—</span>':`+${n(p.peak,2)} / ${n(p.drawdown,2)} %<br><span class="muted">${n(p.minutes,0)} мин</span>`;
   const fwN=f=>!f?'—':`<span class="muted">${f.trades} сд. · ${n(f.hours,0)} ч</span>`;
   const chip=k=>{const t=String(k).match(/_t(\d+)$/);return (t?`<span class="chip2">${t[1]==='0'?'без платы за время':'плата '+(t[1]/100).toLocaleString('ru-RU')+' %/ч'}</span>`:'')+(/_g$/.test(k)?'<span class="chip2">фильтр «чистый плюс»</span>':'');};
   const name=k=>{const d=tagDays(k),tip=variantTip(k,set),on=k===r.recipe;
     return `<td class="nm"${tip?` title="${tip}"`:''}>${d} ${plural(d,'день','дня','дней')}${chip(k)}${on?'<span class="tag">в работе</span>':''}</td>`;};
   const head=`<tr><th class="nm" title="Сколько последних дней истории видела модель">История</th><th>Сделок за ${hours} ч</th><th>Лонг / шорт</th><th title="Сумма % всех сделок после комиссий">Сумма, %</th><th>В среднем, %</th><th>В плюс</th>`+
+    `<th title="Сделки версии на проверке: лучший плюс цены за первый час после входа (до комиссий), средняя просадка до него и через сколько минут он пришёл (медиана). Для анализа входа, не для выбора версии">За 1 ч: макс / просадка</th>`+
     `<th title="Сумма за ${hours} ч / ${days} / 10 сделок депозита. Серым — меньше 20 сделок: в выборе не участвует">${fwd?'':'★ '}В сутки, ${hours} ч</th>`+
     `<th title="Что делала работающая модель этой версии в часы после своего обучения, за последние ${set.ledger_hours||72} ч. Серым — меньше 12 ч">${fwd?'★ ':''}В сутки, новые часы</th><th>Новые часы</th></tr>`;
   const row=k=>{const v=sc[k],f=fw[k];
-    return `<tr${k===r.recipe?' class="best"':''}>${name(k)}${v?`<td>${v.trades}</td><td>${v.long==null?'—':v.long+' / '+v.short}</td><td>${sgn(v.total)}</td><td>${sgn(v.mean,3)}</td><td>${v.win==null?'—':n(100*v.win,0)+' %'}</td><td>${pctDay(testDay(v),(v.trades||0)<20)}</td>`:'<td colspan="6" class="muted">—</td>'}<td>${fwDay(f)}</td><td>${fwN(f)}</td></tr>`;};
+    return `<tr${k===r.recipe?' class="best"':''}>${name(k)}${v?`<td>${v.trades}</td><td>${v.long==null?'—':v.long+' / '+v.short}</td><td>${sgn(v.total)}</td><td>${sgn(v.mean,3)}</td><td>${v.win==null?'—':n(100*v.win,0)+' %'}</td><td>${hourPath(v.hour_path)}</td><td>${pctDay(testDay(v),(v.trades||0)<20)}</td>`:'<td colspan="7" class="muted">—</td>'}<td>${fwDay(f)}</td><td>${fwN(f)}</td></tr>`;};
   // 60 days and more learn every 12 h on everything up to «now − 6 h»: the 48 h check was in their training, only new hours count
   const longHead=`<tr><th class="nm">История</th><th title="Что делала работающая модель этой версии в часы после своего обучения">В сутки, новые часы</th><th>Сделок</th><th>Часов</th></tr>`;
   const longRow=k=>{const f=fw[k];return `<tr${k===r.recipe?' class="best"':''}>${name(k)}<td>${fwDay(f)}</td><td>${f?f.trades:'—'}</td><td>${f?n(f.hours,0):'—'}</td></tr>`;};

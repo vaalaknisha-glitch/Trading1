@@ -393,7 +393,7 @@ def test_long_history_dataset_chunked_and_sparse(tmp_path):
     data = train.Dataset(store, ['XUSDT'], start, end, s)
     tt, raw = data.load('XUSDT')
     at = data.x_parts[0][1]
-    names, m, lab, held, _ = data.chunked(tt, raw, at, s, chunk_days=2)
+    names, m, lab, held, path, _ = data.chunked(tt, raw, at, s, chunk_days=2)
     full = one.matrix[:, :len(names)]
     close = np.isclose(m, full, rtol=1e-3, atol=1e-6, equal_nan=True)
     # only indicators longer than the warm-up (history_days, as in the live ring) may differ
@@ -401,6 +401,7 @@ def test_long_history_dataset_chunked_and_sparse(tmp_path):
     assert close[:, short].mean() > 0.99
     assert np.allclose(lab['LONG'], one.labels['LONG'], equal_nan=True)
     assert (held['LONG'] == one.held['LONG']).all()
+    assert np.allclose(path['SHORT'], one.path['SHORT'], equal_nan=True)
     sparse = train.Dataset(store, ['XUSDT'], start, end, s, sparse_before=start + 3 * 86400)
     old = sparse.time < start + 3 * 86400
     assert old.any() and (sparse.time[old] % 3600 == 0).all()
@@ -781,13 +782,7 @@ def test_entry_test_can_close_by_the_exit_ai(tmp_path):
     """evaluate_entry(exit_ai=...): the trades taken are closed like the bot (first check where the exit AI says
     close); an exit AI that never closes leaves the stop / break-even result."""
     from backend.vivaly import train
-
-    class Fixed:
-        def __init__(self, v):
-            self.v = v
-
-        def predict(self, X, num_threads=1):
-            return np.full(len(X), self.v)
+    Fixed = _Const              # module level: the replay runs in coin_map processes (pickled)
 
     store, syms, end = synthetic_store(tmp_path, days=4)
     s = Settings(history_days=2, label_horizon_min=120, min_edge_pct=0.0, stop_floor_atr15=0)
@@ -852,7 +847,9 @@ def test_hourly_training_end_to_end(tmp_path, monkeypatch):
     # the fast recipe trades a model up to now - 15 min; the forward test scores the one up to now - 2 h
     assert train.working('fast_d3')[1]['fit_end'] == end - 3600 - 15 * 60
     assert train.working('fast_d3', scored=True)[1]['fit_end'] == end - 3600 - 120 * 60
-    assert train.working('d3', scored=True)[1]['fit_end'] == train.working('d3')[1]['fit_end']
+    # owner 28.10: goals 1 and 2 trade a model up to now - 1 h (their label), scored like fast
+    assert train.working('d3')[1]['fit_end'] == end - 3600 - 60 * 60
+    assert train.working('d3', scored=True)[1]['fit_end'] == end - 3600 - 120 * 60
     assert 'take_pct' not in train.working('fast_d3')[1] and train.working('goal_d3')[1]['target'] == 'goal'
     champ = json.loads((home / 'models' / 'champion.json').read_text())
     assert champ['version'] == 'v1.0' and champ['target'] == train.target_of(first['recipe'])
@@ -885,8 +882,13 @@ def test_hourly_training_end_to_end(tmp_path, monkeypatch):
     assert {g[0] for g in train.TRAIL_GOALS} <= set(ex['objectives'])
     assert ex['objective'] == ex['pick']['goal'] and train.RULE_GOAL in ex['pick']['mean']
     assert set(ex['objectives']) | {train.RULE_GOAL} == set(ex['goal_titles'])
-    # trained up to now - label horizon (fast: now - 15 min)
-    assert m['fit_end'] == end - 3600 - {'rel': 120, 'goal': 240, 'fast': 15}[train.target_of(first['recipe'])] * 60
+    # the bot's model learned up to now - its label (owner 28.10: 1 h, fast 15 min); the forward test scores the one
+    # that learned up to where the scored trades are complete
+    assert m['fit_end'] == end - 3600 - {'rel': 60, 'goal': 60, 'fast': 15}[train.target_of(first['recipe'])] * 60
+    assert train.working(first['recipe'], scored=True)[1]['fit_end'] == end - 3600 - {
+        'rel': 120, 'goal': 240, 'fast': 120}[train.target_of(first['recipe'])] * 60
+    hp = first['scores']['d3']['hour_path']
+    assert hp is None or (hp['peak'] >= 0 >= hp['drawdown'] and 1 <= hp['minutes'] <= 60), hp
     assert not any(n.endswith('_known') for n in m['names'] + (m['exit_names'] or []))
     assert not any(n.startswith('book_') or n.startswith('liq_') for n in m['names'])   # never recorded here
     long = train.run_long(s, store, now=end - 3600, universe=syms)
@@ -897,10 +899,10 @@ def test_hourly_training_end_to_end(tmp_path, monkeypatch):
     assert train.working('goal_d5')[1]['fit_end'] == end - 3600 - 240 * 60
     second = train.run(s, store, now=end, universe=syms)
     assert 'error' not in second, second
-    # owner 27.10: with an exit AI in work the entry recipes learn on trades it closes (rule labels without one)
-    el = second['entry_labels']
+    # the 48 h test is closed by the exit goal trained again only on trades that end before it
+    el = second['test_exit']
     if exit_ is not None:
-        assert 'error' not in el and el['trades']['rel'] > 0 and el['trades']['goal'] > 0 and el['trades']['fast'] > 0, el
+        assert 'error' not in el and el['exit'] == m['exit_goal'], el
     else:
         assert el['exit'] == train.RULE_GOAL
     if exit_ is not None:      # forward hours of the recipe in work also scored without exit AI (audit P7)
@@ -1160,107 +1162,106 @@ class _Const:
         return out + X[:, -1] if self.per_mult else out
 
 
-def test_relabel_exit_closes_like_the_exit_ai(tmp_path):
-    """Owner 27.10: entry labels from trades closed by the live exit AI. An AI that always says "close" ends every
-    trade at its first check (EXIT_LABEL_STEP minutes); one that never closes gives the stop / break-even labels;
-    a trailing one only ends trades earlier and keeps every result finite."""
+def test_entry_goals_learn_the_first_hour(tmp_path):
+    """Owner 28.10: goals 1 and 2 learn the entry's first-hour trade (stop, break-even, market close after
+    entry_label_min, no exit AI), goal 3 "+1 % within 15 min"; the scored trades stay the longer ones."""
     from backend.vivaly import train
     store, syms, end = synthetic_store(tmp_path, days=4)
     s = Settings(history_days=2, label_horizon_min=120, goal_horizon_min=240)
     data = train.Dataset(store, syms, end - 2 * 86400, end - 5 * 3600, s, targets=train.TARGETS)
-    names = data.names + train.STATE
-    rng = np.random.default_rng(3)
-    close = train.relabel_exit(data, (_Const(-5.0), names, 0.0, None), s, 'rel', rng, end)
-    lv, res, held = close['LONG']
-    ok = np.isfinite(res)
-    assert ok.sum() > 100
-    rule = data.labels['LONG'][np.arange(len(res)), lv]
-    early = ok & (data.held['LONG'][np.arange(len(res)), lv] > train.EXIT_LABEL_STEP)
-    assert (held[early] == train.EXIT_LABEL_STEP).mean() > 0.9           # closed at the first check
-    keep = train.relabel_exit(data, (_Const(5.0), names, 0.0, None), s, 'rel', np.random.default_rng(3), end)
-    lv2, res2, held2 = keep['LONG']
-    both = np.isfinite(res2) & np.isfinite(rule)
-    # no closes: the rule trade (stop / break-even / horizon); funding is left out of the replay
-    assert np.nanmedian(np.abs(res2[both] - rule[both])) < 0.05
-    trail = dict(goal='trail_keep_entry_pct', mults=[0.3, 0.6], unit='pct', after_profit=False)
-    tr = train.relabel_exit(data, (_Const(1.0, per_mult=True), names + ['trail_distance'], 0.0, trail), s, 'goal',
-                            np.random.default_rng(3), end)
-    lv3, res3, held3 = tr['SHORT']
-    rule3 = data.tlabels['goal']['SHORT'][np.arange(len(res3)), lv3]
-    hold3 = data.theld['goal']['SHORT'][np.arange(len(res3)), lv3]
-    both = np.isfinite(res3) & np.isfinite(rule3)
-    assert both.sum() > 100 and (held3[both] <= hold3[both]).mean() > 0.95   # the trailing stop only ends trades earlier
-    # 'fast' trades are ordinary ones (6 h like 'rel'): same paths, so "never close" gives the rule result too
-    fa = train.relabel_exit(data, (_Const(5.0), names, 0.0, None), s, 'fast', np.random.default_rng(3), end)
-    assert np.allclose(fa['LONG'][1], keep['LONG'][1], equal_nan=True)
-    # the entry model's targets come from these labels, at the level relabel_exit drew
-    data.xlab['goal'] = tr
-    idx = np.flatnonzero(both)
-    y = data.target('SHORT', idx, lv3[idx], 0.0, target='goal')
-    assert np.allclose(y, res3[idx], equal_nan=True)
+    n = len(data.time)
+    idx = np.arange(n)
+    lv = np.random.default_rng(1).integers(0, len(train.STOP_GRID_PCT), n)
+    hour, hheld = data.tlabels['hour']['LONG'][idx, lv], data.theld['hour']['LONG'][idx, lv]
+    ok = np.isfinite(hour)
+    assert ok.sum() > 100 and hheld[ok].max() <= s.entry_label_min
+    assert data.held['LONG'][idx, lv][np.isfinite(data.labels['LONG'][idx, lv])].max() > s.entry_label_min
+    goal = data.target('LONG', idx, lv, 0.1, target='goal')
+    np.testing.assert_allclose(goal[ok], hour[ok] - 0.1 * hheld[ok] / 60, rtol=1e-6)
+    rel = data.target('LONG', idx, lv, 0.0, target='rel')
+    market = data.hmarket['LONG'][idx, lv]
+    np.testing.assert_allclose(rel[ok], (hour - market - s.round_trip_cost() * 100)[ok], rtol=1e-5, atol=1e-6)
+    fast = data.target('SHORT', idx, lv, 0.0, target='fast')
+    np.testing.assert_array_equal(fast, data.tlabels['fast']['SHORT'][idx, lv])
+    p = data.path['LONG'][np.isfinite(data.path['LONG'][:, 0])]
+    assert len(p) > 100 and (p[:, 0] >= 0).mean() > 0.95 and (p[:, 1] <= 0).all()
+    assert p[:, 2].min() >= 1 and p[:, 2].max() <= s.entry_label_min
 
 
-def test_relabel_exit_in_processes_equals_one_process(tmp_path, monkeypatch):
-    """Owner 27.10 (speed): relabel_exit plays the coins in several processes (the feature rows from a copy on disk);
-    the labels are the same as in one process, also with a trailing exit AI and rows split by time (lo / hi)."""
+def test_hour_path_best_price_drawdown_before_it_and_minute():
+    """labels.hour_path: best price within the minutes, the worst one before it (not after) and its minute."""
+    x = np.full((10, len(C)), np.nan)
+    close = np.array([100, 100, 99, 98, 103, 101, 90, 100, 100, 100], float)
+    x[:, C['open']] = x[:, C['close']] = close
+    x[:, C['high']], x[:, C['low']] = close + 0.5, close - 0.5
+    got = labels.hour_path(x, np.array([0, 7]), 6)
+    np.testing.assert_allclose(got['LONG'][0], [3.5, -2.5, 4])       # 103.5 at minute 4, 97.5 before it (not 89.5)
+    np.testing.assert_allclose(got['SHORT'][0], [10.5, -3.5, 6])     # 89.5 at minute 6, 103.5 before it
+    assert np.isnan(got['LONG'][1]).all()                             # path past the data
+
+
+def test_test_exit_ai_learns_only_before_the_test(tmp_path, monkeypatch):
+    """The 48 h test is closed by the champion's exit goal trained again only on trades that end before it."""
+    from backend.vivaly import train
+    store, syms, end = synthetic_store(tmp_path, days=4)
+    s = Settings(history_days=2, label_horizon_min=120, goal_horizon_min=240)
+    data = train.Dataset(store, syms, end - 2 * 86400, end - 5 * 3600, s, targets=train.TARGETS)
+    seen, model = [], (_Const(1.0), data.names + train.STATE, 0.0, None)
+
+    def fake(data_, champ, settings, rng, lo, hi, end_data):
+        seen.append((lo, hi))
+        return model
+
+    monkeypatch.setattr(train, 'unseen_exit', fake)
+    champ = (None, object(), dict(exit_goal='whole'))
+    rep = train.test_exit_ai(data, champ, model, s, np.random.default_rng(3), end, end - 3600)
+    assert 'error' not in rep and seen == [(-np.inf, end - 3600)] and data.test_exit is model
+    assert train.test_exit_ai(data, None, None, s, np.random.default_rng(3), end, end - 3600)['exit'] == train.RULE_GOAL
+    assert data.test_exit is None
+
+
+def test_exit_paths_and_replay_in_processes_equal_one_process(tmp_path, monkeypatch):
+    """Owner 27.10 (speed): exit_test (the trades' paths) and exit_replay (trades closed by the exit AI, plain and
+    trailing) run their coins in the kept coin_map processes; the results equal one process."""
     from backend.vivaly import train
     store, syms, end = synthetic_store(tmp_path, coins=4, days=4)
     s = Settings(history_days=2, label_horizon_min=120, goal_horizon_min=240)
     data = train.Dataset(store, syms, end - 2 * 86400, end - 5 * 3600, s, targets=train.TARGETS)
-    names = data.names + train.STATE
-    trail = dict(goal='trail_keep_entry_atr', mults=[1.0, 1.5], unit='atr', after_profit=False)
-    mid = float(np.median(data.time))
+    trail = dict(goal='trail_keep_entry_pct', mults=[0.3, 0.6], unit='pct', after_profit=False)
+    mask = data.time + s.exit_trade_min * 60 <= end
 
-    def play():
-        a = train.relabel_exit(data, (_Const(0.05), names, 0.0, None), s, 'rel', np.random.default_rng(5), end)
-        b = train.relabel_exit(data, (_Const(1.0, per_mult=True), names + ['trail_distance'], 0.0, trail), s,
-                               'goal', np.random.default_rng(5), end, hi=mid)
-        return a, train.relabel_exit(data, (_Const(-0.5, per_mult=True), names + ['trail_distance'], 0.0, trail), s,
-                                     'goal', np.random.default_rng(5), end, lo=mid, out=b)
+    def run():
+        wins = []
+        ex = train.exit_test(data, None, None, mask, s, np.random.default_rng(4), 0.5, wins)
+        names = train.exit_matrix(data, ex[0][:1], ex[1][:1])[0]       # the exit AI's inputs (no cross-section)
+        rng = np.random.default_rng(6)
+        rows = np.sort(rng.choice(len(data.time), 300, replace=False))
+        side = rng.choice([1, -1], 300)
+        level = rng.integers(0, len(train.STOP_GRID_PCT), 300)
+        plain = train.exit_replay(data, rows, side, level, (_Const(-0.5), names, 0.0, None), s)
+        trailed = train.exit_replay(data, rows, side, level,
+                                    (_Const(1.0, per_mult=True), names + ['trail_distance'], 0.0, trail), s)
+        return ex, wins, plain, trailed
 
     monkeypatch.setattr(train, 'PARALLEL_MIN_COINS', 2)
     monkeypatch.setattr(train, 'threads', lambda: 3)
-    many = play()
+    many = run()
     monkeypatch.setattr(train, 'threads', lambda: 1)
-    one = play()
-    for m, o in zip(many, one):
-        for side in ('LONG', 'SHORT'):
-            assert np.isfinite(o[side][1]).sum() > 50
-            for k in range(3):
-                np.testing.assert_array_equal(m[side][k], o[side][k])
-
-
-def test_exit_labels_play_each_half_with_an_exit_ai_that_did_not_see_it(tmp_path, monkeypatch):
-    """Owner 27.10 (evening): the live exit AI learned on the same hours it closed for the entry labels (48 h test
-    +35...+210 %). Each half of the rows is played with the exit goal trained only on the other half; the older
-    one closes the 48 h test."""
-    from backend.vivaly import train
-    store, syms, end = synthetic_store(tmp_path, days=4)
-    s = Settings(history_days=2, label_horizon_min=120, goal_horizon_min=240)
-    data = train.Dataset(store, syms, end - 2 * 86400, end - 5 * 3600, s, targets=train.TARGETS)
-    names = data.names + train.STATE
-    close, keep = (_Const(-5.0), names, 0.0, None), (_Const(5.0), names, 0.0, None)
-    seen = []
-
-    def fake(data_, champ, settings, rng, lo, hi, end_data):
-        seen.append((lo, hi))
-        return keep if lo == -np.inf else close        # older-half model never closes, newer-half one always does
-
-    monkeypatch.setattr(train, 'unseen_exit', fake)
-    champ = (None, object(), dict(exit_goal='whole'))
-    rep = train.exit_labels(data, champ, close, s, np.random.default_rng(3), end, test_start=end - 3600)
-    assert 'error' not in rep and rep['trades']['rel'] > 100, rep
-    mid = rep['mid']
-    gap = max(train.horizon_min(t, s) for t in train.TARGETS) * 60
-    assert seen == [(-np.inf, mid), (mid + gap, end - 3600)]
-    lv, res, held = data.xlab['rel']['LONG']
-    ok = np.isfinite(res)
-    older, newer = ok & (data.time < mid), ok & (data.time >= mid)
-    long_ = data.held['LONG'][np.arange(len(res)), lv] > train.EXIT_LABEL_STEP
-    assert older.sum() > 50 and newer.sum() > 50
-    assert (held[older & long_] == train.EXIT_LABEL_STEP).mean() > 0.9        # older half: the newer model (closes)
-    assert (held[newer & long_] > train.EXIT_LABEL_STEP).mean() > 0.5          # newer half: the older one (holds)
-    assert data.test_exit is keep and data.xlab['fast'] is data.xlab['rel']
+    one = run()
+    (ex_m, w_m, p_m, t_m), (ex_o, w_o, p_o, t_o) = many, one
+    assert len(ex_o[4]) > 50 and [r[0] for r in ex_m[0]] == [r[0] for r in ex_o[0]]
+    for a, b in zip(ex_m[1:], ex_o[1:]):
+        if isinstance(a, list):
+            for x, y in zip(a, b):
+                np.testing.assert_array_equal(x, y)
+        else:
+            np.testing.assert_array_equal(a, b)
+    for x, y in zip(w_m, w_o):
+        np.testing.assert_array_equal(x, y)
+    for a, b in ((p_m, p_o), (t_m, t_o)):
+        np.testing.assert_array_equal(a[0], b[0])
+        np.testing.assert_array_equal(a[1], b[1])
+    assert not np.array_equal(p_o[0], t_o[0], equal_nan=True)   # the two exit AIs closed trades differently
 
 
 def test_training_started_by_hand_shows_as_running(tmp_path, monkeypatch):

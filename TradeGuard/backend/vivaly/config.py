@@ -68,6 +68,11 @@ class Settings(BaseModel):
     goal_horizon_min: int = 720
     fast_take_pct: float = Field(1.0, gt=0)
     fast_horizon_min: int = Field(15, ge=5)
+    # Owner 28.10: goals 1 and 2 learn how good the entry was within its first hour: the trade with stop / break-even,
+    # closed at market after this many minutes, no exit AI (its trailing noise made good entries look bad). Their
+    # trades on the tests are still ordinary ones (stop, break-even, exit AI), scored with label_horizon_min /
+    # goal_horizon_min.
+    entry_label_min: int = Field(60, ge=5)
     exit_horizon_min: int = 240          # exit labels: value of holding 4 h more
     # Owner 26.10 (audit): a fast big result is good, a long hold to break-even is bad, a long hold is not good just
     # because it ends in a big result. Training values every trade as net result minus this much per hour held (the
