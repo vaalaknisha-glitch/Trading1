@@ -164,6 +164,70 @@ def fast_labels(times, x, at, grid_pct, settings, raw=None):
     return out, held
 
 
+def grid_labels(times, x, at, grid_pct, settings, raw=None):
+    """Goal 4 (owner 28.10, only what the entry AI learns): LONG and SHORT entries at the close of minute `at` for every
+    stop level; the position is split into settings.grid_parts equal parts with take orders at +1, +2 ... x
+    settings.grid_step_pct net. After each take the stop moves one step behind it: the first take -> break-even (net 0),
+    the second -> +1 step, and so on. After settings.entry_label_min minutes the rest is closed at market. A stop and a
+    new take in the same minute count as the stop (conservative); a stop moved in a minute that closes beyond it counts as
+    hit in that minute (the price came back through it after the take). Returns (side -> (len(at) x len(grid)) net % of the whole position,
+    side -> minutes until the last part closed) like entry_labels; NaN / -1 where the path is too short or has unknown
+    minutes."""
+    raw = x if raw is None else raw
+    high, low, close, open_ = x[:, C['high']], x[:, C['low']], x[:, C['close']], x[:, C['open']]
+    gap = np.concatenate([[0], np.cumsum(np.isnan(raw[:, C['close']]))])
+    spread = np.nan_to_num(x[:, C['spread_bps']], nan=2.0) / 1e4
+    cost = settings.round_trip_cost()
+    parts, step = int(settings.grid_parts), settings.grid_step_pct / 100
+    at = np.asarray(at, dtype=np.int64)
+    hz = settings.entry_label_min
+    n = len(close)
+    idx = np.minimum(at[:, None] + np.arange(1, hz + 1)[None, :], n - 1)
+    inside = at + hz < n
+    holes = gap[np.minimum(at + hz + 1, n)] - gap[np.minimum(at + 1, n)] > 0
+    bad = ~inside | holes
+    hi, lo, op = high[idx], low[idx], open_[idx]
+    last = close[idx[:, -1]]
+    out, held = {}, {}
+    for side, sign in (('LONG', 1.0), ('SHORT', -1.0)):
+        entry = close[at] * (1 + sign * spread[at] / 2)
+        favour = sign * (np.where(sign > 0, hi, lo) / entry[:, None] - 1) - cost       # best net % of each minute (/100)
+        adverse = sign * (np.where(sign > 0, lo, hi) / entry[:, None] - 1)            # worst gross move
+        opened = sign * (op / entry[:, None] - 1)
+        closed = sign * (close[idx] / entry[:, None] - 1)
+        best = np.floor(favour / step + 1e-9).clip(0, parts)                         # takes reachable in the minute
+        res = np.full((len(at), len(grid_pct)), np.nan)
+        mins = np.full((len(at), len(grid_pct)), -1, dtype=np.int64)
+        for j, pct in enumerate(grid_pct):
+            k = np.zeros(len(at))                     # takes filled so far
+            done = np.zeros(len(at), bool)
+            exit_net = np.full(len(at), np.nan)       # net of the parts left when they close
+            when = np.full(len(at), hz, dtype=np.int64)
+            for m in range(hz):
+                stop = np.where(k > 0, (k - 1) * step + cost, -pct / 100)              # stop as gross move
+                hit = ~done & (adverse[:, m] <= stop)
+                fill = np.where(k > 0, stop, np.minimum(stop, opened[:, m]))           # initial stop: a gap fills worse
+                exit_net = np.where(hit, fill - cost, exit_net)
+                when = np.where(hit, m + 1, when)
+                done |= hit
+                new = ~done & (best[:, m] > k)
+                k = np.where(new, best[:, m], k)
+                full = new & (k >= parts)
+                when = np.where(full, m + 1, when)
+                done |= full
+                moved = new & ~full & (closed[:, m] <= (k - 1) * step + cost)           # the moved stop hit at once
+                exit_net = np.where(moved, (k - 1) * step, exit_net)
+                when = np.where(moved, m + 1, when)
+                done |= moved
+            exit_net = np.where(done, exit_net, sign * (last / entry - 1) - cost)
+            exit_net = np.where(k >= parts, 0.0, exit_net)
+            net = (step * k * (k + 1) / 2 + (parts - k) * exit_net) / parts
+            res[:, j] = np.where(bad, np.nan, net * 100)
+            mins[:, j] = np.where(bad, -1, when)
+        out[side], held[side] = res, mins
+    return out, held
+
+
 def hour_path(x, at, minutes, raw=None):
     """Owner 28.10: how good an entry was within its first `minutes` (shown on the test, not learned): for LONG and
     SHORT entries at the close of minute `at`, the best price reached (% from the entry close, before costs), the worst

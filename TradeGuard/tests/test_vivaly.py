@@ -1054,9 +1054,41 @@ def test_fast_labels_take_stop_and_time_limit():
 
 def test_target_names():
     from backend.vivaly import train
-    assert [train.trade_of(t) for t in train.TARGETS] == ['rel', 'goal', 'rel']
-    assert [train.target_of(k) for k in ('d14', 'd14_t0', 'd14_g', 'goal_d14', 'fast_d30', 'd90')] == \
-        ['rel', 'rel', 'rel', 'goal', 'fast', 'rel']
+    assert [train.trade_of(t) for t in train.TARGETS] == ['rel', 'goal', 'rel', 'rel']
+    assert [train.target_of(k) for k in ('d14', 'd14_t0', 'd14_g', 'goal_d14', 'fast_d30', 'd90', 'grid_d90')] == \
+        ['rel', 'rel', 'rel', 'goal', 'fast', 'rel', 'grid']
+    assert train.learn_min('grid', Settings()) == 60 and train.TARGET_TITLE['grid'].startswith('цель 4')
+
+
+def test_grid_labels_takes_moving_stop_and_hour():
+    """Goal 4 (owner 28.10): 50 equal parts with takes at +1 ... +50 % net; after each take the stop moves one step
+    behind it (first take -> break-even); the rest closes at the stop, or at market after the hour."""
+    s = Settings(entry_label_min=10, grid_parts=50, grid_step_pct=1.0)
+    cost = s.round_trip_cost()
+    n = 80
+    t = 1_790_000_000 // 86400 * 86400 + 60 * np.arange(n)
+    x = np.full((n, len(COLS)), np.nan)
+    c = np.full(n, 100.0)
+    up = lambda pct: 100 * (1 + pct / 100 + cost)            # price of +pct % net for a LONG from 100
+    c[1:4] = [up(1.2), up(2.2), up(3.2)]                     # decision 0: takes 1, 2, 3 in minutes 1-3 ...
+    c[4:11] = up(1.9)                                        # ... then back below +2 % -> the stop at +2 % (3rd take - 1)
+    c[21:31] = 97.0                                          # decision 20: straight down -3 %
+    c[41:51] = up(0.5)                                       # decision 40: no take, closes after the hour at +0.5 %
+    o = np.r_[c[0], c[:-1]]
+    x[:, C['open']], x[:, C['close']] = o, c
+    x[:, C['high']], x[:, C['low']] = np.maximum(o, c), np.minimum(o, c)
+    x[:, C['spread_bps']] = 0.0
+    lab, held = labels.grid_labels(t, x, np.array([0, 20, 40, 75]), STOP_GRID_PCT, s)
+    j = STOP_GRID_PCT.index(2.0)
+    assert lab['LONG'][0, j] == pytest.approx((1 + 2 + 3 + 47 * 2) / 50) and held['LONG'][0, j] == 4
+    assert lab['LONG'][1, j] == pytest.approx(-2.0 - 100 * cost) and held['LONG'][1, j] == 1
+    assert lab['LONG'][2, j] == pytest.approx(0.5, abs=1e-9) and held['LONG'][2, j] == 10
+    assert np.isnan(lab['LONG'][3]).all() and (held['LONG'][3] == -1).all()     # path past the data
+    # short of the -3 % drop: takes 1 and 2 (3 % - costs), the rest closed at market after the hour
+    assert lab['SHORT'][1, j] == pytest.approx((1 + 2 + 48 * (3 - 100 * cost)) / 50)
+    big = Settings(entry_label_min=10, grid_parts=3, grid_step_pct=1.0)
+    lab3, held3 = labels.grid_labels(t, x, np.array([0]), STOP_GRID_PCT, big)
+    assert lab3['LONG'][0, j] == pytest.approx(2.0) and held3['LONG'][0, j] == 3          # every part taken
 
 
 def test_trades_remember_the_exit_goal_that_managed_them(paper):
