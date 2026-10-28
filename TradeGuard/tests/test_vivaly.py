@@ -828,7 +828,8 @@ def test_hourly_training_end_to_end(tmp_path, monkeypatch):
     home = tmp_path / 'home'
     for name, value in dict(HOME=home, MODELS=home / 'models', RECIPE_MODELS=home / 'models' / 'recipes',
                             REPORT=home / 'training.json', HISTORY=home / 'h.jsonl', LEDGER=home / 'ledger.json',
-                            LONG=home / 'models' / 'long', LONG_REPORT=home / 'long.json').items():
+                            LONG=home / 'models' / 'long', LONG_REPORT=home / 'long.json',
+                            PROGRESS=home / 'train_progress.json').items():
         monkeypatch.setattr(train, name, value)
     monkeypatch.setattr(train, 'VARIANTS', (('d3', 3, None), ('d4_t0', 4, 0.0), ('d3_g', 3, None),
                                             ('goal_d3', 3, 0.0), ('fast_d3', 3, 0.0)))
@@ -840,6 +841,10 @@ def test_hourly_training_end_to_end(tmp_path, monkeypatch):
                  long_training=True)
     first = train.run(s, store, now=end - 3600, universe=syms)
     assert 'error' not in first, first
+    # owner 28.10: the panel's progress bar — both phases, the exit phase ended on its last step
+    prog = train.read_progress()
+    assert prog['kind'] == 'hourly' and set(prog['phases']) == {'entry', 'exit'} and prog['phases']['entry']['done']
+    assert prog['phase'] == 'exit' and prog['step'] == prog['steps'] - 1 and prog['expected'] == {}
     assert set(first['scores']) == {'d3', 'd4_t0', 'd3_g', 'goal_d3', 'fast_d3'} and first['basis'] in ('test', 'test_sum')
     # owner 27.10: all targets on one common test window, the one of the longest trade (goal labels need 4 h)
     assert first['scores']['goal_d3']['target'] == 'goal' and first['scores']['fast_d3']['target'] == 'fast'
@@ -1398,3 +1403,21 @@ def test_new_model_closes_old_paper_and_real_trades(paper):
     e.settings, asked[:] = Settings(new_model_close='recipe', new_model_close_real=False), []
     out = asyncio.run(e.retire_old_trades())
     assert len(out) == 2 and not paper.open_symbols() and not asked   # real left alone when switched off
+
+
+def test_training_progress_expects_the_median_of_recent_runs(tmp_path, monkeypatch):
+    """Owner 28.10: the panel's time left comes from the last hourly runs (long runs and runs without exit skipped)."""
+    from backend.vivaly import train
+    monkeypatch.setattr(train, 'HISTORY', tmp_path / 'h.jsonl')
+    monkeypatch.setattr(train, 'PROGRESS', tmp_path / 'p.json')
+    monkeypatch.setattr(train, 'HOME', tmp_path)
+    runs = [dict(kind='hourly', timing=dict(data=100 + i, entry=900 + 10 * i, exit=1100 + 20 * i)) for i in range(8)]
+    runs += [dict(kind='long', timing=dict(entry=5000, exit=6000)), dict(kind='hourly', error='no data')]
+    (tmp_path / 'h.jsonl').write_text('junk\n' + ''.join(json.dumps(r) + '\n' for r in runs), encoding='utf8')
+    e = train.expected_phases('hourly')
+    assert e['runs'] == 6 and e['entry'] == 945 and e['exit'] == 245 and e['data'] == 104.5
+    train.progress('entry', 0, 4, 'data', kind='hourly')
+    train.progress('exit', 1, 3, 'whole')
+    p = train.read_progress()
+    assert p['phase'] == 'exit' and p['phases']['entry']['done'] >= p['phases']['entry']['started']
+    assert 'done' not in p['phases']['exit'] and p['expected']['runs'] == 6

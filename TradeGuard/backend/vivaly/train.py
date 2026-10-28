@@ -39,6 +39,10 @@ REPORT = HOME / 'training.json'
 HISTORY = HOME / 'training_history.jsonl'
 LEDGER = HOME / 'ledger.json'
 LOCK = HOME / 'train.lock'
+# owner 28.10: the panel («ИИ вход» / «ИИ выход») shows how far the running training is: phase, step of the phase and
+# the median phase durations of the last PROGRESS_RUNS trainings (for the time left); removed when the training ends
+PROGRESS = HOME / 'train_progress.json'
+PROGRESS_RUNS = 6
 BUSY = 3                                    # exit code: another training holds the lock
 EXTRA_ENTRY = ['side', 'stop_pct', 'stop_to_atr_5', 'stop_to_atr_60']
 STATE = ['pos_unrealized', 'pos_best', 'pos_hours', 'pos_stop_pct', 'pos_to_stop', 'pos_be_on', 'pos_side']
@@ -1285,7 +1289,8 @@ def trail_fit(X, names, cols, use, rows, win, paths, spec, settings, lam):
     return train_exit(Xg[ok], yg[ok], use + ['trail_distance'], 'l2')
 
 
-def trail_goals(X, names, cols, use, before, ex_train, win_train, ex_test, win_test, tparts, first, settings, lam, rng):
+def trail_goals(X, names, cols, use, before, ex_train, win_train, ex_test, win_test, tparts, first, settings, lam, rng,
+                step=None):
     """TRAIL_GOALS on the same trades as the other exit goals: a model per goal (l2, the distance in ATRs as one more
     feature) learns on checkpoints of trades that end before the test; threshold on the first half of the test trades,
     check on the second, like EXIT_GOALS. live=True (owner 27.10, step 2): they compete in the mean check."""
@@ -1294,8 +1299,10 @@ def trail_goals(X, names, cols, use, before, ex_train, win_train, ex_test, win_t
     rows = trail_rows(before, rng)
     shift = trail_shift(twin, ex_test, settings)
     out = {}
-    for spec in TRAIL_GOALS:
+    for k, spec in enumerate(TRAIL_GOALS):
         g, only_profit, mults, unit = spec
+        if step:      # panel progress: (step of the first trailing goal, steps of the exit phase)
+            progress('exit', step[0] + k, step[1], g)
         tscale = trail_scale(names, tX, unit)
         ev = trail_fit(X, names, cols, use, rows, win, ex_train, spec, settings, lam)
         pred = np.column_stack([ev.predict(np.hstack([tX[:, cols], np.full((len(tX), 1), m, np.float32)]),
@@ -1426,6 +1433,9 @@ def run(settings=None, store=None, now=None, universe=None):
     store = store or BarStore()
     rng = np.random.default_rng(int(time.time()))
     started = time.time()
+    # entry: data (features, labels, forward test) + one step per recipe + the long recipes' check; exit: its trades,
+    # one step per exit goal and trailing goal, the final model
+    progress('entry', 0, len(VARIANTS) + 2, 'data', kind='hourly')
     symbols, members = coins(store, universe, settings)
     last = max((store.last_minute(s) or 0) for s in ['BTCUSDT', 'ETHUSDT'] + list(symbols[:5])) if symbols else 0
     end_data = (now or last + 60)
@@ -1484,7 +1494,8 @@ def run(settings=None, store=None, now=None, universe=None):
     # seconds since the start, for the slow parts: features and labels, forward test (ledger), the test's exit AI
     report['timing'] = dict(dataset=built, ledger=ledgered, data=round(time.time() - started))
     evals, scores, works = {}, {}, {}
-    for tag, days, lam in VARIANTS:
+    for i, (tag, days, lam) in enumerate(VARIANTS):
+        progress('entry', i + 1, len(VARIANTS) + 2, tag)
         lam = settings.hold_cost_pct_per_h if lam is None else lam
         target = target_of(tag)
         # the evaluation model learns on labels that end before the common test window; the working model the
@@ -1555,6 +1566,7 @@ def run(settings=None, store=None, now=None, universe=None):
         save_booster(work, RECIPE_MODELS / tag, wmeta)
         report['variants'][tag] = dict(rows=int(mask.sum()), lam=lam, level_bias=bias, gated=tag in GATED,
                                        **scores[tag])
+    progress('entry', len(VARIANTS) + 1, len(VARIANTS) + 2, 'long')
     for tag, days, lam in long_variants:
         got = working(tag)
         if got is None:
@@ -1614,6 +1626,8 @@ def run(settings=None, store=None, now=None, universe=None):
     lam = entry_meta.get('lam')
     lam = settings.hold_cost_pct_per_h if lam is None else lam   # the exit AI weighs time like the chosen entry recipe
     report['side_check'] = side_check(scores.get(best), best)
+    exit_steps = len(EXIT_GOALS) + len(TRAIL_GOALS) + 2
+    progress('exit', 0, exit_steps, 'trades')
     # exit AI on trades the chosen recipe would take (its evaluation model where it has one: it did not see the test)
     pm, pnames = evals.get(best, (entry_model, entry_names))
     # whole trades of the recipe (up to exit_trade_min); the evaluation model learns on the ones that end before the
@@ -1655,7 +1669,8 @@ def run(settings=None, store=None, now=None, universe=None):
             first[order[:len(order) // 2]] = True
             # every goal x loss function on the same trades: threshold and winner on the first half, check on the second
             tried, goals = {}, {}
-            for g, h in EXIT_GOALS:
+            for k, (g, h) in enumerate(EXIT_GOALS):
+                progress('exit', k + 1, exit_steps, g)
                 for obj in EXIT_OBJECTIVES:
                     ev = train_exit(X[before][:, cols], ys[g][before], use, obj)
                     pred = exit_predict(ev, use, names, tparts)
@@ -1666,9 +1681,10 @@ def run(settings=None, store=None, now=None, universe=None):
             rule = evaluate_exit(None, ex_test, ~first, settings, lam=lam)
             try:        # an error here never stops the hourly training: the trailing goals then sit this hour out
                 goals.update(trail_goals(X, names, cols, use, before, ex_train, win_train, ex_test, win_test, tparts,
-                                         first, settings, lam, rng))
+                                         first, settings, lam, rng, step=(len(EXIT_GOALS) + 1, exit_steps)))
             except Exception as exc:
                 report['trail_error'] = type(exc).__name__ + ': ' + str(exc)[:200]
+            progress('exit', exit_steps - 1, exit_steps, 'final')
             exit_pick = pick_exit_goal(goals, past_exit_checks(), rule)
             best_try = goals.get(exit_pick['goal']) or dict(goal=RULE_GOAL, objective=None, choice=None, check=rule)
             goal, objective = best_try['goal'], best_try['objective']
@@ -1759,6 +1775,7 @@ def run_long(settings=None, store=None, now=None, universe=None, depth=0):
     store = store or BarStore()
     rng = np.random.default_rng(int(time.time()))
     started = time.time()
+    progress('entry', 0, len(LONG_VARIANTS) + 1, 'data', kind='long')
     symbols, members = coins(store, universe, settings)
     last = max((store.last_minute(s) or 0) for s in ['BTCUSDT', 'ETHUSDT'] + list(symbols[:5])) if symbols else 0
     horizon = settings.label_horizon_min * 60
@@ -1774,7 +1791,8 @@ def run_long(settings=None, store=None, now=None, universe=None, depth=0):
         report['error'] = 'no data'
     else:
         first = float(data.time.min())
-        for tag, days, lam in LONG_VARIANTS:
+        for i, (tag, days, lam) in enumerate(LONG_VARIANTS):
+            progress('entry', i + 1, len(LONG_VARIANTS) + 1, tag)
             lam = settings.hold_cost_pct_per_h if lam is None else lam
             target = target_of(tag)
             # a longer label (goal: 12 h) is complete only that much earlier
@@ -1798,6 +1816,72 @@ def run_long(settings=None, store=None, now=None, universe=None, depth=0):
     HOME.mkdir(parents=True, exist_ok=True)
     LONG_REPORT.write_text(json.dumps(report, ensure_ascii=False, indent=1, default=str), encoding='utf8')
     return report
+
+
+_PROGRESS = {}
+
+
+def expected_phases(kind):
+    """Median seconds of the phases of the last PROGRESS_RUNS trainings of this kind (panel: time left); {} = none yet.
+    data = features, labels and forward test (the first step of the entry phase), entry includes data."""
+    if kind == 'long':
+        r = long_report()
+        return dict(entry=r['seconds'], exit=0, runs=1) if r.get('seconds') else {}
+    try:
+        with HISTORY.open('rb') as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 400_000))      # a line is ~30 KB: the last runs are at the end
+            lines = f.read().decode('utf8', 'replace').splitlines()[1:]
+    except OSError:
+        return {}
+    runs = []
+    for line in reversed(lines):
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        t = r.get('timing') or {}
+        if r.get('kind', 'hourly') == 'hourly' and t.get('exit') and t.get('entry'):
+            runs.append(t)
+            if len(runs) >= PROGRESS_RUNS:
+                break
+    if not runs:
+        return {}
+    med = lambda v: float(np.median(v))
+    return dict(data=med([t.get('data') or 0 for t in runs]), entry=med([t['entry'] for t in runs]),
+                exit=med([t['exit'] - t['entry'] for t in runs]), runs=len(runs))
+
+
+def progress(phase, step, steps, label=None, kind=None):
+    """Panel progress of the running training (PROGRESS): phase 'entry' / 'exit', step of steps, what runs now.
+    kind starts a new training. Never stops the training: a failed write is skipped."""
+    global _PROGRESS
+    now = time.time()
+    try:
+        if kind is not None:
+            _PROGRESS = dict(kind=kind, started=now, pid=os.getpid(), expected=expected_phases(kind), phases={})
+        p = _PROGRESS
+        if not p:
+            return
+        for name, ph in p['phases'].items():      # a new phase ends the one before
+            if name != phase and 'done' not in ph:
+                ph['done'] = now
+        p['phases'].setdefault(phase, dict(started=now))
+        p.update(phase=phase, step=step, steps=steps, label=label, updated=now)
+        HOME.mkdir(parents=True, exist_ok=True)
+        tmp = PROGRESS.with_suffix('.tmp')
+        tmp.write_text(json.dumps(p, ensure_ascii=False), encoding='utf8')
+        tmp.replace(PROGRESS)
+    except Exception:
+        pass
+
+
+def read_progress():
+    """The running training's progress for the panel, None when there is none."""
+    try:
+        return json.loads(PROGRESS.read_text(encoding='utf8'))
+    except (OSError, ValueError):
+        return None
 
 
 def finish(report):
@@ -1886,6 +1970,7 @@ def main():
             report = run()
         print(json.dumps(report, ensure_ascii=False, default=str)[:2000])
     finally:
+        PROGRESS.unlink(missing_ok=True)
         LOCK.unlink(missing_ok=True)
 
 

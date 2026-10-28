@@ -923,7 +923,9 @@ class Engine:
                                trained=m['meta'].get('trained'), features=len(m['meta']['names']),
                                exit_threshold=m.get('exit_threshold'), version=m.get('version'), recipe=m.get('recipe'),
                                target=m.get('target'), target_title=m.get('target_title'), exit_goal=m.get('exit_goal')) if m else None,
-                    training=self.training, accounts=accounts,
+                    # owner 28.10: the running training's phase and step for the panel's progress bar
+                    training=dict(self.training, progress=train.read_progress() if self.training.get('running') else None),
+                    accounts=accounts,
                     real=dict(connected=self.real.client is not None, armed=self.real.armed, note=self.real.note,
                               positions=len(self.real.state['positions']), settings=self.real.limits.model_dump()), last_round=self.last_round, last_exit=self.last_exit,
                     settings=self.settings.model_dump(), trades=self.store.trades(limit=100))
