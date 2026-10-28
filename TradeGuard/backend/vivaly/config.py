@@ -145,10 +145,16 @@ class Settings(BaseModel):
     scalp_loss_mult: float = Field(2.0, ge=1)
     scalp_stop_mult: float = Field(3.0, ge=1)
     scalp_min_pred_pct: float = 0.5
-    scalp_positions: int = Field(3, ge=1, le=10)
+    # Owner 28.10: one extra paper account F trades the version real follows (engine.real_version) without the threshold:
+    # it enters on any prediction above scalp_free_min_pred_pct (0: any expected profit), deposit scalp_free_deposit,
+    # same positions / leverage / exit AI / coin pause as S7 / S14 / S30. It never steers real or the choice of the real
+    # version. None switches it off.
+    scalp_free_min_pred_pct: float | None = 0.0
+    scalp_free_deposit: float = Field(500.0, gt=0)
+    scalp_positions: int = Field(10, ge=1, le=10)      # owner 28.10 14:03 UTC: 10 trades x 50 USDT margin, 5x (was 3 x 1/3 of 100)
     scalp_leverage: int = Field(5, ge=1, le=20)
-    scalp_deposit_share: float = Field(1 / 3, gt=0, le=1)
-    scalp_paper_deposit: float = Field(100.0, gt=0)     # paper account S: fixed deposit, the owner raises it himself
+    scalp_deposit_share: float = Field(0.1, gt=0, le=1)
+    scalp_paper_deposit: float = Field(500.0, gt=0)     # paper account S: fixed deposit, the owner raises it himself
     scalp_train_every_s: int = Field(1800, ge=600)
     scalp_every_min: int = Field(4, ge=1)
     scalp_test_hours: int = Field(48, ge=6)
@@ -162,10 +168,14 @@ class Settings(BaseModel):
         return self.entry_mode == 'scalp15'
 
     def scalp_accounts(self) -> list[Account]:
-        """Paper accounts of «Скальп 15», one per version: S7, S14, S30 (accounts A and B keep their history, they no
-        longer open trades)."""
-        return [Account(name=f'S{d}', margin=round(self.scalp_paper_deposit * self.scalp_deposit_share, 4),
-                        leverage=self.scalp_leverage, max_positions=self.scalp_positions) for d in self.scalp_days]
+        """Paper accounts of «Скальп 15», one per version: S7, S14, S30, and F: the real version without the threshold
+        (accounts A and B keep their history, they no longer open trades)."""
+        out = [Account(name=f'S{d}', margin=round(self.scalp_paper_deposit * self.scalp_deposit_share, 4),
+                       leverage=self.scalp_leverage, max_positions=self.scalp_positions) for d in self.scalp_days]
+        if self.scalp_free_min_pred_pct is not None:          # owner 28.10: the real version without the threshold
+            out.append(Account(name='F', margin=round(self.scalp_free_deposit * self.scalp_deposit_share, 4),
+                               leverage=self.scalp_leverage, max_positions=self.scalp_positions))
+        return out
 
     def be_r(self) -> float:
         """Break-even trigger in R; «Скальп 15» has none (far away = never reached)."""

@@ -640,19 +640,22 @@ class Engine:
                            versions={str(k): round(float(v[i].max()), 3) for k, v in preds.items()})
                 rows.append(row)
                 q = self.feed.quotes.get(sym)
-                if best[i] < s.scalp_min_pred_pct or not q or now - q['t'] > 10:
+                main = best[i] >= s.scalp_min_pred_pct
+                free = d == real_days and s.scalp_free_min_pred_pct is not None and best[i] > s.scalp_free_min_pred_pct
+                if not (main or free) or not q or now - q['t'] > 10:
                     continue
                 decision = dict(named, days=d, expected_pct=float(best[i]), stop_pct=row['stop_pct'], long=row['long_best'],
                                 short=row['short_best'])
-                if d == real_days and self.real.armed:
+                if main and d == real_days and self.real.armed:
                     real_wanted.append((float(best[i]), sym, side, row['stop_pct'], decision))
-                account = f'S{d}'
-                if account not in self.paper.accounts:
-                    continue
-                got = self.paper.open(account, sym, side, q['bid'], q['ask'], row['stop_pct'], now, decision)
-                if got:
-                    opened.append(dict(account=account, symbol=sym, side=side, stop_pct=got['stop_pct'],
-                                       expected_pct=row['expected_pct']))
+                # owner 28.10: S<d> with the threshold; F (paper only) the real version on any expected profit
+                for account in ([f'S{d}'] if main else []) + (['F'] if free else []):
+                    if account not in self.paper.accounts:
+                        continue
+                    got = self.paper.open(account, sym, side, q['bid'], q['ask'], row['stop_pct'], now, dict(decision))
+                    if got:
+                        opened.append(dict(account=account, symbol=sym, side=side, stop_pct=got['stop_pct'],
+                                           expected_pct=row['expected_pct']))
             top = rows[0] if rows else None
             versions[str(d)] = dict(best=top['expected_pct'] if top else None, symbol=top['symbol'] if top else None,
                                     side=top['side'] if top else None, above=int((best >= s.scalp_min_pred_pct).sum()),
