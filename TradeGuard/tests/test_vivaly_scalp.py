@@ -44,7 +44,7 @@ def test_stop_from_atr_is_clipped():
 
 
 def test_portfolio_three_slots_one_trade_per_coin_and_pause():
-    s = Settings()
+    s = Settings(scalp_positions=3)                     # paper has 10 slots since 28.10; the rule is the same
     times = np.array([0, 0, 0, 0, 0, 60, 900 + 60, 2000])
     syms = np.array(['A', 'A', 'B', 'C', 'D', 'E', 'A', 'A'])
     value = np.array([0.9, 0.8, 0.7, 0.6, 0.55, 0.9, 0.9, 0.9])
