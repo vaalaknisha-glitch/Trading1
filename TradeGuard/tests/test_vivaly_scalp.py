@@ -107,10 +107,10 @@ def test_paper_accounts_per_version_and_wick_stop(tmp_path):
     from backend.vivaly.paper import Paper, Store
     s = Settings()
     p = Paper(Store(tmp_path / 'v.sqlite'), s)
-    assert {'S7', 'S14', 'S30', 'F'} <= set(p.accounts) and s.min_listing_days == 30 and s.scalp_test_hours == 48
+    assert {'S7', 'S14', 'S30', 'F7', 'F14', 'F30'} <= set(p.accounts) and s.min_listing_days == 30 and s.scalp_test_hours == 48
     acc = p.accounts['S7']
     assert (acc.margin, acc.leverage, acc.max_positions) == (50, 5, 10)          # owner 28.10: 10 x 50 USDT, 5x
-    assert (p.accounts['F'].margin, p.accounts['F'].max_positions) == (50, 10)
+    assert (p.accounts['F14'].margin, p.accounts['F14'].max_positions) == (50, 10)
     pos = p.open('S7', 'XUSDT', 'LONG', 100.0, 100.0, 2.0, 1000.0, dict(target='scalp15'))
     assert pos['be_trigger'] > 1e3                   # no break-even with «Скальп 15»
     assert not p.bar('XUSDT', 960, 100, 100, 97, 1001)   # the minute began before the entry: its wick is older
@@ -184,10 +184,11 @@ def test_engine_scalp_round_and_exit(tmp_path):
     assert book['AUSDT']['stop_pct'] == 1.0 and book['AUSDT']['decision']['target'] == scalp.TARGET
     assert set(paper.positions['S14']) == {'AUSDT'} and not paper.positions['S30']     # 0.54 / 0.42 and 0.09
     assert book['AUSDT']['decision']['days'] == 7 and paper.positions['S14']['AUSDT']['decision']['days'] == 14
-    # F: the real version (14 days) without the threshold, any prediction above 0: 0.54, 0.42 and 0.12
-    assert set(paper.positions['F']) == {'AUSDT', 'BUSDT', 'CUSDT'}
-    assert {p['decision']['days'] for p in paper.positions['F'].values()} == {14}
-    assert paper.positions['F']['AUSDT']['decision'] is not paper.positions['S14']['AUSDT']['decision']
+    # F7 / F14 / F30: every version without the threshold, any prediction above 0 (30 days: 0.09, 0.07, 0.02)
+    for d in (7, 14, 30):
+        assert set(paper.positions[f'F{d}']) == {'AUSDT', 'BUSDT', 'CUSDT'}
+        assert {p['decision']['days'] for p in paper.positions[f'F{d}'].values()} == {d}
+    assert paper.positions['F14']['AUSDT']['decision'] is not paper.positions['S14']['AUSDT']['decision']
     # no paper trades yet: real follows the best on the history check (14 days), the panel shows its predictions
     assert e.scalp_pick['days'] == 14 and e.scalp_now['real_days'] == 14
     assert np.isclose(e.scalp_now['best'], 0.54) and e.scalp_now['above'] == 1 and np.isclose(e.scalp_now['best_any'], 0.9)
@@ -224,7 +225,7 @@ def test_real_follows_the_best_version_on_paper(tmp_path):
     def trades(account, n, pnl, t):
         for k in range(n):
             e.store.add_trade(dict(account=account, symbol='X', opened=t, closed=t + k, pnl=pnl))
-    trades('F', 40, 5.0, t0 + 30)                       # the account without the threshold never steers real
+    trades('F14', 40, 5.0, t0 + 30)                       # the account without the threshold never steers real
     trades('S7', 2, 2.5, t0 + 60)                       # +5 USDT = +1 % of the 500 USDT paper deposit
     assert e.real_version(t0 + 3600)['days'] == 7 and 'нет 30 сделок' in e.scalp_pick['why']
     trades('S14', 30, 0.5, t0 + 120)                    # +3 %, 30 trades: only S14 competes now

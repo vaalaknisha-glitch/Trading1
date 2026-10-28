@@ -38,6 +38,10 @@ tr.tx td{white-space:normal;text-align:left;background:var(--bg)}.tx .mini{backg
 .how{padding:14px 20px 16px}.how h4,h4.tsub{margin:0 0 6px;font-size:12px;font-weight:500;color:var(--muted);letter-spacing:.01em}h4.tsub{margin:14px 0 2px;font-size:13px;color:var(--text);font-weight:600}h4.tsub .muted{font-weight:400}
 .how ol{margin:0;padding-left:22px;display:grid;gap:5px;font-size:14px;line-height:1.5}.how li::marker{color:var(--muted)}
 td.nm,th.nm{text-align:left;white-space:nowrap;width:1%;padding-right:18px}.chip2{display:inline-block;font-size:11px;font-weight:400;color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:0 6px;margin-left:6px;line-height:17px}.chip2.real{color:var(--up);border-color:var(--up)}.card.sel{border-color:var(--acc)}
+.sgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px 12px}.sgrid.one{grid-template-columns:1fr}.sc-t{font-weight:600;font-size:14px}.sc-t .muted{font-weight:400;font-size:12px}
+.card.sc{padding:10px 14px;cursor:pointer}.sc-h{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}.sc-h .big{margin:0 0 0 auto;font-size:18px}
+.sc-k{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;color:var(--muted);font-size:13px;margin-top:4px}.sc-k b{color:var(--text);text-align:right;font-weight:500}
+@media(max-width:700px){.sgrid{grid-template-columns:1fr}}
 td.ai{line-height:1.3;font-size:12px}td.ai small{display:block;font-size:12px;color:var(--muted)}td.nm .tag{margin-left:8px;vertical-align:1px}.gn{display:inline-block;min-width:22px;color:var(--muted);font-weight:600}table.narrow{width:auto}table.narrow td.nm,table.narrow th.nm{width:auto}table.narrow td,table.narrow th{padding-left:22px}table.narrow td:first-child,table.narrow th:first-child{padding-left:8px}.tiles.auto{grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}.tiles.auto>div{border-right:1px solid var(--line)}table.eg{table-layout:fixed}table.eg td.nm,table.eg th.nm{width:40%;white-space:normal}
 @media(max-width:820px){.tiles{grid-template-columns:1fr 1fr}.tiles>div:nth-child(3n){border-right:1px solid var(--line)}.tiles>div:nth-child(2n){border-right:0}}
 .pager{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px;font-size:13px;color:var(--muted)}
@@ -139,30 +143,48 @@ function problems(s){
 }
 // owner 28.10: with «Скальп 15» every version (7 / 14 / 30 days) trades on its own paper account S7 / S14 / S30; the
 // tables show one of them: the one real follows, or the card the owner clicked. A and B keep their history in the database.
-// F: the version real follows, on paper without the +0.5 % threshold (any expected profit), never for real (owner 28.10)
+// F7 / F14 / F30: the same versions on paper without the +0.5 % threshold (any expected profit), never for real (owner 28.10)
 let VER=null;
 const realDays=s=>((s.scalp||{}).pick||{}).days||(((s.scalp||{}).days)||[7])[0];
 const ACC=s=>s.scalp?(VER||'S'+realDays(s)):'A';
-const isS=k=>/^S\d+$/.test(k),isSF=k=>k==='F'||isS(k);
-const accW=k=>k==='F'?'лучшая версия без порога':dayW(+k.slice(1));
-// owner 28.10: real takes the signals of all versions above scalp_real_min_pred_pct; «лучшая» marks the pick (F follows it)
+const isS=k=>/^S\d+$/.test(k),isSF=k=>/^[SF]\d+$/.test(k);
+const accW=k=>dayW(+k.slice(1))+(k[0]==='F'?' · без порога':'');
+// owner 28.10: real takes the signals of all versions above scalp_real_min_pred_pct; «лучшая» marks the pick
 const allReal=s=>((s.settings||{}).scalp_real_versions)==='all';
 function pickVer(k){VER=k;TA=null;taN=-1;tick();}
 function accounts(s){
-  const list=Object.entries(s.accounts).filter(([k])=>s.scalp?isSF(k):!isSF(k)).sort((a,b)=>s.scalp?(a[0]==='F')-(b[0]==='F')||a[0].slice(1)-b[0].slice(1):0);
-  const rd=s.scalp?realDays(s):null,shown=s.scalp?ACC(s):null;
+  if(s.scalp)return scalpAccounts(s);
+  const list=Object.entries(s.accounts).filter(([k])=>!isSF(k)&&k!=='F');
+  $('accounts').className='grid';
   $('accounts').innerHTML=list.map(([name,a])=>{
-    const st=a.settings,all=a.all,today=a.today;
-    const free=name==='F',used=all.trades*st.margin,d=isS(name)?+name.slice(1):free?rd:null;
-    const head=d?`Скальп 15 · ${accW(name)} (бумага)${!free&&d===rd?`<span class="chip2 real">${allReal(s)?'лучшая':'реал'}</span>`:''}${free?`<div class="muted" style="font-size:12px;font-weight:400">сейчас ${dayW(rd)} · вход при любом прогнозе выше ${n(((s.settings||{}).scalp_free_min_pred_pct)||0,1)} % · депозит ${n((s.settings||{}).scalp_free_deposit,0)} USDT · только бумага</div>`:''}<div class="muted" style="font-size:12px;font-weight:400">${st.max_positions} × ${n(st.margin,2)} USDT, плечо ${n(st.leverage,0)}x${name===shown?' · сделки ниже':' · нажмите, чтобы увидеть сделки'}</div>`
-      :`Стратегия ${name}: ${n(st.margin,0)} USDT, плечо ${n(st.leverage,0)}x`;
-    return `<div class="card${name===shown?' sel':''}"${d?` onclick="pickVer('${name}')" style="cursor:pointer"`:''}><h2>${head}</h2>
+    const st=a.settings,all=a.all,today=a.today,used=all.trades*st.margin;
+    return `<div class="card"><h2>Стратегия ${name}: ${n(st.margin,0)} USDT, плечо ${n(st.leverage,0)}x</h2>
       <div class="big ${cls(all.pnl)}">${all.pnl>0?'+':''}${n(all.pnl)} USDT</div>
       <div class="kv"><span>В среднем на сделку</span><b>${used?sgn(all.pnl/used*100)+' % от маржи':'—'}</b>
       <span>Сделки</span><b>${dealsLine(all)}</b>
       <span title="С 00:00 по времени компьютера">Сегодня</span><b>${sgn(today.pnl)} USDT · ${deals(today.trades)}</b>
       <span>Комиссии</span><b>${n(all.fees)} USDT</b><span title="Плата за удержание позиции между лонгами и шортами, в часы расчёта биржи (у монеты раз в 8, 4 или 1 ч)">Фандинг</span><b>${sgn(all.funding,3)} USDT</b>
-      <span>Открыто сейчас</span><b>${a.positions.length} из ${st.max_positions}${a.positions.length?' · '+sgn(a.unrealized)+' USDT':''}</b></div></div>`}).join('');
+      <span>Открыто сейчас</span><b>${a.positions.length} из ${st.max_positions}</b></div></div>`}).join('');
+}
+// owner 28.10 19:14 PC: the «Скальп 15» paper accounts as a table, rows = versions 7 / 14 / 30 days, left column from the
+// +0.5 % threshold (S), right column without it (F); compact cards, a click shows the account's trades below
+function scalpAccounts(s){
+  const A=s.accounts||{},set=s.settings||{},rd=realDays(s),shown=ACC(s);
+  const days=[...new Set(Object.keys(A).filter(isSF).map(k=>+k.slice(1)))].sort((a,b)=>a-b);
+  const one=name=>{const a=A[name];if(!a)return '<div></div>';
+    const st=a.settings,all=a.all,today=a.today,used=all.trades*st.margin,d=+name.slice(1);
+    const tip=`${st.max_positions} × ${n(st.margin,2)} USDT, плечо ${n(st.leverage,0)}x · комиссии ${n(all.fees)} USDT · фандинг ${n(all.funding,3)} USDT`;
+    return `<div class="card sc${name===shown?' sel':''}" onclick="pickVer('${name}')" title="${tip}">
+      <div class="sc-h"><b>${dayW(d)}</b>${name[0]==='S'&&d===rd?`<span class="chip2 real">${allReal(s)?'лучшая':'реал'}</span>`:''}<span class="big ${cls(all.pnl)}">${all.pnl>0?'+':''}${n(all.pnl)} USDT</span></div>
+      <div class="sc-k"><span>Сделки</span><b>${dealsLine(all)}</b>
+      <span>В среднем</span><b>${used?sgn(all.pnl/used*100)+' % от маржи':'—'}</b>
+      <span title="С 00:00 по времени компьютера">Сегодня</span><b>${sgn(today.pnl)} USDT · ${deals(today.trades)}</b>
+      <span>Открыто</span><b>${a.positions.length} из ${st.max_positions}${a.positions.length?' · '+sgn(a.unrealized)+' USDT':''}</b></div></div>`;};
+  const hasF=days.some(d=>A['F'+d]);
+  $('accounts').className='sgrid'+(hasF?'':' one');
+  $('accounts').innerHTML=`<div class="sc-t">С порогом: прогноз от +${n(set.scalp_min_pred_pct||0.5,1)} %<div class="muted">бумага, по ним выбирается лучшая версия · нажмите окошко, чтобы увидеть его сделки ниже</div></div>`+
+    (hasF?`<div class="sc-t">Без порога: прогноз выше ${n(set.scalp_free_min_pred_pct||0,1)} %<div class="muted">те же версии, только бумага, на реал не влияют</div></div>`:'')+
+    days.map(d=>one('S'+d)+(hasF?one('F'+d):'')).join('');
 }
 // owner 27.10: the exit forecast horizon follows the exit goal at work (was always «4 ч»)
 const exitHorizon=()=>({whole:'до конца сделки',h60:'за ближайший час',h15:'за ближайшие 15 минут'})[(NOW_EXIT||{}).goal]||'за горизонт цели ИИ выхода';
