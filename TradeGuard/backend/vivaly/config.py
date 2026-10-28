@@ -151,6 +151,11 @@ class Settings(BaseModel):
     # version. None switches it off.
     scalp_free_min_pred_pct: float | None = 0.0
     scalp_free_deposit: float = Field(500.0, gt=0)
+    # Owner 28.10 15:55 UTC (few trades, he wants to see real work): real takes the signals of ALL versions above
+    # scalp_real_min_pred_pct (0: any expected profit, no +0.5 % threshold); one coin once, the higher prediction wins.
+    # 'best' = only the version real_version picks, from scalp_min_pred_pct (the scheme before).
+    scalp_real_versions: Literal['all', 'best'] = 'all'
+    scalp_real_min_pred_pct: float = 0.0
     scalp_positions: int = Field(10, ge=1, le=10)      # owner 28.10 14:03 UTC: 10 trades x 50 USDT margin, 5x (was 3 x 1/3 of 100)
     scalp_leverage: int = Field(5, ge=1, le=20)
     scalp_deposit_share: float = Field(0.1, gt=0, le=1)
