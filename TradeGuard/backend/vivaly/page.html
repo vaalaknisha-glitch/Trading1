@@ -79,9 +79,9 @@ const side=s=>s==='LONG'?'<span class="up">лонг</span>':'<span class="down">
 const REASON={STOP:'стоп',BREAKEVEN:'безубыток',TRAIL:'стоп ИИ-трейлинга',AI_EXIT:'решение ИИ выхода',LIQUIDATION:'ликвидация',TAKE:'тейк',TIME:'лимит времени',MANUAL_CLOSE:'закрыта вручную'};
 // recipe tags: d14 = 14 days, d14_t0 = 14 days without time cost, d14_t15 = 14 days, 0.15 % per hour held;
 // goal_d14 / fast_d14: the other entry targets (owner 26.10)
-const TARGET_NAME={goal:'цель «чистый плюс»',fast:'цель «+1 % быстро»'};
+const TARGET_NAME={goal:'цель «чистый плюс»',fast:'цель «+1 % быстро»',grid:'цель «сетка тейков»'};
 const VARIANT=new Proxy({},{get:(o,k)=>{if(typeof k!=='string')return undefined;
-  const t=k.match(/^(goal|fast)_d(\d+)$/);if(t)return TARGET_NAME[t[1]]+', '+t[2]+' дней';
+  const t=k.match(/^(goal|fast|grid)_d(\d+)$/);if(t)return TARGET_NAME[t[1]]+', '+t[2]+' дней';
   const m=k.match(/^d(\d+)(?:_t(\d+))?$/);
   return m?m[1]+' дней'+(m[2]==null?'':m[2]==='0'?', без штрафа за время':', штраф '+(m[2]/100).toLocaleString('ru-RU')+' %/ч'):undefined}});
 const ERR={model:'Загрузка модели',decide:'Выбор входа',exit:'ИИ выхода',train:'Обучение',universe:'Список монет',status:'Отчёт о состоянии',flush:'Сохранение истории',quotes:'Цены с биржи напрямую',repair:'Догрузка пропущенных минут'};
@@ -95,16 +95,16 @@ function trainText(r){
 }
 const NUM=v=>(+v).toLocaleString('ru-RU',{maximumFractionDigits:2});
 // owner 26.10: short version name + recipe + target, so a model can be named in a talk ("v3.2")
-const TARGET_TITLE={rel:'цель 1: лучше средней монеты',goal:'цель 2: чистый плюс',fast:'цель 3: +1 % быстро'};
+const TARGET_TITLE={rel:'цель 1: лучше средней монеты',goal:'цель 2: чистый плюс',fast:'цель 3: +1 % быстро',grid:'цель 4: сетка тейков'};
 // the target is named once (owner 27.10): goal_d14 -> '14 дней · цель 2: …'
 // the days are in brackets after the version (owner 27.10), here only the time-cost note of target 1, if any
-const recipeText=(m)=>{const r=m.recipe||m.entry_variant||'';if(/^(?:(?:goal|fast)_)?d\d+$/.test(r))return '';const p=r.match(/^d\d+_t(\d+)$/);
+const recipeText=(m)=>{const r=m.recipe||m.entry_variant||'';if(/^(?:(?:goal|fast|grid)_)?d\d+$/.test(r))return '';const p=r.match(/^d\d+_t(\d+)$/);
   return p?(p[1]==='0'?'без штрафа за время':'штраф '+(p[1]/100).toLocaleString('ru-RU')+' %/ч'):(VARIANT[r]||r);};
 // owner 27.10: how much history the working model learned on, short, in brackets
 const histDays=m=>{const d=(String(m.recipe||m.entry_variant||'').match(/d(\d+)/)||[])[1];return d?` (обучена на истории ${d} ${plural(+d,'дня','дней','дней')})`:'';};
 const modelText=(m,fmt)=>m?`<b>${m.version||'—'}</b>${histDays(m)}${recipeText(m)?' · '+recipeText(m):''}${m.target?' · '+TARGET_TITLE[m.target]:''} · от ${fmt(m.trained)} · <span class="up">в работе</span>`:'ещё нет';
 // owner 27.10: every trade (scanner and real) names its entry AI (version + target) and exit AI (goal), short; details on hover
-const TGT_SHORT={rel:'лучше рынка',goal:'чистый плюс',fast:'+1 % быстро'},EXIT_SHORT={whole:'до конца',h60:'час',h15:'15 мин',RULE:'без ИИ'};
+const TGT_SHORT={rel:'лучше рынка',goal:'чистый плюс',fast:'+1 % быстро',grid:'сетка тейков'},EXIT_SHORT={whole:'до конца',h60:'час',h15:'15 мин',RULE:'без ИИ'};
 let NOW_EXIT=null,EXIT_SC={};  // the exit goal working now (open trades opened before 27.10 carry none) and the goal titles
 const aiIn=d=>{if(!d||!d.version)return '—';const k=d.target||goalOf(d.recipe||''),dd=tagDays(d.recipe||'');
   return `<span title="ИИ входа ${d.version}: ${TARGET_TITLE[k]||k}${dd?', обучена на '+dd+' днях истории':''}">${d.version} · ${TGT_SHORT[k]||k}</span>`;};
@@ -166,6 +166,8 @@ const GOALS=[
    about:s=>`ИИ входа учится на чистом результате сделки за первый час после комиссий, без сравнения с рынком: стоп, безубыток, через ${s.entry_label_min||60} мин закрытие по рынку, без ИИ выхода. Вход хорош, если такая сделка заработала. За время не штрафует. Торгует как обычно: стоп, безубыток, ИИ выхода.`},
   {key:'fast',title:'+1 % быстро',
    about:s=>`ИИ входа учится находить входы, где цена за ${s.fast_horizon_min} минут уходит на +${NUM(s.fast_take_pct)} % в нашу сторону (после комиссий) раньше, чем дойдёт до стопа. Это только то, чему он учится: торгует он как остальные, без тейка и без лимита времени.`},
+  {key:'grid',title:'сетка тейков',
+   about:s=>`ИИ входа учится на сделке с сеткой тейков: позиция делится на ${s.grid_parts||50} равных частей, тейки на +${NUM(s.grid_step_pct||1)}, +${NUM(2*(s.grid_step_pct||1))} … +${NUM((s.grid_parts||50)*(s.grid_step_pct||1))} % после комиссий. После каждого тейка стоп переходит на шаг за ним: после первого в безубыток, после второго на +${NUM(s.grid_step_pct||1)} % и так далее; через ${s.entry_label_min||60} мин остаток закрывается по рынку. Чем дальше цена ушла в нашу сторону, тем больше итог; стоп — минус. Это только то, чему он учится: торгует он как остальные, закрывает ИИ выхода.`},
 ];
 const goalOf=tag=>{const m=String(tag).match(/^([a-z]+)_d\d+/);return m&&m[1]!=='d'?m[1]:'rel';};
 const tagDays=tag=>+((String(tag).match(/d(\d+)/)||[])[1]||0);
