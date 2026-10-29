@@ -266,8 +266,10 @@ def caption(t: dict, pct_only: bool, test: bool = False) -> str:
               f"Выход: {price(f['exit'])} · {tm(f['closed'])}"
               + (f" (цена {num(f['move'], 2, True)} %)" if f["move"] is not None else ""),
               f"Держали: {held(f['closed'] - f['opened'])}",
-              f"Закрытие: {e(f['reason'])}",
-              f"#{e(f['coin'])}"]
+              f"Закрытие: {e(f['reason'])}"]
+    if t.get("adopted"):  # owner 29.10: a position on the bot's key without a record, taken over by the bot
+        lines.append("Подхвачена ботом: была на Binance без записи бота")
+    lines.append(f"#{e(f['coin'])}")
     return "\n".join(lines)
 
 

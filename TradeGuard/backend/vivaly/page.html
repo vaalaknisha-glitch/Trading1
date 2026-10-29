@@ -115,7 +115,7 @@ const modelText=(m,fmt)=>m?`<b>${m.version||'—'}</b>${histDays(m)}${recipeText
 // owner 27.10: every trade (scanner and real) names its entry AI (version + target) and exit AI (goal), short; details on hover
 const TGT_SHORT={scalp15:'скальп 15',rel:'лучше рынка',goal:'чистый плюс',fast:'+1 % быстро',grid:'сетка тейков'},EXIT_SHORT={whole:'до конца',h60:'час',h15:'15 мин',RULE:'без ИИ',scalp:'ИИ, каждую минуту',TIME:'60 мин'};
 let NOW_EXIT=null,EXIT_SC={};  // the exit goal working now (open trades opened before 27.10 carry none) and the goal titles
-const aiIn=d=>{if(!d||!d.version)return '—';const k=d.target||goalOf(d.recipe||''),dd=d.days||tagDays(d.recipe||'');
+const aiIn=d=>{if(d&&d.adopted)return '<span title="Позиция была на Binance без записи бота (открыта вручную или ответ биржи потерялся); бот её подхватил: стоп на бирже по правилу Скальп 15, закрывает ИИ выхода (с 5-й минуты, не позже 60-й от открытия)">подхвачена</span>';if(!d||!d.version)return '—';const k=d.target||goalOf(d.recipe||''),dd=d.days||tagDays(d.recipe||'');
   return `<span title="ИИ входа ${d.version}: ${TARGET_TITLE[k]||k}${dd?', обучена на '+dd+' днях истории':''}">${d.version} · ${TGT_SHORT[k]||k}${d.days?' · '+d.days+' дн.':''}</span>`;};
 const aiOut=(t,closed)=>{const by=t.exit_by||(closed?null:NOW_EXIT);if(!by||!by.goal)return '—';if(by.goal==='RULE')return '<span title="ИИ выхода не было: закрывают стоп и безубыток">без ИИ</span>';
   const g=exitGoal(by.goal,EXIT_SC),sh=EXIT_SHORT[by.goal]||(/^trail/.test(by.goal)?'трейлинг':g.name);
