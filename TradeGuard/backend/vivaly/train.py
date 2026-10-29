@@ -49,6 +49,10 @@ STATE = ['pos_unrealized', 'pos_best', 'pos_hours', 'pos_stop_pct', 'pos_to_stop
 NEEDED = ('m5_atr_14', 'm60_atr_14')       # entry_extra uses them
 DROP = ('book_known', 'liq_known')          # "this row is from the last days" flags, never learned
 MIN_FINITE = 0.5                            # a feature is used only when known on at least half of the training rows
+# owner 29.10 (training audit): the live-only features (order book, liquidations, premium: the Binance archive has none)
+# enter only when known on at least LIVE_MIN_FINITE of the rows; at half the window their gaps would mark "the last days"
+LIVE_ONLY = ('book_', 'liq_', 'premium_')
+LIVE_MIN_FINITE = 0.8
 # recipe: (tag, days, time cost % per hour held; None = settings.hold_cost_pct_per_h)
 VARIANTS = (('d7', 7, None), ('d14', 14, None), ('d30', 30, None), ('d14_t0', 14, 0.0), ('d14_t15', 14, 0.15))
 # Owner 26.10 (overnight review): the entry AI learns "better than the typical coin", so it also entered when every coin
@@ -266,12 +270,13 @@ def entry_predict(booster, model_names, names, matrix):
 
 
 def select(names, matrix, rng, sample=50_000):
-    """Features used by one model: known on at least MIN_FINITE of its training rows (the archive history has no
-    order book, premium or liquidations), without the DROP flags."""
+    """Features used by one model: known on at least MIN_FINITE of its training rows (LIVE_MIN_FINITE for the LIVE_ONLY
+    ones: the archive history has no order book, premium or liquidations), without the DROP flags."""
     if len(matrix) > sample:
         matrix = matrix[np.sort(rng.choice(len(matrix), size=sample, replace=False))]
     share = np.isfinite(matrix).mean(0) if len(matrix) else np.zeros(len(names))
-    return [n for n, s in zip(names, share) if n not in DROP and (s >= MIN_FINITE or n in NEEDED)]
+    need = lambda n: LIVE_MIN_FINITE if n.startswith(LIVE_ONLY) else MIN_FINITE
+    return [n for n, s in zip(names, share) if n not in DROP and (s >= need(n) or n in NEEDED)]
 
 
 def group_median(groups, values, min_count=10):
