@@ -386,3 +386,40 @@ def test_scalp_threshold_owner_29_10():
     s = Settings()
     assert s.scalp_min_pred_pct == -0.2 and s.scalp_free_min_pred_pct == 0.0 and s.scalp_real_min_pred_pct == -0.2
     assert s.scalp_real_versions == 'fixed' and s.scalp_real_days == 7
+
+
+def test_real_exit_checks_are_logged_every_minute(tmp_path):
+    """Owner 29.10: the exit AI's checks of a real trade are kept with it (minute, value, quote, HOLD / AI_EXIT)."""
+    import asyncio
+    from types import SimpleNamespace
+
+    class Exit:
+        value = 0.3
+
+        def predict(self, x, num_threads=1):
+            return np.full(len(x), self.value)
+
+    t0 = 1_790_000_040
+    names = ['f1', 'm15_atr_14']
+    ex = Exit()
+    e = scalp_engine(tmp_path, Settings(), dict(id='m1', version='v1', entries={7: Entry()}, exit=ex,
+                                                meta=dict(entries={7: ['f1', 'side', 'stop_pct']}, variants={},
+                                                          exit_names=['f1'] + scalp.EXIT_STATE)))
+    now = [t0 + 360]      # from minute 6: the exit AI may close (PR #174: not before minute 5)
+    quotes = {'AUSDT': dict(bid=10.0, ask=10.01, t=now[0])}
+    e.feed = SimpleNamespace(now=lambda: now[0], quotes=quotes)
+    e.market_row = lambda sym: (names, np.array([0.5, 0.005], np.float32), 10.0, now[0])
+    e.rings = {'AUSDT': None}
+    from backend.vivaly.real import Real
+    e.real = Real(Settings(), path=tmp_path / 'r.sqlite')     # not connected: its close is a no-op here
+    e.real.state['positions']['AUSDT'] = dict(account='REAL', symbol='AUSDT', side='LONG', entry=10.0, opened=t0,
+                                              best=10.0, worst=10.0, stop_pct=1.0, stop=9.9,
+                                              decision=dict(target=scalp.TARGET, t=t0, expected_pct=0.2))
+    asyncio.run(e.exits(t0 + 360))
+    ex.value = -0.4
+    now[0] += 60
+    quotes['AUSDT']['t'] = now[0]
+    asyncio.run(e.exits(t0 + 420))
+    log = e.real.state['positions']['AUSDT']['exit_log']
+    assert [(r['m'], r['v'], r['a']) for r in log] == [(6, 0.3, 'HOLD'), (7, -0.4, 'AI_EXIT')]
+    assert log[0]['bid'] == 10.0 and log[0]['ask'] == 10.01

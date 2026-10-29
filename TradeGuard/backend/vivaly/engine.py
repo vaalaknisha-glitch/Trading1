@@ -1014,6 +1014,8 @@ class Engine:
                         reason = 'AI_EXIT' if hold < 0 and age >= scalp.EXIT_MIN_CLOSE_MIN else None
                 decisions.append(dict(account=account, symbol=sym, minute=age, hold_value_pct=None if hold is None else round(hold, 3),
                                       action='CLOSE' if reason else 'HOLD', reason=reason))
+                if account == 'REAL':       # owner 29.10: every check of a real trade is kept with the trade
+                    self.real.exit_seen(sym, age, hold, q['bid'], q['ask'], reason or 'HOLD')
                 if not reason:
                     continue
                 if account == 'REAL':

@@ -618,7 +618,10 @@ def test_order_not_visible_yet_is_asked_again_and_real_stays_on(setup, monkeypat
         if path == '/fapi/v1/order' and method == 'GET' and fake.amt == 0 and len(misses) < 2:
             misses.append(1)
             raise LiveError(-2013)
-        return await real_call(method, path, params, signed)
+        r = await real_call(method, path, params, signed)
+        if path == '/fapi/v1/order' and method == 'POST' and fake.amt == 0:
+            return dict(r, status='NEW')         # 29.10: a non-final answer is still asked by its client ID
+        return r
 
     fake.call = call
     monkeypatch.setattr(real_mod, 'ORDER_LOOKUP_WAITS', (0, 0, 0, None))
@@ -632,4 +635,87 @@ def test_order_not_visible_yet_is_asked_again_and_real_stays_on(setup, monkeypat
         await r.reconcile()
         (t,) = r.store.trades('REAL')
         assert t['reason'] == 'AI_EXIT' and r.armed
+    run(go())
+
+
+def test_owner_actions_and_settings_go_to_the_events_log(setup):
+    """Owner 29.10: «Запустить», «Остановить», refused starts, new settings, «Закрыть все» are written down."""
+    r, fake = setup
+
+    def kinds():
+        return [k for (k,) in r.store.db.execute('SELECT kind FROM events ORDER BY id')]
+
+    async def go():
+        await r.configure(dict(margin_usdt=30, leverage=5, active_bots=1, stop_after_stop=True))
+        await r.configure(dict(margin_usdt=30, leverage=5, active_bots=1, stop_after_stop=True))   # same: not logged
+        with pytest.raises(LiveError):
+            await r.arm(True)                           # no key yet
+        await r.connect('k', 's')
+        await r.arm(True)
+        await r.arm(False)
+        await r.close_all()
+        await r.resume()                                # entries were switched off: nothing, not an owner action
+        assert kinds() == ['REAL_SETTINGS', 'REAL_ARM_REFUSED', 'REAL_CONNECTED', 'REAL_ARM', 'REAL_DISARM', 'REAL_CLOSE_ALL']
+        body = r.store.db.execute("SELECT body FROM events WHERE kind='REAL_SETTINGS'").fetchone()[0]
+        assert '"leverage": 5' in body and '"leverage": 1' in body
+        r.store.set('entries_on', True)
+        await r.resume()
+        assert kinds()[-1] == 'REAL_RESUMED'            # resume is logged as itself, not as the owner's start
+    run(go())
+
+
+def test_entry_asks_the_exchange_once_per_coin_and_records_quote_and_delay(setup):
+    """Owner 29.10: faster entry. Margin mode + leverage confirmed once are reused; the final POST answer is used without
+    a GET; the quote the bot saw, the slippage and the seconds after the signal are kept with the trade."""
+    r, fake = setup
+
+    async def go():
+        await r.connect('k', 's')
+        await r.arm(True)
+        fake.calls.clear()
+        t0 = time.time() - 5
+        assert await r.enter('ABCUSDT', 'LONG', 2.0, {'model': 'm', 't': t0})
+        paths = [(m, p) for m, p, _ in fake.calls]
+        assert ('POST', '/fapi/v1/leverage') in paths and ('GET', '/fapi/v1/order') not in paths
+        p = r.state['positions']['ABCUSDT']
+        q = p['entry_quote']
+        assert q['ask'] == 100.0 and q['slip_pct'] == 0 and q['after_signal_s'] >= 5 and q['prep_s'] >= 0
+        assert q['filled_after_signal_s'] is not None
+        await r.ai_close('ABCUSDT')
+        await r.reconcile()
+        r.state['pauses'].clear()
+        fake.calls.clear()
+        assert await r.enter('ABCUSDT', 'LONG', 2.0, {'model': 'm'})
+        paths = [(m, p) for m, p, _ in fake.calls]
+        assert ('POST', '/fapi/v1/leverage') not in paths and ('POST', '/fapi/v1/marginType') not in paths
+        await r.ai_close('ABCUSDT')
+        await r.reconcile()
+        await r.arm(False)
+        await r.configure(dict(margin_usdt=10, leverage=2, active_bots=1))       # new settings: asked again
+        await r.arm(True)
+        r.state['pauses'].clear()
+        fake.calls.clear()
+        assert await r.enter('ABCUSDT', 'LONG', 2.0, {'model': 'm'})
+        assert ('POST', '/fapi/v1/leverage', {'symbol': 'ABCUSDT', 'leverage': 2}) in fake.calls
+    run(go())
+
+
+def test_exit_checks_are_kept_with_the_real_trade(setup):
+    """Owner 29.10: every exit-AI check of a real trade (minute, value, quote, action) stays with the closed trade."""
+    r, fake = setup
+
+    async def go():
+        await r.connect('k', 's')
+        await r.arm(True)
+        assert await r.enter('ABCUSDT', 'LONG', 2.0, {'model': 'm'})
+        for m in range(1, 80):
+            r.exit_seen('ABCUSDT', m, 0.5, 100.0, 100.1, 'HOLD')
+        r.exit_seen('ABCUSDT', 80, -0.2, 100.0, 100.1, 'AI_EXIT')
+        r.exit_seen('XYZUSDT', 1, 0.1, 1, 1, 'HOLD')          # no such trade: ignored
+        await r.ai_close('ABCUSDT')
+        await r.reconcile()
+        (t,) = r.store.trades('REAL')
+        log = t['exit_log']
+        assert len(log) == real_mod.EXIT_LOG_MAX and log[-1] == dict(log[-1], m=80, v=-0.2, a='AI_EXIT', bid=100.0)
+        assert 'exit_log' not in r.status()['trades'][0]      # the panel's status stays small
     run(go())

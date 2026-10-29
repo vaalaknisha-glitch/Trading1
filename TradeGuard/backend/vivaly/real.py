@@ -42,6 +42,8 @@ PAUSE_AFTER_LOSS_S = PAUSE_AFTER_CLOSE_S
 TRAIL_MIN_MOVE = 0.0002       # real.trail: smaller stop moves (fraction of the entry price) wait for the next minute
 ORDER_LOOKUP_WAITS = (0.3, 0.7, 2.0, None)   # resolve: pauses between GETs of a fresh order that Binance does not show yet
 REJECT_PAUSE_S = 900
+SETUP_TTL_S = 3600            # open(): margin mode + leverage confirmed for a coin are reused this long (owner 29.10: faster entry)
+EXIT_LOG_MAX = 70             # exit_seen(): per-minute exit-AI decisions kept per trade (60 minutes at most)
 FALLBACK_MMR = 0.025
 FINAL = ('FILLED', 'CANCELED', 'EXPIRED', 'REJECTED', 'EXPIRED_IN_MATCH')
 TEXT = {'BELOW_EXCHANGE_MINIMUM': 'объём меньше биржевого минимума', 'STOP_BEYOND_LIQUIDATION': 'стоп ИИ дальше ликвидации',
@@ -92,6 +94,7 @@ class Real:
         self.stops = 0               # how often a protection switched new entries off (see arm())
         self.link_down = None        # time the link to Binance failed while entries were on (see error())
         self.auto_connect = True     # the saved key is (re)connected by loop() until the owner disconnects it
+        self.prepared = {}           # symbol -> (margin mode, leverage, maxNotionalValue, time) the exchange confirmed
 
     def pside(self, side):
         return side if self.hedge else 'BOTH'
@@ -122,13 +125,15 @@ class Real:
                     settings=self.limits.model_dump(), available_usdt=self.available, last_sync=self.last_sync,
                     positions=list(self.state['positions'].values()), pending=len(self.state['intents']),
                     pauses={s: u for s, u in self.state['pauses'].items() if u > time.time()},
-                    skipped=self.skipped[-20:], trades=self.store.trades(limit=200),
+                    skipped=self.skipped[-20:],
+                    trades=[{k: v for k, v in t.items() if k != 'exit_log'} for t in self.store.trades(limit=200)],
                     summary=dict(all=self.store.summary('REAL'), today=self.store.summary('REAL', int(time.time()) // 86400 * 86400)))
 
     async def connect(self, key=None, secret=None, remember=False):
         async with self.lock:
             if self.client:
                 raise LiveError('ALREADY_CONNECTED')
+            saved_key = key is None
             if key is None:
                 saved = keystore.load()
                 if not saved:
@@ -153,12 +158,27 @@ class Real:
                 await c.close()
                 raise
             self.auto_connect = True
+            self.prepared = {}
+            self.store.event('REAL_CONNECTED', dict(hedge=hedge, positions=len(self.state['positions']), saved_key=saved_key))
             if remember and keystore.available():
                 keystore.save(key, secret)
             if self.note == before:          # keep a note set while syncing (stopped after a stop, position changed, ...)
                 self.note = 'Подключено. Новые реальные входы выключены, нажмите «Запустить»' + self.managed_note()
 
-    async def arm(self, on):
+    async def arm(self, on, by='owner'):
+        """«Запустить» / «Остановить». by: 'owner' (the panel buttons, written to the events log, owner 29.10) or
+        'resume' (after a restart / lost link, logged as REAL_RESUMED by resume())."""
+        try:
+            await self._arm(on)
+        except Exception as exc:
+            if by == 'owner' and on:
+                self.store.event('REAL_ARM_REFUSED', dict(error=str(exc)[:200]))
+            raise
+        if by == 'owner':
+            self.store.event('REAL_ARM' if on else 'REAL_DISARM', dict(by=by, positions=len(self.state['positions']),
+                                                                       settings=self.limits.model_dump()))
+
+    async def _arm(self, on):
         async with self.lock:
             if not on:
                 self.disarm()
@@ -189,7 +209,7 @@ class Real:
                 self.link_down = None          # entries were switched off meanwhile (a protection): nothing to resume
             return
         try:
-            await self.arm(True)
+            await self.arm(True, by='resume')
         except Exception as exc:
             if isinstance(exc, LiveError) and exc.unknown:     # the link failed again: loop() tries once more later
                 self.error(exc)
@@ -206,14 +226,19 @@ class Real:
         async with self.lock:
             if self.armed or self.state['positions'] or self.state['intents']:
                 raise LiveError('STOP_AND_CLOSE_BEFORE_SETTINGS')
+            before = self.limits.model_dump()
             self.limits = RealSettings.model_validate(values)
             self.store.set('limits', self.limits.model_dump())
+            self.prepared = {}
+            if self.limits.model_dump() != before:
+                self.store.event('REAL_SETTINGS', dict(before=before, after=self.limits.model_dump()))
 
     async def close_all(self):
         async with self.lock:
             self.disarm()
             if not self.client:
                 raise LiveError('CONNECT_KEY_FIRST')
+            self.store.event('REAL_CLOSE_ALL', dict(symbols=sorted(self.state['positions'])))
             for sym in list(self.state['positions']):
                 await self.close_position(sym, 'MANUAL_CLOSE')
             self.last_sync = 0
@@ -222,6 +247,7 @@ class Real:
     async def disconnect(self, forget=False):
         async with self.lock:
             self.disarm()
+            self.store.event('REAL_DISCONNECT', dict(forget=forget, positions=len(self.state['positions'])))
             self.auto_connect = False
             self.link_down = None
             if forget:
@@ -307,6 +333,8 @@ class Real:
                 await self.open(symbol, side, stop_pct, decision)
                 return symbol in self.state['positions']
             except Skip as s:
+                if s.code in ('ORDER_REJECTED', 'LEVERAGE_NOT_CONFIRMED', 'EXCHANGE_NOTIONAL_LIMIT'):
+                    self.prepared.pop(symbol, None)
                 if s.code == 'ORDER_REJECTED':
                     self.state['pauses'][symbol] = time.time() + REJECT_PAUSE_S
                     self.save()
@@ -315,20 +343,31 @@ class Real:
                 return False
 
     async def open(self, symbol, side, stop_pct, decision):
+        """Owner 29.10: the entry must go out right after the signal. The quote, the margin tier, the balance and the
+        coin's margin mode + leverage are asked from Binance at once (they do not depend on each other), and a margin
+        mode + leverage the exchange confirmed in the last SETUP_TTL_S is not sent again (the account is the bot's only;
+        new settings, a refused order or a leverage error ask again)."""
+        started = time.time()
         await self.refresh_exchange()
         info = self.exchange.get(symbol, {})
         if info.get('status') != 'TRADING' or info.get('quoteAsset') != 'USDT':
             raise Skip('SYMBOL_UNAVAILABLE')
-        q = await self.client.call('GET', '/fapi/v1/ticker/bookTicker', {'symbol': symbol}, signed=False)
+        lev, margin = self.limits.leverage, self.limits.margin_usdt
+        notional = margin * lev
+        got = await asyncio.gather(
+            self.client.call('GET', '/fapi/v1/ticker/bookTicker', {'symbol': symbol}, signed=False),
+            self.mmr(symbol, notional), self.client.call('GET', '/fapi/v3/account'), self.prepare(symbol),
+            return_exceptions=True)
+        for x in got:                   # the first failure, in the order the checks had before
+            if isinstance(x, BaseException):
+                raise x
+        q, mmr, account, max_notional = got
         bid, ask = float(q['bidPrice']), float(q['askPrice'])
         if not 0 < bid <= ask:
             raise Skip('SYMBOL_UNAVAILABLE')
         price = ask if side == 'LONG' else bid
-        lev, margin = self.limits.leverage, self.limits.margin_usdt
-        notional = margin * lev
-        if not self.stop_ok(stop_pct, await self.mmr(symbol, notional)):
+        if not self.stop_ok(stop_pct, mmr):
             raise Skip('STOP_BEYOND_LIQUIDATION')
-        account = await self.client.call('GET', '/fapi/v3/account')
         self.available = float(account['availableBalance'])
         if self.available < margin * 1.02 + notional * 0.001:
             raise Skip('NOT_ENOUGH_BALANCE')
@@ -340,8 +379,26 @@ class Real:
         minimum = float(f.get('MIN_NOTIONAL', {}).get('notional', f.get('NOTIONAL', {}).get('minNotional', 0)))
         if float(qty) < float(lot['minQty']) or float(qty) * price < minimum:
             raise Skip('BELOW_EXCHANGE_MINIMUM')
+        if float(qty) * price > max_notional:
+            raise Skip('EXCHANGE_NOTIONAL_LIMIT')
+        # owner 29.10: what the bot saw when it sent the order (slippage and delay of every real entry)
+        sent = time.time()
+        quote = dict(bid=bid, ask=ask, t=round(sent, 3), prep_s=round(sent - started, 3),
+                     after_signal_s=round(sent - decision['t'], 3) if isinstance(decision, dict) and decision.get('t') else None)
+        ctx = dict(side=side, stop_pct=stop_pct, decision=decision, tick=f['PRICE_FILTER']['tickSize'],
+                   step=lot['stepSize'], margin=margin, leverage=lev, position_side=self.pside(side), quote=quote)
+        r = await self.market('entry', symbol, 'BUY' if side == 'LONG' else 'SELL', qty, ctx['position_side'], ctx)
+        if r:
+            await self.book_entry(symbol, r, ctx)
+
+    async def prepare(self, symbol):
+        """Margin mode and leverage of the coin as the owner set them; returns the exchange's maxNotionalValue."""
+        mode, lev = self.limits.margin_mode, self.limits.leverage
+        known = self.prepared.get(symbol)
+        if known and known[:2] == (mode, lev) and time.time() - known[3] < SETUP_TTL_S:
+            return known[2]
         try:
-            await self.client.call('POST', '/fapi/v1/marginType', {'symbol': symbol, 'marginType': self.limits.margin_mode})
+            await self.client.call('POST', '/fapi/v1/marginType', {'symbol': symbol, 'marginType': mode})
         except LiveError as exc:
             if exc.code != -4046:          # already in this mode
                 raise
@@ -353,13 +410,9 @@ class Real:
             raise
         if confirmed.get('leverage') != lev:
             raise Skip('LEVERAGE_NOT_CONFIRMED')
-        if float(qty) * price > float(confirmed.get('maxNotionalValue', 'inf')):
-            raise Skip('EXCHANGE_NOTIONAL_LIMIT')
-        ctx = dict(side=side, stop_pct=stop_pct, decision=decision, tick=f['PRICE_FILTER']['tickSize'],
-                   step=lot['stepSize'], margin=margin, leverage=lev, position_side=self.pside(side))
-        r = await self.market('entry', symbol, 'BUY' if side == 'LONG' else 'SELL', qty, ctx['position_side'], ctx)
-        if r:
-            await self.book_entry(symbol, r, ctx)
+        max_notional = float(confirmed.get('maxNotionalValue', 'inf'))
+        self.prepared[symbol] = (mode, lev, max_notional, time.time())
+        return max_notional
 
     async def market(self, kind, symbol, side, qty, position_side, ctx=None):
         """Market order with a durable intent. Returns the final order, or None when nothing was executed."""
@@ -371,7 +424,7 @@ class Real:
         self.state['intents'][cid] = dict(kind=kind, symbol=symbol, created=time.time(), ctx=ctx)
         self.save()
         try:
-            await self.client.call('POST', '/fapi/v1/order', params)
+            sent = await self.client.call('POST', '/fapi/v1/order', params)
         except LiveError as exc:
             if isinstance(exc.code, int) and exc.code < 0 and not exc.unknown:
                 self.state['intents'].pop(cid)
@@ -384,6 +437,11 @@ class Real:
                 return None
             self.disarm()
             self.note = 'Проверяем неизвестный результат ордера; новые входы остановлены'
+            return await self.resolve(cid)
+        # newOrderRespType RESULT: a market order answers with its final state, so no GET is needed before the
+        # exchange stop is placed (owner 29.10: faster); anything else is asked by its client ID as before
+        if isinstance(sent, dict) and sent.get('status') in FINAL and 'executedQty' in sent:
+            return await self.settle(cid, sent)
         return await self.resolve(cid)
 
     async def resolve(self, cid):
@@ -403,7 +461,11 @@ class Real:
             r = await self.client.call('GET', '/fapi/v1/order', dict(symbol=it['symbol'], origClientOrderId=cid))
             if r['status'] not in FINAL:
                 raise LiveError('ORDER_NOT_FINAL')
-        self.state['intents'].pop(cid)
+        return await self.settle(cid, r)
+
+    async def settle(self, cid, r):
+        """A final order: the intent is done; an entry is booked."""
+        it = self.state['intents'].pop(cid)
         self.save()
         if float(r.get('executedQty', 0)) <= 0:
             return None
@@ -427,6 +489,14 @@ class Real:
                  stop=price * (1 - d * dist), initial_stop=price * (1 - d * dist),
                  be_trigger=price * (1 + d * dist * s.be_r()), be_stop=price * (1 + d * s.round_trip_cost()), be_on=False,
                  tick=ctx['tick'], step=ctx['step'], best=price, worst=price, decision=ctx['decision'], unrealized=0.0)
+        quote = ctx.get('quote')
+        if quote:
+            # owner 29.10: the entry's real cost and delay: the side of the book the bot saw vs the fill, seconds after
+            # the signal's minute closed
+            seen = quote['ask'] if d == 1 else quote['bid']
+            p['entry_quote'] = dict(quote, slip_pct=round(100 * d * (price / seen - 1), 4),
+                                    filled_after_signal_s=round(p['opened'] - ctx['decision']['t'], 3)
+                                    if isinstance(ctx['decision'], dict) and ctx['decision'].get('t') else None)
         self.state['positions'][symbol] = p
         self.save()
         self.store.event('REAL_ENTRY', p)
@@ -557,6 +627,18 @@ class Real:
                 self.store.event('REAL_PROTECTION_FAILURE', dict(symbol=symbol, error=str(exc)))
                 p['stop'], p['trailed'] = old, was      # the old stop stays on the exchange
             self.save()
+
+    def exit_seen(self, symbol, minute, hold, bid, ask, action):
+        """Owner 29.10: every exit-AI check of a real trade is kept with the trade (minute, the AI's value, the quote,
+        HOLD / CLOSE), so a closed trade shows what the AI thought along the way."""
+        p = self.state['positions'].get(symbol)
+        if not p:
+            return
+        log = p.setdefault('exit_log', [])
+        log.append(dict(m=minute, t=round(time.time()), v=None if hold is None else round(float(hold), 3), bid=bid, ask=ask,
+                        a=action))
+        del log[:-EXIT_LOG_MAX]
+        self.save()
 
     async def ai_close(self, symbol, reason='AI_EXIT'):
         async with self.lock:
