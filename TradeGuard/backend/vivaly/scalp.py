@@ -26,8 +26,9 @@ scalp_book_test_hours, paper accounts B7 / B14 from scalp_book_min_pred_pct, nev
 
 Every scalp_train_every_s (2 h, owner 29.10; was 30 min); no extra training because nothing traded. The models are checked on the last
 scalp_test_hours that the checking models did not see. Exit AI champion (owner 29.10): the fresh exit AI goes live only
-when its checking model beats the working one's checking model on the same check trades by EXIT_CHAMPION_MARGIN % per
-trade, with at least EXIT_CHAMPION_PER_DAY trades per day of the test; otherwise the working exit AI stays (exit_champion).
+when its checking model beats the working one's checking model on the same check trades by scalp_champion_margin_pct
+% per trade, with at least scalp_champion_min_per_day trades per day of the test; otherwise the working exit AI stays
+(exit_champion; the same Settings as the entry champion).
 
 Run: python -m backend.vivaly.train   (the scanner starts it; Settings.entry_mode 'scalp15' runs this module)
 """
@@ -60,8 +61,6 @@ EXIT_HELD_LOSS_MULT = 1.0
 EXIT_STOP_MULT = 3.0
 EXIT_MIN_TRADES = 1000       # fewer entries >= scalp_min_pred_pct in the window: the best predictions fill up to this many cards
 EXIT_MAX_TRADES = 4000       # at most this many trades (x 59 minutes) for the exit AI (memory / time)
-EXIT_CHAMPION_MARGIN = 0.1   # owner 29.10: a new exit AI replaces the working one only when its check mean is this much better
-EXIT_CHAMPION_PER_DAY = 5    # ... on at least this many check trades per day of the test (48 h: 10)
 LABEL_CLIP = (-30.0, 20.0)
 ROUNDS = 300
 KEEP = 24                    # model folders kept (one per 2 h = two days; was 96 at two a hour)
@@ -415,8 +414,10 @@ def exit_champion(tcards, new, champ, settings):
     None. Both checking models learned only cards before their own test, so neither saw these trades (the champion's
     working model did see most of them: that is why its checking model is compared). Returns dict(kept, reason,
     min_trades, new, old, from, version)."""
-    need = int(np.ceil(EXIT_CHAMPION_PER_DAY * settings.scalp_test_hours / 24))
-    out = dict(kept=False, min_trades=need, margin=EXIT_CHAMPION_MARGIN, new=new or dict(trades=0), old=None)
+    need, margin = int(np.ceil(settings.scalp_champion_min_per_day * settings.scalp_test_hours / 24)), settings.scalp_champion_margin_pct
+    out = dict(kept=False, min_trades=need, margin=margin, new=new or dict(trades=0), old=None)
+    if not settings.scalp_champion:
+        return dict(out, reason='правило чемпиона выключено: новый ИИ выхода')
     if not champ or champ.get('exit') is None:
         return dict(out, reason='нет действующего ИИ выхода')
     out.update({'from': champ['meta'].get('exit_from') or champ['id'],
@@ -431,9 +432,9 @@ def exit_champion(tcards, new, champ, settings):
         return dict(out, reason='действующий не может посчитать эти сделки (нет его признаков)')
     if new['trades'] < need:
         return dict(out, kept=True, reason=f"мало сделок в проверке ({new['trades']} < {need}): остаётся действующий")
-    if round(new['ai'] - old['ai'], 6) >= EXIT_CHAMPION_MARGIN:          # rounded: 0.30 - 0.20 is 0.0999... in floats
+    if round(new['ai'] - old['ai'], 6) >= margin:          # rounded: 0.30 - 0.20 is 0.0999... in floats
         return dict(out, reason=f"новый лучше на {new['ai'] - old['ai']:.2f} % на сделку")
-    return dict(out, kept=True, reason=f"новый не лучше на {EXIT_CHAMPION_MARGIN} % ({new['ai'] - old['ai']:+.2f} %): остаётся действующий")
+    return dict(out, kept=True, reason=f"новый не лучше на {margin:g} % ({new['ai'] - old['ai']:+.2f} %): остаётся действующий")
 
 
 class ExitHold:
@@ -558,15 +559,19 @@ def champion_info():
         return {}
 
 
-def save(entries, exit_, meta, book=None, exit_check_=None):
+def save(entries, exit_, meta, book=None, checks=None, exit_check_=None):
     """entries: days -> entry booster (one per version); meta['entries']: days -> its feature names. book: the B versions
-    (days -> booster, owner 29.10), meta['book_entries']: their feature names. exit_check_: the exit AI's checking model
-    (owner 29.10, the exit champion compares it), meta['exit_check_names']."""
+    (days -> booster, owner 29.10), meta['book_entries']: their feature names. checks: days -> the checking model of the
+    version's working model (owner 29.10, the champion rule), meta['check_entries']: its feature names.
+    meta['champion'][d] with model None (the new model won) gets this folder's id and version. exit_check_: the exit
+    AI's checking model (owner 29.10, the exit champion compares it), meta['exit_check_names']."""
     stamp = time.strftime('%Y%m%d-%H%M%S', time.gmtime())
     folder = FOLDER / stamp
     folder.mkdir(parents=True, exist_ok=True)
     for d, booster in entries.items():
         booster.save_model(str(folder / f'entry_d{d}.txt'))
+    for d, booster in (checks or {}).items():
+        booster.save_model(str(folder / f'entry_check_d{d}.txt'))
     for d, booster in (book or {}).items():
         booster.save_model(str(folder / f'entry_b{d}.txt'))
     if exit_ is not None:
@@ -576,6 +581,9 @@ def save(entries, exit_, meta, book=None, exit_check_=None):
     old = champion_info()
     n = int(old.get('n') or 0) + 1
     meta = {**meta, 'id': stamp, 'version': f'v{n}', 'target': TARGET, 'target_title': TITLE}
+    for c in (meta.get('champion') or {}).values():
+        if c.get('model') is None:
+            c.update(model=stamp, version=f'v{n}', since=time.time())
     (folder / 'meta.json').write_text(json.dumps(meta, ensure_ascii=False, indent=1, default=str), encoding='utf8')
     tmp = FOLDER / 'champion.tmp'
     tmp.write_text(json.dumps(dict(id=stamp, n=n, version=f'v{n}', target=TARGET, target_title=TITLE,
@@ -606,6 +614,53 @@ def load():
     book = {d: lgb.Booster(model_file=str(folder / f'entry_b{d}.txt')) for d in meta['book_entries']}
     return dict(id=info['id'], entries=entries, book=book, exit=exit_, exit_check=exit_check_, meta=meta,
                 version=info.get('version'))
+
+
+def champions():
+    """Owner 29.10 (the champion rule): the working entry model of each version with its checking model, from the
+    models in work: days -> dict(entry, names, check, check_names, model, version, since) (model / version / since: the
+    training that made it). Versions saved before the rule (no checking model) are missing."""
+    import lightgbm as lgb
+    info = champion_info()
+    if not info.get('id'):
+        return {}
+    folder = FOLDER / info['id']
+    try:
+        meta = json.loads((folder / 'meta.json').read_text(encoding='utf8'))
+    except (OSError, ValueError):
+        return {}
+    names, out = meta.get('entries') or {}, {}
+    for d, check_names in (meta.get('check_entries') or {}).items():
+        work, check = folder / f'entry_d{d}.txt', folder / f'entry_check_d{d}.txt'
+        if d not in names or not work.exists() or not check.exists():
+            continue
+        origin = (meta.get('champion') or {}).get(d) or {}
+        try:
+            out[int(d)] = dict(entry=lgb.Booster(model_file=str(work)), names=names[d],
+                               check=lgb.Booster(model_file=str(check)), check_names=check_names,
+                               model=origin.get('model') or info['id'], version=origin.get('version') or info.get('version'),
+                               since=origin.get('since') or meta.get('trained'))
+        except Exception:                     # a broken file: that version simply has no champion
+            continue
+    return out
+
+
+def champion_pick(new, old, settings, hours):
+    """Owner 29.10 (the champion rule): keep the version's working model (old: its entry_check on this test, None
+    without a champion) or take the new one (new: the new checking model's). The new one needs at least
+    scalp_champion_min_per_day trades a day and a mean net % per trade at least scalp_champion_margin_pct above the
+    champion's (a champion with fewer trades counts 0 %). (keep_old, why)."""
+    if old is None:
+        return False, 'чемпиона нет: новая модель'
+    need = settings.scalp_champion_min_per_day * hours / 24
+    nt, nm = new.get('trades') or 0, new.get('mean')
+    if nt < need or nm is None:
+        return True, f'у новой {nt} сделок, нужно от {need:g}: остаётся прежняя'
+    om = old.get('mean') if (old.get('trades') or 0) >= need and old.get('mean') is not None else 0.0
+    margin = settings.scalp_champion_margin_pct
+    if nm >= om + margin - 1e-9:
+        return False, f'новая {nm:+.3f} % на сделку против {om:+.3f} % (нужно на {margin:g} % больше): новая'
+    return True, f'новая {nm:+.3f} % на сделку против {om:+.3f} % (нужно на {margin:g} % больше): остаётся прежняя'
 
 
 def last_report():
@@ -697,16 +752,45 @@ def run(settings=None, store=None, now=None, universe=None):
     n_entry, n_exit = steps(settings)
     test = np.ones(len(tdata.time), bool)
     checks, report['variants'] = {}, {}
+    # owner 29.10: the champion rule. champs: the working model of every version with its checking model; kept: the
+    # versions whose champion stays (step 3 then copies it instead of training a new working model)
+    champs = champions() if settings.scalp_champion else {}
+    check_models, kept, report['champion'] = {}, {}, {}
     for i, d in enumerate(days_list):
         train.progress('entry', 1 + i, n_entry, f'проверка версии {d} дн. на последних {settings.scalp_test_hours} ч')
         X, y, names = data.training((t >= eval_mask_end - d * 86400) & (t < eval_mask_end), rng)
         if len(y) < 2000:
             report['variants'][d] = dict(skipped=f'{len(y)} строк')
             continue
-        res, trades_d, cand_d = entry_check(tdata, fit(X, y, names), names, test, settings)
+        booster = fit(X, y, names)
+        res, trades_d, cand_d = entry_check(tdata, booster, names, test, settings)
         del X, y
         checks[d] = (res, trades_d, cand_d)
+        check_models[d] = (booster, names)
         report['variants'][d] = res
+        if not settings.scalp_champion:
+            continue
+        c, old = champs.get(d), None
+        if c is not None:
+            try:
+                old = entry_check(tdata, c['check'], c['check_names'], test, settings)
+            except Exception:                 # a feature the champion needs is not computed any more: no champion
+                old = None
+        keep, why = champion_pick(res, old[0] if old else None, settings, settings.scalp_test_hours)
+        brief = lambda r: dict(trades=r.get('trades'), mean=r.get('mean'), deposit_pct=r.get('deposit_pct'))
+        info = dict(kept=keep, why=why, new=brief(res), old=brief(old[0]) if old else None,
+                    need=round(settings.scalp_champion_min_per_day * settings.scalp_test_hours / 24, 2),
+                    margin=settings.scalp_champion_margin_pct)
+        if keep:
+            info.update(model=c['model'], version=c['version'], since=c['since'])
+            checks[d] = old
+            check_models[d] = (c['check'], c['check_names'])
+            kept[d] = c
+            report['variants'][d] = dict(old[0])
+        else:
+            info.update(model=None, version=None, since=None)
+        report['variants'][d]['champion'] = info
+        report['champion'][d] = info
     if not checks:
         report['error'] = 'мало данных для обучения'
         return finish(report)
@@ -743,6 +827,9 @@ def run(settings=None, store=None, now=None, universe=None):
     entries, names_of = {}, {}
     for i, d in enumerate(days_list):
         train.progress('entry', len(days_list) + len(bdays) + 2 + i, n_entry, f'рабочая модель входа {d} дн.')
+        if d in kept:                         # owner 29.10: the champion stays, its working model goes on
+            entries[d], names_of[d] = kept[d]['entry'], kept[d]['names']
+            continue
         X, y, names = data.training((t >= complete - d * 86400) & (t < complete), rng)
         if len(y) < 2000:
             continue
@@ -821,12 +908,16 @@ def run(settings=None, store=None, now=None, universe=None):
     meta = dict(entries=names_of, exit_names=exit_names, trained=time.time(), fit_end=complete, recipe=TARGET,
                 best_test=best, min_pred=settings.scalp_min_pred_pct, hold_min=settings.scalp_hold_min,
                 exit_max_min=EXIT_MAX_MIN, variants=report['variants'], test_exit=report.get('test_exit'),
+                check_entries={d: check_models[d][1] for d in entries if d in check_models},
+                champion={d: report['champion'][d] for d in entries if d in report['champion']},
                 exit_penalty=exit_penalty(), exit_min_close_min=EXIT_MIN_CLOSE_MIN, book_entries=book_names,
                 book_variants=report['book_variants'], book_min_pred=bthr, book_test_hours=bhours, book_since=since,
                 exit_check_names=enames if ebooster is not None else None, exit_champion=decision,
                 **(exit_from or {}))
-    meta = save(entries, exit_, meta, book, ebooster)
+    meta = save(entries, exit_, meta, book, {d: check_models[d][0] for d in entries if d in check_models},
+                exit_check_=ebooster)
     report.update(model=meta['id'], version=meta['version'])
+    report['champion'] = meta['champion']
     timing['exit'] = round(time.time() - started)
     report['timing'] = timing
     report['result'] = f"модель {meta['version']} в работе: версии {', '.join([f'{d} дн.' for d in entries] + [f'{d} дн. + стакан' for d in book])}"

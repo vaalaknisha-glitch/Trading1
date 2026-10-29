@@ -224,17 +224,33 @@ def test_scalp_run_end_to_end(tmp_path, monkeypatch):
     assert json.loads(scalp.REPORT.read_text(encoding='utf8'))['model'] == m['id']
     # owner 29.10: the exit champion: first run has none, its checking model is saved for the next run
     assert r['exit_champion']['kept'] is False and m['exit_check'] is not None and m['meta']['exit_check_names']
-    r2 = scalp.run(s, store, now=int(t[-1]) + 60, universe=syms)
+    # owner 29.10: the champion rule. First run: no champion, the new models win and keep their checking models
+    assert all(r['champion'][d]['kept'] is False and r['champion'][d]['model'] == m['id'] for d in (1, 2))
+    assert set(m['meta']['check_entries']) == {'1', '2'} and set(scalp.champions()) == {1, 2}
+    first = {d: (scalp.FOLDER / m['id'] / f'entry_d{d}.txt').read_text() for d in (1, 2)}
+    # a margin no new model can beat: every version keeps its champion, its models are copied into the new folder
+    r2 = scalp.run(s.model_copy(update=dict(scalp_champion_margin_pct=100.0)), store, now=int(t[-1]) + 60, universe=syms)
     assert r2['version'] == 'v2'
-    ch, m2 = r2['exit_champion'], scalp.load()
-    assert ch['min_trades'] == 5 and ch['from'] == m['id'] and ch['version'] == 'v1'
-    assert m2['exit'] is not None and m2['exit_check'] is not None
-    if ch['kept']:                                   # the working exit AI and its checking model copied into v2
-        assert m2['meta']['exit_from'] == m['id'] and m2['meta']['exit_names'] == m['meta']['exit_names']
-        assert m2['exit'].model_to_string() == m['exit'].model_to_string()
+    m2 = scalp.load()
+    for d in (1, 2):
+        c = r2['champion'][d]
+        assert c['kept'] and c['model'] == m['id'] and c['version'] == 'v1' and c['old'] is not None
+        assert r2['variants'][d]['champion']['kept'] and r2['variants'][d]['trades'] == c['old']['trades']
+        assert (scalp.FOLDER / m2['id'] / f'entry_d{d}.txt').read_text() == first[d]
+        assert (scalp.FOLDER / m2['id'] / f'entry_check_d{d}.txt').exists()
+    assert {d: c['version'] for d, c in scalp.champions().items()} == {1: 'v1', 2: 'v1'}
+    # the exit AI under the same margin: the working one stays, copied with its checking model into v2
+    ch = r2['exit_champion']
+    assert ch['kept'] and ch['min_trades'] == 5 and ch['from'] == m['id'] and ch['version'] == 'v1'
+    assert m2['meta']['exit_from'] == m['id'] and m2['meta']['exit_names'] == m['meta']['exit_names']
+    assert m2['exit'].model_to_string() == m['exit'].model_to_string() and m2['exit_check'] is not None
+    if ch['new'].get('trades'):                     # the check rows show the exit AI that trades
         assert r2['test_exit'] == ch['old']
-    else:
-        assert round(ch['new']['ai'] - ch['old']['ai'], 6) >= 0.1 and 'exit_from' not in m2['meta']
+    assert 'остался от v1' in r2['result']
+    # the rule off: every training replaces the models again
+    r3 = scalp.run(s.model_copy(update=dict(scalp_champion=False)), store, now=int(t[-1]) + 60, universe=syms)
+    assert r3['version'] == 'v3' and r3['champion'] == {}
+    assert r3['exit_champion']['kept'] is False and 'exit_from' not in scalp.load()['meta']
 
 
 def test_exit_champion_rule_owner_29_10(monkeypatch):
@@ -256,6 +272,19 @@ def test_exit_champion_rule_owner_29_10(monkeypatch):
     assert scalp.exit_champion({}, new(0.0), champ, s)['version'] == 'v3'
     monkeypatch.setattr(scalp, 'exit_check', lambda cards, booster, names: dict(trades=0))
     assert not scalp.exit_champion({}, new(-1.0), champ, s)['kept']             # it cannot score (features gone)
+
+
+def test_champion_pick():
+    s = Settings(scalp_champion_min_per_day=5, scalp_champion_margin_pct=0.1)
+    pick = lambda new, old: scalp.champion_pick(new, old, s, 48)[0]
+    assert pick(dict(trades=3, mean=1.0), None) is False                    # no champion: the new model
+    assert pick(dict(trades=9, mean=2.0), dict(trades=50, mean=0.0))        # 9 < 5 a day x 2 days: the old stays
+    assert pick(dict(trades=10, mean=0.25), dict(trades=40, mean=0.2))      # better, but not by 0.1
+    assert pick(dict(trades=10, mean=0.3), dict(trades=40, mean=0.2)) is False
+    assert pick(dict(trades=12, mean=0.05), dict(trades=4, mean=3.0))       # a champion below 10 trades counts 0 %
+    assert pick(dict(trades=12, mean=0.1), dict(trades=4, mean=3.0)) is False
+    assert pick(dict(trades=12, mean=-0.5), dict(trades=0, mean=None))      # a losing new model does not replace silence
+    assert Settings().scalp_champion and Settings().scalp_champion_min_per_day == 5.0
 
 
 def test_paper_accounts_per_version_and_wick_stop(tmp_path):
