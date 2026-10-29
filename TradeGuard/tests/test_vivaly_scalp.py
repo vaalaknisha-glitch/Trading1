@@ -222,7 +222,37 @@ def test_scalp_run_end_to_end(tmp_path, monkeypatch):
     assert set(m['book']) == {1, 2} and any(n.startswith('book_') for n in m['meta']['book_entries'][2])
     assert m['exit'] is not None and m['meta']['exit_names'][-len(scalp.EXIT_STATE):] == scalp.EXIT_STATE
     assert json.loads(scalp.REPORT.read_text(encoding='utf8'))['model'] == m['id']
-    assert scalp.run(s, store, now=int(t[-1]) + 60, universe=syms)['version'] == 'v2'
+    # owner 29.10: the champion rule. First run: no champion, the new models win and keep their checking models
+    assert all(r['champion'][d]['kept'] is False and r['champion'][d]['model'] == m['id'] for d in (1, 2))
+    assert set(m['meta']['check_entries']) == {'1', '2'} and set(scalp.champions()) == {1, 2}
+    first = {d: (scalp.FOLDER / m['id'] / f'entry_d{d}.txt').read_text() for d in (1, 2)}
+    # a margin no new model can beat: every version keeps its champion, its models are copied into the new folder
+    r2 = scalp.run(s.model_copy(update=dict(scalp_champion_margin_pct=100.0)), store, now=int(t[-1]) + 60, universe=syms)
+    assert r2['version'] == 'v2'
+    m2 = scalp.load()
+    for d in (1, 2):
+        c = r2['champion'][d]
+        assert c['kept'] and c['model'] == m['id'] and c['version'] == 'v1' and c['old'] is not None
+        assert r2['variants'][d]['champion']['kept'] and r2['variants'][d]['trades'] == c['old']['trades']
+        assert (scalp.FOLDER / m2['id'] / f'entry_d{d}.txt').read_text() == first[d]
+        assert (scalp.FOLDER / m2['id'] / f'entry_check_d{d}.txt').exists()
+    assert {d: c['version'] for d, c in scalp.champions().items()} == {1: 'v1', 2: 'v1'}
+    # the rule off: every training replaces the models again
+    r3 = scalp.run(s.model_copy(update=dict(scalp_champion=False)), store, now=int(t[-1]) + 60, universe=syms)
+    assert r3['version'] == 'v3' and r3['champion'] == {}
+
+
+def test_champion_pick():
+    s = Settings(scalp_champion_min_per_day=5, scalp_champion_margin_pct=0.1)
+    pick = lambda new, old: scalp.champion_pick(new, old, s, 48)[0]
+    assert pick(dict(trades=3, mean=1.0), None) is False                    # no champion: the new model
+    assert pick(dict(trades=9, mean=2.0), dict(trades=50, mean=0.0))        # 9 < 5 a day x 2 days: the old stays
+    assert pick(dict(trades=10, mean=0.25), dict(trades=40, mean=0.2))      # better, but not by 0.1
+    assert pick(dict(trades=10, mean=0.3), dict(trades=40, mean=0.2)) is False
+    assert pick(dict(trades=12, mean=0.05), dict(trades=4, mean=3.0))       # a champion below 10 trades counts 0 %
+    assert pick(dict(trades=12, mean=0.1), dict(trades=4, mean=3.0)) is False
+    assert pick(dict(trades=12, mean=-0.5), dict(trades=0, mean=None))      # a losing new model does not replace silence
+    assert Settings().scalp_champion and Settings().scalp_champion_min_per_day == 5.0
 
 
 def test_paper_accounts_per_version_and_wick_stop(tmp_path):

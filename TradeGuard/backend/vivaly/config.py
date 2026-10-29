@@ -182,6 +182,15 @@ class Settings(BaseModel):
     scalp_every_min: int = Field(4, ge=1)
     scalp_test_hours: int = Field(48, ge=6)
     scalp_days: list[int] = [7, 14, 30]
+    # Owner 29.10 (20:48 PC): the champion rule for the entry models. Every training also checks each version's working
+    # model (its checking model, which learned before its own test and so never saw today's scalp_test_hours) on the
+    # same test as the new one. The new model replaces it only with at least scalp_champion_min_per_day trades a day on
+    # the test and a mean net % per trade (of the price, after fees) at least scalp_champion_margin_pct higher; a
+    # champion below that many trades counts as 0 %. Otherwise the version keeps its model. False: every training
+    # replaces the models (the scheme before).
+    scalp_champion: bool = True
+    scalp_champion_min_per_day: float = Field(5.0, ge=0)
+    scalp_champion_margin_pct: float = Field(0.1, ge=0)
     # Owner 29.10 (18:08 PC): two more paper versions B7 / B14 (7 and 14 days, no 30) on the same features PLUS the live
     # order book, liquidations and premium, which the other versions drop below train.LIVE_MIN_FINITE (recorded live
     # only since 26.10 00:16 PC, the Binance archive has none). In older rows of the window they are empty. Entry from
