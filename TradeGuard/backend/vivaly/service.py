@@ -31,6 +31,8 @@ async def lifespan(app):
     engine.flush()
     engine.paper.save()
     await engine.real.shutdown()
+    if engine.procs is not None:                      # the feature processes of the entry round (rowpool.py)
+        engine.procs.shutdown(wait=False, cancel_futures=True)
 
 
 async def paper_control():
