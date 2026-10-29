@@ -167,9 +167,13 @@ class Settings(BaseModel):
     # 'best' = only the version real_version picks, from scalp_min_pred_pct (the scheme before).
     # Owner 29.10 (11:34 PC): 'fixed' = only version scalp_real_days (7 days), from scalp_real_min_pred_pct (-0.2, as
     # paper S7). In 'all' the threshold is "above", in 'fixed' "at least" (like the paper accounts).
-    scalp_real_versions: Literal['all', 'best', 'fixed'] = 'fixed'
+    # Owner 29.10 (17:52 PC): 'mean' = real takes ONE of the versions scalp_real_pick_days (7 / 14), strictly above
+    # scalp_real_min_pred_pct (0.0), the one whose 48 h check held by the exit AI above 0 (the grey row «выше 0 %, держит
+    # ИИ выхода») gives more net % per trade after fees; re-picked after every training. No trades / a tie: keep the current.
+    scalp_real_versions: Literal['all', 'best', 'fixed', 'mean'] = 'mean'
     scalp_real_days: int = 7
-    scalp_real_min_pred_pct: float = -0.2
+    scalp_real_pick_days: list[int] = [7, 14]
+    scalp_real_min_pred_pct: float = 0.0
     scalp_positions: int = Field(10, ge=1, le=10)      # owner 28.10 14:03 UTC: 10 trades x 50 USDT margin, 5x (was 3 x 1/3 of 100)
     scalp_leverage: int = Field(5, ge=1, le=20)
     scalp_deposit_share: float = Field(0.1, gt=0, le=1)

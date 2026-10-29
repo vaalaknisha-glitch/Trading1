@@ -385,14 +385,18 @@ def test_real_takes_every_version_above_zero_once_per_coin(tmp_path):
     t0 = 1_790_000_040
     for mode, want in (('all', [('AUSDT', 'LONG', 7, 0.9), ('BUSDT', 'SHORT', 7, 0.3), ('CUSDT', 'LONG', 7, 0.05)]),
                        ('best', [('AUSDT', 'LONG', 14, 0.54)]),
-                       ('fixed', [('AUSDT', 'LONG', 7, 0.9), ('BUSDT', 'SHORT', 7, 0.3)])):
+                       ('fixed', [('AUSDT', 'LONG', 7, 0.9), ('BUSDT', 'SHORT', 7, 0.3)]),
+                       ('mean', [('AUSDT', 'LONG', 14, 0.54), ('BUSDT', 'SHORT', 14, 0.18), ('CUSDT', 'LONG', 14, 0.03)])):
+        # owner 29.10 17:52 PC 'mean': version 14 has more % per trade with the exit AI above 0, every signal above 0
         # owner 29.10 'fixed': only version scalp_real_days, from its own threshold (here 0.1: CUSDT 0.05 stays out)
         s = Settings(scalp_real_versions=mode, scalp_min_pred_pct=0.5, scalp_real_days=7,
                      scalp_real_min_pred_pct=0.1 if mode == 'fixed' else 0.0)
+        held = lambda mean: [dict(threshold=-0.2, above=False, trades=5, mean=1.0), dict(threshold=0.0, above=True, trades=4, mean=mean)]
         (tmp_path / mode).mkdir()
         e = scalp_engine(tmp_path / mode, s, dict(id='m1', version='v1', entries={7: Entry(), 14: Entry(0.6)}, exit=None,
                                                   meta=dict(entries={7: entry_names, 14: entry_names},
-                                                            variants={'7': dict(total=-1.0), '14': dict(total=2.0)})))
+                                                            variants={'7': dict(total=-1.0, exit_ai=held(-0.1)),
+                                                                      '14': dict(total=2.0, exit_ai=held(0.3))})))
         e.real = Real()
         e.feed = SimpleNamespace(now=lambda: t0, quotes={c: dict(bid=10.0, ask=10.01, t=t0) for c in coins})
         asyncio.run(e.enter_scalp(t0, t0, coins, names, matrix, {}, []))
@@ -403,8 +407,31 @@ def test_scalp_threshold_owner_29_10():
     """Owner 29.10: S7 / S14 / S30 enter from -0.2 (year walk-forward), F stays above 0; real takes only version 7
     from -0.2 (owner 29.10 11:34 PC)."""
     s = Settings()
-    assert s.scalp_min_pred_pct == -0.2 and s.scalp_free_min_pred_pct == 0.0 and s.scalp_real_min_pred_pct == -0.2
-    assert s.scalp_real_versions == 'fixed' and s.scalp_real_days == 7
+    assert s.scalp_min_pred_pct == -0.2 and s.scalp_free_min_pred_pct == 0.0 and s.scalp_real_min_pred_pct == 0.0
+    assert s.scalp_real_versions == 'mean' and s.scalp_real_pick_days == [7, 14]
+
+
+def test_real_picks_7_or_14_by_mean_with_exit_ai(tmp_path):
+    """Owner 29.10 17:52 PC: real takes 7 or 14 days, whichever has more net % per trade on the 48 h check held by the
+    exit AI above 0 (the row above=True, not the S one); 30 never; no trades / a tie keeps the current pick."""
+    names = ['f1', 'side', 'stop_pct']
+    row = lambda s_mean, f_mean, f_trades=10: dict(total=0.0, exit_ai=[dict(threshold=-0.2, above=False, trades=10, mean=s_mean),
+                                                                    dict(threshold=0.0, above=True, trades=f_trades, mean=f_mean)])
+    model = dict(id='m1', version='v1', entries={7: Entry(), 14: Entry(), 30: Entry()}, exit=None,
+                 meta=dict(entries={7: names, 14: names, 30: names},
+                           variants={'7': row(0.1, 0.2), '14': row(2.0, 0.35), '30': row(5.0, 9.0)}))
+    e = scalp_engine(tmp_path, Settings(), model)
+    t0 = 1_790_000_000
+    assert e.real_version(t0)['days'] == 14 and '14 дн. +0.35 %' in e.scalp_pick['why']
+    assert e.store.get('scalp_real_version')['days'] == 14
+    model['meta']['variants'] = {'7': row(0.1, 0.5), '14': row(0.1, 0.35)}         # the next training: 7 leads
+    assert e.real_version(t0 + 7200)['days'] == 7
+    model['meta']['variants'] = {'7': row(0.1, 0.3), '14': row(0.1, 0.3)}          # a tie: stays on 7
+    assert e.real_version(t0 + 14400)['days'] == 7
+    model['meta']['variants'] = {'7': row(0.1, None, 0), '14': row(0.1, -0.4)}     # 7 has no trades: 14 even below 0
+    assert e.real_version(t0 + 21600)['days'] == 14
+    model['meta']['variants'] = {'7': dict(total=0.0), '14': dict(skipped='10 строк')}  # no exit AI check: keep
+    assert e.real_version(t0 + 28800)['days'] == 14 and 'остаётся прежняя' in e.scalp_pick['why']
 
 
 def test_real_exit_checks_are_logged_every_minute(tmp_path):
