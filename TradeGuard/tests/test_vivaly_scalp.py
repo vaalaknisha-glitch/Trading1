@@ -80,6 +80,86 @@ def test_exit_cards_hold_minus_close_with_penalties(tmp_path):
     assert len(names) == f.shape[1]
 
 
+def test_exit_held_loss_counts_x1_owner_29_10(tmp_path):
+    # owner 29.10: a loss of holding counts as it is (was x2), missed upside stays x2 / x3, held into the stop x3
+    assert (scalp.EXIT_MISSED_MULT, scalp.EXIT_MISSED_BIG_MULT, scalp.EXIT_HELD_LOSS_MULT, scalp.EXIT_STOP_MULT) == (2, 3, 1, 3)
+    s = Settings(history_days=1)
+    store = BarStore(tmp_path)
+    t, x = flat(3 * 1440)
+    down = np.arange(len(t)) > 2000
+    for k in ('open', 'high', 'low', 'close'):
+        x[down, C[k]] = 99.0                           # -1 % after minute 2000, the 3 % stop is not hit
+    x[:, C['volume']] = x[:, C['quote_volume']] = 1.0
+    store.write('XUSDT', t, x)
+    item = ('XUSDT', np.array([t[1990] + 60]), np.array([1.0]), np.array([3.0]), np.array([0.1]), np.array([0]))
+    names, f, state, label, tid, minute, now, hold, stopped = scalp.exit_coin(
+        item, store, (int(t[0]), int(t[-1]) + 60), s, {'btc': None, 'eth': None})
+    early = minute < 10
+    assert not stopped.any() and (label[early] < 0).all()
+    assert np.allclose(label[early], (hold - now)[early], atol=1e-4)          # x1, not x2
+    t, x = flat(3 * 1440)
+    x[2005, C['low']] = 96.0                           # the stop is hit at minute 15: holding into it counts x3
+    x[:, C['volume']] = x[:, C['quote_volume']] = 1.0
+    store.write('YUSDT', t, x)
+    item = ('YUSDT', np.array([t[1990] + 60]), np.array([1.0]), np.array([3.0]), np.array([0.1]), np.array([0]))
+    names, f, state, label, tid, minute, now, hold, stopped = scalp.exit_coin(
+        item, store, (int(t[0]), int(t[-1]) + 60), s, {'btc': None, 'eth': None})
+    assert stopped.all() and np.allclose(label, 3 * (hold - now), atol=1e-4)
+    assert scalp.exit_penalty() == dict(missed=2.0, missed_big=3.0, missed_big_pct=2.0, held_loss=1.0, stop=3.0)
+
+
+def test_live_only_features_need_80_pct_of_rows():
+    # owner 29.10: book / liquidation / premium features only when known on >= 80 % of the rows, the rest from 50 %
+    n = 1000
+    m = np.full((n, 5), 1.0, np.float32)
+    m[:300, 0] = np.nan                                 # book_ 70 % -> out
+    m[:150, 1] = np.nan                                 # liq_ 85 % -> in
+    m[:300, 2] = np.nan                                 # premium_ 70 % -> out
+    m[:400, 3] = np.nan                                 # ordinary 60 % -> in
+    m[:600, 4] = np.nan                                 # ordinary 40 % -> out
+    names = ['book_imb_top20', 'liq_long_60', 'premium_bps', 'oi_chg_5', 'funding_z_7d']
+    assert train.select(names, m, np.random.default_rng(0)) == ['liq_long_60', 'oi_chg_5']
+
+
+class Const:
+    def __init__(self, v):
+        self.v = v
+
+    def predict(self, X, num_threads=1):
+        return np.full(len(X), self.v)
+
+
+def test_test_held_by_the_exit_ai(tmp_path):
+    # owner 29.10: the 48 h test also holds the trades like the bot: until the exit AI says close, the stop or minute 60
+    s = Settings(history_days=1, scalp_every_min=1, scalp_positions=2)
+    store = BarStore(tmp_path)
+    syms = ['BTCUSDT', 'ETHUSDT', 'XUSDT']
+    for k, sym in enumerate(syms):
+        t, x = walk(6 * 1440, seed=k + 1)
+        x[:, C['spread_bps']] = 0.0
+        store.write(sym, t, x)
+    start, end = int(t[3000]), int(t[6000])
+    data = scalp.Data(store, syms, None, start, end, s)
+    names = data.names[:5] + scalp.EXIT_STATE
+    row = int(np.flatnonzero((data.symbol == 'XUSDT') & np.isfinite(data.stop))[10])
+    close = scalp.ExitHold(data, Const(-1.0), names, s).trade(row, 1.0, 0.3)
+    keep = scalp.ExitHold(data, Const(1.0), names, s).trade(row, 1.0, 0.3)
+    assert close[1] == 5 and keep[1] in range(1, 61)          # closes at minute 5 (owner 29.10: not before) / 60 or stop
+    if keep[1] == 60:
+        sym_t, raw = store.load('XUSDT', *data.span)
+        a = int(data.minute[row])
+        entry = raw[a, C['close']]
+        assert np.isclose(keep[0], (raw[a + 60, C['close']] / entry - 1 - s.round_trip_cost()) * 100, atol=1e-3)
+    last = int(np.flatnonzero(data.symbol == 'XUSDT')[-5])
+    assert scalp.ExitHold(data, Const(1.0), names, s).trade(last, 1.0, 0.3) is None   # its hour is past the test rows
+    r = np.flatnonzero((data.symbol == 'XUSDT') & np.isfinite(data.stop))[:300]
+    cand = dict(row=r, side=np.ones(len(r)), pred=np.linspace(-0.5, 0.5, len(r)))
+    res = scalp.exit_hold_check(scalp.ExitHold(data, Const(-1.0), names, s), data, cand, s, 0.0, True)
+    assert res['trades'] > 0 and res['minutes'] == 5 and res['ai_closed'] == res['trades'] and res['above']
+    # one coin: each trade waits for the previous one (5 minutes) plus the 15-minute coin pause, above 0 only
+    assert res['trades'] <= len(r) // 2 // 20 + 1
+
+
 def test_scalp_run_end_to_end(tmp_path, monkeypatch):
     monkeypatch.setattr(scalp, 'FOLDER', tmp_path / 'models' / 'scalp')
     monkeypatch.setattr(scalp, 'REPORT', tmp_path / 'scalp_training.json')
@@ -102,6 +182,11 @@ def test_scalp_run_end_to_end(tmp_path, monkeypatch):
     assert te['best_mean'] >= te['mean'] >= te['worst_mean']        # the close lies between the best and the worst point
     assert r['exit_cards']['rows'] > 0 and r['timing']['exit'] >= r['timing']['entry']
     assert r['test_rows'] > 3 * r['test_entry']['decisions'] // 4          # the test decides every minute
+    for d in (1, 2):                                   # owner 29.10: every version's test also held by the exit AI
+        rows = r['variants'][d]['exit_ai']
+        assert [(x['threshold'], x['above']) for x in rows] == [(-1.0, False), (0.0, True)]
+        assert all(x['trades'] == 0 or 1 <= x['minutes'] <= scalp.EXIT_MAX_MIN for x in rows)
+    assert r['exit_penalty']['held_loss'] == 1.0
     m = scalp.load()
     assert set(m['entries']) == {1, 2} and set(m['meta']['entries']) == {1, 2}
     assert m['exit'] is not None and m['meta']['exit_names'][-len(scalp.EXIT_STATE):] == scalp.EXIT_STATE
@@ -212,6 +297,13 @@ def test_engine_scalp_round_and_exit(tmp_path):
     ex.value = -0.1
     book['BUSDT']['decision']['t'] = t0 - 3600          # an hour old: closed whatever the AI says
     asyncio.run(e.exits(t0 + 120))
+    closed = {t['symbol']: t['reason'] for t in paper.store.trades('S7')}
+    # owner 29.10: the exit AI may close from minute 5 only: A (minute 2, below 0) is kept, its prediction shown
+    assert set(book) == {'AUSDT'} and book['AUSDT']['exit_ai_pct'] == -0.1 and closed == {'BUSDT': 'TIME_60'}
+    now[0] = t0 + 300
+    for q in quotes.values():
+        q['t'] = now[0]
+    asyncio.run(e.exits(t0 + 300))
     closed = {t['symbol']: t['reason'] for t in paper.store.trades('S7')}
     assert not book and closed == {'AUSDT': 'AI_EXIT', 'BUSDT': 'TIME_60'}
     assert not paper.positions['S14']

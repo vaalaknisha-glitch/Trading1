@@ -15,9 +15,10 @@ model that did not see those days (two halves of the window, each predicted by t
 minute 1 ... 59 of such a trade is a card: the coin's market features at that minute plus the trade's own state (net
 result now after fees, minutes in the trade, best and worst net result so far, the entry prediction, side, stop). The
 label = result of holding to the end (minute EXIT_MAX_MIN or the stop) minus result of closing now, after fees, with
-penalties: closing early would miss upside -> the missed part x2 (x3 above 2 %); holding loses -> the loss x2 (x3 when
-the stop is hit). The bot asks it every minute and closes when the prediction is below 0; at minute EXIT_MAX_MIN the
-trade is closed anyway. No trailing, no break-even; the exchange stop stays as protection.
+penalties: closing early would miss upside -> the missed part x2 (x3 above 2 %); holding loses -> the loss as it is (x1,
+owner 29.10: was x2, which cancelled the x2 of the missed side; now the AI leans to holding longer), x3 when the stop
+is hit. The bot asks it every minute and closes when the prediction is below 0 (owner 29.10: not before minute
+EXIT_MIN_CLOSE_MIN, until then only the stop); at minute EXIT_MAX_MIN the trade is closed anyway. No trailing, no break-even; the exchange stop stays as protection.
 
 Every scalp_train_every_s (30 min); no extra training because nothing traded. The models are checked on the last
 scalp_test_hours that the checking models did not see (report only: the fresh models always go live).
@@ -41,9 +42,16 @@ TITLE = 'Скальп 15'
 SIDES = (('LONG', 1.0), ('SHORT', -1.0))
 ENTRY_EXTRA = ['side', 'stop_pct']
 EXIT_MAX_MIN = 60            # owner 28.10: the exit AI may hold a trade up to an hour, then it is closed at market
+EXIT_MIN_CLOSE_MIN = 5       # owner 29.10: the exit AI may close from minute 5; before that only the stop (cards stay 1..59)
 EXIT_STATE = ['pos_net', 'pos_minutes', 'pos_best', 'pos_worst', 'pos_entry_pred', 'pos_side', 'pos_stop_pct',
               'pos_to_stop']
-EXIT_MISSED_BIG = 2.0        # % of missed upside above which closing early counts x3
+EXIT_MISSED_BIG = 2.0        # % of missed upside above which closing early counts EXIT_MISSED_BIG_MULT
+# owner 29.10: the label's penalties (hold to the end minus close now). Missed upside x2 / x3, held loss x1 (was x2: both
+# sides x2 cancelled at the 0 threshold, so the AI closed too early), held into the stop x3.
+EXIT_MISSED_MULT = 2.0
+EXIT_MISSED_BIG_MULT = 3.0
+EXIT_HELD_LOSS_MULT = 1.0
+EXIT_STOP_MULT = 3.0
 EXIT_MIN_TRADES = 1000       # fewer entries >= scalp_min_pred_pct in the window: the best predictions fill up to this many cards
 EXIT_MAX_TRADES = 4000       # at most this many trades (x 59 minutes) for the exit AI (memory / time)
 LABEL_CLIP = (-30.0, 20.0)
@@ -210,19 +218,23 @@ def predict(booster, model_names, names, matrix, stop):
     return np.column_stack(out)
 
 
-def portfolio(times, symbols, value, minutes, settings, threshold):
-    """Rows the bot would take: decisions in time order (best value first), value >= threshold, at most scalp_positions
-    open, one per coin, the coin paused pause_after_close_s after its trade. minutes: how long each trade stays open."""
+def portfolio(times, symbols, value, minutes, settings, threshold, above=False):
+    """Rows the bot would take: decisions in time order (best value first), value >= threshold (> with above, like the
+    F accounts), at most scalp_positions open, one per coin, the coin paused pause_after_close_s after its trade.
+    minutes: how long each trade stays open, or a function of the row asked only for the rows taken (None: not taken)."""
     order = np.lexsort((-value, times))
     open_, pause, taken = [], {}, []
     for i in order:
-        if not value[i] >= threshold:
+        if not (value[i] > threshold if above else value[i] >= threshold):
             continue
         t, sym = times[i], symbols[i]
         open_ = [(e, s) for e, s in open_ if e > t]
         if len(open_) >= settings.scalp_positions or any(s == sym for _, s in open_) or pause.get(sym, 0) > t:
             continue
-        end = t + int(minutes[i]) * 60
+        held = minutes(i) if callable(minutes) else int(minutes[i])
+        if held is None:
+            continue
+        end = t + int(held) * 60
         open_.append((end, sym))
         pause[sym] = end + settings.pause_after_close_s
         taken.append(i)
@@ -265,7 +277,8 @@ def entry_check(data, model, names, test, settings):
                # owner 28.10: the plain truth of the best-predicted decisions, also when none reaches the threshold
                top100=summary(net[ok][np.argsort(-best[ok])[:100]], days, settings)['mean'])
     trades = dict(row=rows[tk], side=np.where(side[tk] == 'LONG', 1.0, -1.0), pred=best[tk])
-    return res, trades
+    cand = dict(row=rows[ok], side=np.where(side[ok] == 'LONG', 1.0, -1.0), pred=best[ok])
+    return res, trades, cand
 
 
 # ------------------------------------------------------------------ exit AI
@@ -296,7 +309,8 @@ def exit_coin(item, store, span, settings, ref):
                 continue
             now = clo[j, k - 1] - cost
             diff = (hold[j] - now) * 100
-            mult = np.where(diff >= 0, np.where(diff > EXIT_MISSED_BIG, 3.0, 2.0), 3.0 if s[j] < m else 2.0)
+            mult = np.where(diff >= 0, np.where(diff > EXIT_MISSED_BIG, EXIT_MISSED_BIG_MULT, EXIT_MISSED_MULT),
+                            EXIT_STOP_MULT if s[j] < m else EXIT_HELD_LOSS_MULT)
             rows.append(a[j] + k)
             state.append(np.column_stack([now * 100, k, (best[j, k - 1] - cost) * 100, (worst[j, k - 1] - cost) * 100,
                                           np.full(len(k), preds[sel[j]]), np.full(len(k), sign),
@@ -349,7 +363,8 @@ def exit_predict(booster, model_names, names, features_, state):
 
 
 def exit_check(cards, booster, names):
-    """Test trades closed by the exit AI (first minute its prediction is below 0, else held to the end) against holding
+    """Test trades closed by the exit AI (first minute from EXIT_MIN_CLOSE_MIN with its prediction below 0, else held to
+    the end) against holding
     15 minutes and holding to the end. % of the price per trade after fees."""
     pred = exit_predict(booster, names, cards['names'], cards['features'], cards['state'])
     out = dict(trades=0)
@@ -359,7 +374,7 @@ def exit_check(cards, booster, names):
     for n in np.unique(cards['trade']):
         r = np.flatnonzero(cards['trade'] == n)
         r = r[np.argsort(cards['minute'][r])]
-        hit = np.flatnonzero(pred[r] < 0)
+        hit = np.flatnonzero((pred[r] < 0) & (cards['minute'][r] >= EXIT_MIN_CLOSE_MIN))
         if len(hit):
             res.append(cards['now'][r[hit[0]]])
             minute.append(int(cards['minute'][r[hit[0]]]))
@@ -373,6 +388,85 @@ def exit_check(cards, booster, names):
     mean = lambda v: round(float(np.mean(v)), 4)
     return dict(trades=len(res), ai=mean(res), hold15=mean(h15), hold60=mean(hold), ai_closed=closed,
                 minutes=round(float(np.median(minute)), 1))
+
+
+class ExitHold:
+    """Test trades held like the bot holds them (owner 29.10): open until the exit AI's first minute (from
+    EXIT_MIN_CLOSE_MIN) with a prediction below 0 (closed at that minute's close), the stop, or minute EXIT_MAX_MIN. data: the test Data (every minute), whose
+    rows give the coin's features at each minute of the trade; booster / names: the checking exit AI."""
+
+    def __init__(self, data, booster, names, settings):
+        self.data, self.booster, self.settings = data, booster, settings
+        self.cols = train.columns(data.names, list(names[:-len(EXIT_STATE)]))
+        self.cost = settings.round_trip_cost()
+        self.bars, self.rows, self.memo = {}, {}, {}
+        for sym in np.unique(data.symbol):
+            r = np.flatnonzero(data.symbol == sym)
+            r = r[np.argsort(data.minute[r])]
+            self.rows[sym] = (data.minute[r], r)
+
+    def trade(self, row, sign, pred):
+        """(net % of the price after fees, minutes held) of the test trade at data row `row`, or None when a minute of
+        its hour is unknown or past the test window (the last hour of the test)."""
+        key = (row, sign, round(pred, 6))
+        if key not in self.memo:
+            self.memo[key] = self._trade(row, sign, pred)
+        return self.memo[key]
+
+    def _trade(self, row, sign, pred):
+        d, m, cost = self.data, EXIT_MAX_MIN, self.cost
+        if self.cols is None:
+            return None
+        sym, a, stop = d.symbol[row], int(d.minute[row]), float(d.stop[row])
+        if sym not in self.bars:
+            _, raw = d.store.load(sym, *d.span)
+            self.bars[sym] = (raw, fill(raw))
+        raw, x = self.bars[sym]
+        frac = stop / 100
+        _, clo, best, worst, s, fill_, bad = paths(x, raw, np.array([a]), sign, np.array([frac]), m)
+        if bad[0]:
+            return None
+        s, clo, best, worst = int(s[0]), clo[0], best[0], worst[0]
+        k = np.arange(1, m)
+        at, rr = self.rows[sym]
+        pos = np.minimum(np.searchsorted(at, a + k), len(at) - 1)
+        if not (at[pos] == a + k).all():           # every minute of the hour must be a test row
+            return None
+        k = k[:min(s, m - 1)]                     # still open after minute k (stop not hit)
+        if len(k):
+            now = clo[k - 1] - cost
+            state = np.column_stack([now * 100, k, (best[k - 1] - cost) * 100, (worst[k - 1] - cost) * 100,
+                                     np.full(len(k), pred), np.full(len(k), sign), np.full(len(k), stop),
+                                     (clo[k - 1] + frac) * 100])
+            p = self.booster.predict(np.hstack([d.matrix[rr[pos[:len(k)]]][:, self.cols], state]),
+                                     num_threads=train.threads())
+            hit = np.flatnonzero((p < 0) & (k >= EXIT_MIN_CLOSE_MIN))
+            if len(hit):
+                return float(now[hit[0]] * 100), int(k[hit[0]])
+        if s < m:
+            return float((fill_[0] - cost) * 100), s + 1
+        return float((clo[-1] - cost) * 100), m
+
+
+def exit_hold_check(hold, data, cand, settings, threshold, above):
+    """The 48 h test of one entry version with the trades held by the exit AI (ExitHold): what the bot would have taken
+    from `threshold` (above: strictly above, like F) with scalp_positions slots and the coin pause."""
+    got = {}
+
+    def minutes(i):
+        r = hold.trade(int(cand['row'][i]), float(cand['side'][i]), float(cand['pred'][i]))
+        if r is not None:
+            got[i] = r
+        return None if r is None else r[1]
+
+    taken = portfolio(data.time[cand['row']], data.symbol[cand['row']], cand['pred'], minutes, settings, threshold,
+                      above)
+    res = summary([got[i][0] for i in taken], settings.scalp_test_hours / 24, settings)
+    if len(taken):
+        res.update(minutes=round(float(np.median([got[i][1] for i in taken])), 1),
+                   ai_closed=int(sum(got[i][1] < EXIT_MAX_MIN for i in taken)))
+    res.update(threshold=threshold, above=above, hold='exit_ai')
+    return res
 
 
 def oof_trades(data, fit_mask, settings, rng, end_exit):
@@ -479,6 +573,12 @@ def finish(report):
 EXIT_DAYS = 14               # days of entries the exit AI's cards come from (one exit AI for all versions)
 
 
+def exit_penalty():
+    """The exit AI's label penalties (owner 29.10), for the report and the panel's texts."""
+    return dict(missed=EXIT_MISSED_MULT, missed_big=EXIT_MISSED_BIG_MULT, missed_big_pct=EXIT_MISSED_BIG,
+                held_loss=EXIT_HELD_LOSS_MULT, stop=EXIT_STOP_MULT)
+
+
 def variant_score(res):
     return (res.get('total') or 0.0, res.get('top100') if res.get('top100') is not None else -1e9)
 
@@ -508,7 +608,8 @@ def run(settings=None, store=None, now=None, universe=None):
     # owner 28.10: the test window decides every minute like the bot (training rows stay every scalp_every_min minutes;
     # every 4 minutes the test saw ~2.5x fewer trades than the bot would take)
     tdata = Data(store, symbols, members, test_start, complete, settings.model_copy(update=dict(scalp_every_min=1)))
-    report.update(rows=int(len(data.time)), features=len(data.names or []), test_rows=int(len(tdata.time)))
+    report.update(rows=int(len(data.time)), features=len(data.names or []), test_rows=int(len(tdata.time)),
+                  exit_penalty=exit_penalty(), exit_min_close_min=EXIT_MIN_CLOSE_MIN)
     timing = dict(data=round(time.time() - started))
     if not len(data.time) or not len(tdata.time):
         report['error'] = 'нет данных'
@@ -525,9 +626,9 @@ def run(settings=None, store=None, now=None, universe=None):
         if len(y) < 2000:
             report['variants'][d] = dict(skipped=f'{len(y)} строк')
             continue
-        res, trades_d = entry_check(tdata, fit(X, y, names), names, test, settings)
+        res, trades_d, cand_d = entry_check(tdata, fit(X, y, names), names, test, settings)
         del X, y
-        checks[d] = (res, trades_d)
+        checks[d] = (res, trades_d, cand_d)
         report['variants'][d] = res
     if not checks:
         report['error'] = 'мало данных для обучения'
@@ -571,6 +672,15 @@ def run(settings=None, store=None, now=None, universe=None):
             sub = {k: (v[before] if isinstance(v, np.ndarray) else v) for k, v in cards.items()}
             ebooster, enames = exit_fit(sub, rng)
             report['test_exit'] = exit_check(tcards, ebooster, enames)
+            # owner 29.10: every version's 48 h test also held by this exit AI, from the S threshold and above the F one
+            hold = ExitHold(tdata, ebooster, enames, settings)
+            rules = [(settings.scalp_min_pred_pct, False)]
+            if settings.scalp_free_min_pred_pct is not None:
+                rules.append((settings.scalp_free_min_pred_pct, True))
+            for d, (_, _, cand_d) in checks.items():
+                report['variants'][d]['exit_ai'] = [exit_hold_check(hold, tdata, cand_d, settings, thr, above)
+                                                    for thr, above in rules]
+            del hold
         else:
             report['test_exit'] = dict(trades=0, note='мало сделок для проверки')
         train.progress('exit', 2, n_exit, 'рабочая модель выхода')
@@ -580,7 +690,8 @@ def run(settings=None, store=None, now=None, universe=None):
         report['exit_note'] = 'мало карточек: выход по стопу и через 60 минут'
     meta = dict(entries=names_of, exit_names=exit_names, trained=time.time(), fit_end=complete, recipe=TARGET,
                 best_test=best, min_pred=settings.scalp_min_pred_pct, hold_min=settings.scalp_hold_min,
-                exit_max_min=EXIT_MAX_MIN, variants=report['variants'], test_exit=report.get('test_exit'))
+                exit_max_min=EXIT_MAX_MIN, variants=report['variants'], test_exit=report.get('test_exit'),
+                exit_penalty=exit_penalty(), exit_min_close_min=EXIT_MIN_CLOSE_MIN)
     meta = save(entries, exit_, meta)
     report.update(model=meta['id'], version=meta['version'])
     timing['exit'] = round(time.time() - started)

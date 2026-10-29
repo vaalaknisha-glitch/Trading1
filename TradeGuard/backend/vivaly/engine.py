@@ -974,7 +974,8 @@ class Engine:
 
     async def exits_scalp(self, boundary=None):
         """«Скальп 15» exit (owner 28.10): every minute the exit AI's prediction of holding to the end minus closing now
-        (after fees, with its penalties); below 0 -> closed at market. After scalp.EXIT_MAX_MIN minutes the trade is
+        (after fees, with its penalties); below 0 -> closed at market, owner 29.10: not before minute
+        scalp.EXIT_MIN_CLOSE_MIN (the prediction is still shown from minute 1). After scalp.EXIT_MAX_MIN minutes the trade is
         closed anyway. No trailing, no break-even; the hard stop (paper / exchange) stays as protection."""
         m, now = self.model, self.feed.now()
         self.mark_exit(dict(goal='scalp' if m['exit'] is not None else 'TIME', version=m.get('version')))
@@ -1010,7 +1011,7 @@ class Engine:
                     if out is not None:
                         hold = float(out[0])
                         p['exit_ai_pct'] = round(hold, 3)
-                        reason = 'AI_EXIT' if hold < 0 else None
+                        reason = 'AI_EXIT' if hold < 0 and age >= scalp.EXIT_MIN_CLOSE_MIN else None
                 decisions.append(dict(account=account, symbol=sym, minute=age, hold_value_pct=None if hold is None else round(hold, 3),
                                       action='CLOSE' if reason else 'HOLD', reason=reason))
                 if not reason:
