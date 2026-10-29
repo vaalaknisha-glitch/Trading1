@@ -161,8 +161,11 @@ class Settings(BaseModel):
     # Owner 28.10 15:55 UTC (few trades, he wants to see real work): real takes the signals of ALL versions above
     # scalp_real_min_pred_pct (0: any expected profit, no +0.5 % threshold); one coin once, the higher prediction wins.
     # 'best' = only the version real_version picks, from scalp_min_pred_pct (the scheme before).
-    scalp_real_versions: Literal['all', 'best'] = 'all'
-    scalp_real_min_pred_pct: float = 0.0
+    # Owner 29.10 (11:34 PC): 'fixed' = only version scalp_real_days (7 days), from scalp_real_min_pred_pct (-0.2, as
+    # paper S7). In 'all' the threshold is "above", in 'fixed' "at least" (like the paper accounts).
+    scalp_real_versions: Literal['all', 'best', 'fixed'] = 'fixed'
+    scalp_real_days: int = 7
+    scalp_real_min_pred_pct: float = -0.2
     scalp_positions: int = Field(10, ge=1, le=10)      # owner 28.10 14:03 UTC: 10 trades x 50 USDT margin, 5x (was 3 x 1/3 of 100)
     scalp_leverage: int = Field(5, ge=1, le=20)
     scalp_deposit_share: float = Field(0.1, gt=0, le=1)

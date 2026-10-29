@@ -342,7 +342,7 @@ function renderSum(){
   const isS=n=>/^[SF]\d+$/.test(n),realD=v&&v.scalp?((v.scalp.pick||{}).days||null):null;
   const accs=v?Object.entries(v.accounts||{}).filter(([n])=>v.scalp?isS(n):!isS(n)).sort((a,b)=>v.scalp?(a[0]==='F')-(b[0]==='F')||a[0].slice(1)-b[0].slice(1):0):[];
   $('#sumAcc').innerHTML=accs.length?accs.map(([n,a])=>{const s=a.settings,all=a.all,t=a.today,used=all.trades*s.margin;
-    return card(n[0]==='F'?`Скальп 15 · ${n.slice(1)} дн. без порога:`:isS(n)?`Скальп 15 · ${n.slice(1)} дн.${+n.slice(1)===realD?' · лучшая':''}: ${s.max_positions} × ${num(s.margin,2)} USDT, ${num(s.leverage,0)}x`:`Стратегия ${n}: ${num(s.margin,0)} USDT, плечо ${num(s.leverage,0)}x`,'ai',!!v&&!Object.keys(v.errors||{}).length,
+    return card(n[0]==='F'?`Скальп 15 · ${n.slice(1)} дн. без порога:`:isS(n)?`Скальп 15 · ${n.slice(1)} дн.${+n.slice(1)===realD?((v.settings||{}).scalp_real_versions==='all'?' · лучшая':' · реал'):''}: ${s.max_positions} × ${num(s.margin,2)} USDT, ${num(s.leverage,0)}x`:`Стратегия ${n}: ${num(s.margin,0)} USDT, плечо ${num(s.leverage,0)}x`,'ai',!!v&&!Object.keys(v.errors||{}).length,
       `<div class="big">${sgn(all.pnl)}</div>`+
       row('В среднем на сделку',used?sgp(all.pnl/used*100)+' от маржи':'—')+
       row('Сделки',dealsLine(all))+
@@ -365,7 +365,7 @@ function renderSum(){
     row('Плечо',rs.leverage==null?'—':rs.leverage+'x, '+(rs.margin_mode==='CROSSED'?'кросс':'изолированная'))+
     row('После стопа',rs.stop_after_stop?'остановить бота':'продолжать')+
     row('Сделок одновременно',rs.active_bots??'—')+
-    row('Вход и выход',v&&v.scalp?`«Скальп 15»${realD?`, версия ${realD} дн. (лучшая на бумаге)`:''}: выход ИИ каждую минуту, не дольше 60 мин, стоп на бирже`:'ИИ сканера, стоп на бирже, безубыток после +1R'));
+    row('Вход и выход',v&&v.scalp?`«Скальп 15»${realD?`, версия ${realD} дн.${(v.settings||{}).scalp_real_versions==='fixed'?'':' (лучшая на бумаге)'}`:''}: выход ИИ каждую минуту, не дольше 60 мин, стоп на бирже`:'ИИ сканера, стоп на бирже, безубыток после +1R'));
   // AI and training
   const tr=v&&v.training||{}, rep=tr.last_report, set=v&&v.settings||{};
   const evS=v&&v.scalp?set.scalp_train_every_s||1800:set.train_every_s||3600,every=Math.round(evS/60);
@@ -375,6 +375,7 @@ function renderSum(){
       (m?row('Модель',`<b>${esc(m.version||'—')}</b> · версии ${(m.days||[]).join(', ')} дн. · обучена ${dtm(m.trained)} · <span class="pos">в работе</span>`)
         :row('Состояние','ещё не обучен — первое обучение после загрузки истории'))+
       (set.scalp_real_versions==='all'?row('Реал торгует',`все версии (${(m&&m.days||[]).join(' / ')} дн.), прогноз выше ${num(set.scalp_real_min_pred_pct||0,1)} %`)
+        :set.scalp_real_versions==='fixed'?row('Реал торгует',`только версия ${set.scalp_real_days} дн., прогноз от ${set.scalp_real_min_pred_pct>0?'+':''}${num(set.scalp_real_min_pred_pct,1)} %`)
         :pk.days?row('Реал торгует',`${pk.days} дн. · ${esc(pk.why||'')}`):'')+
       row('Лучший прогноз сейчас',sn.best==null?'—':`${sgp(sn.best)} · ${esc(coin(sn.symbol))} ${sn.side==='LONG'?'лонг':'шорт'} · вход от ${thr>0?'+':''}${num(thr,1)} %${sn.above?` · выше порога ${sn.above}`:''}`)+
       row('Выход','ИИ каждую минуту, закрывает при прогнозе ниже 0, не дольше 60 мин'))
@@ -401,7 +402,9 @@ function renderSum(){
     it('Порог входа',`прогноз от ${S.scalp_min_pred_pct>0?'+':''}${num(S.scalp_min_pred_pct,1)} %, каждую минуту`),
     it('Стоп',`${num(S.scalp_stop_atr15,0)} ATR(15м), от ${num(S.scalp_stop_min_pct,1)} до ${num(S.scalp_stop_max_pct,0)} %${S.scalp_skip_stop_pct!=null?`, шире ${num(S.scalp_skip_stop_pct,0)} % — без входа`:''}`),
     it('Бумага',`${(S.scalp_days||[]).length} счёта (${(S.scalp_days||[]).join(' / ')} дн.), на каждом до ${S.scalp_positions} сделок, ${num(S.scalp_leverage,0)}x, по ${num(S.scalp_paper_deposit*S.scalp_deposit_share,0)} USDT маржи`),
-    it('Реал',`лучшая версия по бумаге: ${S.scalp_pick_min_trades}+ сделок, смена при перевесе от ${num(S.scalp_pick_margin_pct,0)} % депозита, окно ${num((S.scalp_pick_window_h||72)/24,0)} дня`),
+    it('Реал',S.scalp_real_versions==='fixed'?`только версия ${S.scalp_real_days} дн., прогноз от ${S.scalp_real_min_pred_pct>0?'+':''}${num(S.scalp_real_min_pred_pct,1)} %, ваши настройки реала`
+      :S.scalp_real_versions==='all'?`все версии, прогноз выше ${num(S.scalp_real_min_pred_pct,1)} %, на монете одна сделка`
+      :`лучшая версия по бумаге: ${S.scalp_pick_min_trades}+ сделок, смена при перевесе от ${num(S.scalp_pick_margin_pct,0)} % депозита, окно ${num((S.scalp_pick_window_h||72)/24,0)} дня`),
     it('Выход','ИИ каждую минуту, максимум 60 мин; без трейлинга и безубытка'),
     it('Пауза монеты',`${Math.round((S.pause_after_close_s||0)/60)} мин после любой сделки`),
     it('Комиссии',`${f(S.taker_fee)} % + проскальзывание ${f(S.slippage)} % на сторону`),
