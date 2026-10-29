@@ -150,7 +150,9 @@ const ACC=s=>s.scalp?(VER||'S'+realDays(s)):'A';
 const isS=k=>/^S\d+$/.test(k),isSF=k=>/^[SF]\d+$/.test(k);
 const accW=k=>dayW(+k.slice(1))+(k[0]==='F'?' · без порога':'');
 // owner 28.10: real takes the signals of all versions above scalp_real_min_pred_pct; «лучшая» marks the pick
-// (29.10 'fixed': one version, chip «реал»)
+// (29.10 'fixed': one version, chip «реал»; 29.10 'mean': 7 or 14 by % per trade with the exit AI, chip «реал»)
+const meanReal=s=>((s.settings||{}).scalp_real_versions)==='mean';
+const realPool=set=>(set.scalp_real_pick_days||[7,14]).map(d=>dayW(d)).join(' или ');
 const allReal=s=>((s.settings||{}).scalp_real_versions)==='all';
 function pickVer(k){VER=k;TA=null;taN=-1;tick();}
 function accounts(s){
@@ -176,7 +178,7 @@ function scalpAccounts(s){
     const st=a.settings,all=a.all,today=a.today,used=all.trades*st.margin,d=+name.slice(1);
     const tip=`${st.max_positions} × ${n(st.margin,2)} USDT, плечо ${n(st.leverage,0)}x · комиссии ${n(all.fees)} USDT · фандинг ${n(all.funding,3)} USDT`;
     return `<div class="card sc${name===shown?' sel':''}" onclick="pickVer('${name}')" title="${tip}">
-      <div class="sc-h"><b>${dayW(d)}</b>${name[0]==='S'&&d===rd?`<span class="chip2 real">${allReal(s)?'лучшая':'реал'}</span>`:''}<span class="big ${cls(all.pnl)}">${all.pnl>0?'+':''}${n(all.pnl)} USDT</span></div>
+      <div class="sc-h"><b>${dayW(d)}</b>${name[0]===(meanReal(s)?'F':'S')&&d===rd?`<span class="chip2 real">${allReal(s)?'лучшая':'реал'}</span>`:''}<span class="big ${cls(all.pnl)}">${all.pnl>0?'+':''}${n(all.pnl)} USDT</span></div>
       <div class="sc-k"><span>Сделки</span><b>${dealsLine(all)}</b>
       <span>В среднем</span><b>${used?sgn(all.pnl/used*100)+' % от маржи':'—'}</b>
       <span title="С 00:00 по времени компьютера">Сегодня</span><b>${sgn(today.pnl)} USDT · ${deals(today.trades)}</b>
@@ -186,8 +188,8 @@ function scalpAccounts(s){
   const size=k=>{const st=(days.map(d=>A[k+d]).find(Boolean)||{}).settings;
     return st?`<div class="muted">каждый счёт: маржа ${n(st.margin,0)} USDT на сделку, плечо ${n(st.leverage,0)}x (позиция ${n(st.margin*st.leverage,0)} USDT), до ${st.max_positions} сделок сразу, всего ${n(st.margin*st.max_positions,0)} USDT</div>`:'';};
   $('accounts').className='sgrid'+(hasF?'':' one');
-  $('accounts').innerHTML=`<div class="sc-t">Вход при прогнозе от ${set.scalp_min_pred_pct>0?'+':''}${n(set.scalp_min_pred_pct??0.5,1)} %<div class="muted">бумага${set.scalp_real_versions==='fixed'?`, реал входит так же, как ${'S'+rd}`:allReal(s)?'':', по ним выбирается лучшая версия'} · нажмите окошко, чтобы увидеть его сделки ниже</div>${size('S')}</div>`+
-    (hasF?`<div class="sc-t">Вход при прогнозе выше ${n(set.scalp_free_min_pred_pct||0,1)} %<div class="muted">те же версии, только бумага, на реал не влияют</div>${size('F')}</div>`:'')+
+  $('accounts').innerHTML=`<div class="sc-t">Вход при прогнозе от ${set.scalp_min_pred_pct>0?'+':''}${n(set.scalp_min_pred_pct??0.5,1)} %<div class="muted">бумага${set.scalp_real_versions==='fixed'?`, реал входит так же, как ${'S'+rd}`:meanReal(s)?'':allReal(s)?'':', по ним выбирается лучшая версия'} · нажмите окошко, чтобы увидеть его сделки ниже</div>${size('S')}</div>`+
+    (hasF?`<div class="sc-t">Вход при прогнозе выше ${n(set.scalp_free_min_pred_pct||0,1)} %<div class="muted">${meanReal(s)?`те же версии, бумага; реал входит так же, как ${'F'+rd} (версия реала выбирается по проверке с ИИ выхода)`:'те же версии, только бумага, на реал не влияют'}</div>${size('F')}</div>`:'')+
     days.map(d=>one('S'+d)+(hasF?one('F'+d):'')).join('');
 }
 // owner 27.10: the exit forecast horizon follows the exit goal at work (was always «4 ч»)
@@ -630,7 +632,7 @@ function scalpEntry(s){
   const above=now.best!=null&&now.best>=thr;
   $('training').innerHTML=hero(!!m,I_AI,'ИИ вход · Скальп 15',m?'в работе':'ждёт',sub,'Следующее обучение',next)+trainProgress(t,'entry')+
     tiles([
-      ['Реал торгует',m?`${dayW(rd)} <span class="muted">· ${pick.why||'выбор после первого раунда'}</span>`:'—',set.scalp_real_versions==='fixed'?`Каждая версия торгует на своём бумажном счёте. Реал берёт сигналы только этой версии, вход при прогнозе от ${set.scalp_real_min_pred_pct>0?'+':''}${NUM(set.scalp_real_min_pred_pct)} % (ваш выбор)`:allReal(s)?`Реал берёт сигналы всех версий при прогнозе выше ${NUM(set.scalp_real_min_pred_pct)} %; здесь — лучшая по бумаге`:'Каждая версия торгует на своём бумажном счёте. Реал берёт сигналы одной — лучшей по бумаге. Сменить версию можно, только если другая впереди хотя бы на '+NUM(set.scalp_pick_margin_pct||1)+' % депозита при '+(set.scalp_pick_min_trades||30)+'+ сделках'],
+      ['Реал торгует',m?`${dayW(rd)} <span class="muted">· ${pick.why||'выбор после первого раунда'}</span>`:'—',meanReal(s)?`Каждая версия торгует на своём бумажном счёте. Реал берёт сигналы одной версии — ${realPool(set)}, вход при прогнозе выше ${NUM(set.scalp_real_min_pred_pct)} % (ваш выбор). После каждого обучения берётся та, у которой на проверке ${th} ч с ИИ выхода (серая строка «выше 0 %») больше средний % на сделку после комиссий`:set.scalp_real_versions==='fixed'?`Каждая версия торгует на своём бумажном счёте. Реал берёт сигналы только этой версии, вход при прогнозе от ${set.scalp_real_min_pred_pct>0?'+':''}${NUM(set.scalp_real_min_pred_pct)} % (ваш выбор)`:allReal(s)?`Реал берёт сигналы всех версий при прогнозе выше ${NUM(set.scalp_real_min_pred_pct)} %; здесь — лучшая по бумаге`:'Каждая версия торгует на своём бумажном счёте. Реал берёт сигналы одной — лучшей по бумаге. Сменить версию можно, только если другая впереди хотя бы на '+NUM(set.scalp_pick_margin_pct||1)+' % депозита при '+(set.scalp_pick_min_trades||30)+'+ сделках'],
       ['Лучший прогноз сейчас',now.best==null?'—':`${pc(now.best)} <span class="muted">· ${coin(now.symbol)} ${now.side==='LONG'?'лонг':'шорт'} · ${hm(now.t)}</span>`,'Самый высокий прогноз версии, за которой идёт реал, среди всех монет в последнем раунде (раунд каждую минуту)'],
       ['Порог входа',`${thr>0?'+':''}${NUM(thr)} % <span class="muted">· ${above?'<span class="up">есть вход</span>':'тихий рынок, ждём'}</span>`],
       ['Выше порога сейчас',now.coins?`${now.above||0} из ${now.coins} <span class="muted">· лонг ${now.longs||0}, шорт ${now.shorts||0}</span>`:'—','У версии, за которой идёт реал'],
@@ -643,7 +645,8 @@ function scalpEntry(s){
       `Оценка — чистый итог сделки через ${set.scalp_hold_min||15} минут после комиссий и проскальзывания. Стоп ${NUM(set.scalp_stop_atr15||2)} ATR(15м), от ${NUM(set.scalp_stop_min_pct||0.4)} до ${NUM(set.scalp_stop_max_pct||10)} % от цены${set.scalp_skip_stop_pct!=null?`; если стоп шире ${NUM(set.scalp_skip_stop_pct)} %, монету не берём`:''}.`,
       'При обучении убыток считается вдвое, сделка, дошедшая до стопа, — втрое; плюс как есть. Так ИИ учится избегать минусов, а не просто гнаться за плюсом.',
       `Вход, если прогноз не ниже ${thr>0?'+':''}${NUM(thr)} %. Каждая версия (${days.join(', ')} дн. истории) торгует на своём бумажном счёте: до ${set.scalp_positions||10} сделок, плечо ${set.scalp_leverage||5}x, по ${NUM((set.scalp_paper_deposit||500)*(set.scalp_deposit_share||0.1))} USDT маржи на сделку. На одной монете одна сделка.`,
-      set.scalp_real_versions==='fixed'?`Реал берёт сигналы только версии ${dayW(rd)}, вход при прогнозе от ${set.scalp_real_min_pred_pct>0?'+':''}${NUM(set.scalp_real_min_pred_pct)} %. Реал торгует по вашим настройкам.`
+      meanReal(s)?`Реал берёт сигналы одной версии — ${realPool(set)}, вход при прогнозе выше ${NUM(set.scalp_real_min_pred_pct)} %. После каждого обучения реал переходит на ту, у которой на проверке ${th} ч с ИИ выхода больше средний % на сделку после комиссий; если сделок нет или поровну — остаётся прежняя. Сейчас: ${dayW(rd)}. Реал торгует по вашим настройкам.`
+        :set.scalp_real_versions==='fixed'?`Реал берёт сигналы только версии ${dayW(rd)}, вход при прогнозе от ${set.scalp_real_min_pred_pct>0?'+':''}${NUM(set.scalp_real_min_pred_pct)} %. Реал торгует по вашим настройкам.`
         :allReal(s)?`Реал берёт сигналы всех версий при прогнозе выше ${NUM(set.scalp_real_min_pred_pct)} %, на одной монете одна сделка. Реал торгует по вашим настройкам.`
         :`Реал идёт за лучшей версией: пока на бумаге нет сделок — по проверке на последних ${th} ч, потом по % депозита на бумаге с запуска, через 3 дня — за последние 3 дня. Реал торгует по вашим настройкам.`,
       `Обучение каждые ${everyText(ev)}, все версии сразу.`]);

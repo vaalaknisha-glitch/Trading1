@@ -681,8 +681,8 @@ class Engine:
         """«Скальп 15» entry round (owner 28.10, every minute): every version's entry AI (7 / 14 / 30 days) predicts the
         net result of a 15-minute trade for LONG and SHORT of every coin (its own hard stop: scalp.stop_pct); a coin's
         better side enters when the prediction is at least Settings.scalp_min_pred_pct, best first. Every version trades
-        on its own paper account S7 / S14 / S30 (10 positions × 50 USDT, 5x) and on F7 / F14 / F30 on any expected profit; real takes version scalp_real_days from Settings.scalp_real_min_pred_pct (scalp_real_versions 'fixed',
-        owner 29.10; 'all': every version above it, 28.10; 'best': only the real_version pick from the threshold), with the owner's real settings. One side per coin, longs and shorts on different coins."""
+        on its own paper account S7 / S14 / S30 (10 positions × 50 USDT, 5x) and on F7 / F14 / F30 on any expected profit; real takes the version real_by_mean picks of 7 / 14 above Settings.scalp_real_min_pred_pct (scalp_real_versions
+        'mean', owner 29.10 17:52 PC; 'fixed': version scalp_real_days, owner 29.10; 'all': every version above it, 28.10; 'best': only the real_version pick from the threshold), with the owner's real settings. One side per coin, longs and shorts on different coins."""
         s, m = self.settings, self.model
         atr = matrix[:, names.index('m15_atr_14')] if 'm15_atr_14' in names else np.full(len(matrix), np.nan)
         stop = scalp.stop_pct(atr, s)
@@ -724,6 +724,8 @@ class Engine:
                     real = best[i] > s.scalp_real_min_pred_pct
                 elif s.scalp_real_versions == 'fixed':          # owner 29.10: one version, its own threshold
                     real = d == real_days and best[i] >= s.scalp_real_min_pred_pct
+                elif s.scalp_real_versions == 'mean':           # owner 29.10 17:52 PC: the picked version, strictly above
+                    real = d == real_days and best[i] > s.scalp_real_min_pred_pct
                 else:
                     real = main and d == real_days
                 if not (main or free or real) or not q or now - q['t'] > 10:
@@ -819,6 +821,8 @@ class Engine:
         if s.scalp_real_versions == 'fixed':                   # owner 29.10: real follows the version he chose
             pick = s.scalp_real_days if s.scalp_real_days in have else have[0]
             why = f'выбор владельца: только эта версия, прогноз от {s.scalp_real_min_pred_pct:+g} %'.replace('-', '−')
+        elif s.scalp_real_versions == 'mean':
+            pick, why = self.real_by_mean(have, current)
         pick = int(pick)
         if pick != old.get('days'):
             self.store.set('scalp_real_version', dict(days=pick, t=now, why=why))
@@ -826,6 +830,30 @@ class Engine:
         self.scalp_pick = dict(days=pick, why=why, since=since, stats={str(d): v for d, v in stats.items()},
                                min_trades=s.scalp_pick_min_trades, margin_pct=s.scalp_pick_margin_pct)
         return self.scalp_pick
+
+    def real_by_mean(self, have, current):
+        """Owner 29.10 (17:52 PC): of the versions scalp_real_pick_days the one whose 48 h check held by the exit AI above
+        the F threshold (variants[d]['exit_ai'], the row with above=True) gives more net % per trade after fees. Versions
+        without such trades do not compete; none left or a tie keeps the current pick. Returns (days, why)."""
+        s = self.settings
+        pool = [d for d in s.scalp_real_pick_days if d in have] or have
+        checks = self.model['meta'].get('variants') or {}
+        means = {}
+        for d in pool:
+            v = checks.get(str(d)) or checks.get(d) or {}
+            row = next((x for x in v.get('exit_ai') or [] if x.get('above')), None)
+            if row and row.get('trades') and row.get('mean') is not None:
+                means[d] = float(row['mean'])
+        keep = current if current in pool else pool[0]
+        names = ' / '.join(f'{d}' for d in pool)
+        if not means:
+            return keep, f'у версий {names} дн. нет сделок на проверке с ИИ выхода: остаётся прежняя'
+        top = max(means.values())
+        leaders = [d for d in pool if means.get(d) == top]
+        pick = keep if keep in leaders else leaders[0]
+        text = ', '.join(f'{d} дн. {means[d]:+.2f} %' if d in means else f'{d} дн. нет сделок' for d in pool)
+        why = f'больше % на сделку после комиссий на проверке {s.scalp_test_hours} ч с ИИ выхода ({text})'
+        return pick, why.replace('-', '−')
 
     def from_old_model(self, p):
         """Was the trade opened by an entry model older than the working one (settings.new_model_close)?"""
