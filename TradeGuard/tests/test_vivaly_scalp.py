@@ -160,7 +160,7 @@ def test_engine_scalp_round_and_exit(tmp_path):
         def predict(self, x, num_threads=1):
             return np.full(len(x), self.value)
 
-    s = Settings(scalp_min_pred_pct=0.5)                   # the round logic, with the old +0.5 threshold
+    s = Settings(scalp_min_pred_pct=0.5, scalp_real_versions='best')   # the round logic, old +0.5 threshold and pick
     t0 = 1_790_000_040
     names = ['f1', 'm15_atr_14']
     matrix = np.array([[0.9, 0.005], [-0.7, 0.005], [0.2, 0.005], [0.8, np.nan]], np.float32)
@@ -213,8 +213,8 @@ def test_engine_scalp_round_and_exit(tmp_path):
 
 def test_real_follows_the_best_version_on_paper(tmp_path):
     """Owner 28.10: % of deposit since the launch (later the last 3 days); with 30 trades only those versions compete
-    and real changes only for a lead of at least 1 % of deposit."""
-    s = Settings()
+    and real changes only for a lead of at least 1 % of deposit ('best'; since 29.10 the owner fixes version 7)."""
+    s = Settings(scalp_real_versions='best')
     names = ['f1', 'side', 'stop_pct']
     e = scalp_engine(tmp_path, s, dict(id='m1', version='v1', entries={7: Entry(), 14: Entry(), 30: Entry()}, exit=None,
                                        meta=dict(entries={7: names, 14: names, 30: names},
@@ -238,6 +238,8 @@ def test_real_follows_the_best_version_on_paper(tmp_path):
     # after 3 days only the last 72 h count: the old trades drop out, nobody has 30 trades -> best % of the window
     trades('S7', 1, 1.5, t0 + 80 * 3600)
     assert e.real_version(t0 + 80 * 3600 + 60)['days'] == 7
+    e.settings = Settings(scalp_real_versions='fixed', scalp_real_days=30)
+    assert e.real_version(t0 + 80 * 3600 + 120)['days'] == 30 and 'выбор владельца' in e.scalp_pick['why']
 
 
 def test_real_takes_every_version_above_zero_once_per_coin(tmp_path):
@@ -265,8 +267,11 @@ def test_real_takes_every_version_above_zero_once_per_coin(tmp_path):
     entry_names = ['f1', 'side', 'stop_pct']
     t0 = 1_790_000_040
     for mode, want in (('all', [('AUSDT', 'LONG', 7, 0.9), ('BUSDT', 'SHORT', 7, 0.3), ('CUSDT', 'LONG', 7, 0.05)]),
-                       ('best', [('AUSDT', 'LONG', 14, 0.54)])):
-        s = Settings(scalp_real_versions=mode, scalp_min_pred_pct=0.5)
+                       ('best', [('AUSDT', 'LONG', 14, 0.54)]),
+                       ('fixed', [('AUSDT', 'LONG', 7, 0.9), ('BUSDT', 'SHORT', 7, 0.3)])):
+        # owner 29.10 'fixed': only version scalp_real_days, from its own threshold (here 0.1: CUSDT 0.05 stays out)
+        s = Settings(scalp_real_versions=mode, scalp_min_pred_pct=0.5, scalp_real_days=7,
+                     scalp_real_min_pred_pct=0.1 if mode == 'fixed' else 0.0)
         (tmp_path / mode).mkdir()
         e = scalp_engine(tmp_path / mode, s, dict(id='m1', version='v1', entries={7: Entry(), 14: Entry(0.6)}, exit=None,
                                                   meta=dict(entries={7: entry_names, 14: entry_names},
@@ -278,7 +283,8 @@ def test_real_takes_every_version_above_zero_once_per_coin(tmp_path):
 
 
 def test_scalp_threshold_owner_29_10():
-    """Owner 29.10: S7 / S14 / S30 enter from -0.2 (year walk-forward), F stays above 0, real stays above 0."""
+    """Owner 29.10: S7 / S14 / S30 enter from -0.2 (year walk-forward), F stays above 0; real takes only version 7
+    from -0.2 (owner 29.10 11:34 PC)."""
     s = Settings()
-    assert s.scalp_min_pred_pct == -0.2 and s.scalp_free_min_pred_pct == 0.0 and s.scalp_real_min_pred_pct == 0.0
-    assert s.scalp_real_versions == 'all'
+    assert s.scalp_min_pred_pct == -0.2 and s.scalp_free_min_pred_pct == 0.0 and s.scalp_real_min_pred_pct == -0.2
+    assert s.scalp_real_versions == 'fixed' and s.scalp_real_days == 7
