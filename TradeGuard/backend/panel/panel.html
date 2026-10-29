@@ -537,7 +537,7 @@ const RERR={ALREADY_CONNECTED:'Ключ уже подключён.',CONNECT_KEY_
   NETWORK:'Нет связи с Binance.',INVALID_KEY:'Binance не принял ключ.',IP_NOT_ALLOWED:'Ключ привязан к другому IP.'};
 const rErr=e=>{const k=Object.keys(RERR).find(k=>String(e).includes(k));return k?RERR[k]:String(e||'Ошибка');};
 const PH_IN='Прогноз ИИ входа в момент входа («Скальп 15»): чистый итог сделки через 15 минут, % от цены после комиссий, убытки в прогнозе считаются вдвое, стоп втрое',
-  PH_LEFT='Прогноз ИИ выхода сейчас, каждую минуту: насколько лучше держать сделку до конца (до 60-й минуты или стопа), чем закрыть сейчас, %. Ниже 0 — ИИ закрывает';
+  PH_LEFT='Прогноз ИИ выхода сейчас, каждую минуту: насколько лучше держать сделку до конца (до 60-й минуты или стопа), чем закрыть сейчас, %. Ниже 0 — ИИ закрывает (не раньше 5-й минуты)';
 // owner 27.10: like the scanner, every real trade names its entry AI (version + target) and exit AI (goal); details on hover.
 // The exit goal is stamped on the trade by the scanner (exit_by); an open trade without it is led by the goal working now.
 const R_TGT={scalp15:['скальп 15','«Скальп 15»: итог сделки за 15 минут'],rel:['лучше рынка','цель 1: лучше средней монеты'],goal:['чистый плюс','цель 2: чистый плюс'],fast:['+1 % быстро','цель 3: +1 % быстро'],grid:['сетка тейков','цель 4: сетка тейков']};
