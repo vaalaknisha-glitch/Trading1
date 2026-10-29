@@ -709,7 +709,8 @@ def champion_pick(new, old, settings, hours):
     """Owner 29.10 (the champion rule): keep the version's working model (old: its entry_check on this test, None
     without a champion) or take the new one (new: the new checking model's). The new one needs at least
     scalp_champion_entry_min_per_day trades a day (owner 29.10 23:09 PC: 10), mean K- at most scalp_champion_k_minus_max
-    and mean K+ at least scalp_champion_k_plus_min (k_coefs, hard bars) and a mean net % per trade at least
+    and mean K+ at least scalp_champion_k_plus_min (k_coefs, hard bars, None = off), with scalp_champion_k_relative
+    (owner 29.10 00:22 PC) a K+ above and a K- not above the champion's, and a mean net % per trade at least
     scalp_champion_margin_pct above the champion's (a champion with fewer trades counts 0 %). (keep_old, why)."""
     if old is None:
         return False, 'чемпиона нет: новая модель'
@@ -723,6 +724,13 @@ def champion_pick(new, old, settings, hours):
         return True, f'у новой K− {km if km is not None else "—"}, нужно не больше {kmax:g}: остаётся прежняя'
     if kmin is not None and (kp is None or kp < kmin - 1e-9):
         return True, f'у новой K+ {kp if kp is not None else "—"}, нужно не меньше {kmin:g}: остаётся прежняя'
+    if settings.scalp_champion_k_relative and (old.get('trades') or 0) >= need:
+        # owner 29.10 00:22 PC: progress against the working model (a champion below the trades counts as none)
+        okp, okm = old.get('k_plus'), old.get('k_minus')
+        if okp is not None and (kp is None or kp <= okp + 1e-9):
+            return True, f'у новой K+ {kp if kp is not None else "—"}, у прежней {okp}: нужно выше, остаётся прежняя'
+        if okm is not None and (km is None or km > okm + 1e-9):
+            return True, f'у новой K− {km if km is not None else "—"}, у прежней {okm}: нужно не больше, остаётся прежняя'
     om = old.get('mean') if (old.get('trades') or 0) >= need and old.get('mean') is not None else 0.0
     margin = settings.scalp_champion_margin_pct
     if nm >= om + margin - 1e-9:
@@ -849,7 +857,7 @@ def run(settings=None, store=None, now=None, universe=None):
         info = dict(kept=keep, why=why, new=brief(res), old=brief(old[0]) if old else None,
                     need=round(settings.scalp_champion_entry_min_per_day * settings.scalp_test_hours / 24, 2),
                     margin=settings.scalp_champion_margin_pct, k_minus_max=settings.scalp_champion_k_minus_max,
-                    k_plus_min=settings.scalp_champion_k_plus_min)
+                    k_plus_min=settings.scalp_champion_k_plus_min, k_relative=settings.scalp_champion_k_relative)
         if keep:
             info.update(model=c['model'], version=c['version'], since=c['since'])
             checks[d] = old

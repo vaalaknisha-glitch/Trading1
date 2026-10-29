@@ -202,8 +202,11 @@ class Settings(BaseModel):
     # of the take = 2 stops, 1 = take) at least scalp_champion_k_plus_min; None = that bar off. When a version keeps its
     # model (the new one did not pass), the next training starts after scalp_train_retry_s instead of the hour.
     scalp_champion_entry_min_per_day: float = Field(10.0, ge=0)
-    scalp_champion_k_minus_max: float | None = 0.3
-    scalp_champion_k_plus_min: float | None = 0.9
+    scalp_champion_k_minus_max: float | None = None   # owner 29.10 00:22 PC: the bars 0.3 / 0.9 off (were the defaults)
+    scalp_champion_k_plus_min: float | None = None
+    # Owner 29.10 (00:22 PC): K+ / K- against the working model, so the AI progresses step by step: the new entry model
+    # needs a mean K+ above the working model's and a mean K- not above it (on the same test). False: no comparison.
+    scalp_champion_k_relative: bool = True
     scalp_train_retry_s: int = Field(1800, ge=600)
     # Owner 29.10 (18:08 PC): two more paper versions B7 / B14 (7 and 14 days, no 30) on the same features PLUS the live
     # order book, liquidations and premium, which the other versions drop below train.LIVE_MIN_FINITE (recorded live
