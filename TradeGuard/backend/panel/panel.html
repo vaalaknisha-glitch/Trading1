@@ -545,7 +545,7 @@ const R_EXIT={whole:'до конца',h60:'час',h15:'15 мин',scalp:'ИИ, 
 function rNowExit(){const m=viv&&viv.model;if(!m)return null;const es=((viv.training||{}).last_report||{}).exit_scores||{};
   return m.exit_goal?{goal:m.exit_goal,version:m.version}:m.exit_mode==='AI'?{goal:(es.pick||{}).goal||es.objective,version:m.version}:{goal:'RULE'};}
 function rAi(t,closed){const d=t.decision||{},k=d.target||((String(d.recipe||'').match(/^([a-z]+)_d\d+/)||[])[1])||'rel',dd=(String(d.recipe||'').match(/d(\d+)/)||[])[1];
-  const tg=R_TGT[k]||[k,k],inn=d.version?`<span title="ИИ входа ${d.version}: ${tg[1]}${dd?', обучена на '+dd+' днях истории':''}">${d.version} · ${tg[0]}</span>`:'—';
+  const tg=R_TGT[k]||[k,k],inn=d.adopted?'<span title="Позиция была на Binance без записи бота (открыта вручную или ответ биржи потерялся); бот её подхватил: стоп на бирже по правилу Скальп 15, закрывает ИИ выхода (с 5-й минуты, не позже 60-й от открытия)">подхвачена</span>':d.version?`<span title="ИИ входа ${d.version}: ${tg[1]}${dd?', обучена на '+dd+' днях истории':''}">${d.version} · ${tg[0]}</span>`:'—';
   const by=t.exit_by||(closed?null:rNowExit());let out='—';
   if(by&&by.goal==='RULE')out='<span title="ИИ выхода не было: закрывают стоп и безубыток">без ИИ</span>';
   else if(by&&by.goal){const ti=((((viv||{}).training||{}).last_report||{}).exit_scores||{}).goal_titles||{},full=ti[by.goal]||R_EXIT_T[by.goal]||by.goal,m=full.match(/^Цель (\d+):\s*(.*)$/);

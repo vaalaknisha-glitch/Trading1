@@ -124,6 +124,10 @@ class Engine:
         self.scalp_now = None
         self.scalp_history = []
         self.scalp_pick = None                         # which version real trades and why (real_version)
+        # owner 29.10: a position on the bot's key without a record is taken over: its stop by the «Скальп 15» rule, its
+        # coin into the feed so the exit AI sees it
+        self.real.stop_hint = self.adopt_stop_pct
+        self.real.on_adopt = lambda sym: asyncio.get_running_loop().create_task(self.follow_held())
 
     # ------------------------------------------------------------------ callbacks from the feed
     def on_quote(self, s, bid, ask, now):
@@ -200,6 +204,24 @@ class Engine:
         self.universe = picked
         self.members = universe.members(history, first, today)
         await self.feed.subscribe(list(dict.fromkeys(picked + sorted(self.paper.open_symbols() | set(self.real.state['positions'])))))
+
+    async def follow_held(self):
+        """A real position taken over (owner 29.10) on a coin outside the list: quotes for it at once, not at the next
+        day's list; fill_history loads its history like any held coin."""
+        held = sorted(self.paper.open_symbols() | set(self.real.state['positions']))
+        await self.feed.subscribe(list(dict.fromkeys(self.universe + held)))
+
+    def adopt_stop_pct(self, sym):
+        """«Скальп 15» stop % of a coin now (scalp_stop_atr15 x ATR15 within scalp_stop_min_pct..scalp_stop_max_pct;
+        without scalp_skip_stop_pct: a position already open needs a stop anyway), None while its history is missing."""
+        if sym not in self.rings:
+            return None
+        row = self.market_row(sym)
+        if row is None or 'm15_atr_14' not in row[0]:
+            return None
+        s = self.settings
+        v = s.scalp_stop_atr15 * float(row[1][row[0].index('m15_atr_14')]) * 100
+        return float(np.clip(v, s.scalp_stop_min_pct, s.scalp_stop_max_pct)) if np.isfinite(v) else None
 
     def training_coins(self, days):
         """Coins (not in today's list) that were in the list during the last `days` days: training needs them."""

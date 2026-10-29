@@ -75,10 +75,12 @@ class Fake:
             self.orders[params['newClientOrderId']] = dict(orderId=oid, status='FILLED', executedQty=params['quantity'],
                                                            avgPrice=str(self.price), updateTime=1_790_000_000_000)
             self.fills.append(dict(orderId=oid, side=params['side'], qty=params['quantity'], price=str(self.price),
-                                   commission=str(abs(q) * self.price * 0.0005), commissionAsset='USDT', realizedPnl=str(pnl), time=0,
+                                   commission=str(abs(q) * self.price * 0.0005), commissionAsset='USDT', realizedPnl=str(pnl), time=int(time.time() * 1000),
                                    positionSide=params['positionSide']))
             return self.orders[params['newClientOrderId']]
         if path == '/fapi/v1/order' and method == 'GET':
+            if 'orderId' in params:
+                return next(o for o in self.orders.values() if o['orderId'] == params['orderId'])
             return self.orders[params['origClientOrderId']]
         if path == '/fapi/v1/algoOrder' and method == 'POST':
             self.algos[params['clientAlgoId']] = params
@@ -88,7 +90,8 @@ class Fake:
             return {}
         if path == '/fapi/v3/positionRisk':
             ps = 'BOTH' if not self.hedge else self.side
-            rows = [{'symbol': 'ABCUSDT', 'positionSide': ps, 'positionAmt': str(self.amt), 'unRealizedProfit': '0'}]
+            rows = [{'symbol': 'ABCUSDT', 'positionSide': ps, 'positionAmt': str(self.amt), 'unRealizedProfit': '0',
+                     'entryPrice': str(getattr(self, 'entry', 0) if self.amt else 0)}]
             if self.hedge:
                 rows.append({'symbol': 'ABCUSDT', 'positionSide': 'SHORT' if ps == 'LONG' else 'LONG', 'positionAmt': '0'})
             if self.foreign_position:
@@ -99,7 +102,8 @@ class Fake:
         if path == '/fapi/v1/openAlgoOrders':
             return [{'clientAlgoId': k, 'symbol': v['symbol']} for k, v in self.algos.items()]
         if path == '/fapi/v1/userTrades':
-            return self.fills
+            return [f for f in self.fills if f['time'] >= params.get('startTime', 0)
+                    and params.get('orderId', f['orderId']) == f['orderId']]
         if path == '/fapi/v1/income':
             return [{'income': '-0.01', 'asset': 'USDT'}]
         raise AssertionError(path)
@@ -232,6 +236,116 @@ def test_foreign_position_blocks_start(setup):
             await r.arm(True)
         assert not r.armed
     run(go())
+
+
+def hand_position(fake, amt=-0.2, at=None):
+    """A position opened in the Binance app (or by the bot whose answer got lost): no record in the bot."""
+    fake.amt, fake.entry, fake.side = amt, fake.price, 'LONG' if amt > 0 else 'SHORT'
+    fake.fills.append(dict(orderId=99, side='BUY' if amt > 0 else 'SELL', qty=str(abs(amt)), price=str(fake.price),
+                           commission='0.01', commissionAsset='USDT', realizedPnl='0',
+                           time=int((at or time.time() - 600) * 1000), positionSide='BOTH'))
+
+
+def test_position_without_record_is_adopted_stopped_and_closed_by_the_exit_ai(setup):
+    """Owner 29.10: the key is the bot's only; INITUSDT stayed open on Binance without a record and without a stop."""
+    r, fake = setup
+    r.stop_hint = lambda sym: 3.0
+    seen = []
+    r.on_adopt = seen.append
+    opened = time.time() - 600
+    hand_position(fake, -0.2, opened)
+    fake.algos['manual-1'] = dict(symbol='ABCUSDT', triggerPrice='110', quantity='0.2')    # a stop set by hand
+
+    async def go():
+        await r.connect('k', 's')
+        p = r.state['positions']['ABCUSDT']
+        assert p['side'] == 'SHORT' and float(p['qty']) == 0.2 and p['entry'] == 100.0 and p['stop_pct'] == 3.0
+        assert p['opened'] == pytest.approx(opened, abs=0.01) and p['entry_order_id'] == 99 and p['opened_known']
+        d = p['decision']
+        assert d['adopted'] and d['target'] == real_mod.ADOPT_TARGET and d['t'] == p['opened'] and seen == ['ABCUSDT']
+        (stop,) = fake.algos.values()                         # the bot's stop only, the hand-made one is cancelled
+        assert stop['side'] == 'BUY' and float(stop['triggerPrice']) == 103.0 and float(stop['quantity']) == 0.2
+        await r.arm(True)                                     # the position is the bot's now: start works
+        assert r.armed and r.free_slots() == 0
+        fake.price = 98.0
+        await r.ai_close('ABCUSDT')
+        await r.reconcile()
+        (t,) = r.store.trades('REAL')
+        assert t['reason'] == 'AI_EXIT' and t['adopted'] and t['pnl'] > 0 and t['exit'] == 98.0
+        assert any(e == 'REAL_ADOPTED' for e in kinds(r)) and 'REAL_ADOPT_ORDERS_CANCELLED' in kinds(r)
+    run(go())
+
+
+def kinds(r):
+    return [row[0] for row in r.store.db.execute('SELECT kind FROM events')]
+
+
+def test_adopted_position_without_known_opening_counts_as_old_and_stop_stays_inside_liquidation(setup):
+    r, fake = setup
+    hand_position(fake, 0.3, time.time() - 3 * 86400)        # older than the fills the bot looks at
+
+    async def go():
+        await r.connect('k', 's')
+        p = r.state['positions']['ABCUSDT']
+        assert not p['opened_known'] and time.time() - p['opened'] >= real_mod.ADOPT_LOOKBACK_S - 5
+        assert p['stop_pct'] == r.settings.scalp_stop_max_pct      # no history: the widest «Скальп 15» stop
+        (stop,) = fake.algos.values()
+        assert stop['side'] == 'SELL' and float(stop['triggerPrice']) == 90.0
+    run(go())
+    assert real_mod.Real.adopt_stop_pct(r, 'ABCUSDT', 100.0, {'liquidationPrice': '95'}) == 4.0
+
+
+def test_position_resized_by_hand_is_followed_not_stopped(setup):
+    r, fake = setup
+
+    async def go():
+        await r.connect('k', 's')
+        await r.arm(True)
+        assert await r.enter('ABCUSDT', 'LONG', 2.0, {'model': 'm'})
+        fake.amt += 0.05                                      # added by hand in the app
+        await r.reconcile()
+        p = r.state['positions']['ABCUSDT']
+        assert r.armed and not p.get('uncertain') and float(p['qty']) == pytest.approx(0.15) and p['resized']
+        (stop,) = fake.algos.values()
+        assert float(stop['quantity']) == pytest.approx(0.15) and float(stop['triggerPrice']) == 98.0
+        await r.arm(True)
+        assert r.armed
+    run(go())
+
+
+def test_entry_answer_without_fill_price_is_asked_again(setup, monkeypatch):
+    """29.10 15:57 PC INITUSDT: the order's answer had no avgPrice -> FILL_PRICE_UNKNOWN, no record, no stop."""
+    r, fake = setup
+    call = fake.call
+
+    async def no_price(method, path, params=None, signed=True):
+        out = await call(method, path, params, signed)
+        if path == '/fapi/v1/order' and method == 'POST' and not r.state['positions']:
+            out = dict(out, avgPrice='0.00')
+        return out
+    monkeypatch.setattr(fake, 'call', no_price)
+
+    async def go():
+        await r.connect('k', 's')
+        await r.arm(True)
+        assert await r.enter('ABCUSDT', 'LONG', 2.0, {'model': 'm'})
+        p = r.state['positions']['ABCUSDT']
+        assert p['entry'] == 100.0 and r.armed and len(fake.algos) == 1
+    run(go())
+
+
+def test_engine_stop_for_a_taken_over_position_is_the_scalp15_rule():
+    from types import SimpleNamespace
+    from backend.vivaly import scalp
+    from backend.vivaly.engine import Engine
+    assert real_mod.ADOPT_TARGET == scalp.TARGET          # the exit AI manages the trade
+    atr = [0.01]
+    stub = SimpleNamespace(rings={'ABCUSDT': None}, settings=Settings(),
+                           market_row=lambda sym: (['m15_atr_14'], atr, 0.0, 0))
+    assert Engine.adopt_stop_pct(stub, 'ABCUSDT') == pytest.approx(2.0)      # 2 x ATR15
+    atr[0] = 0.2
+    assert Engine.adopt_stop_pct(stub, 'ABCUSDT') == pytest.approx(10.0)     # at most 10 %
+    assert Engine.adopt_stop_pct(stub, 'XYZUSDT') is None                    # no history yet
 
 
 def test_real_buttons_only_from_this_pc():
