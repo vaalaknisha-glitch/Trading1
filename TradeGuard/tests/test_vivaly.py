@@ -1433,3 +1433,34 @@ def test_training_progress_expects_the_median_of_recent_runs(tmp_path, monkeypat
     p = train.read_progress()
     assert p['phase'] == 'exit' and p['phases']['entry']['done'] >= p['phases']['entry']['started']
     assert 'done' not in p['phases']['exit'] and p['expected']['runs'] == 6
+
+
+def test_archive_rows_move_later_live_stays():
+    from backend.vivaly import features
+    rows = np.full((40, len(COLS)), np.nan)
+    rows[0:30:5, C['oi_value']] = np.arange(1.0, 7.0)        # archive grid: lone rows every 5 minutes (0, 5 .. 25)
+    rows[0:30:5, C['top_pos_ratio']] = 2.0
+    rows[32:, C['oi_value']] = 50.0                          # live minutes: a value every minute
+    out = features.archive_rows_later(rows.copy(), 5)
+    oi = out[:, C['oi_value']]
+    assert np.isnan(oi[0]) and oi[5] == 1 and oi[25] == 5 and oi[30] == 6
+    assert (oi[32:] == 50).all()                             # live untouched, never overwritten
+    assert out[5, C['top_pos_ratio']] == 2 and np.isnan(out[0, C['top_pos_ratio']])
+    end = features.archive_rows_later(rows[:28].copy(), 5)   # the row of minute 25 belongs past the window end
+    assert end[25, C['oi_value']] == 5 and 6 not in end[:, C['oi_value']]
+    assert features.archive_rows_later(rows.copy(), -4)[1, C['oi_value']] == 2
+
+
+def test_oi_chg5_same_on_5_and_6_minute_steps():
+    from backend.vivaly import features
+    five = np.repeat([100.0, 110.0, 121.0, 133.1], 5)
+    six = np.repeat([100.0, 110.0, 121.0, 133.1], 6)
+    a, b = features.last_step_change(five), features.last_step_change(six)
+    assert np.isnan(a[:5]).all() and np.isnan(b[:6]).all()
+    assert np.allclose(a[5:], np.log(1.1)) and np.allclose(b[6:], np.log(1.1))
+    old = np.log(six / np.r_[np.full(5, np.nan), six[:-5]])
+    assert (old[6:] == 0).sum() > 0                          # «5 rows back» gave 0 on a 6-minute step
+    stuck = features.last_step_change(np.r_[100.0, np.full(15, 110.0)])
+    assert stuck[1] == np.log(1.1) and stuck[-1] == 0        # no new value for >10 minutes = no change
+    hole = features.last_step_change(np.r_[100.0, 110.0, np.nan, 110.0, 110.0])
+    assert np.isnan(hole[3:]).all()
