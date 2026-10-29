@@ -178,7 +178,11 @@ class Settings(BaseModel):
     scalp_leverage: int = Field(5, ge=1, le=20)
     scalp_deposit_share: float = Field(0.1, gt=0, le=1)
     scalp_paper_deposit: float = Field(500.0, gt=0)     # paper account S: fixed deposit, the owner raises it himself
-    scalp_train_every_s: int = Field(7200, ge=600)       # owner 29.10: every 2 h, all versions (was 30 min)
+    scalp_train_every_s: int = Field(3600, ge=600)       # owner 29.10 21:37 PC: every hour, all versions (was 2 h, before 30 min)
+    # owner 29.10 21:37 PC: the versions 7 / 14 / 30 (S, F, real) and the exit AI also learn the live order book,
+    # liquidations and premium (train.LIVE_ONLY; recorded since 26.10 00:16 PC, empty in older rows): such a feature
+    # enters when known on at least this share of the training rows (was train.LIVE_MIN_FINITE 0.8, ~1.11 for d7)
+    scalp_live_min_finite: float = Field(0.02, ge=0, le=1)
     scalp_every_min: int = Field(4, ge=1)
     scalp_test_hours: int = Field(48, ge=6)
     scalp_days: list[int] = [7, 14, 30]
@@ -196,8 +200,9 @@ class Settings(BaseModel):
     # only since 26.10 00:16 PC, the Binance archive has none). In older rows of the window they are empty. Entry from
     # scalp_book_min_pred_pct (at least, like S); their check (the exam) is the last scalp_book_test_hours, so the
     # checking model has the recorded days before it. Same exit AI, positions, leverage and coin pause as S. Paper only:
-    # they never steer real or the choice of the real version. None switches them off.
-    scalp_book_min_pred_pct: float | None = -0.2
+    # they never steer real or the choice of the real version. None switches them off (owner 29.10 21:37 PC: off, the
+    # order book, liquidations and premium went into the versions 7 / 14 / 30 and the exit AI, scalp_live_min_finite).
+    scalp_book_min_pred_pct: float | None = None
     scalp_book_days: list[int] = [7, 14]
     scalp_book_test_hours: int = Field(24, ge=6)
     scalp_book_deposit: float = Field(500.0, gt=0)

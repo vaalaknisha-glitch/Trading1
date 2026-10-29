@@ -20,11 +20,14 @@ owner 29.10: was x2, which cancelled the x2 of the missed side; now the AI leans
 is hit. The bot asks it every minute and closes when the prediction is below 0 (owner 29.10: not before minute
 EXIT_MIN_CLOSE_MIN, until then only the stop); at minute EXIT_MAX_MIN the trade is closed anyway. No trailing, no break-even; the exchange stop stays as protection.
 
-B versions (owner 29.10): the same goal learned on 7 and 14 days (Settings.scalp_book_days) with the live order book,
+Order book, liquidations, premium (owner 29.10 21:37 PC): the versions 7 / 14 / 30 and the exit AI take them when
+known on Settings.scalp_live_min_finite (2 %) of their rows, so they learn them on the recorded days (since 26.10).
+
+B versions (owner 29.10, off since 21:37 PC, scalp_book_min_pred_pct None): the same goal learned on 7 and 14 days (Settings.scalp_book_days) with the live order book,
 liquidations and premium forced in (BOOK_MIN_FINITE; recorded since 26.10, empty in older rows), checked on the last
 scalp_book_test_hours, paper accounts B7 / B14 from scalp_book_min_pred_pct, never for real.
 
-Every scalp_train_every_s (2 h, owner 29.10; was 30 min); no extra training because nothing traded. The models are checked on the last
+Every scalp_train_every_s (1 h, owner 29.10 21:37 PC; was 2 h, before 30 min); no extra training because nothing traded. The models are checked on the last
 scalp_test_hours that the checking models did not see. Exit AI champion (owner 29.10): the fresh exit AI goes live only
 when its checking model beats the working one's checking model on the same check trades by scalp_champion_margin_pct
 % per trade, with at least scalp_champion_min_per_day trades per day of the test; otherwise the working exit AI stays
@@ -194,9 +197,10 @@ class Data:
         self.best = {s: np.concatenate(v[3]) for s, v in lab.items()}
         self.worst = {s: np.concatenate(v[4]) for s, v in lab.items()}
 
-    def training(self, mask, rng, live_min=train.LIVE_MIN_FINITE):
+    def training(self, mask, rng, live_min=None):
         """(X, y, names): one row per decision and side; y = the «Скальп 15» label. live_min: see train.select (the B
-        versions pass BOOK_MIN_FINITE)."""
+        versions pass BOOK_MIN_FINITE; default Settings.scalp_live_min_finite, owner 29.10)."""
+        live_min = self.settings.scalp_live_min_finite if live_min is None else live_min
         rows = np.flatnonzero(mask & np.isfinite(self.stop))
         use = train.select(self.names, self.matrix[rows], rng, live_min=live_min)
         cols = train.columns(self.names, use)
@@ -366,8 +370,8 @@ def exit_cards(data, trades, settings):
     return out
 
 
-def exit_fit(cards, rng):
-    use = [n for n in train.select(cards['names'], cards['features'], rng)]
+def exit_fit(cards, rng, live_min=train.LIVE_MIN_FINITE):
+    use = [n for n in train.select(cards['names'], cards['features'], rng, live_min=live_min)]
     cols = train.columns(cards['names'], use)
     X = np.hstack([cards['features'][:, cols], cards['state']])
     return fit(X, np.clip(cards['label'], *LABEL_CLIP), use + EXIT_STATE), use + EXIT_STATE
@@ -868,7 +872,7 @@ def run(settings=None, store=None, now=None, universe=None):
         tcards = exit_cards(tdata, tt, settings) if len(tt['row']) else None
         if before.sum() >= 2000 and tcards is not None:
             sub = {k: (v[before] if isinstance(v, np.ndarray) else v) for k, v in cards.items()}
-            ebooster, enames = exit_fit(sub, rng)
+            ebooster, enames = exit_fit(sub, rng, settings.scalp_live_min_finite)
             new = exit_check(tcards, ebooster, enames)
             decision = exit_champion(tcards, new, champ, settings)
             report['test_exit'] = decision['old'] if decision['kept'] else new
@@ -892,7 +896,7 @@ def run(settings=None, store=None, now=None, universe=None):
             ebooster = enames = None
         else:
             train.progress('exit', 2, n_exit, 'рабочая модель выхода')
-            exit_, exit_names = exit_fit(cards, rng)
+            exit_, exit_names = exit_fit(cards, rng, settings.scalp_live_min_finite)
     else:
         report['exit_cards'].update(rows=int(len(cards['label'])) if cards is not None else 0)
         decision = exit_champion(None, None, champ, settings)
