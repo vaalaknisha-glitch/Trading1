@@ -123,6 +123,8 @@ def test_live_only_features_need_80_pct_of_rows():
     m[:990, 1] = np.nan                                 # liq_ 1 % -> out even for B
     got = train.select(names, m, np.random.default_rng(0), live_min=scalp.BOOK_MIN_FINITE)
     assert got == ['book_imb_top20', 'premium_bps', 'oi_chg_5']
+    # owner 29.10 21:37 PC: the versions 7 / 14 / 30 and the exit AI take them from 2 % too
+    assert Settings().scalp_live_min_finite == scalp.BOOK_MIN_FINITE
 
 
 class Const:
@@ -220,6 +222,9 @@ def test_scalp_run_end_to_end(tmp_path, monkeypatch):
     m = scalp.load()
     assert set(m['entries']) == {1, 2} and set(m['meta']['entries']) == {1, 2}
     assert set(m['book']) == {1, 2} and any(n.startswith('book_') for n in m['meta']['book_entries'][2])
+    # owner 29.10 21:37 PC: the ordinary versions and the exit AI learn the order book too (scalp_live_min_finite)
+    assert all(any(n.startswith('book_') for n in m['meta']['entries'][d]) for d in (1, 2))
+    assert any(n.startswith('book_') for n in m['meta']['exit_names'])
     assert m['exit'] is not None and m['meta']['exit_names'][-len(scalp.EXIT_STATE):] == scalp.EXIT_STATE
     assert json.loads(scalp.REPORT.read_text(encoding='utf8'))['model'] == m['id']
     # owner 29.10: the exit champion: first run has none, its checking model is saved for the next run
@@ -289,12 +294,18 @@ def test_champion_pick():
 
 def test_paper_accounts_per_version_and_wick_stop(tmp_path):
     from backend.vivaly.paper import Paper, Store
-    s = Settings()
+    s = Settings(scalp_book_min_pred_pct=-0.2)
     p = Paper(Store(tmp_path / 'v.sqlite'), s)
     assert {'S7', 'S14', 'S30', 'F7', 'F14', 'F30', 'B7', 'B14'} <= set(p.accounts) and 'B30' not in p.accounts
     assert s.min_listing_days == 30 and s.scalp_test_hours == 48 and s.scalp_book_test_hours == 24
-    assert s.scalp_book_min_pred_pct == -0.2 and (p.accounts['B7'].margin, p.accounts['B7'].max_positions) == (50, 10)
-    assert 'B7' not in Paper(Store(tmp_path / 'w.sqlite'), Settings(scalp_book_min_pred_pct=None)).accounts
+    assert (p.accounts['B7'].margin, p.accounts['B7'].max_positions) == (50, 10)
+    # owner 29.10 21:37 PC: B7 / B14 off by default; an account that still holds a trade keeps it until it closes
+    assert Settings().scalp_book_min_pred_pct is None and 'B7' not in Paper(Store(tmp_path / 'w.sqlite'), Settings()).accounts
+    old = Paper(Store(tmp_path / 'b.sqlite'), s)
+    old.positions['B7']['QUSDT'] = dict(side='LONG')
+    old.save()
+    left = Paper(Store(tmp_path / 'b.sqlite'), Settings())
+    assert 'B7' in left.accounts and 'B14' not in left.accounts and left.accounts['B7'].margin == 50
     acc = p.accounts['S7']
     assert (acc.margin, acc.leverage, acc.max_positions) == (50, 5, 10)          # owner 28.10: 10 x 50 USDT, 5x
     assert (p.accounts['F14'].margin, p.accounts['F14'].max_positions) == (50, 10)
@@ -386,7 +397,7 @@ def test_engine_scalp_round_and_exit(tmp_path):
     # owner 29.10: a new version keeps the trades of the previous one; the working exit AI manages them (below)
     book['AUSDT']['decision'].update(model='m0', version='v0')
     assert not e.from_old_model(book['AUSDT']) and asyncio.run(e.retire_old_trades()) == []
-    assert Settings().scalp_train_every_s == 7200
+    assert Settings().scalp_train_every_s == 3600          # owner 29.10 21:37 PC: every hour
     now[0] = t0 + 120
     for q in quotes.values():
         q['t'] = now[0]

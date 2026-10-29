@@ -5,7 +5,7 @@ import json
 import sqlite3
 import threading
 import time
-from .config import HOME, Settings, liquidation_distance
+from .config import HOME, Account, Settings, liquidation_distance
 
 
 def stop_reason(p):
@@ -80,6 +80,10 @@ class Paper:
             for a in settings.scalp_accounts():               # owner 28.10: every «Скальп 15» version on its own account
                 self.accounts[a.name] = a
         self.positions = store.get('positions', {name: {} for name in self.accounts})
+        for name, book in self.positions.items():         # owner 29.10: B7 / B14 switched off keep their open trades
+            if book and name not in self.accounts and settings.scalp() and name[:1] == 'B' and name[1:].isdigit():
+                self.accounts[name] = Account(name=name, margin=round(settings.scalp_book_deposit * settings.scalp_deposit_share, 4),
+                                              leverage=settings.scalp_leverage, max_positions=settings.scalp_positions)
         for name in self.accounts:
             self.positions.setdefault(name, {})
         self.pauses = store.get('pauses', {})
