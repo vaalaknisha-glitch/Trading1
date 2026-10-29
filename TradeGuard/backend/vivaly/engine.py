@@ -604,8 +604,8 @@ class Engine:
         """«Скальп 15» entry round (owner 28.10, every minute): every version's entry AI (7 / 14 / 30 days) predicts the
         net result of a 15-minute trade for LONG and SHORT of every coin (its own hard stop: scalp.stop_pct); a coin's
         better side enters when the prediction is at least Settings.scalp_min_pred_pct, best first. Every version trades
-        on its own paper account S7 / S14 / S30 (10 positions × 50 USDT, 5x) and on F7 / F14 / F30 on any expected profit; real takes every version's signal above Settings.scalp_real_min_pred_pct (scalp_real_versions 'all',
-        owner 28.10; 'best': only the real_version pick from the threshold), with the owner's real settings. One side per coin, longs and shorts on different coins."""
+        on its own paper account S7 / S14 / S30 (10 positions × 50 USDT, 5x) and on F7 / F14 / F30 on any expected profit; real takes version scalp_real_days from Settings.scalp_real_min_pred_pct (scalp_real_versions 'fixed',
+        owner 29.10; 'all': every version above it, 28.10; 'best': only the real_version pick from the threshold), with the owner's real settings. One side per coin, longs and shorts on different coins."""
         s, m = self.settings, self.model
         atr = matrix[:, names.index('m15_atr_14')] if 'm15_atr_14' in names else np.full(len(matrix), np.nan)
         stop = scalp.stop_pct(atr, s)
@@ -642,7 +642,12 @@ class Engine:
                 q = self.feed.quotes.get(sym)
                 main = best[i] >= s.scalp_min_pred_pct
                 free = s.scalp_free_min_pred_pct is not None and best[i] > s.scalp_free_min_pred_pct
-                real = best[i] > s.scalp_real_min_pred_pct if s.scalp_real_versions == 'all' else main and d == real_days
+                if s.scalp_real_versions == 'all':
+                    real = best[i] > s.scalp_real_min_pred_pct
+                elif s.scalp_real_versions == 'fixed':          # owner 29.10: one version, its own threshold
+                    real = d == real_days and best[i] >= s.scalp_real_min_pred_pct
+                else:
+                    real = main and d == real_days
                 if not (main or free or real) or not q or now - q['t'] > 10:
                     continue
                 decision = dict(named, days=d, expected_pct=float(best[i]), stop_pct=row['stop_pct'], long=row['long_best'],
@@ -730,6 +735,9 @@ class Engine:
                 pick = lead
                 why = (f'больше всего % депозита на бумаге {span}' + ('' if enough else
                        f' (пока ни у одной версии нет {s.scalp_pick_min_trades} сделок)'))
+        if s.scalp_real_versions == 'fixed':                   # owner 29.10: real follows the version he chose
+            pick = s.scalp_real_days if s.scalp_real_days in have else have[0]
+            why = f'выбор владельца: только эта версия, прогноз от {s.scalp_real_min_pred_pct:+g} %'.replace('-', '−')
         pick = int(pick)
         if pick != old.get('days'):
             self.store.set('scalp_real_version', dict(days=pick, t=now, why=why))
