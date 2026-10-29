@@ -68,6 +68,8 @@ LABEL_CLIP = (-30.0, 20.0)
 ROUNDS = 300
 KEEP = 24                    # model folders kept (one per 2 h = two days; was 96 at two a hour)
 PREDICT_ROWS = 50_000         # rows per piece when an entry model predicts many rows (memory)
+COPY_ROWS = 50_000            # rows per piece when Data.training copies its rows (memory, owner 29.10)
+SELECT_SAMPLE = 50_000        # rows train.select looks at (its default sample)
 PARAMS = dict(train.PARAMS, objective='regression')   # l2: the mean, which is what the money follows
 # owner 29.10: the B versions (Settings.scalp_book_*) take the live-only features (order book, liquidations, premium)
 # when known on at least this share of their training rows (the others need train.LIVE_MIN_FINITE, 80 %)
@@ -187,7 +189,18 @@ class Data:
             self.matrix, self.time, self.symbol = np.empty((0, 0), np.float32), np.empty(0), np.empty(0, str)
             return
         self.time = np.concatenate(times)
-        self.names, self.matrix = features.cross_section(self.names, np.vstack(mats), self.time)
+        # owner 29.10 (memory): the coins' rows go into one matrix that already has the cross-coin columns, each coin's
+        # part freed as it is copied (np.vstack + cross_section held three copies at once: ~7 GB)
+        width = len(self.names)
+        big = np.empty((len(self.time), width + features.cross_width(self.names)), np.float32)
+        a = 0
+        while mats:
+            m = mats.pop(0)
+            big[a:a + len(m), :width] = m
+            a += len(m)
+            del m
+        self.names, self.matrix = features.cross_section(self.names, big, self.time, inplace=True)
+        del big
         self.symbol = np.array(syms)
         self.stop = np.concatenate(stops)
         self.minute = np.concatenate(idx)
@@ -202,16 +215,30 @@ class Data:
         versions pass BOOK_MIN_FINITE; default Settings.scalp_live_min_finite, owner 29.10)."""
         live_min = self.settings.scalp_live_min_finite if live_min is None else live_min
         rows = np.flatnonzero(mask & np.isfinite(self.stop))
-        use = train.select(self.names, self.matrix[rows], rng, live_min=live_min)
-        cols = train.columns(self.names, use)
-        parts, ys = [], []
+        # owner 29.10 (memory): the same rows and numbers as before without the full copies (matrix[rows] of up to 1M
+        # rows for train.select, then per side a full-width copy, hstack and vstack: ~15 GB peak). select draws its
+        # sample with the same rng call here, so it picks the same features.
+        probe = rows
+        if len(rows) > SELECT_SAMPLE:
+            probe = rows[np.sort(rng.choice(len(rows), size=SELECT_SAMPLE, replace=False))]
+        use = train.select(self.names, self.matrix[probe], rng, sample=SELECT_SAMPLE, live_min=live_min)
+        cols = np.asarray(train.columns(self.names, use))
+        sides, ys = [], []
         for side, sign in SIDES:
             y = self.label[side][rows]
             ok = np.isfinite(y)
-            base = self.matrix[rows[ok]][:, cols]
-            parts.append(np.hstack([base, np.column_stack([np.full(ok.sum(), sign), self.stop[rows[ok]]]).astype(np.float32)]))
+            sides.append((rows[ok], sign))
             ys.append(y[ok])
-        return np.vstack(parts), np.clip(np.concatenate(ys), *LABEL_CLIP), use + ENTRY_EXTRA
+        X = np.empty((sum(len(r) for r, _ in sides), len(cols) + len(ENTRY_EXTRA)), np.float32)
+        a = 0
+        for r, sign in sides:
+            for b in range(0, len(r), COPY_ROWS):
+                piece = r[b:b + COPY_ROWS]
+                X[a:a + len(piece), :len(cols)] = self.matrix[np.ix_(piece, cols)]
+                X[a:a + len(piece), len(cols)] = sign
+                X[a:a + len(piece), len(cols) + 1] = self.stop[piece]
+                a += len(piece)
+        return X, np.clip(np.concatenate(ys), *LABEL_CLIP), use + ENTRY_EXTRA
 
 
 def fit(X, y, names):

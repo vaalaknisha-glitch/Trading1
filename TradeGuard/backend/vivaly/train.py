@@ -27,7 +27,7 @@ import time
 import numpy as np
 from .bars import BarStore, fill, C
 from .config import HOME, STOP_GRID_PCT, Settings
-from . import features, labels, universe
+from . import features, labels, procs, universe
 
 MODELS = HOME / 'models'
 RECIPE_MODELS = MODELS / 'recipes'
@@ -144,7 +144,7 @@ REPLAY_ROUNDS = 12          # evaluate_entry with the exit AI: replay rounds of 
 # The tests still close the trades like the bot (exit AI).
 FEW_SLOTS = (1, 3)           # evaluate_entry also reports the portfolio with this many slots (real: 1 bot)
 SIDE_LIMIT = 0.85            # side_check: one side above this share of the chosen recipe's test trades is flagged
-LOAD_SHARE = 0.8             # owner 27.10: training may use about 80 % of the PC's cores (threads(), coin_map())
+LOAD_SHARE = 0.6             # owner 29.10 23:24 PC: the PC hung during training, 20 % less (was 0.8 = 9 of 12 cores, now 7)
 PARALLEL_MIN_COINS = 8       # coin_map: fewer coins run in this process (starting the processes costs seconds)
 PARAMS = dict(objective='huber', alpha=1.0, learning_rate=0.05, num_leaves=31, min_data_in_leaf=200,
               feature_fraction=0.5, bagging_fraction=0.7, bagging_freq=1, lambda_l2=10.0, verbose=-1)
@@ -168,6 +168,7 @@ _SHARED = {}     # in a coin_map process: path of the last call's shared argumen
 def _in_pool():
     global _IN_POOL
     _IN_POOL = True
+    procs.die_with_parent()      # owner 29.10: a crashed or stopped trainer leaves no processes behind
 
 
 def _call(fn, item, path):
@@ -191,6 +192,7 @@ def coin_map(fn, items, *shared):
     import tempfile
     from concurrent.futures import ProcessPoolExecutor
     if _POOL is None:
+        procs.one_blas_thread()
         _POOL = ProcessPoolExecutor(threads(), initializer=_in_pool)
     _CALLS[0] += 1
     fd, path = tempfile.mkstemp(suffix='.pkl', prefix=f'vivaly_shared_{os.getpid()}_{_CALLS[0]}_')

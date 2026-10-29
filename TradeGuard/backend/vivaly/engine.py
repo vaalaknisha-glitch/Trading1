@@ -13,7 +13,7 @@ from .config import HOME, ROOT, STOP_GRID_PCT, Settings, liquidation_distance
 from .feed import Feed
 from .paper import Paper, Store
 from .real import Real
-from . import features, labels, rowpool, scalp, train, universe
+from . import features, labels, procs, rowpool, scalp, train, universe
 
 # owner 29.10: while this file exists the bot starts no training and opens no new trades (saves the PC while the entry /
 # exit AI are reworked); exits of open positions and data recording go on. Resume-Vivaly.bat deletes it.
@@ -522,7 +522,9 @@ class Engine:
         """The feature processes (spawn, as on Windows: a fork of the running scanner with its threads and sockets is
         not safe on Linux); each one imports the feature code at once, not in the first entry round."""
         n = self.settings.feature_processes
-        self.procs = ProcessPoolExecutor(max_workers=n, mp_context=multiprocessing.get_context('spawn'))
+        procs.one_blas_thread()       # owner 29.10: ~100 MB per process instead of ~800 (procs.py)
+        self.procs = ProcessPoolExecutor(max_workers=n, mp_context=multiprocessing.get_context('spawn'),
+                                         initializer=procs.die_with_parent)
         for _ in range(n):
             self.procs.submit(rowpool.warm)
 
@@ -545,9 +547,9 @@ class Engine:
                 return rows
             except Exception as exc:
                 self.errors['features'] = 'процессы признаков: ' + type(exc).__name__ + ': ' + str(exc)[:120]
-                procs, self.procs = self.procs, None
-                if procs is not None:
-                    procs.shutdown(wait=False, cancel_futures=True)
+                old, self.procs = self.procs, None
+                if old is not None:
+                    old.shutdown(wait=False, cancel_futures=True)
         return await asyncio.gather(*(loop.run_in_executor(self.pool, self.market_row, s) for s in coins))
 
     async def decide(self, boundary):
@@ -1264,7 +1266,8 @@ class Engine:
                     log = open(HOME / 'train.log', 'a', encoding='utf8')
                     flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0) | getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0)
                     args = [sys.executable, '-m', 'backend.vivaly.train'] + (['--long', str(ready)] if long_due else [])
-                    self.trainer = subprocess.Popen(args, cwd=str(ROOT), stdout=log, stderr=log, creationflags=flags)
+                    self.trainer = subprocess.Popen(args, cwd=str(ROOT), stdout=log, stderr=log, creationflags=flags,
+                                                    env=procs.without_blas_limit())
                     self.training['long_last_start' if long_due else 'last_start'] = time.time()
                     self.training['kind'] = 'long' if long_due else 'scalp' if self.settings.scalp() else 'hourly'
                 if train.LONG_REPORT.exists():
