@@ -9,7 +9,11 @@ paused 15 min (owner 28.10; was 1 h after a loss).
 Safety, as in the old real module (the old scanner's binance_live.py; its Binance client now lives in binance.py):
 - the key lives in memory (optionally DPAPI-saved on this PC, keystore.py); it is never logged or returned;
 - connecting never enables entries: only the owner's «Запустить» does;
-- entries need an account without foreign positions/orders (the API key belongs to the bot only);
+- the API key and the account belong to the bot only (owner 29.10): a position on the account that the bot has no record
+  of (opened by hand, or by the bot when its answer got lost) is taken over at the next sync («подхвачена»): booked
+  with the exchange's entry price and opening time, an exchange stop by the «Скальп 15» rule, the exit AI closes it
+  (from minute 5, at minute 60 at the latest, both counted from the exchange's opening); a bot position resized by hand
+  is followed (new size and stop) instead of stopping entries. Foreign orders without a position still block «Запустить»;
 - one-way and hedge position mode both work (hedge: orders carry positionSide instead of reduceOnly);
 - every market order is written down (intent) before it is sent; an unknown result is resolved by its client ID, never resent;
 - settings change only with entries stopped and no open position;
@@ -43,6 +47,9 @@ TRAIL_MIN_MOVE = 0.0002       # real.trail: smaller stop moves (fraction of the 
 ORDER_LOOKUP_WAITS = (0.3, 0.7, 2.0, None)   # resolve: pauses between GETs of a fresh order that Binance does not show yet
 REJECT_PAUSE_S = 900
 SETUP_TTL_S = 3600            # open(): margin mode + leverage confirmed for a coin are reused this long (owner 29.10: faster entry)
+ADOPT_LOOKBACK_S = 24 * 3600  # adopt(): fills searched this far back for the opening of a position taken over
+ADOPT_TARGET = 'scalp15'      # = scalp.TARGET: the exit AI manages trades of this goal (not imported: real.py stays light)
+ADOPT_VERSION = 'подхвачена'
 EXIT_LOG_MAX = 70             # exit_seen(): per-minute exit-AI decisions kept per trade (60 minutes at most)
 FALLBACK_MMR = 0.025
 FINAL = ('FILLED', 'CANCELED', 'EXPIRED', 'REJECTED', 'EXPIRED_IN_MATCH')
@@ -95,6 +102,8 @@ class Real:
         self.link_down = None        # time the link to Binance failed while entries were on (see error())
         self.auto_connect = True     # the saved key is (re)connected by loop() until the owner disconnects it
         self.prepared = {}           # symbol -> (margin mode, leverage, maxNotionalValue, time) the exchange confirmed
+        self.stop_hint = None        # engine: symbol -> stop % by the «Скальп 15» rule (2 x ATR15, 0.4..10 %) or None
+        self.on_adopt = None         # engine: a position was taken over (its coin must be in the feed for the exit AI)
 
     def pside(self, side):
         return side if self.hedge else 'BOTH'
@@ -476,9 +485,11 @@ class Real:
     async def book_entry(self, symbol, r, ctx):
         if symbol in self.state['positions']:
             return
-        price = float(r.get('avgPrice', 0))
+        price = float(r.get('avgPrice') or 0)
         if price <= 0:
-            raise LiveError('FILL_PRICE_UNKNOWN')
+            # 29.10 15:57 PC INITUSDT: the order's answer had no fill price, the bot stopped with FILL_PRICE_UNKNOWN and the
+            # filled position stayed on Binance without a record and without a stop; the price is asked from the exchange
+            price = await self.fill_price(symbol, r, ctx.get('position_side', 'BOTH'))
         s = self.settings
         d = 1 if ctx['side'] == 'LONG' else -1
         dist = ctx['stop_pct'] / 100
@@ -509,6 +520,28 @@ class Real:
         self.disarm()
         self.note = f'Биржа не подтвердила стоп по {symbol}: сделка закрыта, новые входы остановлены'
         await self.close_position(symbol, 'PROTECTION_FAILURE')
+
+    async def fill_price(self, symbol, r, position_side):
+        """Average fill price of an entry order whose answer did not carry it: the order itself, its fills, the position."""
+        for wait in (0.3, 0.7, 2.0):
+            await asyncio.sleep(wait)
+            try:
+                got = await self.client.call('GET', '/fapi/v1/order', dict(symbol=symbol, orderId=r['orderId']))
+                if float(got.get('avgPrice') or 0) > 0:
+                    return float(got['avgPrice'])
+                fills = await self.client.call('GET', '/fapi/v1/userTrades', dict(symbol=symbol, orderId=r['orderId']))
+                qty = sum(float(f['qty']) for f in fills)
+                if qty > 0:
+                    return sum(float(f['price']) * float(f['qty']) for f in fills) / qty
+            except (LiveError, KeyError, ValueError, TypeError):
+                pass
+        try:
+            for row in await self.client.call('GET', '/fapi/v3/positionRisk', {'symbol': symbol}):
+                if row.get('positionSide', 'BOTH') == position_side and float(row.get('entryPrice') or 0) > 0:
+                    return float(row['entryPrice'])
+        except (LiveError, KeyError, ValueError, TypeError):
+            pass
+        raise LiveError('FILL_PRICE_UNKNOWN')
 
     async def order_status(self, it, cid):
         """GET of an order just sent. Binance may answer -2013 (no such order) for a moment after a fill (28.10 GRASS:
@@ -686,10 +719,11 @@ class Real:
             await self.resolve(cid)
         account = await self.client.call('GET', '/fapi/v3/account')
         self.available = float(account['availableBalance'])
+        rows = {(r['symbol'], r.get('positionSide', 'BOTH')): r for r in await self.client.call('GET', '/fapi/v3/positionRisk')}
+        await self.adopt_unknown(rows)
         if not self.state['positions']:
             self.last_sync = time.time()
             return
-        rows = {(r['symbol'], r.get('positionSide', 'BOTH')): r for r in await self.client.call('GET', '/fapi/v3/positionRisk')}
         algos = {r.get('clientAlgoId') for r in await self.client.call('GET', '/fapi/v1/openAlgoOrders')}
         now = time.time()
         for sym, p in list(self.state['positions'].items()):
@@ -705,7 +739,18 @@ class Real:
                 await self.close_position(sym, p.get('close_reason') or 'AI_EXIT')
                 continue
             expected = float(p['qty']) * (1 if p['side'] == 'LONG' else -1)
-            if abs(amount - expected) > abs(expected) * 1e-6:
+            if abs(amount - expected) > abs(expected) * 1e-6 and amount * expected > 0:
+                # owner 29.10: everything on the key is the bot's: a size changed by hand is followed (the exchange's
+                # size and entry price, the stop moved to the new size) instead of stopping entries
+                self.store.event('REAL_POSITION_RESIZED', dict(symbol=sym, before=p['qty'], after=abs(amount)))
+                p['qty'] = quantize(abs(amount), p['step'])
+                if float(row.get('entryPrice') or 0) > 0:
+                    p['entry'] = float(row['entryPrice'])
+                p['resized'] = True
+                p.pop('exchange_stop', None)
+                p.pop('uncertain', None)
+            elif abs(amount - expected) > abs(expected) * 1e-6:
+                # the other side now (a one-way position turned over from outside): the bot cannot tell what happened
                 self.disarm(protective=True)
                 p['uncertain'] = True
                 self.note = f'Позиция {sym} изменена не ботом; новые входы остановлены'
@@ -719,6 +764,122 @@ class Real:
             await self.protect(p)
         self.save()
         self.last_sync = time.time()
+
+    async def adopt_unknown(self, rows):
+        """Owner 29.10: the key is the bot's only, so every open position on it is the bot's: one without a record (opened
+        by hand, or by the bot when the order's answer got lost) is taken over. The other side of a coin the bot already
+        holds (hedge mode) is not: one record per coin, so «Запустить» keeps refusing it."""
+        mine = {(s, p['position_side']) for s, p in self.state['positions'].items()}
+        for (sym, ps), row in rows.items():
+            try:
+                amount = float(row.get('positionAmt') or 0)
+            except (TypeError, ValueError):
+                continue
+            if amount and (sym, ps) not in mine and sym not in self.state['positions']:
+                await self.adopt(sym, ps, amount, row)
+
+    async def adopt(self, symbol, position_side, amount, row):
+        await self.refresh_exchange()
+        info = self.exchange.get(symbol)
+        entry = float(row.get('entryPrice') or 0)
+        if not info or entry <= 0:
+            self.store.event('REAL_ADOPT_FAILED', dict(symbol=symbol, why='нет данных биржи по монете' if not info else 'нет цены входа'))
+            return
+        f = {v['filterType']: v for v in info['filters']}
+        lot = f.get('MARKET_LOT_SIZE', f['LOT_SIZE'])
+        if float(lot['stepSize']) <= 0:
+            lot = f['LOT_SIZE']
+        side = 'LONG' if amount > 0 else 'SHORT'
+        now = time.time()
+        opened, order_id = await self.opening_fill(symbol, position_side, amount, now)
+        notional = abs(amount) * entry
+        initial = float(row.get('initialMargin') or 0)
+        margin = float(row.get('isolatedWallet') or 0) or initial or notional / self.limits.leverage
+        leverage = max(1, round(notional / initial)) if initial > 0 else self.limits.leverage
+        stop_pct = self.adopt_stop_pct(symbol, entry, row)
+        s, d = self.settings, 1 if side == 'LONG' else -1
+        stop = entry * (1 - d * stop_pct / 100)
+        decision = dict(target=ADOPT_TARGET, recipe=ADOPT_TARGET, version=ADOPT_VERSION, adopted=True,
+                        t=opened or now - ADOPT_LOOKBACK_S, expected_pct=None, stop_pct=stop_pct)
+        p = dict(account='REAL', symbol=symbol, side=side, qty=quantize(abs(amount), lot['stepSize']), entry=entry,
+                 opened=decision['t'], entry_order_id=order_id, margin=margin, leverage=leverage,
+                 stop_pct=stop_pct, position_side=position_side, stop=stop, initial_stop=stop,
+                 be_trigger=entry * (1 + d * stop_pct / 100 * s.be_r()), be_stop=entry * (1 + d * s.round_trip_cost()),
+                 be_on=False, tick=f['PRICE_FILTER']['tickSize'], step=lot['stepSize'], best=entry, worst=entry,
+                 decision=decision, unrealized=float(row.get('unRealizedProfit') or 0), adopted=now,
+                 opened_known=opened is not None)
+        self.state['positions'][symbol] = p
+        self.save()
+        self.store.event('REAL_ADOPTED', p)
+        self.note = f'Позиция {symbol.removesuffix("USDT")} без записи бота подхвачена: стоп на бирже, закрывает ИИ выхода' + \
+            ('' if opened is not None else ' (время открытия не найдено: закроется как после 60 минут)')
+        if self.on_adopt:
+            self.on_adopt(symbol)
+        for attempt in (1, 2):
+            try:
+                await self.protect(p)
+                break
+            except LiveError as exc:
+                self.store.event('REAL_PROTECTION_FAILURE', dict(symbol=symbol, attempt=attempt, error=str(exc)))
+        else:
+            self.disarm()
+            self.note = f'Биржа не подтвердила стоп подхваченной позиции {symbol}: она закрыта, новые входы остановлены'
+            await self.close_position(symbol, 'PROTECTION_FAILURE')
+            return
+        if symbol in self.state['positions'] and p.get('guard'):
+            await self.cancel_foreign_orders(p)
+
+    async def opening_fill(self, symbol, position_side, amount, now):
+        """Time and order of the fill that opened the current position: going back through the fills, the latest one
+        from which on they add up to the position (the account was flat right before it). (None, None) if not found."""
+        try:
+            fills = await self.client.call('GET', '/fapi/v1/userTrades', dict(
+                symbol=symbol, startTime=int((now - ADOPT_LOOKBACK_S) * 1000), limit=1000))
+        except LiveError:
+            return None, None
+        fills = sorted((r for r in fills if r.get('positionSide', 'BOTH') == position_side), key=lambda r: r.get('time', 0))
+        want, run = Decimal(str(amount)), Decimal(0)
+        for r in reversed(fills):
+            run += Decimal(str(r['qty'])) * (1 if r['side'] == 'BUY' else -1)
+            if run == want:
+                return float(r['time']) / 1000, r['orderId']
+        return None, None
+
+    def adopt_stop_pct(self, symbol, entry, row):
+        """Stop of a position taken over: the «Скальп 15» rule (scalp_stop_atr15 x ATR15, scalp_stop_min_pct ..
+        scalp_stop_max_pct) from the engine, scalp_stop_max_pct while the coin's history is not loaded; always inside
+        the liquidation price (a position opened by hand may have another leverage)."""
+        s = self.settings
+        pct = None
+        if self.stop_hint:
+            try:
+                pct = self.stop_hint(symbol)
+            except Exception:
+                pct = None
+        if pct is None or not pct == pct or pct <= 0:
+            pct = s.scalp_stop_max_pct
+        liq = float(row.get('liquidationPrice') or 0)
+        if liq > 0:
+            pct = min(pct, 0.8 * 100 * abs(entry - liq) / entry)
+        return round(pct, 3)
+
+    async def cancel_foreign_orders(self, p):
+        """Orders on the coin that are not the bot's (e.g. a stop set by hand in the app before the bot took the position
+        over): cancelled once the bot's own stop is confirmed, so the bot alone manages it and «Запустить» is not refused."""
+        gone = []
+        try:
+            for r in await self.client.call('GET', '/fapi/v1/openOrders', {'symbol': p['symbol']}):
+                if r.get('symbol', p['symbol']) == p['symbol']:
+                    await self.client.call('DELETE', '/fapi/v1/order', dict(symbol=p['symbol'], orderId=r['orderId']))
+                    gone.append(r.get('type', 'ORDER'))
+            for r in await self.client.call('GET', '/fapi/v1/openAlgoOrders'):
+                if r.get('symbol') == p['symbol'] and r.get('clientAlgoId') != p['guard']:
+                    await self.cancel_algo(r['clientAlgoId'])
+                    gone.append(r.get('orderType') or r.get('type') or 'STOP')
+        except LiveError as exc:
+            self.store.event('REAL_ADOPT_ORDERS_LEFT', dict(symbol=p['symbol'], error=str(exc)[:200]))
+        if gone:
+            self.store.event('REAL_ADOPT_ORDERS_CANCELLED', dict(symbol=p['symbol'], orders=gone))
 
     async def book_close(self, p, now):
         fills = await self.client.call('GET', '/fapi/v1/userTrades',
@@ -749,7 +910,8 @@ class Real:
             funding = sum(float(r['income']) for r in income if r.get('asset') == 'USDT')
         except LiveError:
             pass
-        exits = [r for r in fills if r['orderId'] != p['entry_order_id']]
+        # closing side, not «every order but the entry»: a position taken over or resized by hand has several entry orders
+        exits = [r for r in fills if r['side'] == ('SELL' if p['side'] == 'LONG' else 'BUY')]
         qty = sum(float(r['qty']) for r in exits)
         exit_price = sum(float(r['price']) * float(r['qty']) for r in exits) / qty if qty else None
         reason = p.get('close_reason') or self.closed_by(p, exit_price)
