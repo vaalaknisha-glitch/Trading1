@@ -25,7 +25,9 @@ liquidations and premium forced in (BOOK_MIN_FINITE; recorded since 26.10, empty
 scalp_book_test_hours, paper accounts B7 / B14 from scalp_book_min_pred_pct, never for real.
 
 Every scalp_train_every_s (2 h, owner 29.10; was 30 min); no extra training because nothing traded. The models are checked on the last
-scalp_test_hours that the checking models did not see (report only: the fresh models always go live).
+scalp_test_hours that the checking models did not see. Exit AI champion (owner 29.10): the fresh exit AI goes live only
+when its checking model beats the working one's checking model on the same check trades by EXIT_CHAMPION_MARGIN % per
+trade, with at least EXIT_CHAMPION_PER_DAY trades per day of the test; otherwise the working exit AI stays (exit_champion).
 
 Run: python -m backend.vivaly.train   (the scanner starts it; Settings.entry_mode 'scalp15' runs this module)
 """
@@ -58,6 +60,8 @@ EXIT_HELD_LOSS_MULT = 1.0
 EXIT_STOP_MULT = 3.0
 EXIT_MIN_TRADES = 1000       # fewer entries >= scalp_min_pred_pct in the window: the best predictions fill up to this many cards
 EXIT_MAX_TRADES = 4000       # at most this many trades (x 59 minutes) for the exit AI (memory / time)
+EXIT_CHAMPION_MARGIN = 0.1   # owner 29.10: a new exit AI replaces the working one only when its check mean is this much better
+EXIT_CHAMPION_PER_DAY = 5    # ... on at least this many check trades per day of the test (48 h: 10)
 LABEL_CLIP = (-30.0, 20.0)
 ROUNDS = 300
 KEEP = 24                    # model folders kept (one per 2 h = two days; was 96 at two a hour)
@@ -405,6 +409,33 @@ def exit_check(cards, booster, names):
                 minutes=round(float(np.median(minute)), 1))
 
 
+def exit_champion(tcards, new, champ, settings):
+    """owner 29.10: does the fresh exit AI replace the working one? tcards: the check trades (exit_cards of the best
+    version's test trades); new: exit_check of the fresh checking exit AI on them; champ: the working models (load()) or
+    None. Both checking models learned only cards before their own test, so neither saw these trades (the champion's
+    working model did see most of them: that is why its checking model is compared). Returns dict(kept, reason,
+    min_trades, new, old, from, version)."""
+    need = int(np.ceil(EXIT_CHAMPION_PER_DAY * settings.scalp_test_hours / 24))
+    out = dict(kept=False, min_trades=need, margin=EXIT_CHAMPION_MARGIN, new=new or dict(trades=0), old=None)
+    if not champ or champ.get('exit') is None:
+        return dict(out, reason='нет действующего ИИ выхода')
+    out.update({'from': champ['meta'].get('exit_from') or champ['id'],
+                'version': champ['meta'].get('exit_version') or champ.get('version')})
+    if champ.get('exit_check') is None:
+        return dict(out, reason='у действующего ИИ выхода нет проверочной модели (обучен до правила чемпиона)')
+    old = exit_check(tcards, champ['exit_check'], champ['meta']['exit_check_names']) if tcards is not None else dict(trades=0)
+    out['old'] = old
+    if not (new or {}).get('trades'):
+        return dict(out, kept=True, reason='нет проверки: остаётся действующий')
+    if not old.get('trades'):
+        return dict(out, reason='действующий не может посчитать эти сделки (нет его признаков)')
+    if new['trades'] < need:
+        return dict(out, kept=True, reason=f"мало сделок в проверке ({new['trades']} < {need}): остаётся действующий")
+    if round(new['ai'] - old['ai'], 6) >= EXIT_CHAMPION_MARGIN:          # rounded: 0.30 - 0.20 is 0.0999... in floats
+        return dict(out, reason=f"новый лучше на {new['ai'] - old['ai']:.2f} % на сделку")
+    return dict(out, kept=True, reason=f"новый не лучше на {EXIT_CHAMPION_MARGIN} % ({new['ai'] - old['ai']:+.2f} %): остаётся действующий")
+
+
 class ExitHold:
     """Test trades held like the bot holds them (owner 29.10): open until the exit AI's first minute (from
     EXIT_MIN_CLOSE_MIN) with a prediction below 0 (closed at that minute's close), the stop, or minute EXIT_MAX_MIN. data: the test Data (every minute), whose
@@ -527,9 +558,10 @@ def champion_info():
         return {}
 
 
-def save(entries, exit_, meta, book=None):
+def save(entries, exit_, meta, book=None, exit_check_=None):
     """entries: days -> entry booster (one per version); meta['entries']: days -> its feature names. book: the B versions
-    (days -> booster, owner 29.10), meta['book_entries']: their feature names."""
+    (days -> booster, owner 29.10), meta['book_entries']: their feature names. exit_check_: the exit AI's checking model
+    (owner 29.10, the exit champion compares it), meta['exit_check_names']."""
     stamp = time.strftime('%Y%m%d-%H%M%S', time.gmtime())
     folder = FOLDER / stamp
     folder.mkdir(parents=True, exist_ok=True)
@@ -539,6 +571,8 @@ def save(entries, exit_, meta, book=None):
         booster.save_model(str(folder / f'entry_b{d}.txt'))
     if exit_ is not None:
         exit_.save_model(str(folder / 'exit.txt'))
+    if exit_check_ is not None:
+        exit_check_.save_model(str(folder / 'exit_check.txt'))
     old = champion_info()
     n = int(old.get('n') or 0) + 1
     meta = {**meta, 'id': stamp, 'version': f'v{n}', 'target': TARGET, 'target_title': TITLE}
@@ -556,7 +590,7 @@ def save(entries, exit_, meta, book=None):
 
 def load():
     """The working «Скальп 15» models: dict(id, entries {days: booster}, book {days: booster} (the B versions), exit,
-    meta, version) or None."""
+    exit_check (its checking model, None before 29.10), meta, version) or None."""
     import lightgbm as lgb
     info = champion_info()
     if not info.get('id'):
@@ -564,11 +598,14 @@ def load():
     folder = FOLDER / info['id']
     meta = json.loads((folder / 'meta.json').read_text(encoding='utf8'))
     exit_ = lgb.Booster(model_file=str(folder / 'exit.txt')) if (folder / 'exit.txt').exists() else None
+    check = folder / 'exit_check.txt'
+    exit_check_ = lgb.Booster(model_file=str(check)) if check.exists() and meta.get('exit_check_names') else None
     meta['entries'] = {int(d): names for d, names in meta['entries'].items()}     # JSON keys are text
     entries = {d: lgb.Booster(model_file=str(folder / f'entry_d{d}.txt')) for d in meta['entries']}
     meta['book_entries'] = {int(d): names for d, names in (meta.get('book_entries') or {}).items()}
     book = {d: lgb.Booster(model_file=str(folder / f'entry_b{d}.txt')) for d in meta['book_entries']}
-    return dict(id=info['id'], entries=entries, book=book, exit=exit_, meta=meta, version=info.get('version'))
+    return dict(id=info['id'], entries=entries, book=book, exit=exit_, exit_check=exit_check_, meta=meta,
+                version=info.get('version'))
 
 
 def last_report():
@@ -726,7 +763,12 @@ def run(settings=None, store=None, now=None, universe=None):
     # 4. exit AI: cards, a checking model on the cards before the test, the working one on all of them
     train.progress('exit', 0, n_exit, 'карточки ИИ выхода (минуты 1–59)')
     cards = exit_cards(data, trades, settings)
-    exit_ = exit_names = None
+    exit_ = exit_names = ebooster = enames = None
+    try:
+        champ = load()
+    except Exception as e:                     # a broken folder: no champion, the fresh exit AI goes live
+        champ, report['exit_champion_error'] = None, repr(e)
+    decision = None
     if cards is not None and len(cards['label']) >= 2000:
         report['exit_cards'].update(rows=int(len(cards['label'])))
         train.progress('exit', 1, n_exit, 'проверка ИИ выхода на последних часах')
@@ -740,9 +782,13 @@ def run(settings=None, store=None, now=None, universe=None):
         if before.sum() >= 2000 and tcards is not None:
             sub = {k: (v[before] if isinstance(v, np.ndarray) else v) for k, v in cards.items()}
             ebooster, enames = exit_fit(sub, rng)
-            report['test_exit'] = exit_check(tcards, ebooster, enames)
-            # owner 29.10: every version's 48 h test also held by this exit AI, from the S threshold and above the F one
-            hold = ExitHold(tdata, ebooster, enames, settings)
+            new = exit_check(tcards, ebooster, enames)
+            decision = exit_champion(tcards, new, champ, settings)
+            report['test_exit'] = decision['old'] if decision['kept'] else new
+            hb, hn = ((champ['exit_check'], champ['meta']['exit_check_names']) if decision['kept'] else (ebooster, enames))
+            # owner 29.10: every version's 48 h test also held by this exit AI (the one that trades), from the S threshold
+            # and above the F one
+            hold = ExitHold(tdata, hb, hn, settings)
             rules = [(settings.scalp_min_pred_pct, False)]
             if settings.scalp_free_min_pred_pct is not None:
                 rules.append((settings.scalp_free_min_pred_pct, True))
@@ -754,19 +800,36 @@ def run(settings=None, store=None, now=None, universe=None):
             del hold
         else:
             report['test_exit'] = dict(trades=0, note='мало сделок для проверки')
-        train.progress('exit', 2, n_exit, 'рабочая модель выхода')
-        exit_, exit_names = exit_fit(cards, rng)
+            decision = exit_champion(None, None, champ, settings)
+        if decision['kept']:
+            ebooster = enames = None
+        else:
+            train.progress('exit', 2, n_exit, 'рабочая модель выхода')
+            exit_, exit_names = exit_fit(cards, rng)
     else:
         report['exit_cards'].update(rows=int(len(cards['label'])) if cards is not None else 0)
-        report['exit_note'] = 'мало карточек: выход по стопу и через 60 минут'
+        decision = exit_champion(None, None, champ, settings)
+        if not decision['kept']:
+            report['exit_note'] = 'мало карточек: выход по стопу и через 60 минут'
+    exit_from = None
+    if decision['kept']:                        # owner 29.10: the working exit AI stays (copied into the new folder)
+        exit_, exit_names = champ['exit'], champ['meta'].get('exit_names')
+        ebooster, enames = champ.get('exit_check'), champ['meta'].get('exit_check_names')
+        exit_from = dict(exit_from=decision['from'], exit_version=decision['version'],
+                         exit_trained=champ['meta'].get('exit_trained') or champ['meta'].get('trained'))
+    report['exit_champion'] = decision
     meta = dict(entries=names_of, exit_names=exit_names, trained=time.time(), fit_end=complete, recipe=TARGET,
                 best_test=best, min_pred=settings.scalp_min_pred_pct, hold_min=settings.scalp_hold_min,
                 exit_max_min=EXIT_MAX_MIN, variants=report['variants'], test_exit=report.get('test_exit'),
                 exit_penalty=exit_penalty(), exit_min_close_min=EXIT_MIN_CLOSE_MIN, book_entries=book_names,
-                book_variants=report['book_variants'], book_min_pred=bthr, book_test_hours=bhours, book_since=since)
-    meta = save(entries, exit_, meta, book)
+                book_variants=report['book_variants'], book_min_pred=bthr, book_test_hours=bhours, book_since=since,
+                exit_check_names=enames if ebooster is not None else None, exit_champion=decision,
+                **(exit_from or {}))
+    meta = save(entries, exit_, meta, book, ebooster)
     report.update(model=meta['id'], version=meta['version'])
     timing['exit'] = round(time.time() - started)
     report['timing'] = timing
     report['result'] = f"модель {meta['version']} в работе: версии {', '.join([f'{d} дн.' for d in entries] + [f'{d} дн. + стакан' for d in book])}"
+    if decision['kept']:
+        report['result'] += f"; ИИ выхода остался от {decision['version']}"
     return finish(report)
