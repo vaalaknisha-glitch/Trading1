@@ -57,6 +57,7 @@ EXIT_MAX_TRADES = 4000       # at most this many trades (x 59 minutes) for the e
 LABEL_CLIP = (-30.0, 20.0)
 ROUNDS = 300
 KEEP = 96                    # model folders kept (two a hour = two days)
+PREDICT_ROWS = 50_000         # rows per piece when an entry model predicts many rows (memory)
 PARAMS = dict(train.PARAMS, objective='regression')   # l2: the mean, which is what the money follows
 
 
@@ -211,11 +212,15 @@ def predict(booster, model_names, names, matrix, stop):
         return None
     if not len(matrix):
         return np.empty((0, 2))
-    base = matrix[:, cols]
     stop = np.asarray(stop, np.float32)[:, None]
-    out = [booster.predict(np.hstack([base, np.full_like(stop, sign), stop]), num_threads=train.threads())
-           for _, sign in SIDES]
-    return np.column_stack(out)
+    out = []
+    # 29.10: in pieces of PREDICT_ROWS (one copy of 250k rows x 480 features is ~460 MB; the PC ran out of memory)
+    for a in range(0, len(matrix), PREDICT_ROWS):
+        base, st = matrix[a:a + PREDICT_ROWS][:, cols], stop[a:a + PREDICT_ROWS]
+        out.append(np.column_stack([booster.predict(np.hstack([base, np.full_like(st, sign), st]),
+                                                    num_threads=train.threads()) for _, sign in SIDES]))
+        del base
+    return np.vstack(out)
 
 
 def portfolio(times, symbols, value, minutes, settings, threshold, above=False):
@@ -418,12 +423,14 @@ class ExitHold:
         if self.cols is None:
             return None
         sym, a, stop = d.symbol[row], int(d.minute[row]), float(d.stop[row])
-        if sym not in self.bars:
+        if sym not in self.bars:             # only the test part of the coin's bars (the warm-up days are ~10x bigger)
             _, raw = d.store.load(sym, *d.span)
-            self.bars[sym] = (raw, fill(raw))
-        raw, x = self.bars[sym]
+            lo = int(self.rows[sym][0][0])
+            self.bars[sym] = (lo, raw[lo:].copy(), fill(raw)[lo:].copy())
+            del raw
+        lo, raw, x = self.bars[sym]
         frac = stop / 100
-        _, clo, best, worst, s, fill_, bad = paths(x, raw, np.array([a]), sign, np.array([frac]), m)
+        _, clo, best, worst, s, fill_, bad = paths(x, raw, np.array([a - lo]), sign, np.array([frac]), m)
         if bad[0]:
             return None
         s, clo, best, worst = int(s[0]), clo[0], best[0], worst[0]

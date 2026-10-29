@@ -160,6 +160,21 @@ def test_test_held_by_the_exit_ai(tmp_path):
     assert res['trades'] <= len(r) // 2 // 20 + 1
 
 
+def test_entry_predict_in_pieces(monkeypatch):
+    # 29.10: the PC ran out of memory on one 250k-row copy; pieces give the same predictions
+    rng = np.random.default_rng(0)
+    m = rng.normal(size=(1000, 4)).astype(np.float32)
+    stop = rng.uniform(0.5, 3, 1000)
+    X = np.vstack([np.hstack([m, np.full((1000, 1), sg), stop[:, None]]) for sg in (1.0, -1.0)])
+    y = X[:, 0] + X[:, 4] * X[:, 1]
+    names = ['a', 'b', 'c', 'd'] + scalp.ENTRY_EXTRA
+    monkeypatch.setattr(scalp, 'ROUNDS', 20)
+    booster = scalp.fit(X, y, names)
+    whole = scalp.predict(booster, names, names[:4], m, stop)
+    monkeypatch.setattr(scalp, 'PREDICT_ROWS', 300)
+    assert np.allclose(scalp.predict(booster, names, names[:4], m, stop), whole) and whole.shape == (1000, 2)
+
+
 def test_scalp_run_end_to_end(tmp_path, monkeypatch):
     monkeypatch.setattr(scalp, 'FOLDER', tmp_path / 'models' / 'scalp')
     monkeypatch.setattr(scalp, 'REPORT', tmp_path / 'scalp_training.json')
