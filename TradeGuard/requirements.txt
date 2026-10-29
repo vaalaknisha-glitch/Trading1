@@ -14,3 +14,7 @@ structlog
 pytest
 pytest-asyncio
 tzdata
+numpy
+scipy
+lightgbm
+matplotlib
