@@ -182,9 +182,12 @@ function scalpAccounts(s){
       <span title="С 00:00 по времени компьютера">Сегодня</span><b>${sgn(today.pnl)} USDT · ${deals(today.trades)}</b>
       <span>Открыто</span><b>${a.positions.length} из ${st.max_positions}${a.positions.length?' · '+sgn(a.unrealized)+' USDT':''}</b></div></div>`;};
   const hasF=days.some(d=>A['F'+d]);
+  // owner 29.10: margin and leverage once per column, so «% от маржи» can be read (the same for all 7 / 14 / 30)
+  const size=k=>{const st=(days.map(d=>A[k+d]).find(Boolean)||{}).settings;
+    return st?`<div class="muted">каждый счёт: маржа ${n(st.margin,0)} USDT на сделку, плечо ${n(st.leverage,0)}x (позиция ${n(st.margin*st.leverage,0)} USDT), до ${st.max_positions} сделок сразу, всего ${n(st.margin*st.max_positions,0)} USDT</div>`:'';};
   $('accounts').className='sgrid'+(hasF?'':' one');
-  $('accounts').innerHTML=`<div class="sc-t">Вход при прогнозе от ${set.scalp_min_pred_pct>0?'+':''}${n(set.scalp_min_pred_pct??0.5,1)} %<div class="muted">бумага${set.scalp_real_versions==='fixed'?`, реал входит так же, как ${'S'+rd}`:allReal(s)?'':', по ним выбирается лучшая версия'} · нажмите окошко, чтобы увидеть его сделки ниже</div></div>`+
-    (hasF?`<div class="sc-t">Вход при прогнозе выше ${n(set.scalp_free_min_pred_pct||0,1)} %<div class="muted">те же версии, только бумага, на реал не влияют</div></div>`:'')+
+  $('accounts').innerHTML=`<div class="sc-t">Вход при прогнозе от ${set.scalp_min_pred_pct>0?'+':''}${n(set.scalp_min_pred_pct??0.5,1)} %<div class="muted">бумага${set.scalp_real_versions==='fixed'?`, реал входит так же, как ${'S'+rd}`:allReal(s)?'':', по ним выбирается лучшая версия'} · нажмите окошко, чтобы увидеть его сделки ниже</div>${size('S')}</div>`+
+    (hasF?`<div class="sc-t">Вход при прогнозе выше ${n(set.scalp_free_min_pred_pct||0,1)} %<div class="muted">те же версии, только бумага, на реал не влияют</div>${size('F')}</div>`:'')+
     days.map(d=>one('S'+d)+(hasF?one('F'+d):'')).join('');
 }
 // owner 27.10: the exit forecast horizon follows the exit goal at work (was always «4 ч»)
