@@ -559,13 +559,29 @@ BREADTH = (5, 15)
 CROSS = ('m60_ret_1', 'm240_ret_1', 'ret_1440', 'm5_vol_z', 'm60_rsi_14', 'funding_rate', 'oi_chg_60', 'm60_atr_14')
 
 
-def cross_section(names, matrix, groups):
-    """Rank of a coin among all coins at the same decision time (0..1) and market breadth.
-    groups: array of decision times, one per row."""
+def _cross_cols(names):
     idx = {n: names.index(n) for n in CROSS if n in names}
     # owner 28.10 («Скальп 15»): market breadth also over the last 5 and 15 minutes (share of coins up, mean move)
     fast = [(k, names.index(f'm{k}_ret_1')) for k in BREADTH if f'm{k}_ret_1' in names]
-    extra = np.full((len(matrix), len(idx) + 2 + 2 * len(fast)), np.nan, dtype=np.float32)
+    return idx, fast
+
+
+def cross_width(names):
+    """Number of columns cross_section adds."""
+    idx, fast = _cross_cols(names)
+    return len(idx) + 2 + 2 * len(fast)
+
+
+def cross_section(names, matrix, groups, inplace=False):
+    """Rank of a coin among all coins at the same decision time (0..1) and market breadth.
+    groups: array of decision times, one per row. inplace (owner 29.10, memory): matrix already has the
+    cross_width(names) columns after the features, they are filled in (no second copy of the whole matrix)."""
+    idx, fast = _cross_cols(names)
+    if inplace:
+        extra = matrix[:, len(names):]
+        extra[:] = np.nan
+    else:
+        extra = np.full((len(matrix), cross_width(names)), np.nan, dtype=np.float32)
     order = np.argsort(groups, kind='stable')
     g = groups[order]
     cuts = np.r_[0, np.flatnonzero(np.diff(g)) + 1, len(g)]
@@ -592,4 +608,4 @@ def cross_section(names, matrix, groups):
                 extra[rows, len(idx) + 3 + 2 * j] = v[ok].mean()
     new = [f'xs_rank_{n}' for n in idx] + ['xs_breadth_60', 'xs_mean_ret_60'] + \
           [f'xs_{w}_{k}' for k, _ in fast for w in ('breadth', 'mean_ret')]
-    return names + new, np.hstack([matrix, extra])
+    return names + new, matrix if inplace else np.hstack([matrix, extra])
