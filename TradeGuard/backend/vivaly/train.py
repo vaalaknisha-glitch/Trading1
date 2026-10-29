@@ -27,7 +27,7 @@ import time
 import numpy as np
 from .bars import BarStore, fill, C
 from .config import HOME, STOP_GRID_PCT, Settings
-from . import features, labels, universe
+from . import features, labels, procs, universe
 
 MODELS = HOME / 'models'
 RECIPE_MODELS = MODELS / 'recipes'
@@ -168,6 +168,7 @@ _SHARED = {}     # in a coin_map process: path of the last call's shared argumen
 def _in_pool():
     global _IN_POOL
     _IN_POOL = True
+    procs.die_with_parent()      # owner 29.10: a crashed or stopped trainer leaves no processes behind
 
 
 def _call(fn, item, path):
@@ -191,6 +192,7 @@ def coin_map(fn, items, *shared):
     import tempfile
     from concurrent.futures import ProcessPoolExecutor
     if _POOL is None:
+        procs.one_blas_thread()
         _POOL = ProcessPoolExecutor(threads(), initializer=_in_pool)
     _CALLS[0] += 1
     fd, path = tempfile.mkstemp(suffix='.pkl', prefix=f'vivaly_shared_{os.getpid()}_{_CALLS[0]}_')
