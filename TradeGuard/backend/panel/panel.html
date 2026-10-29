@@ -399,9 +399,9 @@ function renderSum(){
   $('#sumSet').innerHTML=v&&v.scalp?[
     it('Монеты',`топ-${S.universe_size} по волатильности${S.min_turnover_usdt?`, оборот от ${num(S.min_turnover_usdt/1e6,0)} млн USDT в сутки`:''}, в листинге от ${S.min_listing_days} дн.`),
     it('Цель ИИ входа',`«Скальп 15»: итог сделки через ${S.scalp_hold_min} мин после комиссий`),
-    it('Порог входа',`прогноз от ${S.scalp_min_pred_pct>0?'+':''}${num(S.scalp_min_pred_pct,1)} %, каждую минуту`),
+    it('Порог входа',`счета S — прогноз от ${S.scalp_min_pred_pct>0?'+':''}${num(S.scalp_min_pred_pct,1)} %${S.scalp_free_min_pred_pct!=null?`, счета F — выше ${num(S.scalp_free_min_pred_pct,1)} %`:''}, каждую минуту`),
     it('Стоп',`${num(S.scalp_stop_atr15,0)} ATR(15м), от ${num(S.scalp_stop_min_pct,1)} до ${num(S.scalp_stop_max_pct,0)} %${S.scalp_skip_stop_pct!=null?`, шире ${num(S.scalp_skip_stop_pct,0)} % — без входа`:''}`),
-    it('Бумага',`${(S.scalp_days||[]).length} счёта (${(S.scalp_days||[]).join(' / ')} дн.), на каждом до ${S.scalp_positions} сделок, ${num(S.scalp_leverage,0)}x, по ${num(S.scalp_paper_deposit*S.scalp_deposit_share,0)} USDT маржи`),
+    it('Бумага',`${(S.scalp_days||[]).length*(S.scalp_free_min_pred_pct!=null?2:1)} счетов (${(S.scalp_days||[]).join(' / ')} дн.${S.scalp_free_min_pred_pct!=null?', S и F':''}), на каждом до ${S.scalp_positions} сделок, ${num(S.scalp_leverage,0)}x, по ${num(S.scalp_paper_deposit*S.scalp_deposit_share,0)} USDT маржи`),
     it('Реал',S.scalp_real_versions==='fixed'?`только версия ${S.scalp_real_days} дн., прогноз от ${S.scalp_real_min_pred_pct>0?'+':''}${num(S.scalp_real_min_pred_pct,1)} %, ваши настройки реала`
       :S.scalp_real_versions==='all'?`все версии, прогноз выше ${num(S.scalp_real_min_pred_pct,1)} %, на монете одна сделка`
       :`лучшая версия по бумаге: ${S.scalp_pick_min_trades}+ сделок, смена при перевесе от ${num(S.scalp_pick_margin_pct,0)} % депозита, окно ${num((S.scalp_pick_window_h||72)/24,0)} дня`),

@@ -1,18 +1,19 @@
 """The running bot: data -> features -> entry AI (side + stop) -> paper accounts -> exit AI, hourly training."""
 import asyncio
 import json
+import multiprocessing
 import os
 import subprocess
 import sys
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 import numpy as np
 from .bars import BarStore, C, COLS, fill
 from .config import HOME, ROOT, STOP_GRID_PCT, Settings, liquidation_distance
 from .feed import Feed
 from .paper import Paper, Store
 from .real import Real
-from . import features, labels, scalp, train, universe
+from . import features, labels, rowpool, scalp, train, universe
 
 MINUTE = 60
 
@@ -30,8 +31,17 @@ class Ring:
     def __init__(self, size, times, rows):
         self.size = size
         self.cap = size + 1440
-        self.t = np.zeros(self.cap, dtype=np.int64)
-        self.x = np.full((self.cap, len(COLS)), np.nan)
+        # owner 29.10: the arrays live in shared memory, so the feature processes read them without a copy through a
+        # pipe (rowpool.py); plain arrays if shared memory is not available
+        try:
+            self.shared = rowpool.SharedRing(self.cap)
+            self.t, self.x = self.shared.t, self.shared.x
+            self.t[:] = 0
+            self.x[:] = np.nan
+        except OSError:
+            self.shared = None
+            self.t = np.zeros(self.cap, dtype=np.int64)
+            self.x = np.full((self.cap, len(COLS)), np.nan)
         n = min(len(times), size)
         self.t[:n], self.x[:n] = times[-n:], rows[-n:]
         self.n = n
@@ -54,6 +64,8 @@ class Ring:
     def _push(self, t, row):
         if self.n == self.cap:
             keep = self.size
+            if self.shared is not None:
+                self.shared.gen[0] += 1         # a worker copying right now drops this coin for the round
             self.t[:keep], self.x[:keep] = self.t[self.n - keep:self.n].copy(), self.x[self.n - keep:self.n].copy()
             self.n = keep
         self.t[self.n], self.x[self.n] = t, row
@@ -62,6 +74,17 @@ class Ring:
     def view(self):
         a = max(0, self.n - self.size)
         return self.t[a:self.n].copy(), self.x[a:self.n].copy()
+
+    def spec(self):
+        """Where a feature process finds the minutes (rowpool.copy); None without shared memory."""
+        if self.shared is None:
+            return None
+        return self.shared.shm.name, self.cap, self.n, self.size, int(self.shared.gen[0])
+
+    def __del__(self):
+        shared, self.t, self.x = getattr(self, 'shared', None), None, None
+        if shared is not None:
+            shared.close()
 
 
 class Engine:
@@ -92,6 +115,7 @@ class Engine:
         self.last_exit = dict(t=None, decisions=[])
         self.training = dict(running=False, last_start=None, last_report=None)
         self.pool = ThreadPoolExecutor(max_workers=max(2, min(4, (os.cpu_count() or 2))))
+        self.procs = None                  # feature processes of the entry round (market_rows), started on first use
         self.errors: dict[str, str] = {}
         self.repaired = dict(coins=0, last=None)       # minutes reloaded from REST after stream drops (gap_repair)
         self.started = time.time()
@@ -458,15 +482,7 @@ class Engine:
         ring = self.rings.get(sym)
         if ring is None:
             return None
-        t, x = ring.view()
-        out = np.full(len(times), np.nan)
-        pos = (times - t[0]) // MINUTE
-        ok = (pos >= 0) & (pos < len(t))
-        out[ok] = x[pos[ok], C['close']]
-        known = np.isfinite(out)
-        idx = np.where(known, np.arange(len(out)), 0)
-        np.maximum.accumulate(idx, out=idx)
-        return out[idx]
+        return rowpool.ref_close(*ring.view(), times)
 
     def market_row(self, sym):
         ring = self.rings[sym]
@@ -475,6 +491,38 @@ class Engine:
             return None
         names, m = features.compute(t, x, [len(t) - 1], self.ref('BTCUSDT', t), self.ref('ETHUSDT', t))
         return names, m[0], float(x[-1, C['close']]), int(t[-1])
+
+    def start_feature_processes(self):
+        """The feature processes (spawn, as on Windows: a fork of the running scanner with its threads and sockets is
+        not safe on Linux); each one imports the feature code at once, not in the first entry round."""
+        n = self.settings.feature_processes
+        self.procs = ProcessPoolExecutor(max_workers=n, mp_context=multiprocessing.get_context('spawn'))
+        for _ in range(n):
+            self.procs.submit(rowpool.warm)
+
+    async def market_rows(self, coins):
+        """Features of the coins' last minute for the entry round. Owner 29.10 (audit П4): in
+        Settings.feature_processes processes (rowpool.py: ~14 s in 4 threads before); the threads stay as the fallback
+        (no shared memory, feature_processes 0, or the processes failed: then the next round starts them again)."""
+        loop = asyncio.get_running_loop()
+        n = self.settings.feature_processes
+        specs = [self.rings[s].spec() for s in coins]
+        if n and coins and all(specs):
+            try:
+                if getattr(self, 'procs', None) is None:
+                    self.start_feature_processes()
+                ref = lambda sym: self.rings[sym].spec() if sym in self.rings else None
+                btc, eth = ref('BTCUSDT'), ref('ETHUSDT')
+                rows = await asyncio.gather(*(loop.run_in_executor(self.procs, rowpool.shared_row, sp, btc, eth)
+                                              for sp in specs))
+                self.errors.pop('features', None)
+                return rows
+            except Exception as exc:
+                self.errors['features'] = 'процессы признаков: ' + type(exc).__name__ + ': ' + str(exc)[:120]
+                procs, self.procs = self.procs, None
+                if procs is not None:
+                    procs.shutdown(wait=False, cancel_futures=True)
+        return await asyncio.gather(*(loop.run_in_executor(self.pool, self.market_row, s) for s in coins))
 
     async def decide(self, boundary):
         """Entry round on a closed 5-minute boundary."""
@@ -519,8 +567,7 @@ class Engine:
                 self.errors['quotes'] = type(exc).__name__ + ': ' + str(exc)[:160]
         timing['quotes_s'] = lap()
         retired = await self.retire_old_trades()
-        loop = asyncio.get_running_loop()
-        rows = await asyncio.gather(*(loop.run_in_executor(self.pool, self.market_row, s) for s in coins))
+        rows = await self.market_rows(coins)
         got = [(s, r) for s, r in zip(coins, rows) if r is not None]
         timing['features_s'] = lap()
         info = dict(late_candles=late_n, rest_candles=late_n - len([s for s in late if self.rings[s].last != boundary - MINUTE]),
@@ -1151,6 +1198,11 @@ class Engine:
             await asyncio.sleep(30)
 
     async def run(self):
+        if self.settings.feature_processes:
+            try:
+                self.start_feature_processes()
+            except Exception as exc:                  # the entry round falls back to threads (market_rows)
+                self.errors['features'] = 'процессы признаков: ' + type(exc).__name__ + ': ' + str(exc)[:120]
         tasks = [self.universe_loop(), self.fill_history(), self.clockwork(), self.trainer_loop(), self.flusher(),
                  self.status_loop(), self.real.loop(), self.gap_repair()]
         await asyncio.gather(*tasks)

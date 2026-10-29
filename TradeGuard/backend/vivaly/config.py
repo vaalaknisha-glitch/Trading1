@@ -99,6 +99,9 @@ class Settings(BaseModel):
     # % of the deposit per day (deposit = 10 equal positions); a recipe replaces the current one when better by this
     switch_margin_day_pct: float = 0.1
     history_days: int = 21               # minutes kept in memory per coin (4h indicators need ~9 days)
+    # Owner 29.10 (audit П4): the entry round computes the coins' features in this many processes (PC: 12 logical CPUs;
+    # training runs beside it every 30 min). 4 threads took ~14 s after the minute close. 0 = threads as before.
+    feature_processes: int = Field(8, ge=0, le=32)
     history_parallel: int = 8            # coins loaded at once after a restart (until 27.10 one at a time: ~5 min)
     # Owner 26.10: also train on long history (other market regimes): a year is downloaded in the background in
     # 30-day steps after the normal history; variants 60 ... 360 days join as their history arrives, retrain every
