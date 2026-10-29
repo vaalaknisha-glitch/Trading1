@@ -1435,16 +1435,20 @@ def test_training_progress_expects_the_median_of_recent_runs(tmp_path, monkeypat
     assert 'done' not in p['phases']['exit'] and p['expected']['runs'] == 6
 
 
-def test_archive_oi_moves_earlier_live_stays():
+def test_archive_rows_move_later_live_stays():
     from backend.vivaly import features
     rows = np.full((40, len(COLS)), np.nan)
-    rows[5::5, C['oi_value']] = np.arange(1.0, 8.0)          # archive grid: lone rows every 5 minutes
-    rows[30:, C['oi_value']] = 50.0                          # live minutes: a value every minute
-    out = features.archive_oi_earlier(rows.copy(), 4)
+    rows[0:30:5, C['oi_value']] = np.arange(1.0, 7.0)        # archive grid: lone rows every 5 minutes (0, 5 .. 25)
+    rows[0:30:5, C['top_pos_ratio']] = 2.0
+    rows[32:, C['oi_value']] = 50.0                          # live minutes: a value every minute
+    out = features.archive_rows_later(rows.copy(), 5)
     oi = out[:, C['oi_value']]
-    assert oi[1] == 1 and np.isnan(oi[5]) and oi[21] == 5 and np.isnan(oi[25])
-    assert (oi[30:] == 50).all()                             # live untouched, never overwritten
-    assert np.isfinite(oi).sum() == np.isfinite(rows[:, C['oi_value']]).sum()
+    assert np.isnan(oi[0]) and oi[5] == 1 and oi[25] == 5 and oi[30] == 6
+    assert (oi[32:] == 50).all()                             # live untouched, never overwritten
+    assert out[5, C['top_pos_ratio']] == 2 and np.isnan(out[0, C['top_pos_ratio']])
+    end = features.archive_rows_later(rows[:28].copy(), 5)   # the row of minute 25 belongs past the window end
+    assert end[25, C['oi_value']] == 5 and 6 not in end[:, C['oi_value']]
+    assert features.archive_rows_later(rows.copy(), -4)[1, C['oi_value']] == 2
 
 
 def test_oi_chg5_same_on_5_and_6_minute_steps():

@@ -2,9 +2,10 @@
 Trains «Скальп 15» entry models like scalp.run (versions 7/14/30 days, rows every 4 min) on the days before a 48 h
 test window and trades the test like the bot (every minute), for four OI variants:
   V0 now: archive OI as stamped, oi_chg_5 = 5 rows back (the code in work until this PR)
-  V1 shift: archive OI 4 min earlier
-  V2 distinct: oi_chg_5 = change between the last two different values
-  V3 both: V1 + V2 (the PR)
+  V1: archive OI 4 min earlier          V2: oi_chg_5 = change between the last two different values
+  V3: V1 + V2
+  V4: archive OI / ratios 5 min LATER (the measured fix: the archive stamps rows 5 min early)
+  V5: V4 + V2 (the PR)
 Usage: python oi_variants.py <TradeGuard dir with the PR code> <bot data dir, e.g. C:/Trading/TradeGuard/data/vivaly> <out dir> <variant> [shift_min]
 The features module of <TradeGuard dir> must contain OI_ARCHIVE_SHIFT_MIN / OI_CHG5_DISTINCT (the PR's features.py),
 pass the folder of a copy that has it; the bot's own files are only read."""
@@ -14,14 +15,15 @@ from concurrent.futures import ProcessPoolExecutor
 ROOT, DATA, OUT, VAR = sys.argv[1:5]
 SHIFT = int(sys.argv[5]) if len(sys.argv) > 5 else 4
 sys.path.insert(0, ROOT)
-VARIANTS = {'V0': (0, False), 'V1': (SHIFT, False), 'V2': (0, True), 'V3': (SHIFT, True)}
+# (minutes later, distinct oi_chg_5); the shift argument is ignored since V4/V5
+VARIANTS = {'V0': (0, False), 'V1': (-4, False), 'V2': (0, True), 'V3': (-4, True), 'V4': (5, False), 'V5': (5, True)}
 WORKERS = 6
 
 
 def init(shift, distinct):
     from backend.vivaly import features, train
     train._in_pool()
-    features.OI_ARCHIVE_SHIFT_MIN, features.OI_CHG5_DISTINCT = shift, distinct
+    features.ARCHIVE_LATER_MIN, features.OI_CHG5_DISTINCT = shift, distinct
 
 
 def main():
@@ -32,7 +34,7 @@ def main():
     from backend.vivaly.config import Settings
     universe.PATH = Path(DATA) / 'universe_history.json'   # read only
     shift, distinct = VARIANTS[VAR]
-    features.OI_ARCHIVE_SHIFT_MIN, features.OI_CHG5_DISTINCT = shift, distinct
+    features.ARCHIVE_LATER_MIN, features.OI_CHG5_DISTINCT = shift, distinct
     train.progress = lambda *a, **k: None          # never touch the panel's training progress
     train.threads = lambda: WORKERS
     train._POOL = ProcessPoolExecutor(WORKERS, initializer=init, initargs=(shift, distinct))

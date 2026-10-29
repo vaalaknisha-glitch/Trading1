@@ -144,32 +144,37 @@ def _profile(c, qv, i, n=1440, bins=48):
     return c[i] / poc - 1, (c[i] - val) / (vah - val) if vah > val else NAN
 
 
-# owner 29.10 (audit П1): an archive OI row (Binance daily metrics, one row every 5 minutes) holds the value the bot's REST
-# snapshot already sees about this many minutes earlier, so on archive days the model saw OI late compared with live
-# trading. compute() moves such rows earlier by this much (measured on the PC 29.10: _research/oi_timing_2026-10-29).
-OI_ARCHIVE_SHIFT_MIN = 4
+# owner 29.10 (audit П1, measured on the PC 29.10: _research/oi_timing_2026-10-29): the Binance daily metrics archive
+# stamps each 5-minute row 5 minutes EARLY. Its row T equals the openInterestHist row T + 5 min to the last digit
+# (288 of 288 rows, 5 coins, 27.10), and an openInterestHist row T is the REST open interest at T (10-s polls, best
+# shift -90..+10 s for 10 coins). So on archive days the model saw OI (and the long/short ratios of the same file)
+# 5 minutes from the future. compute() moves those rows this many minutes later.
+ARCHIVE_LATER_MIN = 5
+ARCHIVE_COLS = ('oi_value', 'top_pos_ratio', 'global_acc_ratio')
 # owner 29.10 (audit П2): oi_chg_5 = change between the last two different OI values (one step of the snapshot cycle),
 # not «5 minutes back»: the live snapshot cycle was ~6 minutes, so every 5th-6th live minute compared a value with
 # itself (0) while archive days never did
 OI_CHG5_DISTINCT = True
 
 
-def archive_oi_earlier(rows, minutes=None):
-    """Move the archive OI rows `minutes` earlier (in place). Archive rows are the lone values (no OI in the minute
-    before and after); live minutes carry the snapshot every minute and stay as they are."""
-    minutes = OI_ARCHIVE_SHIFT_MIN if minutes is None else minutes
-    oi = rows[:, C['oi_value']]
-    if minutes <= 0 or len(oi) < 3:
+def archive_rows_later(rows, minutes=None, columns=ARCHIVE_COLS):
+    """Move the archive rows of `columns` `minutes` later (in place; negative = earlier). Archive rows are the lone
+    values (none in the minute before and after); live minutes carry the snapshot every minute and stay as they are."""
+    minutes = ARCHIVE_LATER_MIN if minutes is None else minutes
+    n = len(rows)
+    if not minutes or n < 3:
         return rows
-    known = np.isfinite(oi)
-    lone = known & ~np.r_[False, known[:-1]] & ~np.r_[known[1:], False]
-    src = np.flatnonzero(lone)
-    src = src[src >= minutes]
-    dst = src - minutes
-    free = ~known[dst]                  # never over a live value
-    vals = oi[src[free]].copy()
-    oi[src[free]] = NAN
-    oi[dst[free]] = vals
+    for col in columns:
+        v = rows[:, C[col]]
+        known = np.isfinite(v)
+        lone = known & ~np.r_[False, known[:-1]] & ~np.r_[known[1:], False]
+        src = np.flatnonzero(lone)
+        dst = src + minutes
+        ok = (dst >= 0) & (dst < n)
+        ok[ok] = ~(known & ~lone)[dst[ok]]   # never over a live value
+        vals = v[src[ok]].copy()
+        v[src] = NAN                        # a row that cannot move (past the end of the window) is not known yet
+        v[dst[ok]] = vals
     return rows
 
 
@@ -206,7 +211,7 @@ def compute(times, rows, at, btc=None, eth=None):
     rows = rows.copy()
     fr = rows[:, C['funding_rate']]
     fr[~settlements(times, fr)] = NAN
-    archive_oi_earlier(rows)
+    archive_rows_later(rows)
     x = fill(rows)
     at = np.asarray(at, dtype=np.int64)
     out = {}
