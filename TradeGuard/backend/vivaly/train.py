@@ -269,13 +269,13 @@ def entry_predict(booster, model_names, names, matrix):
     return booster.predict(candidates(base, matrix[:, cols]), num_threads=threads()).reshape(len(matrix), -1)
 
 
-def select(names, matrix, rng, sample=50_000):
-    """Features used by one model: known on at least MIN_FINITE of its training rows (LIVE_MIN_FINITE for the LIVE_ONLY
-    ones: the archive history has no order book, premium or liquidations), without the DROP flags."""
+def select(names, matrix, rng, sample=50_000, live_min=LIVE_MIN_FINITE):
+    """Features used by one model: known on at least MIN_FINITE of its training rows (live_min, LIVE_MIN_FINITE, for the
+    LIVE_ONLY ones: the archive history has no order book, premium or liquidations), without the DROP flags."""
     if len(matrix) > sample:
         matrix = matrix[np.sort(rng.choice(len(matrix), size=sample, replace=False))]
     share = np.isfinite(matrix).mean(0) if len(matrix) else np.zeros(len(names))
-    need = lambda n: LIVE_MIN_FINITE if n.startswith(LIVE_ONLY) else MIN_FINITE
+    need = lambda n: live_min if n.startswith(LIVE_ONLY) else MIN_FINITE
     return [n for n, s in zip(names, share) if n not in DROP and (s >= need(n) or n in NEEDED)]
 
 

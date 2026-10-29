@@ -339,10 +339,11 @@ function renderSum(){
   // strategies = paper accounts of the new AI
   // owner 28.10: with «Скальп 15» every version trades on its own paper account S7 / S14 / S30; A and B keep their history
   // F7 / F14 / F30: the same versions on paper without the scalp_min_pred_pct threshold (owner 28.10)
-  const isS=n=>/^[SF]\d+$/.test(n),realD=v&&v.scalp?((v.scalp.pick||{}).days||null):null;
-  const accs=v?Object.entries(v.accounts||{}).filter(([n])=>v.scalp?isS(n):!isS(n)).sort((a,b)=>v.scalp?(a[0]==='F')-(b[0]==='F')||a[0].slice(1)-b[0].slice(1):0):[];
+  // owner 29.10: B7 / B14 = + order book, liquidations, premium (paper only)
+  const isS=n=>/^[SFB]\d+$/.test(n),realD=v&&v.scalp?((v.scalp.pick||{}).days||null):null;
+  const accs=v?Object.entries(v.accounts||{}).filter(([n])=>v.scalp?isS(n):!isS(n)).sort((a,b)=>v.scalp?(a[0]==='B')-(b[0]==='B')||(a[0]==='F')-(b[0]==='F')||a[0].slice(1)-b[0].slice(1):0):[];
   $('#sumAcc').innerHTML=accs.length?accs.map(([n,a])=>{const s=a.settings,all=a.all,t=a.today,used=all.trades*s.margin;
-    return card(n[0]==='F'?`Скальп 15 · ${n.slice(1)} дн. без порога:`:isS(n)?`Скальп 15 · ${n.slice(1)} дн.${+n.slice(1)===realD?((v.settings||{}).scalp_real_versions==='all'?' · лучшая':' · реал'):''}: ${s.max_positions} × ${num(s.margin,2)} USDT, ${num(s.leverage,0)}x`:`Стратегия ${n}: ${num(s.margin,0)} USDT, плечо ${num(s.leverage,0)}x`,'ai',!!v&&!Object.keys(v.errors||{}).length,
+    return card(n[0]==='F'?`Скальп 15 · ${n.slice(1)} дн. без порога:`:n[0]==='B'?`Скальп 15 · ${n.slice(1)} дн. + стакан, ликвидации, премия:`:isS(n)?`Скальп 15 · ${n.slice(1)} дн.${+n.slice(1)===realD?((v.settings||{}).scalp_real_versions==='all'?' · лучшая':' · реал'):''}: ${s.max_positions} × ${num(s.margin,2)} USDT, ${num(s.leverage,0)}x`:`Стратегия ${n}: ${num(s.margin,0)} USDT, плечо ${num(s.leverage,0)}x`,'ai',!!v&&!Object.keys(v.errors||{}).length,
       `<div class="big">${sgn(all.pnl)}</div>`+
       row('В среднем на сделку',used?sgp(all.pnl/used*100)+' от маржи':'—')+
       row('Сделки',dealsLine(all))+
@@ -402,7 +403,7 @@ function renderSum(){
     it('Цель ИИ входа',`«Скальп 15»: итог сделки через ${S.scalp_hold_min} мин после комиссий`),
     it('Порог входа',`счета S — прогноз от ${S.scalp_min_pred_pct>0?'+':''}${num(S.scalp_min_pred_pct,1)} %${S.scalp_free_min_pred_pct!=null?`, счета F — выше ${num(S.scalp_free_min_pred_pct,1)} %`:''}, каждую минуту`),
     it('Стоп',`${num(S.scalp_stop_atr15,0)} ATR(15м), от ${num(S.scalp_stop_min_pct,1)} до ${num(S.scalp_stop_max_pct,0)} %${S.scalp_skip_stop_pct!=null?`, шире ${num(S.scalp_skip_stop_pct,0)} % — без входа`:''}`),
-    it('Бумага',`${(S.scalp_days||[]).length*(S.scalp_free_min_pred_pct!=null?2:1)} счетов (${(S.scalp_days||[]).join(' / ')} дн.${S.scalp_free_min_pred_pct!=null?', S и F':''}), на каждом до ${S.scalp_positions} сделок, ${num(S.scalp_leverage,0)}x, по ${num(S.scalp_paper_deposit*S.scalp_deposit_share,0)} USDT маржи`),
+    it('Бумага',`${(S.scalp_days||[]).length*(S.scalp_free_min_pred_pct!=null?2:1)+(S.scalp_book_min_pred_pct!=null?(S.scalp_book_days||[]).length:0)} счетов (${(S.scalp_days||[]).join(' / ')} дн.${S.scalp_free_min_pred_pct!=null?', S и F':''}${S.scalp_book_min_pred_pct!=null?`; B ${(S.scalp_book_days||[]).join(' / ')} дн. + стакан от ${num(S.scalp_book_min_pred_pct,1)} %`:''}), на каждом до ${S.scalp_positions} сделок, ${num(S.scalp_leverage,0)}x, по ${num(S.scalp_paper_deposit*S.scalp_deposit_share,0)} USDT маржи`),
     it('Реал',S.scalp_real_versions==='fixed'?`только версия ${S.scalp_real_days} дн., прогноз от ${S.scalp_real_min_pred_pct>0?'+':''}${num(S.scalp_real_min_pred_pct,1)} %, ваши настройки реала`
       :S.scalp_real_versions==='mean'?`одна версия из ${(S.scalp_real_pick_days||[7,14]).join(' / ')} дн. — с большим % на сделку после комиссий на проверке с ИИ выхода, прогноз выше ${num(S.scalp_real_min_pred_pct,1)} %, ваши настройки реала`
       :S.scalp_real_versions==='all'?`все версии, прогноз выше ${num(S.scalp_real_min_pred_pct,1)} %, на монете одна сделка`

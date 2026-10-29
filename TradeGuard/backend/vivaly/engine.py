@@ -764,6 +764,7 @@ class Engine:
             except Exception as exc:
                 self.real.error(exc)
                 break
+        book = self.enter_book(boundary, coins, names, matrix, stop, ok, named, now, opened, timing)
         timing['end_s'] = round(time.time() - boundary, 1)
         top = table[0] if table else None
         above = versions[str(real_days)]['above']
@@ -771,7 +772,7 @@ class Engine:
         self.scalp_now = dict(t=boundary, best=top['expected_pct'] if top else None, symbol=top['symbol'] if top else None,
                               side=top['side'] if top else None, threshold=s.scalp_min_pred_pct, above=above,
                               longs=versions[str(real_days)]['longs'], shorts=versions[str(real_days)]['shorts'],
-                              coins=len(coins), real_days=real_days, best_any=overall, versions=versions)
+                              coins=len(coins), real_days=real_days, best_any=overall, versions=versions, book=book)
         self.scalp_history = (self.scalp_history + [[boundary, self.scalp_now['best'], overall]])[-240:]
         self.last_round = dict(t=boundary, candidates=table[:30], opened=opened, coins=len(coins), retired=retired,
                                above_edge=above, note=None, real_days=real_days, **info)
@@ -779,6 +780,46 @@ class Engine:
                             best_any=overall, real_days=real_days,
                             real=sum(1 for o in opened if o['account'] == 'REAL'), retired=len(retired),
                             seconds=round(time.time() - started, 1), **info, timing=timing))
+
+    def enter_book(self, boundary, coins, names, matrix, stop, ok, named, now, opened, timing):
+        """Owner 29.10: the B versions (7 / 14 days + order book, liquidations, premium) on paper only, after real has
+        entered (they never delay it): a coin's better side enters account B<d> when the prediction is at least
+        Settings.scalp_book_min_pred_pct, best first. Returns {days: top of the round} for the page."""
+        s, m = self.settings, self.model
+        out = {}
+        if s.scalp_book_min_pred_pct is None:
+            return out
+        for d, booster in sorted((m.get('book') or {}).items()):
+            pred = np.full((len(matrix), 2), -np.inf)
+            if ok.any():
+                p = scalp.predict(booster, m['meta']['book_entries'][d], names, matrix[ok], stop[ok])
+                if p is None:
+                    continue
+                pred[ok] = p
+            best = pred.max(1)
+            account, top = f'B{d}', None
+            for i in np.argsort(-best):
+                if not np.isfinite(best[i]):
+                    continue
+                sym = coins[i]
+                side = 'LONG' if pred[i, 0] >= pred[i, 1] else 'SHORT'
+                top = top or dict(best=round(float(best[i]), 3), symbol=sym, side=side)
+                if best[i] < s.scalp_book_min_pred_pct or account not in self.paper.accounts:
+                    break
+                q = self.feed.quotes.get(sym)
+                if not q or now - q['t'] > 10:
+                    continue
+                st = round(float(stop[i]), 3)
+                decision = dict(named, days=d, book=True, expected_pct=float(best[i]), stop_pct=st,
+                                long=round(float(pred[i, 0]), 3), short=round(float(pred[i, 1]), 3))
+                got = self.paper.open(account, sym, side, q['bid'], q['ask'], st, now, decision)
+                if got:
+                    timing.setdefault('first_book_s', round(time.time() - boundary, 1))
+                    opened.append(dict(account=account, symbol=sym, side=side, stop_pct=got['stop_pct'],
+                                       expected_pct=round(float(best[i]), 3)))
+            out[str(d)] = dict(top or dict(best=None, symbol=None, side=None),
+                               above=int((best >= s.scalp_book_min_pred_pct).sum()))
+        return out
 
     def real_version(self, now):
         """Which «Скальп 15» version real trades (owner 28.10): before any paper trade the best on the training's
@@ -1281,6 +1322,7 @@ class Engine:
                                features=len(m['meta']['names']) if 'names' in m['meta'] else
                                max((len(v) for v in m['meta'].get('entries', {}).values()), default=0),
                                days=sorted(m['entries']) if 'entries' in m else None,
+                               book_days=sorted(m.get('book') or {}),
                                exit_threshold=m.get('exit_threshold'), version=m.get('version'), recipe=m.get('recipe'),
                                target=m.get('target'), target_title=m.get('target_title'), exit_goal=m.get('exit_goal')) if m else None,
                     # owner 28.10: the running training's phase and step for the panel's progress bar

@@ -182,6 +182,16 @@ class Settings(BaseModel):
     scalp_every_min: int = Field(4, ge=1)
     scalp_test_hours: int = Field(48, ge=6)
     scalp_days: list[int] = [7, 14, 30]
+    # Owner 29.10 (18:08 PC): two more paper versions B7 / B14 (7 and 14 days, no 30) on the same features PLUS the live
+    # order book, liquidations and premium, which the other versions drop below train.LIVE_MIN_FINITE (recorded live
+    # only since 26.10 00:16 PC, the Binance archive has none). In older rows of the window they are empty. Entry from
+    # scalp_book_min_pred_pct (at least, like S); their check (the exam) is the last scalp_book_test_hours, so the
+    # checking model has the recorded days before it. Same exit AI, positions, leverage and coin pause as S. Paper only:
+    # they never steer real or the choice of the real version. None switches them off.
+    scalp_book_min_pred_pct: float | None = -0.2
+    scalp_book_days: list[int] = [7, 14]
+    scalp_book_test_hours: int = Field(24, ge=6)
+    scalp_book_deposit: float = Field(500.0, gt=0)
     scalp_pick_window_h: float = Field(72, gt=0)
     scalp_pick_min_trades: int = Field(30, ge=1)
     scalp_pick_margin_pct: float = Field(1.0, ge=0)
@@ -191,13 +201,16 @@ class Settings(BaseModel):
         return self.entry_mode == 'scalp15'
 
     def scalp_accounts(self) -> list[Account]:
-        """Paper accounts of «Скальп 15», two per version: S7, S14, S30 from the threshold and F7, F14, F30 without it
-        (accounts A, B and F keep their history, they no longer open trades)."""
+        """Paper accounts of «Скальп 15», two per version: S7, S14, S30 from the threshold and F7, F14, F30 without it,
+        plus B7, B14 with the order book (accounts A, B and F keep their history, they no longer open trades)."""
         out = [Account(name=f'S{d}', margin=round(self.scalp_paper_deposit * self.scalp_deposit_share, 4),
                        leverage=self.scalp_leverage, max_positions=self.scalp_positions) for d in self.scalp_days]
         if self.scalp_free_min_pred_pct is not None:          # owner 28.10: every version without the threshold too
             out += [Account(name=f'F{d}', margin=round(self.scalp_free_deposit * self.scalp_deposit_share, 4),
                             leverage=self.scalp_leverage, max_positions=self.scalp_positions) for d in self.scalp_days]
+        if self.scalp_book_min_pred_pct is not None:          # owner 29.10: + order book, liquidations, premium
+            out += [Account(name=f'B{d}', margin=round(self.scalp_book_deposit * self.scalp_deposit_share, 4),
+                            leverage=self.scalp_leverage, max_positions=self.scalp_positions) for d in self.scalp_book_days]
         return out
 
     def be_r(self) -> float:
