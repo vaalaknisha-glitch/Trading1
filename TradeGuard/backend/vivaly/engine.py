@@ -15,6 +15,10 @@ from .paper import Paper, Store
 from .real import Real
 from . import features, labels, rowpool, scalp, train, universe
 
+# owner 29.10: while this file exists the bot starts no training and opens no new trades (saves the PC while the entry /
+# exit AI are reworked); exits of open positions and data recording go on. Resume-Vivaly.bat deletes it.
+PAUSE = HOME / 'pause.flag'
+
 MINUTE = 60
 
 
@@ -548,6 +552,9 @@ class Engine:
 
     async def decide(self, boundary):
         """Entry round on a closed 5-minute boundary."""
+        if PAUSE.exists():
+            self.last_round = dict(t=boundary, candidates=[], opened=[], note='пауза владельца (pause.flag): новых сделок нет')
+            return
         self.load_model()
         if not self.model:
             self.last_round = dict(t=boundary, candidates=[], opened=[], note='ИИ ещё не обучен: копим историю')
@@ -1248,7 +1255,8 @@ class Engine:
                 long_due = (self.settings.long_training and not self.settings.scalp() and ready >= 60 and time.time() - self.training.get('long_last_start', 0) >= 6 * 3600
                             and (time.time() - last_long.get('started', 0) >= self.settings.long_every_s
                                  or ready // 30 > last_long.get('depth', 0) // 30))
-                if not running and (due or long_due) and self.backfill['state'] == 'READY':
+                self.training['paused'] = PAUSE.exists()
+                if not running and not self.training['paused'] and (due or long_due) and self.backfill['state'] == 'READY':
                     self.flush()
                     log = open(HOME / 'train.log', 'a', encoding='utf8')
                     flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0) | getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0)
