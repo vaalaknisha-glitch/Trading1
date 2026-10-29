@@ -195,6 +195,16 @@ class Settings(BaseModel):
     scalp_champion: bool = True
     scalp_champion_min_per_day: float = Field(5.0, ge=0)
     scalp_champion_margin_pct: float = Field(0.1, ge=0)
+    # Owner 29.10 (23:09 PC), the ENTRY models only (the exit AI keeps scalp_champion_min_per_day): a new entry model
+    # also needs at least scalp_champion_entry_min_per_day trades a day on the test (10 = 20 in 48 h) and two hard bars
+    # on its test trades (15 minutes after entry, scalp.k_coefs): mean K- (how far the price went against the trade, in
+    # parts of its own stop, 1 = stop) at most scalp_champion_k_minus_max and mean K+ (how far it went our way, in parts
+    # of the take = 2 stops, 1 = take) at least scalp_champion_k_plus_min; None = that bar off. When a version keeps its
+    # model (the new one did not pass), the next training starts after scalp_train_retry_s instead of the hour.
+    scalp_champion_entry_min_per_day: float = Field(10.0, ge=0)
+    scalp_champion_k_minus_max: float | None = 0.3
+    scalp_champion_k_plus_min: float | None = 0.9
+    scalp_train_retry_s: int = Field(1800, ge=600)
     # Owner 29.10 (18:08 PC): two more paper versions B7 / B14 (7 and 14 days, no 30) on the same features PLUS the live
     # order book, liquidations and premium, which the other versions drop below train.LIVE_MIN_FINITE (recorded live
     # only since 26.10 00:16 PC, the Binance archive has none). In older rows of the window they are empty. Entry from

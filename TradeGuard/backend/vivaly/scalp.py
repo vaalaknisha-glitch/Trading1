@@ -272,6 +272,20 @@ def summary(net, days, settings):
                 deposit_pct=round(float(net.sum()) * share, 3))
 
 
+def k_coefs(best, worst, stop, settings):
+    """Owner 29.10 (23:09 PC): the two coefficients of trades held 15 minutes (or to the stop), each 0..1. best / worst:
+    the trade's highest and lowest point, % of the price after the round-trip costs (Data.best / Data.worst); stop: its
+    stop, % of the price. K- = how far the price went against the trade in parts of the stop (a stopped trade = 1);
+    K+ = how far it went our way in parts of the take = 2 stops (1:2). Price moves without costs. (K- mean, K+ mean)."""
+    cost = settings.round_trip_cost() * 100
+    stop = np.asarray(stop, np.float64)
+    with np.errstate(invalid='ignore', divide='ignore'):
+        km = np.clip(-(np.asarray(worst, np.float64) + cost) / stop, 0, 1)
+        kp = np.clip((np.asarray(best, np.float64) + cost) / (2 * stop), 0, 1)
+    mean = lambda v: round(float(np.nanmean(v)), 3) if len(v) and np.isfinite(v).any() else None
+    return mean(km), mean(kp)
+
+
 def entry_check(data, model, names, test, settings, threshold=None, hours=None):
     """The 48 h-free test of the entry AI: what the bot would have taken there (15-minute trades) and how the
     predictions looked (best per decision time, share above the threshold). threshold / hours: the B versions'
@@ -291,6 +305,7 @@ def entry_check(data, model, names, test, settings, threshold=None, hours=None):
     mean = lambda v: round(float(np.nanmean(v)), 3) if len(v) and np.isfinite(v).any() else None
     # owner 28.10: the mean best and worst point of the test trades while open (after costs; a stop = its stop)
     res.update(best_mean=mean(best_pt[tk]), worst_mean=mean(worst_pt[tk]))
+    res['k_minus'], res['k_plus'] = k_coefs(best_pt[tk], worst_pt[tk], data.stop[rows][tk], settings)
     res.update(long=int((side[tk] == 'LONG').sum()), short=int((side[tk] == 'SHORT').sum()),
                stops=int((held[tk] < settings.scalp_hold_min).sum()), decisions=int(len(rows)),
                above=int((best >= threshold).sum()),
@@ -652,14 +667,21 @@ def champions():
 def champion_pick(new, old, settings, hours):
     """Owner 29.10 (the champion rule): keep the version's working model (old: its entry_check on this test, None
     without a champion) or take the new one (new: the new checking model's). The new one needs at least
-    scalp_champion_min_per_day trades a day and a mean net % per trade at least scalp_champion_margin_pct above the
-    champion's (a champion with fewer trades counts 0 %). (keep_old, why)."""
+    scalp_champion_entry_min_per_day trades a day (owner 29.10 23:09 PC: 10), mean K- at most scalp_champion_k_minus_max
+    and mean K+ at least scalp_champion_k_plus_min (k_coefs, hard bars) and a mean net % per trade at least
+    scalp_champion_margin_pct above the champion's (a champion with fewer trades counts 0 %). (keep_old, why)."""
     if old is None:
         return False, 'чемпиона нет: новая модель'
-    need = settings.scalp_champion_min_per_day * hours / 24
+    need = settings.scalp_champion_entry_min_per_day * hours / 24
     nt, nm = new.get('trades') or 0, new.get('mean')
     if nt < need or nm is None:
         return True, f'у новой {nt} сделок, нужно от {need:g}: остаётся прежняя'
+    km, kp = new.get('k_minus'), new.get('k_plus')
+    kmax, kmin = settings.scalp_champion_k_minus_max, settings.scalp_champion_k_plus_min
+    if kmax is not None and (km is None or km > kmax + 1e-9):
+        return True, f'у новой K− {km if km is not None else "—"}, нужно не больше {kmax:g}: остаётся прежняя'
+    if kmin is not None and (kp is None or kp < kmin - 1e-9):
+        return True, f'у новой K+ {kp if kp is not None else "—"}, нужно не меньше {kmin:g}: остаётся прежняя'
     om = old.get('mean') if (old.get('trades') or 0) >= need and old.get('mean') is not None else 0.0
     margin = settings.scalp_champion_margin_pct
     if nm >= om + margin - 1e-9:
@@ -781,10 +803,12 @@ def run(settings=None, store=None, now=None, universe=None):
             except Exception:                 # a feature the champion needs is not computed any more: no champion
                 old = None
         keep, why = champion_pick(res, old[0] if old else None, settings, settings.scalp_test_hours)
-        brief = lambda r: dict(trades=r.get('trades'), mean=r.get('mean'), deposit_pct=r.get('deposit_pct'))
+        brief = lambda r: dict(trades=r.get('trades'), mean=r.get('mean'), deposit_pct=r.get('deposit_pct'),
+                               k_minus=r.get('k_minus'), k_plus=r.get('k_plus'))
         info = dict(kept=keep, why=why, new=brief(res), old=brief(old[0]) if old else None,
-                    need=round(settings.scalp_champion_min_per_day * settings.scalp_test_hours / 24, 2),
-                    margin=settings.scalp_champion_margin_pct)
+                    need=round(settings.scalp_champion_entry_min_per_day * settings.scalp_test_hours / 24, 2),
+                    margin=settings.scalp_champion_margin_pct, k_minus_max=settings.scalp_champion_k_minus_max,
+                    k_plus_min=settings.scalp_champion_k_plus_min)
         if keep:
             info.update(model=c['model'], version=c['version'], since=c['since'])
             checks[d] = old
@@ -795,6 +819,10 @@ def run(settings=None, store=None, now=None, universe=None):
             info.update(model=None, version=None, since=None)
         report['variants'][d]['champion'] = info
         report['champion'][d] = info
+    # owner 29.10 (23:09 PC): a version kept its model (the new one did not pass): the next training in
+    # scalp_train_retry_s (30 min) instead of scalp_train_every_s (engine.trainer_loop reads next_every_s)
+    report['next_every_s'] = (settings.scalp_train_retry_s if any(c['kept'] for c in report['champion'].values())
+                              else settings.scalp_train_every_s)
     if not checks:
         report['error'] = 'мало данных для обучения'
         return finish(report)
