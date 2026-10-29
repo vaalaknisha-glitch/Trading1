@@ -147,8 +147,11 @@ function problems(s){
 let VER=null;
 const realDays=s=>((s.scalp||{}).pick||{}).days||(((s.scalp||{}).days)||[7])[0];
 const ACC=s=>s.scalp?(VER||'S'+realDays(s)):'A';
-const isS=k=>/^S\d+$/.test(k),isSF=k=>/^[SF]\d+$/.test(k);
-const accW=k=>dayW(+k.slice(1))+(k[0]==='F'?' · без порога':'');
+// owner 29.10: B7 / B14 = 7 / 14 days + order book, liquidations, premium (paper only, own exam on the last 24 h)
+const isS=k=>/^S\d+$/.test(k),isSF=k=>/^[SFB]\d+$/.test(k);
+const accW=k=>dayW(+k.slice(1))+(k[0]==='F'?' · без порога':k[0]==='B'?' + стакан':'');
+const BOOK_WHAT='стакан заявок, ликвидации, премия фьючерса к индексу';
+const bookDays=r=>{const v=Object.values((r||{}).book_variants||{}).map(x=>x.book_days).filter(x=>x!=null);return v.length?Math.max(...v):null;};
 // owner 28.10: real takes the signals of all versions above scalp_real_min_pred_pct; «лучшая» marks the pick
 // (29.10 'fixed': one version, chip «реал»; 29.10 'mean': 7 or 14 by % per trade with the exit AI, chip «реал»)
 const meanReal=s=>((s.settings||{}).scalp_real_versions)==='mean';
@@ -173,7 +176,8 @@ function accounts(s){
 // scalp_min_pred_pct threshold (S), right column without it (F); compact cards, a click shows the account's trades below
 function scalpAccounts(s){
   const A=s.accounts||{},set=s.settings||{},rd=realDays(s),shown=ACC(s);
-  const days=[...new Set(Object.keys(A).filter(isSF).map(k=>+k.slice(1)))].sort((a,b)=>a-b);
+  const days=[...new Set(Object.keys(A).filter(k=>/^[SF]\d+$/.test(k)).map(k=>+k.slice(1)))].sort((a,b)=>a-b);
+  const bdays=Object.keys(A).filter(k=>/^B\d+$/.test(k)).map(k=>+k.slice(1)).sort((a,b)=>a-b);
   const one=name=>{const a=A[name];if(!a)return '<div></div>';
     const st=a.settings,all=a.all,today=a.today,used=all.trades*st.margin,d=+name.slice(1);
     const tip=`${st.max_positions} × ${n(st.margin,2)} USDT, плечо ${n(st.leverage,0)}x · комиссии ${n(all.fees)} USDT · фандинг ${n(all.funding,3)} USDT`;
@@ -185,12 +189,15 @@ function scalpAccounts(s){
       <span>Открыто</span><b>${a.positions.length} из ${st.max_positions}${a.positions.length?' · '+sgn(a.unrealized)+' USDT':''}</b></div></div>`;};
   const hasF=days.some(d=>A['F'+d]);
   // owner 29.10: margin and leverage once per column, so «% от маржи» can be read (the same for all 7 / 14 / 30)
-  const size=k=>{const st=(days.map(d=>A[k+d]).find(Boolean)||{}).settings;
+  const size=k=>{const st=([...days,...bdays].map(d=>A[k+d]).find(Boolean)||{}).settings;
     return st?`<div class="muted">каждый счёт: маржа ${n(st.margin,0)} USDT на сделку, плечо ${n(st.leverage,0)}x (позиция ${n(st.margin*st.leverage,0)} USDT), до ${st.max_positions} сделок сразу, всего ${n(st.margin*st.max_positions,0)} USDT</div>`:'';};
   $('accounts').className='sgrid'+(hasF?'':' one');
   $('accounts').innerHTML=`<div class="sc-t">Вход при прогнозе от ${set.scalp_min_pred_pct>0?'+':''}${n(set.scalp_min_pred_pct??0.5,1)} %<div class="muted">бумага${set.scalp_real_versions==='fixed'?`, реал входит так же, как ${'S'+rd}`:meanReal(s)?'':allReal(s)?'':', по ним выбирается лучшая версия'} · нажмите окошко, чтобы увидеть его сделки ниже</div>${size('S')}</div>`+
     (hasF?`<div class="sc-t">Вход при прогнозе выше ${n(set.scalp_free_min_pred_pct||0,1)} %<div class="muted">${meanReal(s)?`те же версии, бумага; реал входит так же, как ${'F'+rd} (версия реала выбирается по проверке с ИИ выхода)`:'те же версии, только бумага, на реал не влияют'}</div>${size('F')}</div>`:'')+
-    days.map(d=>one('S'+d)+(hasF?one('F'+d):'')).join('');
+    days.map(d=>one('S'+d)+(hasF?one('F'+d):'')).join('')+
+    // owner 29.10: the third block under the two columns, B7 left and B14 right
+    (bdays.length?`<div class="sc-t" style="grid-column:1/-1;margin-top:6px">Вход при прогнозе от ${set.scalp_book_min_pred_pct>0?'+':''}${n(set.scalp_book_min_pred_pct??-0.2,1)} % · + стакан, ликвидации, премия<div class="muted">те же признаки, что у версий выше, плюс ${BOOK_WHAT} (пишутся с 26.10) · только бумага, на реал не влияют</div><div class="muted">${(()=>{const b=bookDays(((s.training||{}).last_report)||{}),h=set.scalp_book_test_hours||24;return `обучено на ${b!=null?n(b,1)+' дн.':'2 днях'} этих данных, экзамен на ${h%24?h+' ч':plural(h/24,'1 дне',h/24+' днях',h/24+' днях')}`;})()}</div>${size('B')}</div>`+
+      bdays.map(d=>one('B'+d)).join('')+(hasF&&bdays.length%2?'<div></div>':''):'');
 }
 // owner 27.10: the exit forecast horizon follows the exit goal at work (was always «4 ч»)
 const exitHorizon=()=>({whole:'до конца сделки',h60:'за ближайший час',h15:'за ближайшие 15 минут'})[(NOW_EXIT||{}).goal]||'за горизонт цели ИИ выхода';
@@ -649,6 +656,7 @@ function scalpEntry(s){
         :set.scalp_real_versions==='fixed'?`Реал берёт сигналы только версии ${dayW(rd)}, вход при прогнозе от ${set.scalp_real_min_pred_pct>0?'+':''}${NUM(set.scalp_real_min_pred_pct)} %. Реал торгует по вашим настройкам.`
         :allReal(s)?`Реал берёт сигналы всех версий при прогнозе выше ${NUM(set.scalp_real_min_pred_pct)} %, на одной монете одна сделка. Реал торгует по вашим настройкам.`
         :`Реал идёт за лучшей версией: пока на бумаге нет сделок — по проверке на последних ${th} ч, потом по % депозита на бумаге с запуска, через 3 дня — за последние 3 дня. Реал торгует по вашим настройкам.`,
+      ...(set.scalp_book_min_pred_pct!=null?[`Версии «+ стакан» (${(set.scalp_book_days||[7,14]).join(' и ')} дн.): те же признаки плюс ${BOOK_WHAT}. Эти данные пишутся только вживую с 26.10, в более старых строках их нет. Вход при прогнозе от ${NUM(set.scalp_book_min_pred_pct)} %, свои бумажные счета, тот же ИИ выхода; экзамен — последние ${set.scalp_book_test_hours||24} ч. На реал не влияют.`]:[]),
       `Обучение каждые ${everyText(ev)}, все версии сразу.`]);
   const V=r.variants||{},st=pick.stats||{},vs=now.versions||{},A=s.accounts||{};
   const span=pick.since?`с ${time(pick.since)}`:'с запуска';
@@ -656,8 +664,20 @@ function scalpEntry(s){
     days.map(d=>{const v=V[d]||{},p=st[d]||{},a=((A['S'+d]||{}).all)||{},w=vs[d]||{};
       return `<tr${d===rd?' class="best"':''}><td class="nm">${dayW(d)}${d===rd?`<span class="chip2 real">${allReal(s)?'лучшая':'реал'}</span>`:''}</td><td>${p.trades??'—'}</td><td>${p.trades?pc(p.pct):'—'}</td><td>${a.trades?sgn(a.pnl)+' · '+a.trades:'—'}</td>`+
         (v.skipped?`<td colspan="3" class="muted">пропущена: ${v.skipped}</td>`:`<td>${v.trades??'—'}</td><td>${v.trades?pc(v.deposit_pct):'—'}</td><td>${v.trades&&v.best_mean!=null?`${pc(v.best_mean)} / ${pc(v.worst_mean)}`:'—'}</td>`)+
-        `<td>${pc(w.best)}</td><td>${w.above==null?'—':w.above}</td></tr>`+exitAiRows(v,d,A);}).join('')+'</table></div>'+
+        `<td>${pc(w.best)}</td><td>${w.above==null?'—':w.above}</td></tr>`+exitAiRows(v,d,A);}).join('')+bookRows(s,r,A)+'</table></div>'+
     (days.some(d=>(V[d]||{}).exit_ai)?`<p class="about rule">Строка версии — вход от ${thr>0?'+':''}${NUM(thr)} %, закрытие через ${set.scalp_hold_min||15} минут или по стопу (так учится ИИ входа). Строки «↳ держит ИИ выхода» — те же ${th} ч, но сделку держит проверочный ИИ выхода (не видел этих часов): закрывает, когда его прогноз ниже 0, иначе на 60-й минуте или по стопу, как на бумаге и в реале. Последний час проверки в эти строки не входит: его сделки ещё не досидели до 60-й минуты.</p>`:'')+'</div>':'';
+}
+// owner 29.10: the B versions (+ order book, liquidations, premium) in the versions table: their exam is the last
+// scalp_book_test_hours (not 48 h), from scalp_book_min_pred_pct; paper window columns stay empty (they never steer real)
+function bookRows(s,r,A){
+  const BV=r.book_variants||{},set=s.settings||{},now=((s.scalp||{}).now||{}).book||{},h=set.scalp_book_test_hours||24;
+  const bd=Object.keys(A).filter(k=>/^B\d+$/.test(k)).map(k=>+k.slice(1)).sort((a,b)=>a-b);
+  return bd.map(d=>{const v=BV[d]||{},a=((A['B'+d]||{}).all)||{},w=now[d]||{};
+    return `<tr><td class="nm" title="Те же признаки плюс ${BOOK_WHAT}; экзамен на последних ${h} ч, вход от ${NUM(set.scalp_book_min_pred_pct??-0.2)} %">${dayW(d)} + стакан</td><td>—</td><td>—</td><td>${a.trades?sgn(a.pnl)+' · '+a.trades:'—'}</td>`+
+      (v.skipped?`<td colspan="3" class="muted">пропущена: ${v.skipped}</td>`:`<td>${v.trades??'—'}</td><td>${v.trades?pc(v.deposit_pct):'—'}</td><td>${v.trades&&v.best_mean!=null?`${pc(v.best_mean)} / ${pc(v.worst_mean)}`:'—'}</td>`)+
+      `<td>${pc(w.best)}</td><td>${w.above==null?'—':w.above}</td></tr>`+
+      (v.exit_ai||[]).map(x=>`<tr class="muted"><td class="nm" title="Те же ${h} ч экзамена, сделку держит ИИ выхода до 60 минут">↳ от ${NUM(x.threshold)} %, держит ИИ выхода</td><td></td><td></td><td></td><td>${x.trades??'—'}</td><td>${x.trades?pc(x.deposit_pct):'—'}</td><td title="Среднее на сделку, % от цены после комиссий · медиана удержания">${x.trades?`${pc(x.mean)} · ${n(x.minutes,0)} мин`:'—'}</td><td></td><td></td></tr>`).join('');}).join('')+
+    (bd.length?`<tr class="muted"><td colspan="9" style="text-align:left;white-space:normal">Версии «+ стакан»: проверка (экзамен) — последние ${h} ч, не ${(set.scalp_test_hours||48)} ч; ${bookDays(r)!=null?`данных стакана в обучении проверочной модели ${n(bookDays(r),1)} дн.`:''}${(()=>{const f=Object.values(BV).map(x=>x.live_features).filter(x=>x!=null);return f.length?`, признаков стакана / ликвидаций / премии в модели: ${Math.max(...f)}`:'';})()}</td></tr>`:'');
 }
 // owner 29.10: the 48 h test of a version also held by the exit AI, from the S threshold and above the F one (scalp.exit_hold_check)
 function exitAiRows(v,d,A){

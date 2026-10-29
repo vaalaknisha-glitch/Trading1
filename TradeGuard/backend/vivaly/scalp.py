@@ -20,6 +20,10 @@ owner 29.10: was x2, which cancelled the x2 of the missed side; now the AI leans
 is hit. The bot asks it every minute and closes when the prediction is below 0 (owner 29.10: not before minute
 EXIT_MIN_CLOSE_MIN, until then only the stop); at minute EXIT_MAX_MIN the trade is closed anyway. No trailing, no break-even; the exchange stop stays as protection.
 
+B versions (owner 29.10): the same goal learned on 7 and 14 days (Settings.scalp_book_days) with the live order book,
+liquidations and premium forced in (BOOK_MIN_FINITE; recorded since 26.10, empty in older rows), checked on the last
+scalp_book_test_hours, paper accounts B7 / B14 from scalp_book_min_pred_pct, never for real.
+
 Every scalp_train_every_s (2 h, owner 29.10; was 30 min); no extra training because nothing traded. The models are checked on the last
 scalp_test_hours that the checking models did not see (report only: the fresh models always go live).
 
@@ -59,6 +63,9 @@ ROUNDS = 300
 KEEP = 24                    # model folders kept (one per 2 h = two days; was 96 at two a hour)
 PREDICT_ROWS = 50_000         # rows per piece when an entry model predicts many rows (memory)
 PARAMS = dict(train.PARAMS, objective='regression')   # l2: the mean, which is what the money follows
+# owner 29.10: the B versions (Settings.scalp_book_*) take the live-only features (order book, liquidations, premium)
+# when known on at least this share of their training rows (the others need train.LIVE_MIN_FINITE, 80 %)
+BOOK_MIN_FINITE = 0.02
 
 
 def stop_pct(atr15, settings):
@@ -184,10 +191,11 @@ class Data:
         self.best = {s: np.concatenate(v[3]) for s, v in lab.items()}
         self.worst = {s: np.concatenate(v[4]) for s, v in lab.items()}
 
-    def training(self, mask, rng):
-        """(X, y, names): one row per decision and side; y = the «Скальп 15» label."""
+    def training(self, mask, rng, live_min=train.LIVE_MIN_FINITE):
+        """(X, y, names): one row per decision and side; y = the «Скальп 15» label. live_min: see train.select (the B
+        versions pass BOOK_MIN_FINITE)."""
         rows = np.flatnonzero(mask & np.isfinite(self.stop))
-        use = train.select(self.names, self.matrix[rows], rng)
+        use = train.select(self.names, self.matrix[rows], rng, live_min=live_min)
         cols = train.columns(self.names, use)
         parts, ys = [], []
         for side, sign in SIDES:
@@ -257,9 +265,11 @@ def summary(net, days, settings):
                 deposit_pct=round(float(net.sum()) * share, 3))
 
 
-def entry_check(data, model, names, test, settings):
+def entry_check(data, model, names, test, settings, threshold=None, hours=None):
     """The 48 h-free test of the entry AI: what the bot would have taken there (15-minute trades) and how the
-    predictions looked (best per decision time, share above the threshold)."""
+    predictions looked (best per decision time, share above the threshold). threshold / hours: the B versions'
+    (default scalp_min_pred_pct / scalp_test_hours)."""
+    threshold = settings.scalp_min_pred_pct if threshold is None else threshold
     rows = np.flatnonzero(test & np.isfinite(data.stop))
     pred = predict(model, names, data.names, data.matrix[rows], data.stop[rows])
     best = pred.max(1)
@@ -267,8 +277,8 @@ def entry_check(data, model, names, test, settings):
     pick = lambda d: np.where(side == 'LONG', d['LONG'][rows], d['SHORT'][rows])
     held, net, best_pt, worst_pt = pick(data.held), pick(data.net), pick(data.best), pick(data.worst)
     ok = np.isfinite(net)
-    taken = portfolio(data.time[rows][ok], data.symbol[rows][ok], best[ok], held[ok], settings, settings.scalp_min_pred_pct)
-    days = settings.scalp_test_hours / 24
+    taken = portfolio(data.time[rows][ok], data.symbol[rows][ok], best[ok], held[ok], settings, threshold)
+    days = (hours or settings.scalp_test_hours) / 24
     res = summary(net[ok][taken], days, settings)
     tk = np.flatnonzero(ok)[taken]
     mean = lambda v: round(float(np.nanmean(v)), 3) if len(v) and np.isfinite(v).any() else None
@@ -276,7 +286,7 @@ def entry_check(data, model, names, test, settings):
     res.update(best_mean=mean(best_pt[tk]), worst_mean=mean(worst_pt[tk]))
     res.update(long=int((side[tk] == 'LONG').sum()), short=int((side[tk] == 'SHORT').sum()),
                stops=int((held[tk] < settings.scalp_hold_min).sum()), decisions=int(len(rows)),
-               above=int((best >= settings.scalp_min_pred_pct).sum()),
+               above=int((best >= threshold).sum()),
                max_pred=round(float(best.max()), 3) if len(best) else None,
                p99=round(float(np.quantile(best, 0.99)), 3) if len(best) else None,
                # owner 28.10: the plain truth of the best-predicted decisions, also when none reaches the threshold
@@ -455,9 +465,10 @@ class ExitHold:
         return float((clo[-1] - cost) * 100), m
 
 
-def exit_hold_check(hold, data, cand, settings, threshold, above):
+def exit_hold_check(hold, data, cand, settings, threshold, above, hours=None):
     """The 48 h test of one entry version with the trades held by the exit AI (ExitHold): what the bot would have taken
-    from `threshold` (above: strictly above, like F) with scalp_positions slots and the coin pause."""
+    from `threshold` (above: strictly above, like F) with scalp_positions slots and the coin pause. hours: the length of
+    the test (the B versions: scalp_book_test_hours)."""
     got = {}
 
     def minutes(i):
@@ -468,7 +479,7 @@ def exit_hold_check(hold, data, cand, settings, threshold, above):
 
     taken = portfolio(data.time[cand['row']], data.symbol[cand['row']], cand['pred'], minutes, settings, threshold,
                       above)
-    res = summary([got[i][0] for i in taken], settings.scalp_test_hours / 24, settings)
+    res = summary([got[i][0] for i in taken], (hours or settings.scalp_test_hours) / 24, settings)
     if len(taken):
         res.update(minutes=round(float(np.median([got[i][1] for i in taken])), 1),
                    ai_closed=int(sum(got[i][1] < EXIT_MAX_MIN for i in taken)))
@@ -516,13 +527,16 @@ def champion_info():
         return {}
 
 
-def save(entries, exit_, meta):
-    """entries: days -> entry booster (one per version); meta['entries']: days -> its feature names."""
+def save(entries, exit_, meta, book=None):
+    """entries: days -> entry booster (one per version); meta['entries']: days -> its feature names. book: the B versions
+    (days -> booster, owner 29.10), meta['book_entries']: their feature names."""
     stamp = time.strftime('%Y%m%d-%H%M%S', time.gmtime())
     folder = FOLDER / stamp
     folder.mkdir(parents=True, exist_ok=True)
     for d, booster in entries.items():
         booster.save_model(str(folder / f'entry_d{d}.txt'))
+    for d, booster in (book or {}).items():
+        booster.save_model(str(folder / f'entry_b{d}.txt'))
     if exit_ is not None:
         exit_.save_model(str(folder / 'exit.txt'))
     old = champion_info()
@@ -541,7 +555,8 @@ def save(entries, exit_, meta):
 
 
 def load():
-    """The working «Скальп 15» models: dict(id, entries {days: booster}, exit, meta, version) or None."""
+    """The working «Скальп 15» models: dict(id, entries {days: booster}, book {days: booster} (the B versions), exit,
+    meta, version) or None."""
     import lightgbm as lgb
     info = champion_info()
     if not info.get('id'):
@@ -551,7 +566,9 @@ def load():
     exit_ = lgb.Booster(model_file=str(folder / 'exit.txt')) if (folder / 'exit.txt').exists() else None
     meta['entries'] = {int(d): names for d, names in meta['entries'].items()}     # JSON keys are text
     entries = {d: lgb.Booster(model_file=str(folder / f'entry_d{d}.txt')) for d in meta['entries']}
-    return dict(id=info['id'], entries=entries, exit=exit_, meta=meta, version=info.get('version'))
+    meta['book_entries'] = {int(d): names for d, names in (meta.get('book_entries') or {}).items()}
+    book = {d: lgb.Booster(model_file=str(folder / f'entry_b{d}.txt')) for d in meta['book_entries']}
+    return dict(id=info['id'], entries=entries, book=book, exit=exit_, meta=meta, version=info.get('version'))
 
 
 def last_report():
@@ -590,8 +607,21 @@ def variant_score(res):
     return (res.get('total') or 0.0, res.get('top100') if res.get('top100') is not None else -1e9)
 
 
+def book_days(settings):
+    """Days of the B versions (owner 29.10), empty when they are off."""
+    return list(settings.scalp_book_days) if settings.scalp_book_min_pred_pct is not None else []
+
+
+def book_since(data):
+    """First decision time with the live order book recorded (feature book_known), None without it."""
+    if 'book_known' not in (data.names or []):
+        return None
+    known = data.matrix[:, data.names.index('book_known')] > 0
+    return float(data.time[known].min()) if known.any() else None
+
+
 def steps(settings):
-    return 2 * len(settings.scalp_days) + 2, 3
+    return 2 * len(settings.scalp_days) + 2 * len(book_days(settings)) + 2, 3
 
 
 def run(settings=None, store=None, now=None, universe=None):
@@ -611,7 +641,10 @@ def run(settings=None, store=None, now=None, universe=None):
     report = dict(kind='scalp', target=TARGET, started=started, symbols=len(symbols),
                   test=[test_start, complete],
                   settings={k: v for k, v in settings.model_dump().items() if k.startswith('scalp_')})
-    data = Data(store, symbols, members, eval_mask_end - max(settings.scalp_days) * 86400, complete, settings)
+    bdays = book_days(settings)
+    book_test_start = complete - settings.scalp_book_test_hours * 3600
+    book_eval_end = book_test_start - hold
+    data = Data(store, symbols, members, eval_mask_end - max(list(settings.scalp_days) + bdays) * 86400, complete, settings)
     # owner 28.10: the test window decides every minute like the bot (training rows stay every scalp_every_min minutes;
     # every 4 minutes the test saw ~2.5x fewer trades than the bot would take)
     tdata = Data(store, symbols, members, test_start, complete, settings.model_copy(update=dict(scalp_every_min=1)))
@@ -640,22 +673,51 @@ def run(settings=None, store=None, now=None, universe=None):
     if not checks:
         report['error'] = 'мало данных для обучения'
         return finish(report)
+    # 1b. owner 29.10: the B versions (+ order book, liquidations, premium), checked on their own exam: the last
+    # scalp_book_test_hours, by a model that learned its days before it (where the book was not recorded yet the features
+    # are empty)
+    bthr, bhours = settings.scalp_book_min_pred_pct, settings.scalp_book_test_hours
+    since = book_since(data)
+    book_checks, report['book_variants'] = {}, {}
+    report.update(book_since=since, book_test=[book_test_start, complete], book_min_pred=bthr, book_test_hours=bhours)
+    btest = tdata.time >= book_test_start
+    for i, d in enumerate(bdays):
+        train.progress('entry', 1 + len(days_list) + i, n_entry, f'проверка версии {d} дн. + стакан на последних {bhours} ч')
+        X, y, names = data.training((t >= book_eval_end - d * 86400) & (t < book_eval_end), rng, live_min=BOOK_MIN_FINITE)
+        if len(y) < 2000:
+            report['book_variants'][d] = dict(skipped=f'{len(y)} строк')
+            continue
+        res, _, cand_d = entry_check(tdata, fit(X, y, names), names, btest, settings, bthr, bhours)
+        del X, y
+        res.update(live_features=sum(n.startswith(train.LIVE_ONLY) for n in names),
+                   book_days=round(max(0.0, book_eval_end - max(since, book_eval_end - d * 86400)) / 86400, 2)
+                   if since is not None else 0.0)
+        book_checks[d] = cand_d
+        report['book_variants'][d] = res
     best = max(checks, key=lambda d: variant_score(checks[d][0]))
     report.update(best_test=best, test_entry=checks[best][0])
     test_trades = checks[best][1]
     # 2. entries for the exit AI's cards, predicted by models that did not see their days
-    train.progress('entry', len(days_list) + 1, n_entry, 'входы для карточек ИИ выхода (2 модели)')
+    train.progress('entry', len(days_list) + len(bdays) + 1, n_entry, 'входы для карточек ИИ выхода (2 модели)')
     exit_days = EXIT_DAYS * 86400
     trades, report['exit_cards'] = oof_trades(data, (t >= complete - exit_days) & (t < complete), settings, rng, end_exit)
     report['exit_cards']['days'] = EXIT_DAYS
     # 3. the working entry models: every version on its days up to the last complete label
     entries, names_of = {}, {}
     for i, d in enumerate(days_list):
-        train.progress('entry', len(days_list) + 2 + i, n_entry, f'рабочая модель входа {d} дн.')
+        train.progress('entry', len(days_list) + len(bdays) + 2 + i, n_entry, f'рабочая модель входа {d} дн.')
         X, y, names = data.training((t >= complete - d * 86400) & (t < complete), rng)
         if len(y) < 2000:
             continue
         entries[d], names_of[d] = fit(X, y, names), names
+        del X, y
+    book, book_names = {}, {}
+    for i, d in enumerate(bdays):
+        train.progress('entry', 2 * len(days_list) + len(bdays) + 2 + i, n_entry, f'рабочая модель входа {d} дн. + стакан')
+        X, y, names = data.training((t >= complete - d * 86400) & (t < complete), rng, live_min=BOOK_MIN_FINITE)
+        if len(y) < 2000:
+            continue
+        book[d], book_names[d] = fit(X, y, names), names
         del X, y
     timing['entry'] = round(time.time() - started)
     if not entries:
@@ -687,6 +749,8 @@ def run(settings=None, store=None, now=None, universe=None):
             for d, (_, _, cand_d) in checks.items():
                 report['variants'][d]['exit_ai'] = [exit_hold_check(hold, tdata, cand_d, settings, thr, above)
                                                     for thr, above in rules]
+            for d, cand_d in book_checks.items():          # owner 29.10: the B versions' exam held by the same exit AI
+                report['book_variants'][d]['exit_ai'] = [exit_hold_check(hold, tdata, cand_d, settings, bthr, False, bhours)]
             del hold
         else:
             report['test_exit'] = dict(trades=0, note='мало сделок для проверки')
@@ -698,10 +762,11 @@ def run(settings=None, store=None, now=None, universe=None):
     meta = dict(entries=names_of, exit_names=exit_names, trained=time.time(), fit_end=complete, recipe=TARGET,
                 best_test=best, min_pred=settings.scalp_min_pred_pct, hold_min=settings.scalp_hold_min,
                 exit_max_min=EXIT_MAX_MIN, variants=report['variants'], test_exit=report.get('test_exit'),
-                exit_penalty=exit_penalty(), exit_min_close_min=EXIT_MIN_CLOSE_MIN)
-    meta = save(entries, exit_, meta)
+                exit_penalty=exit_penalty(), exit_min_close_min=EXIT_MIN_CLOSE_MIN, book_entries=book_names,
+                book_variants=report['book_variants'], book_min_pred=bthr, book_test_hours=bhours, book_since=since)
+    meta = save(entries, exit_, meta, book)
     report.update(model=meta['id'], version=meta['version'])
     timing['exit'] = round(time.time() - started)
     report['timing'] = timing
-    report['result'] = f"модель {meta['version']} в работе: версии {', '.join(f'{d} дн.' for d in entries)}"
+    report['result'] = f"модель {meta['version']} в работе: версии {', '.join([f'{d} дн.' for d in entries] + [f'{d} дн. + стакан' for d in book])}"
     return finish(report)

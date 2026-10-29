@@ -119,6 +119,10 @@ def test_live_only_features_need_80_pct_of_rows():
     m[:600, 4] = np.nan                                 # ordinary 40 % -> out
     names = ['book_imb_top20', 'liq_long_60', 'premium_bps', 'oi_chg_5', 'funding_z_7d']
     assert train.select(names, m, np.random.default_rng(0)) == ['liq_long_60', 'oi_chg_5']
+    # owner 29.10: the B versions take them from scalp.BOOK_MIN_FINITE (the ordinary ones still need 50 %)
+    m[:990, 1] = np.nan                                 # liq_ 1 % -> out even for B
+    got = train.select(names, m, np.random.default_rng(0), live_min=scalp.BOOK_MIN_FINITE)
+    assert got == ['book_imb_top20', 'premium_bps', 'oi_chg_5']
 
 
 class Const:
@@ -188,8 +192,13 @@ def test_scalp_run_end_to_end(tmp_path, monkeypatch):
     for k, sym in enumerate(syms):
         t, x = walk(6 * 1440, seed=k + 3)
         x[:, C['spread_bps']] = 2.0
+        rng = np.random.default_rng(k)
+        for w in ('top5', 'top20', '50', '100'):          # the order book recorded only on the last 2 days
+            x[-2 * 1440:, C[f'bid_{w}']] = rng.uniform(1e4, 2e4, 2 * 1440)
+            x[-2 * 1440:, C[f'ask_{w}']] = rng.uniform(1e4, 2e4, 2 * 1440)
         store.write(sym, t, x)
-    s = Settings(history_days=2, scalp_test_hours=24, scalp_min_pred_pct=-1.0, scalp_days=[1, 2])
+    s = Settings(history_days=2, scalp_test_hours=24, scalp_min_pred_pct=-1.0, scalp_days=[1, 2], scalp_book_days=[1, 2],
+                 scalp_book_test_hours=12, scalp_book_min_pred_pct=-1.0)
     r = scalp.run(s, store, now=int(t[-1]) + 60, universe=syms)
     assert r.get('error') is None and r['version'] == 'v1' and r['best_test'] in (1, 2)
     assert set(r['variants']) == {1, 2} and r['test_entry']['trades'] > 0
@@ -202,8 +211,15 @@ def test_scalp_run_end_to_end(tmp_path, monkeypatch):
         assert [(x['threshold'], x['above']) for x in rows] == [(-1.0, False), (0.0, True)]
         assert all(x['trades'] == 0 or 1 <= x['minutes'] <= scalp.EXIT_MAX_MIN for x in rows)
     assert r['exit_penalty']['held_loss'] == 1.0
+    # owner 29.10: the B versions (+ order book) on their own exam (last 12 h here), held by the same exit AI
+    assert set(r['book_variants']) == {1, 2} and r['book_since'] >= int(t[-1]) - 2 * 86400
+    for d in (1, 2):
+        b = r['book_variants'][d]
+        assert b['decisions'] < r['variants'][d]['decisions'] and b['live_features'] > 0 and 0 < b['book_days'] <= 1.5
+        assert [(x['threshold'], x['above']) for x in b['exit_ai']] == [(-1.0, False)]
     m = scalp.load()
     assert set(m['entries']) == {1, 2} and set(m['meta']['entries']) == {1, 2}
+    assert set(m['book']) == {1, 2} and any(n.startswith('book_') for n in m['meta']['book_entries'][2])
     assert m['exit'] is not None and m['meta']['exit_names'][-len(scalp.EXIT_STATE):] == scalp.EXIT_STATE
     assert json.loads(scalp.REPORT.read_text(encoding='utf8'))['model'] == m['id']
     assert scalp.run(s, store, now=int(t[-1]) + 60, universe=syms)['version'] == 'v2'
@@ -213,7 +229,10 @@ def test_paper_accounts_per_version_and_wick_stop(tmp_path):
     from backend.vivaly.paper import Paper, Store
     s = Settings()
     p = Paper(Store(tmp_path / 'v.sqlite'), s)
-    assert {'S7', 'S14', 'S30', 'F7', 'F14', 'F30'} <= set(p.accounts) and s.min_listing_days == 30 and s.scalp_test_hours == 48
+    assert {'S7', 'S14', 'S30', 'F7', 'F14', 'F30', 'B7', 'B14'} <= set(p.accounts) and 'B30' not in p.accounts
+    assert s.min_listing_days == 30 and s.scalp_test_hours == 48 and s.scalp_book_test_hours == 24
+    assert s.scalp_book_min_pred_pct == -0.2 and (p.accounts['B7'].margin, p.accounts['B7'].max_positions) == (50, 10)
+    assert 'B7' not in Paper(Store(tmp_path / 'w.sqlite'), Settings(scalp_book_min_pred_pct=None)).accounts
     acc = p.accounts['S7']
     assert (acc.margin, acc.leverage, acc.max_positions) == (50, 5, 10)          # owner 28.10: 10 x 50 USDT, 5x
     assert (p.accounts['F14'].margin, p.accounts['F14'].max_positions) == (50, 10)
@@ -469,3 +488,26 @@ def test_real_exit_checks_are_logged_every_minute(tmp_path):
     log = e.real.state['positions']['AUSDT']['exit_log']
     assert [(r['m'], r['v'], r['a']) for r in log] == [(6, 0.3, 'HOLD'), (7, -0.4, 'AI_EXIT')]
     assert log[0]['bid'] == 10.0 and log[0]['ask'] == 10.01
+
+
+def test_engine_book_versions_paper_only(tmp_path):
+    """Owner 29.10: B7 / B14 (+ order book) enter their own paper accounts from scalp_book_min_pred_pct, never real,
+    and the panel gets their best prediction."""
+    import asyncio
+    from types import SimpleNamespace
+    s = Settings(scalp_book_min_pred_pct=-0.2)
+    t0 = 1_790_000_040
+    names = ['f1', 'm15_atr_14']
+    matrix = np.array([[0.9, 0.005], [-0.1, 0.005], [0.15, 0.005]], np.float32)
+    coins = ['AUSDT', 'BUSDT', 'CUSDT']
+    entry_names = ['f1', 'side', 'stop_pct']
+    e = scalp_engine(tmp_path, s, dict(id='m1', version='v1', entries={7: Entry(), 14: Entry()}, book={7: Entry(), 14: Entry(-1.0)},
+                                       exit=None, meta=dict(entries={7: entry_names, 14: entry_names},
+                                                            book_entries={7: entry_names, 14: entry_names}, variants={})))
+    e.feed = SimpleNamespace(now=lambda: t0, quotes={c: dict(bid=10.0, ask=10.01, t=t0) for c in coins})
+    asyncio.run(e.enter_scalp(t0, t0, coins, names, matrix, {}, []))
+    p = e.paper.positions
+    assert set(p['B7']) == {'AUSDT', 'BUSDT', 'CUSDT'} and set(p['B14']) == {'AUSDT', 'BUSDT', 'CUSDT'}
+    assert p['B7']['AUSDT']['decision']['book'] and p['B7']['AUSDT']['decision']['days'] == 7
+    assert e.scalp_now['book']['7']['symbol'] == 'AUSDT' and e.scalp_now['book']['7']['above'] == 3
+    assert not e.real.state['positions'] and e.scalp_pick['days'] in (7, 14)
