@@ -1,7 +1,7 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
-echo Перезапуск записи потока сделок...
+echo Перезапуск записи рыночных данных Bybit (поток сделок и стакан)...
 powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'python*' -and $_.CommandLine -like '*backend.flow_recorder run*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force; Write-Host ('Stopped old recorder process ' + $_.ProcessId) }"
 timeout /t 5 >nul
 schtasks /Query /TN "TradeGuard-Flow-Recorder" >nul 2>&1

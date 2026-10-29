@@ -3,6 +3,7 @@
 Запуск: Health-Check.bat (или python scripts\\health_check.py).
 Пишет data\\control\\health_check.json (health.json — файл сторожа, его не трогаем) и печатает короткий отчёт:
   - новый ИИ (порт 8800) и его реальная торговля (/api/real), пульт (порт 8790);
+  - пауза (Pause-Vivaly.bat) и сторож: обновлял ли он data\\control\\health.json последние 10 минут;
   - запись потока: держит ли она свой файл блокировки (значит, процесс жив);
   - свежесть данных: запись потока;
   - свободное место на диске;
@@ -71,6 +72,10 @@ def check() -> dict:
     if real:
         h["real_trading"] = "ВКЛЮЧЕНА" if real.get("armed") else ("ключ подключён, входы выключены" if real.get("connected") else "выключена (ключ не подключён)")
         h["real_positions"] = len(real.get("positions") or [])
+    h["pause"] = "НА ПАУЗЕ (Resume-Vivaly.bat снимает)" if (DATA / "vivaly" / "pause.flag").exists() else "нет"
+    h["watchdog_age_min"] = age_min(CTRL / "health.json")
+    if h["watchdog_age_min"] is None or h["watchdog_age_min"] > 10:
+        h["problems"].append("сторож не работает: запустите Install-Restart-Helper.bat")
     for name, lock in (("flow", DATA / "flow" / "recorder.lock"),):
         held = lock_held(lock)
         h[name] = "ok" if held else ("не запущен" if held is False else "неизвестно")
