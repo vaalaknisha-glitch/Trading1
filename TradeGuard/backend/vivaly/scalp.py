@@ -454,6 +454,20 @@ def exit_check(cards, booster, names):
                 minutes=round(float(np.median(minute)), 1))
 
 
+def check_trades(checks):
+    """The exit AI's check trades (owner 29.10): the 48 h test trades of every version together, one per decision row
+    (versions taking the same coin at the same minute count it once). With only the best version's trades the check
+    often had 1 trade (30 days: 1 trade, best by % of deposit) and the exit champion could never reach its minimum.
+    checks: days -> (result, trades, candidates) of entry_check."""
+    parts = [checks[d][1] for d in sorted(checks) if len(checks[d][1]['row'])]
+    if not parts:
+        return next(iter(checks.values()))[1]
+    row = np.concatenate([p['row'] for p in parts])
+    _, first = np.unique(row, return_index=True)
+    first = np.sort(first)
+    return {k: np.concatenate([p[k] for p in parts])[first] for k in parts[0]}
+
+
 def exit_champion(tcards, new, champ, settings):
     """owner 29.10: does the fresh exit AI replace the working one? tcards: the check trades (exit_cards of the best
     version's test trades); new: exit_check of the fresh checking exit AI on them; champ: the working models (load()) or
@@ -876,7 +890,7 @@ def run(settings=None, store=None, now=None, universe=None):
         report['book_variants'][d] = res
     best = max(checks, key=lambda d: variant_score(checks[d][0]))
     report.update(best_test=best, test_entry=checks[best][0])
-    test_trades = checks[best][1]
+    test_trades = check_trades(checks)
     # 2. entries for the exit AI's cards, predicted by models that did not see their days
     train.progress('entry', len(days_list) + len(bdays) + 1, n_entry, 'входы для карточек ИИ выхода (2 модели)')
     exit_days = EXIT_DAYS * 86400
