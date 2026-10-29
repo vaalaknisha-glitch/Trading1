@@ -1958,6 +1958,10 @@ def lock_holder_alive():
 
 
 def main():
+    # train.log is written through the Windows console code page (cp1251): '−' in the report crashed the last print
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, 'reconfigure'):
+            stream.reconfigure(encoding='utf-8', errors='replace')
     HOME.mkdir(parents=True, exist_ok=True)
     try:
         fd = os.open(LOCK, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
