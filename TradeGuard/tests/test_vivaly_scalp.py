@@ -292,7 +292,7 @@ def test_exit_champion_rule_owner_29_10(monkeypatch):
 
 def test_champion_pick():
     s = Settings(scalp_champion_entry_min_per_day=5, scalp_champion_margin_pct=0.1, scalp_champion_k_minus_max=None,
-                 scalp_champion_k_plus_min=None)
+                 scalp_champion_k_plus_min=None, scalp_champion_k_relative=False)
     pick = lambda new, old: scalp.champion_pick(new, old, s, 48)[0]
     assert pick(dict(trades=3, mean=1.0), None) is False                    # no champion: the new model
     assert pick(dict(trades=9, mean=2.0), dict(trades=50, mean=0.0))        # 9 < 5 a day x 2 days: the old stays
@@ -304,10 +304,26 @@ def test_champion_pick():
     assert Settings().scalp_champion and Settings().scalp_champion_min_per_day == 5.0
 
 
-def test_champion_k_bars_owner_29_10_2309():
-    # owner 29.10 23:09 PC: entry needs 10 trades a day (20 in 48 h), mean K- <= 0.3 and K+ >= 0.9, hard bars
+def test_champion_k_relative_owner_29_10_0022():
+    # owner 29.10 00:22 PC: K+ above the working model's, K- not above it (bars off by default)
     s = Settings()
-    assert (s.scalp_champion_entry_min_per_day, s.scalp_champion_k_minus_max, s.scalp_champion_k_plus_min) == (10.0, 0.3, 0.9)
+    assert s.scalp_champion_k_relative and s.scalp_champion_k_minus_max is None and s.scalp_champion_k_plus_min is None
+    old = dict(trades=40, mean=0.0, k_minus=0.31, k_plus=0.20)
+    pick = lambda **kw: scalp.champion_pick(dict(dict(trades=20, mean=0.2, k_minus=0.31, k_plus=0.21), **kw), old, s, 48)[0]
+    assert pick() is False                                                    # K+ 0.20 -> 0.21, K- equal: the new one
+    assert pick(k_plus=0.20)                                                  # K+ not higher
+    assert pick(k_minus=0.32)                                                 # K- worse
+    assert pick(mean=0.05)                                                    # K better, money not
+    assert pick(trades=19)
+    assert scalp.champion_pick(dict(trades=20, mean=0.2, k_minus=0.9, k_plus=0.1), dict(old, trades=5), s, 48)[0] is False
+    assert scalp.champion_pick(dict(trades=20, mean=0.2, k_minus=0.9, k_plus=0.1), None, s, 48)[0] is False
+
+
+def test_champion_k_bars_owner_29_10_2309():
+    # owner 29.10 23:09 PC: entry needs 10 trades a day (20 in 48 h), mean K- <= 0.3 and K+ >= 0.9, hard bars (now off
+    # by default, owner 00:22 PC; still settable)
+    s = Settings(scalp_champion_k_minus_max=0.3, scalp_champion_k_plus_min=0.9, scalp_champion_k_relative=False)
+    assert s.scalp_champion_entry_min_per_day == 10.0
     assert s.scalp_champion_min_per_day == 5.0 and s.scalp_train_retry_s == 1800       # the exit AI keeps 5 a day
     pick = lambda new, old=dict(trades=40, mean=0.0): scalp.champion_pick(new, old, s, 48)[0]
     good = dict(trades=20, mean=0.2, k_minus=0.3, k_plus=0.9)
