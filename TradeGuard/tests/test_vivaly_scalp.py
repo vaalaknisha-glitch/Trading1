@@ -302,6 +302,10 @@ def test_engine_scalp_round_and_exit(tmp_path):
     paper.positions['A']['ZUSDT'] = dict(book['AUSDT'], symbol='ZUSDT', account='A', decision=dict(target='goal'))
     assert e.from_old_model(paper.positions['A']['ZUSDT']) and not e.from_old_model(book['AUSDT'])
     del paper.positions['A']['ZUSDT']
+    # owner 29.10: a new version keeps the trades of the previous one; the working exit AI manages them (below)
+    book['AUSDT']['decision'].update(model='m0', version='v0')
+    assert not e.from_old_model(book['AUSDT']) and asyncio.run(e.retire_old_trades()) == []
+    assert Settings().scalp_train_every_s == 7200
     now[0] = t0 + 120
     for q in quotes.values():
         q['t'] = now[0]

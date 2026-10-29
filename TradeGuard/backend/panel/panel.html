@@ -368,7 +368,7 @@ function renderSum(){
     row('Вход и выход',v&&v.scalp?`«Скальп 15»${realD?`, версия ${realD} дн.${(v.settings||{}).scalp_real_versions==='fixed'?'':' (лучшая на бумаге)'}`:''}: выход ИИ каждую минуту, не дольше 60 мин, стоп на бирже`:'ИИ сканера, стоп на бирже, безубыток после +1R'));
   // AI and training
   const tr=v&&v.training||{}, rep=tr.last_report, set=v&&v.settings||{};
-  const evS=v&&v.scalp?set.scalp_train_every_s||1800:set.train_every_s||3600,every=Math.round(evS/60);
+  const evS=v&&v.scalp?set.scalp_train_every_s||7200:set.train_every_s||3600,every=Math.round(evS/60);
   const next=tr.running?'идёт сейчас':tr.last_start?'около '+hm(tr.last_start+evS):bf.state==='READY'?'в течение минуты':'после загрузки истории монет';
   if(v&&v.scalp){const sn=v.scalp.now||{},pk=v.scalp.pick||{},te=((rep||{}).variants||{})[pk.days]||(rep||{}).test_entry||{},thr=set.scalp_min_pred_pct;
     $('#sumAi').innerHTML=card('ИИ «Скальп 15»','aiin',!!m,
@@ -380,7 +380,7 @@ function renderSum(){
       row('Лучший прогноз сейчас',sn.best==null?'—':`${sgp(sn.best)} · ${esc(coin(sn.symbol))} ${sn.side==='LONG'?'лонг':'шорт'} · вход от ${thr>0?'+':''}${num(thr,1)} %${sn.above?` · выше порога ${sn.above}`:''}`)+
       row('Выход','ИИ каждую минуту, закрывает при прогнозе ниже 0, не дольше 60 мин'))
      +card('Обучение по расписанию','aiin',!(rep&&rep.error),
-      row('Расписание',`каждые ${every} минут, все версии сразу`)+
+      row('Расписание',`каждые ${evS>=3600&&evS%3600===0?evS/3600+' ч':every+' минут'}, все версии сразу`)+
       row('Последнее',rep?`${dtm(rep.started)} · ${rep.error?'<span class="neg">'+esc(rep.error)+'</span>':esc(rep.result||'')}`:'ещё не было')+
       row(`Проверка ${set.scalp_test_hours||48} ч`,te.trades?`${te.trades} сд. · в среднем ${sgp(te.mean)} · ${sgp(te.deposit_pct)} депозита`:'сделок не было'+(te.top100!=null?` · лучшие 100 прогнозов в среднем ${sgp(te.top100)}`:''))+
       row('Следующее',next));

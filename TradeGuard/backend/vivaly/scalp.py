@@ -20,7 +20,7 @@ owner 29.10: was x2, which cancelled the x2 of the missed side; now the AI leans
 is hit. The bot asks it every minute and closes when the prediction is below 0 (owner 29.10: not before minute
 EXIT_MIN_CLOSE_MIN, until then only the stop); at minute EXIT_MAX_MIN the trade is closed anyway. No trailing, no break-even; the exchange stop stays as protection.
 
-Every scalp_train_every_s (30 min); no extra training because nothing traded. The models are checked on the last
+Every scalp_train_every_s (2 h, owner 29.10; was 30 min); no extra training because nothing traded. The models are checked on the last
 scalp_test_hours that the checking models did not see (report only: the fresh models always go live).
 
 Run: python -m backend.vivaly.train   (the scanner starts it; Settings.entry_mode 'scalp15' runs this module)
@@ -56,7 +56,7 @@ EXIT_MIN_TRADES = 1000       # fewer entries >= scalp_min_pred_pct in the window
 EXIT_MAX_TRADES = 4000       # at most this many trades (x 59 minutes) for the exit AI (memory / time)
 LABEL_CLIP = (-30.0, 20.0)
 ROUNDS = 300
-KEEP = 96                    # model folders kept (two a hour = two days)
+KEEP = 24                    # model folders kept (one per 2 h = two days; was 96 at two a hour)
 PREDICT_ROWS = 50_000         # rows per piece when an entry model predicts many rows (memory)
 PARAMS = dict(train.PARAMS, objective='regression')   # l2: the mean, which is what the money follows
 
