@@ -483,6 +483,10 @@ class Engine:
             self.last_round = dict(t=boundary, candidates=[], opened=[], note='ИИ ещё не обучен: копим историю')
             return
         started = time.time()
+        # owner 29.10 (audit П4): where the seconds between the minute close and the entry go, written to rounds.log:
+        # start_s = the round began (after the 4 s wait and the exit round), then each step's end, s after the boundary
+        lap = lambda: round(time.time() - boundary, 1)
+        timing = dict(start_s=lap())
         coins = [s for s in self.universe if s in self.ready and s in self.rings]
         # 27.10: right after a restart the coins load one by one (a few minutes); the first rounds ranked the cross-section
         # features over 33 or 81 coins instead of 100 (13:15 and 14:30 PC). Training always sees the whole list: wait.
@@ -503,6 +507,7 @@ class Engine:
         late_n = len(late)
         if late:
             await self.repair(late, boundary - 10 * MINUTE, boundary)
+        timing['candles_s'] = lap()
         coins = [s for s in coins if self.rings[s].last == boundary - MINUTE]
         stale = [s for s in coins if not (q := self.feed.quotes.get(s)) or self.feed.now() - q['t'] > 10]
         rest_quotes = 0
@@ -512,10 +517,12 @@ class Engine:
                 self.errors.pop('quotes', None)
             except Exception as exc:
                 self.errors['quotes'] = type(exc).__name__ + ': ' + str(exc)[:160]
+        timing['quotes_s'] = lap()
         retired = await self.retire_old_trades()
         loop = asyncio.get_running_loop()
         rows = await asyncio.gather(*(loop.run_in_executor(self.pool, self.market_row, s) for s in coins))
         got = [(s, r) for s, r in zip(coins, rows) if r is not None]
+        timing['features_s'] = lap()
         info = dict(late_candles=late_n, rest_candles=late_n - len([s for s in late if self.rings[s].last != boundary - MINUTE]),
                     stale_quotes=len(stale), rest_quotes=rest_quotes)
         if not got:
@@ -528,7 +535,8 @@ class Engine:
         matrix = np.vstack([r[1] for _, r in got])
         names, matrix = features.cross_section(names, matrix, np.full(len(matrix), boundary))
         if self.settings.scalp():
-            return await self.enter_scalp(boundary, started, [s for s, _ in got], names, matrix, info, retired)
+            timing['cross_s'] = lap()
+            return await self.enter_scalp(boundary, started, [s for s, _ in got], names, matrix, info, retired, timing)
         meta = self.model['meta']
         # the model uses part of the computed features (those known in its training rows), found by name
         pred = train.entry_predict(self.model['entry'], meta['names'], names, matrix)
@@ -600,7 +608,7 @@ class Engine:
                             real=sum(1 for o in opened if o['account'] == 'REAL'), retired=len(retired),
                             seconds=round(time.time() - started, 1), **info))
 
-    async def enter_scalp(self, boundary, started, coins, names, matrix, info, retired):
+    async def enter_scalp(self, boundary, started, coins, names, matrix, info, retired, timing=None):
         """«Скальп 15» entry round (owner 28.10, every minute): every version's entry AI (7 / 14 / 30 days) predicts the
         net result of a 15-minute trade for LONG and SHORT of every coin (its own hard stop: scalp.stop_pct); a coin's
         better side enters when the prediction is at least Settings.scalp_min_pred_pct, best first. Every version trades
@@ -619,6 +627,7 @@ class Engine:
                     continue
                 pred[ok] = p
             preds[d] = pred
+        timing = dict(timing or {}, predict_s=round(time.time() - boundary, 1))
         if not preds:
             self.last_round = dict(t=boundary, candidates=[], opened=[], note='модель обучена на других признаках: ждём переобучения')
             return
@@ -655,6 +664,7 @@ class Engine:
                         continue
                     got = self.paper.open(account, sym, side, q['bid'], q['ask'], row['stop_pct'], now, dict(decision))
                     if got:
+                        timing.setdefault('first_paper_s', round(time.time() - boundary, 1))
                         opened.append(dict(account=account, symbol=sym, side=side, stop_pct=got['stop_pct'],
                                            expected_pct=row['expected_pct']))
             top = rows[0] if rows else None
@@ -672,11 +682,13 @@ class Engine:
                 continue
             tried.add(sym)
             try:
+                timing.setdefault('real_start_s', round(time.time() - boundary, 1))
                 if await self.real.enter(sym, side, stop_pct, decision):
                     opened.append(dict(account='REAL', symbol=sym, side=side, stop_pct=stop_pct, expected_pct=round(value, 3)))
             except Exception as exc:
                 self.real.error(exc)
                 break
+        timing['end_s'] = round(time.time() - boundary, 1)
         top = table[0] if table else None
         above = versions[str(real_days)]['above']
         overall = max((v['best'] for v in versions.values() if v['best'] is not None), default=None)
@@ -690,7 +702,7 @@ class Engine:
         self.round_log(dict(boundary=boundary, coins=len(coins), opened=len(opened), best=self.scalp_now['best'],
                             best_any=overall, real_days=real_days,
                             real=sum(1 for o in opened if o['account'] == 'REAL'), retired=len(retired),
-                            seconds=round(time.time() - started, 1), **info))
+                            seconds=round(time.time() - started, 1), **info, timing=timing))
 
     def real_version(self, now):
         """Which «Скальп 15» version real trades (owner 28.10): before any paper trade the best on the training's

@@ -142,6 +142,10 @@ class Settings(BaseModel):
     scalp_stop_atr15: float = Field(2.0, gt=0)
     scalp_stop_min_pct: float = Field(0.4, gt=0)
     scalp_stop_max_pct: float = Field(10.0, gt=0)
+    # owner 29.10 (audit П5): no entry when the stop (scalp_stop_atr15 x ATR15) is wider than this % of the price; paper,
+    # real and training alike (such rows are not learned or tested either). QUSDT 28-29.10: 2 stops at 10 % x 5x cost
+    # -45 USDT, more than its 7 winning trades made. None = off.
+    scalp_skip_stop_pct: float | None = 8.0
     scalp_loss_mult: float = Field(2.0, ge=1)
     scalp_stop_mult: float = Field(3.0, ge=1)
     # Owner 29.10 (07:34 UTC, year walk-forward 29.09-27.10): S7 / S14 / S30 enter from -0.2 (was +0.5). The prediction is

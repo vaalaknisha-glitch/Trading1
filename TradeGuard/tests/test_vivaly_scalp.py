@@ -39,8 +39,14 @@ def test_entry_label_15_minutes_and_penalties():
 
 def test_stop_from_atr_is_clipped():
     s = Settings()
-    got = scalp.stop_pct(np.array([0.0001, 0.01, 0.2, np.nan]), s)
+    got = scalp.stop_pct(np.array([0.0001, 0.01, 0.2, np.nan]), Settings(scalp_skip_stop_pct=None))
     assert np.allclose(got[:3], [0.4, 2.0, 10.0]) and np.isnan(got[3])
+
+
+def test_stop_wider_than_8_pct_is_not_traded():
+    # owner 29.10: 2 x ATR15 above 8 % -> NaN: no entry (paper, real) and the row is left out of training and the tests
+    got = scalp.stop_pct(np.array([0.039, 0.04, 0.0401, 0.2]), Settings())
+    assert np.allclose(got[:2], [7.8, 8.0]) and np.isnan(got[2:]).all()
 
 
 def test_portfolio_three_slots_one_trade_per_coin_and_pause():
