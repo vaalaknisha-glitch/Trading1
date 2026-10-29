@@ -160,7 +160,7 @@ def test_engine_scalp_round_and_exit(tmp_path):
         def predict(self, x, num_threads=1):
             return np.full(len(x), self.value)
 
-    s = Settings()
+    s = Settings(scalp_min_pred_pct=0.5)                   # the round logic, with the old +0.5 threshold
     t0 = 1_790_000_040
     names = ['f1', 'm15_atr_14']
     matrix = np.array([[0.9, 0.005], [-0.7, 0.005], [0.2, 0.005], [0.8, np.nan]], np.float32)
@@ -266,7 +266,7 @@ def test_real_takes_every_version_above_zero_once_per_coin(tmp_path):
     t0 = 1_790_000_040
     for mode, want in (('all', [('AUSDT', 'LONG', 7, 0.9), ('BUSDT', 'SHORT', 7, 0.3), ('CUSDT', 'LONG', 7, 0.05)]),
                        ('best', [('AUSDT', 'LONG', 14, 0.54)])):
-        s = Settings(scalp_real_versions=mode)
+        s = Settings(scalp_real_versions=mode, scalp_min_pred_pct=0.5)
         (tmp_path / mode).mkdir()
         e = scalp_engine(tmp_path / mode, s, dict(id='m1', version='v1', entries={7: Entry(), 14: Entry(0.6)}, exit=None,
                                                   meta=dict(entries={7: entry_names, 14: entry_names},
@@ -275,3 +275,10 @@ def test_real_takes_every_version_above_zero_once_per_coin(tmp_path):
         e.feed = SimpleNamespace(now=lambda: t0, quotes={c: dict(bid=10.0, ask=10.01, t=t0) for c in coins})
         asyncio.run(e.enter_scalp(t0, t0, coins, names, matrix, {}, []))
         assert e.real.got == want, mode
+
+
+def test_scalp_threshold_owner_29_10():
+    """Owner 29.10: S7 / S14 / S30 enter from -0.2 (year walk-forward), F stays above 0, real stays above 0."""
+    s = Settings()
+    assert s.scalp_min_pred_pct == -0.2 and s.scalp_free_min_pred_pct == 0.0 and s.scalp_real_min_pred_pct == 0.0
+    assert s.scalp_real_versions == 'all'

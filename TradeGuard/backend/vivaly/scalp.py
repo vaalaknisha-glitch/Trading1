@@ -7,9 +7,9 @@ minute), for LONG and SHORT: the trade entered at the close of that minute (+- h
 scalp_hold_min (15) minutes later, or at its hard stop when that comes first. Stop = scalp_stop_atr15 (2) x the coin's
 15-minute ATR, at least scalp_stop_min_pct, at most scalp_stop_max_pct (10 %) of the price. The label is the net result
 after fees, slippage and funding, with losses x scalp_loss_mult (2) and stop-outs x scalp_stop_mult (3); profits as they
-are. Regression, the bigger the better. The bot enters when the prediction is at least scalp_min_pred_pct (+0.5 %).
+are. Regression, the bigger the better. The bot enters when the prediction is at least scalp_min_pred_pct (-0.2 %, owner 29.10; was +0.5 %).
 
-Exit AI (owner 28.10). Its cards are the trades the entry AI would take (prediction >= +0.5 %), predicted by an entry
+Exit AI (owner 28.10). Its cards are the trades the entry AI would take (prediction >= scalp_min_pred_pct), predicted by an entry
 model that did not see those days (two halves of the window, each predicted by the model of the other half). Every
 minute 1 ... 59 of such a trade is a card: the coin's market features at that minute plus the trade's own state (net
 result now after fees, minutes in the trade, best and worst net result so far, the entry prediction, side, stop). The
@@ -43,7 +43,7 @@ EXIT_MAX_MIN = 60            # owner 28.10: the exit AI may hold a trade up to a
 EXIT_STATE = ['pos_net', 'pos_minutes', 'pos_best', 'pos_worst', 'pos_entry_pred', 'pos_side', 'pos_stop_pct',
               'pos_to_stop']
 EXIT_MISSED_BIG = 2.0        # % of missed upside above which closing early counts x3
-EXIT_MIN_TRADES = 1000       # fewer entries >= +0.5 % in the window: the best predictions fill up to this many cards
+EXIT_MIN_TRADES = 1000       # fewer entries >= scalp_min_pred_pct in the window: the best predictions fill up to this many cards
 EXIT_MAX_TRADES = 4000       # at most this many trades (x 59 minutes) for the exit AI (memory / time)
 LABEL_CLIP = (-30.0, 20.0)
 ROUNDS = 300
