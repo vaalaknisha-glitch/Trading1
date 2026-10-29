@@ -280,7 +280,8 @@ def test_exit_champion_rule_owner_29_10(monkeypatch):
 
 
 def test_champion_pick():
-    s = Settings(scalp_champion_min_per_day=5, scalp_champion_margin_pct=0.1)
+    s = Settings(scalp_champion_entry_min_per_day=5, scalp_champion_margin_pct=0.1, scalp_champion_k_minus_max=None,
+                 scalp_champion_k_plus_min=None)
     pick = lambda new, old: scalp.champion_pick(new, old, s, 48)[0]
     assert pick(dict(trades=3, mean=1.0), None) is False                    # no champion: the new model
     assert pick(dict(trades=9, mean=2.0), dict(trades=50, mean=0.0))        # 9 < 5 a day x 2 days: the old stays
@@ -290,6 +291,29 @@ def test_champion_pick():
     assert pick(dict(trades=12, mean=0.1), dict(trades=4, mean=3.0)) is False
     assert pick(dict(trades=12, mean=-0.5), dict(trades=0, mean=None))      # a losing new model does not replace silence
     assert Settings().scalp_champion and Settings().scalp_champion_min_per_day == 5.0
+
+
+def test_champion_k_bars_owner_29_10_2309():
+    # owner 29.10 23:09 PC: entry needs 10 trades a day (20 in 48 h), mean K- <= 0.3 and K+ >= 0.9, hard bars
+    s = Settings()
+    assert (s.scalp_champion_entry_min_per_day, s.scalp_champion_k_minus_max, s.scalp_champion_k_plus_min) == (10.0, 0.3, 0.9)
+    assert s.scalp_champion_min_per_day == 5.0 and s.scalp_train_retry_s == 1800       # the exit AI keeps 5 a day
+    pick = lambda new, old=dict(trades=40, mean=0.0): scalp.champion_pick(new, old, s, 48)[0]
+    good = dict(trades=20, mean=0.2, k_minus=0.3, k_plus=0.9)
+    assert pick(good) is False
+    assert pick(dict(good, trades=19))                                       # 19 < 20
+    assert pick(dict(good, k_minus=0.31))                                    # K- above the bar
+    assert pick(dict(good, k_plus=0.89))                                     # K+ below the bar
+    assert pick(dict(good, k_plus=None))
+    assert pick(dict(good, mean=0.05))                                       # bars passed, money not
+    assert pick(dict(good, k_minus=0.9), None) is False                      # no champion: the new model
+    assert 'K−' in scalp.champion_pick(dict(good, k_minus=0.5), dict(trades=1), s, 48)[1]
+    # K- / K+: % of the price after costs in, costs added back; a stopped trade's worst = its stop -> K- 1
+    c = s.round_trip_cost() * 100
+    km, kp = scalp.k_coefs(np.array([2 - c, 8 - c]), np.array([-1 - c, -5 - c]), np.array([2.0, 4.0]), s)
+    assert km == round((0.5 + 1.0) / 2, 3) and kp == round((0.5 + 1.0) / 2, 3)
+    km, kp = scalp.k_coefs(np.array([-c - 0.1]), np.array([0.5 - c]), np.array([2.0]), s)
+    assert (km, kp) == (0.0, 0.0)                                             # never against / never our way
 
 
 def test_paper_accounts_per_version_and_wick_stop(tmp_path):
