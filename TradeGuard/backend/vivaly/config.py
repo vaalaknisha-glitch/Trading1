@@ -100,7 +100,7 @@ class Settings(BaseModel):
     switch_margin_day_pct: float = 0.1
     history_days: int = 21               # minutes kept in memory per coin (4h indicators need ~9 days)
     # Owner 29.10 (audit П4): the entry round computes the coins' features in this many processes (PC: 12 logical CPUs;
-    # training runs beside it every 30 min). 4 threads took ~14 s after the minute close. 0 = threads as before.
+    # training runs beside it every scalp_train_every_s). 4 threads took ~14 s after the minute close. 0 = threads as before.
     feature_processes: int = Field(8, ge=0, le=32)
     history_parallel: int = 8            # coins loaded at once after a restart (until 27.10 one at a time: ~5 min)
     # Owner 26.10: also train on long history (other market regimes): a year is downloaded in the background in
@@ -121,8 +121,9 @@ class Settings(BaseModel):
     # Owner 28.10: when a new entry model takes over, the open trades of older models are closed at market (reason
     # MODEL_CHANGE, no coin pause) and the new model opens its own. 'version': every new model (hourly retrain too),
     # 'recipe': only when another recipe wins, 'off': never. new_model_close_real: the same for the real account.
-    new_model_close: Literal['version', 'recipe', 'off'] = 'version'
-    new_model_close_real: bool = True
+    # Owner 29.10: off on paper and real; a trade of an older model stays with the exit AI (up to 60 min in «Скальп 15»).
+    new_model_close: Literal['version', 'recipe', 'off'] = 'off'
+    new_model_close_real: bool = False
 
     # Owner 28.10 (project chat, agreed spec): ONE entry goal «Скальп 15» replaces the entry goals 1-4 and the exit
     # goals (their code is kept, switched off: entry_mode 'goals' brings them back). The entry AI learns, every minute
@@ -173,7 +174,7 @@ class Settings(BaseModel):
     scalp_leverage: int = Field(5, ge=1, le=20)
     scalp_deposit_share: float = Field(0.1, gt=0, le=1)
     scalp_paper_deposit: float = Field(500.0, gt=0)     # paper account S: fixed deposit, the owner raises it himself
-    scalp_train_every_s: int = Field(1800, ge=600)
+    scalp_train_every_s: int = Field(7200, ge=600)       # owner 29.10: every 2 h, all versions (was 30 min)
     scalp_every_min: int = Field(4, ge=1)
     scalp_test_hours: int = Field(48, ge=6)
     scalp_days: list[int] = [7, 14, 30]

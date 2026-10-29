@@ -478,6 +478,7 @@ async function more(S){if(!S.c||S.busy||!S.t||S.c.length>20000||Date.now()-(S.mo
   if(!q)return;S.busy=1;try{const rows=await klines(S.t.symbol,tf,q);if(tf===S.tf){if(!rows.length){if(q.old)S.noOlder=1;else S.noNewer=1;}merge(S,rows);}}catch(e){S.moreErr=Date.now();}
   S.busy=0;redraw(S);}
 function niceStep(r){const m=Math.pow(10,Math.floor(Math.log10(r))),q=r/m;return (q<=1?1:q<=2?2:q<=2.5?2.5:q<=5?5:10)*m;}
+const everyText=s=>s>=3600&&s%3600===0?(s/3600===1?'час':s/3600+' ч'):Math.round(s/60)+' минут';
 const TSTEPS=[60,120,300,600,900,1800,3600,7200,10800,14400,21600,43200,86400,172800,604800];
 const fmtP=(v,d)=>(+v).toLocaleString('ru-RU',{minimumFractionDigits:d,maximumFractionDigits:d});
 const hhmm=v=>{const d=new Date(v*1000);return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');};
@@ -622,7 +623,7 @@ function spark(hist,thr,thrF){  // best prediction of each entry round (last 4 h
     `<div class="muted" style="font-size:12px;display:flex;justify-content:space-between"><span>${hm(t0)}</span><span>пунктир — порог входа ${thr>0?'+':''}${NUM(thr)} %${F?` · точки — F, выше ${NUM(thrF)} %`:''}</span><span>${hm(t1)}</span></div>`;}
 function scalpEntry(s){
   const t=s.training||{},r=t.last_report||{},set=s.settings||{},m=s.model,sc=s.scalp||{},now=sc.now||{},thr=set.scalp_min_pred_pct,pick=sc.pick||{};
-  const ev=set.scalp_train_every_s||1800,next=t.running?'идёт сейчас':t.last_start?'≈ '+hm(t.last_start+ev):(s.backfill||{}).state==='READY'?'в течение минуты':'после загрузки истории';
+  const ev=set.scalp_train_every_s||7200,next=t.running?'идёт сейчас':t.last_start?'≈ '+hm(t.last_start+ev):(s.backfill||{}).state==='READY'?'в течение минуты':'после загрузки истории';
   const days=(m&&m.days)||sc.days||[7,14,30],rd=realDays(s),te=(r.variants||{})[rd]||r.test_entry||{},th=set.scalp_test_hours||48;
   $('training').classList.toggle('on',!!m);
   const sub=m?[`версия ${m.version}`,`${days.length} ${plural(days.length,'вариант','варианта','вариантов')}: ${days.join(', ')} дн. истории`,'от '+time(m.trained)].join(' · '):'Первое обучение начнётся, когда загрузится история всех монет.';
@@ -645,7 +646,7 @@ function scalpEntry(s){
       set.scalp_real_versions==='fixed'?`Реал берёт сигналы только версии ${dayW(rd)}, вход при прогнозе от ${set.scalp_real_min_pred_pct>0?'+':''}${NUM(set.scalp_real_min_pred_pct)} %. Реал торгует по вашим настройкам.`
         :allReal(s)?`Реал берёт сигналы всех версий при прогнозе выше ${NUM(set.scalp_real_min_pred_pct)} %, на одной монете одна сделка. Реал торгует по вашим настройкам.`
         :`Реал идёт за лучшей версией: пока на бумаге нет сделок — по проверке на последних ${th} ч, потом по % депозита на бумаге с запуска, через 3 дня — за последние 3 дня. Реал торгует по вашим настройкам.`,
-      `Обучение каждые ${Math.round(ev/60)} минут, все версии сразу.`]);
+      `Обучение каждые ${everyText(ev)}, все версии сразу.`]);
   const V=r.variants||{},st=pick.stats||{},vs=now.versions||{},A=s.accounts||{};
   const span=pick.since?`с ${time(pick.since)}`:'с запуска';
   $('goals').innerHTML=days.length?`<div class="card"><h2>Версии «Скальп 15» <span class="muted">· бумага ${span}, проверка на последних ${th} ч (обучение ${time(r.started)})</span></h2><div class="scroll"><table class="narrow"><tr><th class="nm" title="Сколько последних дней истории видела эта версия ИИ при обучении">История</th><th title="Сделок этой версии на бумаге в окне выбора реала (с запуска, через 3 дня — за последние 3 дня)">Бумага: сделок</th><th title="Итог бумаги этой версии в том же окне, % от депозита ${NUM(set.scalp_paper_deposit||100)} USDT">Бумага: % депозита</th><th title="Итог бумажного счёта этой версии за всё время, USDT · число сделок">Бумага всего, USDT</th><th title="Сколько сделок версия открыла бы на последних ${th} ч, которых не видела: вход от порога каждую минуту, ${set.scalp_positions||10} мест, закрытие через ${set.scalp_hold_min||15} минут или по стопу">Проверка: сделок</th><th title="Сумма всех сделок проверки в % от депозита: плечо ${set.scalp_leverage||5}x, на сделку ${NUM(100*(set.scalp_deposit_share||0.1))} % депозита (1 % цены = ${NUM((set.scalp_leverage||5)*(set.scalp_deposit_share||0.1))} % депозита), после комиссий">Проверка: % депозита</th><th title="Средние по сделкам проверки, % от цены после комиссий: самая высокая точка прибыли и самая низкая точка, пока сделка была открыта (до ${set.scalp_hold_min||15} минут или до стопа; у сделки по стопу просадка = стоп)">Проверка: макс. плюс / макс. просадка, %</th><th title="Самый высокий прогноз этой версии по всем монетам в последнюю минуту; вход от ${thr>0?'+':''}${NUM(thr)} %">Прогноз сейчас, %</th><th title="Сколько монет сейчас дают прогноз от ${thr>0?'+':''}${NUM(thr)} %">Выше порога</th></tr>`+
@@ -664,7 +665,7 @@ function exitAiRows(v,d,A){
 function scalpExit(s){
   const t=s.training||{},r=t.last_report||{},m=s.model,set=s.settings||{},tx=r.test_exit||{},c=r.exit_cards||{},hasAI=m&&m.exit_goal==='scalp';
   const pen=r.exit_penalty||{missed:2,missed_big:3,missed_big_pct:2,held_loss:2,stop:3};   // before 29.10 the report had no exit_penalty: x2 / x2
-  const ev=set.scalp_train_every_s||1800,next=t.running?'идёт сейчас':t.last_start?'≈ '+hm(t.last_start+ev):'—';
+  const ev=set.scalp_train_every_s||7200,next=t.running?'идёт сейчас':t.last_start?'≈ '+hm(t.last_start+ev):'—';
   $('exitNow').classList.toggle('on',!!hasAI);
   $('exitNow').innerHTML=hero(!!hasAI,I_OUT,'ИИ выход · Скальп 15',hasAI?'в работе':'нет модели',m?`версия ${m.version} · от ${time(m.trained)}${hasAI?'':' · пока закрывают стоп и 60-я минута'}`:'ждёт первого обучения','Следующее обучение',next)+trainProgress(t,'exit')+
     tiles([

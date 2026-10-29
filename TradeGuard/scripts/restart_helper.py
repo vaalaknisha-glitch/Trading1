@@ -109,7 +109,7 @@ FLOW_KEEP_DAYS = 14
 HEALTH = CTRL / "health.json"
 VIVALY_HOME = ROOT / "data" / "vivaly"
 STATUS_STALE_S = 600         # vivaly rewrites status.json every few seconds
-TRAIN_STALE_S = 3 * 3600     # hourly training: 3 h without a finished one (and none running) is worth a look
+TRAIN_STALE_S = 4 * 3600     # training every 2 h (owner 29.10): 4 h without a finished one (and none running) is worth a look
 GIT_EVERY_S = 3600
 SERVICES = {  # name: (lock file held by the running bot, Windows task, module)
     "flow": (ROOT / "data" / "flow" / "recorder.lock", "TradeGuard-Flow-Recorder", "backend.flow_recorder"),

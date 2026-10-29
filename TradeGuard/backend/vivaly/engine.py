@@ -810,7 +810,7 @@ class Engine:
         mode, d = self.settings.new_model_close, p.get('decision') or {}
         if self.settings.scalp():
             # owner 28.10: trades of the old goals are closed once; a new «Скальп 15» version keeps the open trades
-            # (they last at most an hour and its exit AI manages them)
+            # (they last at most an hour and the working exit AI manages them, whichever version opened them)
             return d.get('target') != scalp.TARGET
         if mode == 'off' or not self.model:
             return False
@@ -1146,7 +1146,7 @@ class Engine:
                 self.training['outside'] = outside
                 running = running or outside
                 self.training['running'] = running
-                # owner 28.10: «Скальп 15» trains every 30 min (scalp_train_every_s), not more often when nothing traded
+                # owner 28.10: «Скальп 15» trains every scalp_train_every_s (owner 29.10: 2 h), not more often when nothing traded
                 every = self.settings.scalp_train_every_s if self.settings.scalp() else self.settings.train_every_s
                 due = not self.training['last_start'] or time.time() - self.training['last_start'] >= every
                 # long variants (60 ... 360 days): every settings.long_every_s (12 h), and as soon as another 30 days of history are loaded

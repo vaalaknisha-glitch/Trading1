@@ -1402,7 +1402,8 @@ def test_new_model_closes_old_paper_and_real_trades(paper):
     assert asyncio.run(e.retire_old_trades()) == [] and not asked
     e.settings = Settings(new_model_close='recipe')
     assert asyncio.run(e.retire_old_trades()) == []                  # same recipe retrained: trades stay
-    e.settings = Settings()                                          # default: every new model
+    assert Settings().new_model_close == 'off' and not Settings().new_model_close_real   # owner 29.10: off by default
+    e.settings = Settings(new_model_close='version', new_model_close_real=True)   # every new model
     out = asyncio.run(e.retire_old_trades())
     assert [(o['account'], o['symbol']) for o in out] == [('A', 'XUSDT'), ('REAL', 'ZUSDT')]
     assert asked == [('ZUSDT', 'MODEL_CHANGE')]
