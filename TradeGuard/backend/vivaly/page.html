@@ -85,7 +85,7 @@ const hm=t=>t?new Date(t*1000).toLocaleTimeString('ru-RU',{hour:'2-digit',minute
 const px=v=>{if(v==null||isNaN(v))return '—';const x=Math.abs(v),d=x>=100?2:x>=1?4:x>=0.01?6:8;return n(v,d)};
 const coin=s=>String(s||'').replace(/USDT$/,'');
 const side=s=>s==='LONG'?'<span class="up">лонг</span>':'<span class="down">шорт</span>';
-const REASON={TIME_60:'60 минут',STOP:'стоп',BREAKEVEN:'безубыток',TRAIL:'стоп ИИ-трейлинга',AI_EXIT:'решение ИИ выхода',LIQUIDATION:'ликвидация',TAKE:'тейк',TIME:'лимит времени',MANUAL_CLOSE:'закрыта вручную',MODEL_CHANGE:'смена модели'};
+const REASON={TIME_60:'60 минут',STOP:'стоп',BREAKEVEN:'безубыток',TRAIL:'стоп ИИ-трейлинга',AI_EXIT:'решение ИИ выхода',LIQUIDATION:'ликвидация',TAKE:'тейк',TIME:'лимит времени',MANUAL_CLOSE:'закрыта вручную',EXCHANGE_CLOSE:'закрыта не ботом',PROTECTION_FAILURE:'биржа не подтвердила стоп',MODEL_CHANGE:'смена модели'};
 // recipe tags: d14 = 14 days, d14_t0 = 14 days without time cost, d14_t15 = 14 days, 0.15 % per hour held;
 // goal_d14 / fast_d14: the other entry targets (owner 26.10)
 const TARGET_NAME={goal:'цель «чистый плюс»',fast:'цель «+1 % быстро»',grid:'цель «сетка тейков»'};
