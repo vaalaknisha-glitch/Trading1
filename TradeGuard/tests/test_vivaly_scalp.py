@@ -258,6 +258,17 @@ def test_scalp_run_end_to_end(tmp_path, monkeypatch):
     assert r3['exit_champion']['kept'] is False and 'exit_from' not in scalp.load()['meta']
 
 
+def test_exit_check_takes_every_versions_trades_once():
+    # owner 29.10: the exit AI is checked on the test trades of all versions (best version alone had 1 trade)
+    tr = lambda rows, pred: dict(row=np.array(rows), side=np.ones(len(rows)), pred=np.array(pred, float))
+    checks = {7: ({}, tr([5, 9, 2], [0.1, 0.2, 0.3]), None), 14: ({}, tr([9, 4], [0.5, 0.6]), None),
+              30: ({}, tr([], []), None)}
+    got = scalp.check_trades(checks)
+    assert sorted(got['row']) == [2, 4, 5, 9] and len(got['pred']) == 4
+    assert got['pred'][list(got['row']).index(9)] == 0.2                      # the first version's copy of row 9
+    assert len(scalp.check_trades({30: ({}, tr([], []), None)})['row']) == 0
+
+
 def test_exit_champion_rule_owner_29_10(monkeypatch):
     # the fresh exit AI replaces the working one only when better by 0.1 % per trade on >= 5 check trades per day
     s = Settings(scalp_test_hours=48)
