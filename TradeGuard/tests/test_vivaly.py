@@ -1433,3 +1433,30 @@ def test_training_progress_expects_the_median_of_recent_runs(tmp_path, monkeypat
     p = train.read_progress()
     assert p['phase'] == 'exit' and p['phases']['entry']['done'] >= p['phases']['entry']['started']
     assert 'done' not in p['phases']['exit'] and p['expected']['runs'] == 6
+
+
+def test_archive_oi_moves_earlier_live_stays():
+    from backend.vivaly import features
+    rows = np.full((40, len(COLS)), np.nan)
+    rows[5::5, C['oi_value']] = np.arange(1.0, 8.0)          # archive grid: lone rows every 5 minutes
+    rows[30:, C['oi_value']] = 50.0                          # live minutes: a value every minute
+    out = features.archive_oi_earlier(rows.copy(), 4)
+    oi = out[:, C['oi_value']]
+    assert oi[1] == 1 and np.isnan(oi[5]) and oi[21] == 5 and np.isnan(oi[25])
+    assert (oi[30:] == 50).all()                             # live untouched, never overwritten
+    assert np.isfinite(oi).sum() == np.isfinite(rows[:, C['oi_value']]).sum()
+
+
+def test_oi_chg5_same_on_5_and_6_minute_steps():
+    from backend.vivaly import features
+    five = np.repeat([100.0, 110.0, 121.0, 133.1], 5)
+    six = np.repeat([100.0, 110.0, 121.0, 133.1], 6)
+    a, b = features.last_step_change(five), features.last_step_change(six)
+    assert np.isnan(a[:5]).all() and np.isnan(b[:6]).all()
+    assert np.allclose(a[5:], np.log(1.1)) and np.allclose(b[6:], np.log(1.1))
+    old = np.log(six / np.r_[np.full(5, np.nan), six[:-5]])
+    assert (old[6:] == 0).sum() > 0                          # «5 rows back» gave 0 on a 6-minute step
+    stuck = features.last_step_change(np.r_[100.0, np.full(15, 110.0)])
+    assert stuck[1] == np.log(1.1) and stuck[-1] == 0        # no new value for >10 minutes = no change
+    hole = features.last_step_change(np.r_[100.0, 110.0, np.nan, 110.0, 110.0])
+    assert np.isnan(hole[3:]).all()

@@ -144,6 +144,61 @@ def _profile(c, qv, i, n=1440, bins=48):
     return c[i] / poc - 1, (c[i] - val) / (vah - val) if vah > val else NAN
 
 
+# owner 29.10 (audit П1): an archive OI row (Binance daily metrics, one row every 5 minutes) holds the value the bot's REST
+# snapshot already sees about this many minutes earlier, so on archive days the model saw OI late compared with live
+# trading. compute() moves such rows earlier by this much (measured on the PC 29.10: _research/oi_timing_2026-10-29).
+OI_ARCHIVE_SHIFT_MIN = 4
+# owner 29.10 (audit П2): oi_chg_5 = change between the last two different OI values (one step of the snapshot cycle),
+# not «5 minutes back»: the live snapshot cycle was ~6 minutes, so every 5th-6th live minute compared a value with
+# itself (0) while archive days never did
+OI_CHG5_DISTINCT = True
+
+
+def archive_oi_earlier(rows, minutes=None):
+    """Move the archive OI rows `minutes` earlier (in place). Archive rows are the lone values (no OI in the minute
+    before and after); live minutes carry the snapshot every minute and stay as they are."""
+    minutes = OI_ARCHIVE_SHIFT_MIN if minutes is None else minutes
+    oi = rows[:, C['oi_value']]
+    if minutes <= 0 or len(oi) < 3:
+        return rows
+    known = np.isfinite(oi)
+    lone = known & ~np.r_[False, known[:-1]] & ~np.r_[known[1:], False]
+    src = np.flatnonzero(lone)
+    src = src[src >= minutes]
+    dst = src - minutes
+    free = ~known[dst]                  # never over a live value
+    vals = oi[src[free]].copy()
+    oi[src[free]] = NAN
+    oi[dst[free]] = vals
+    return rows
+
+
+def last_step_change(v, max_age=10):
+    """log(current / previous different value) of a carried-forward snapshot column; 0 when the value has not changed
+    for more than max_age minutes, NaN before the first change or after a hole."""
+    n = len(v)
+    out = np.full(n, NAN)
+    if n < 2:
+        return out
+    with np.errstate(all='ignore'):
+        known = np.isfinite(v)
+        prev_known = np.r_[False, known[:-1]]
+        prev = np.r_[NAN, v[:-1]]
+        step = known & prev_known & (v != prev)
+        hole = ~known
+        # index of the last step and of the last hole up to each row
+        last_step = np.where(step, np.arange(n), -1)
+        np.maximum.accumulate(last_step, out=last_step)
+        last_hole = np.where(hole, np.arange(n), -1)
+        np.maximum.accumulate(last_hole, out=last_hole)
+        ok = known & (last_step > last_hole) & (last_step >= 0)
+        j = np.maximum(last_step, 0)
+        out[ok] = np.log(v[ok] / prev[j[ok]])
+        age = np.arange(n) - j
+        out[ok & (age > max_age)] = 0.0
+    return out
+
+
 def compute(times, rows, at, btc=None, eth=None):
     """Features of one coin at minute indices `at`. rows: raw minute bars (bars.COLS); btc/eth: their close
     prices on the same minute grid (optional). Returns (names, float32 matrix len(at) x F)."""
@@ -151,6 +206,7 @@ def compute(times, rows, at, btc=None, eth=None):
     rows = rows.copy()
     fr = rows[:, C['funding_rate']]
     fr[~settlements(times, fr)] = NAN
+    archive_oi_earlier(rows)
     x = fill(rows)
     at = np.asarray(at, dtype=np.int64)
     out = {}
@@ -223,6 +279,8 @@ def minute_features(times, x, raw, at, btc, eth):
         oi = x[:, C['oi_value']]
         for n in (5, 60, 240, 1440):
             f[f'oi_chg_{n}'] = np.log(oi / ind.shift(oi, n))
+        if OI_CHG5_DISTINCT:
+            f['oi_chg_5'] = last_step_change(oi)
         f['oi_to_turnover'] = ind.safe_div(oi, ind.rsum(qv, 1440))
         for col in ('top_pos_ratio', 'global_acc_ratio'):
             v = x[:, C[col]]

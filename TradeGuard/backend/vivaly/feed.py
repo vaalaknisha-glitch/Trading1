@@ -16,6 +16,7 @@ from .config import HOME
 
 REST = 'https://fapi.binance.com'
 ARCHIVE = 'https://data.binance.vision/data/futures/um/daily/metrics'
+SNAPSHOT_CYCLE_S = 300   # snapshots(): open interest / long-short / deep book of each coin every 5 minutes
 KLINES_ARCHIVE = 'https://data.binance.vision/data/futures/um/daily/klines'
 KLINES_MONTHLY = 'https://data.binance.vision/data/futures/um/monthly/klines'
 CANDLE_COLS = ('open', 'high', 'low', 'close', 'volume', 'quote_volume', 'trades', 'taker_buy_base', 'taker_buy_quote')
@@ -303,14 +304,22 @@ class Feed:
             self.errors['depth'] += 1
 
     async def snapshots(self):
-        """Every 5 minutes: open interest / ratios and the deep book for each coin, spread over the 5 minutes."""
+        """Every 5 minutes: open interest / ratios and the deep book for each coin, spread over the 5 minutes.
+        Owner 29.10 (audit П2): each coin has a fixed slot in the cycle (cycle start + its place x 300 s / coins), so
+        its snapshot comes exactly every 300 s like the archive rows. Until 29.10 a fixed pause came after the requests,
+        and with ~1 s of requests per coin a cycle of 100 coins took ~6 minutes."""
+        started = time.monotonic()
         while True:
-            started = time.monotonic()
-            for s in list(self.symbols):
+            coins = list(self.symbols)
+            step = SNAPSHOT_CYCLE_S / max(1, len(coins))
+            for i, s in enumerate(coins):
+                await asyncio.sleep(max(0.0, started + i * step - time.monotonic()))
                 await self.derivatives(s)
                 await self.deep_book(s)
-                await asyncio.sleep(max(0.0, 300 / max(1, len(self.symbols)) - 0.5))
-            await asyncio.sleep(max(1.0, 300 - (time.monotonic() - started)))
+            started += SNAPSHOT_CYCLE_S
+            # a cycle that ran over (slow exchange) starts the next one now instead of rushing to catch up
+            started = max(started, time.monotonic())
+            await asyncio.sleep(max(0.0, started - time.monotonic()))
 
     # ------------------------------------------------------------------ streams
     def minute_row(self, symbol, k):
