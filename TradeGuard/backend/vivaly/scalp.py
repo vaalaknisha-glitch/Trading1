@@ -144,6 +144,10 @@ def decision_minutes(t, raw, start, end, every):
 def coin_rows(item, store, span, start, end, settings, ref):
     """One coin (train.coin_map): (symbol, decision minutes, times, feature names, features, stop %, labels) or None."""
     sym, member_days = item
+    if member_days is not None and not any(start < d * 86400 + 86400 and d * 86400 <= end for d in member_days):
+        # 30.10: the coin lists of the past year hold ~410 coins, the window's days only ~160: the others gave no rows
+        # anyway, but their ~55 day files each were read first (most of the "data" step)
+        return None
     t, raw = store.load(sym, *span)
     if not len(t) or np.isfinite(raw[:, C['close']]).sum() < 1440 * 3:
         return None
@@ -247,18 +251,25 @@ def fit(X, y, names):
     return lgb.train({**PARAMS, 'num_threads': train.threads()}, ds, num_boost_round=ROUNDS)
 
 
-def predict(booster, model_names, names, matrix, stop):
-    """Predicted «Скальп 15» value (rows x 2: LONG, SHORT) of an entry model; None when a feature is not computed."""
+def predict(booster, model_names, names, matrix, stop, rows=None):
+    """Predicted «Скальп 15» value (rows x 2: LONG, SHORT) of an entry model; None when a feature is not computed.
+    rows: predict only these rows of `matrix` (stop: one value per row of `rows`); each piece copies just its rows and
+    the model's columns (30.10: the callers copied matrix[rows] whole first, ~600 MB for the 48 h test)."""
     cols = train.columns(names, list(model_names[:-len(ENTRY_EXTRA)]))
     if cols is None:
         return None
-    if not len(matrix):
+    n = len(matrix) if rows is None else len(rows)
+    if not n:
         return np.empty((0, 2))
     stop = np.asarray(stop, np.float32)[:, None]
     out = []
     # 29.10: in pieces of PREDICT_ROWS (one copy of 250k rows x 480 features is ~460 MB; the PC ran out of memory)
-    for a in range(0, len(matrix), PREDICT_ROWS):
-        base, st = matrix[a:a + PREDICT_ROWS][:, cols], stop[a:a + PREDICT_ROWS]
+    for a in range(0, n, PREDICT_ROWS):
+        if rows is None:
+            base = matrix[a:a + PREDICT_ROWS][:, cols]
+        else:
+            base = matrix[np.ix_(np.asarray(rows[a:a + PREDICT_ROWS]), np.asarray(cols))]
+        st = stop[a:a + PREDICT_ROWS]
         out.append(np.column_stack([booster.predict(np.hstack([base, np.full_like(st, sign), st]),
                                                     num_threads=train.threads()) for _, sign in SIDES]))
         del base
@@ -319,7 +330,7 @@ def entry_check(data, model, names, test, settings, threshold=None, hours=None):
     (default scalp_min_pred_pct / scalp_test_hours)."""
     threshold = settings.scalp_min_pred_pct if threshold is None else threshold
     rows = np.flatnonzero(test & np.isfinite(data.stop))
-    pred = predict(model, names, data.names, data.matrix[rows], data.stop[rows])
+    pred = predict(model, names, data.names, data.matrix, data.stop[rows], rows=rows)
     best = pred.max(1)
     side = np.where(pred[:, 0] >= pred[:, 1], 'LONG', 'SHORT')
     pick = lambda d: np.where(side == 'LONG', d['LONG'][rows], d['SHORT'][rows])
@@ -595,7 +606,7 @@ def oof_trades(data, fit_mask, settings, rng, end_exit):
         model = fit(X, y, names)
         del X, y
         r = np.flatnonzero(target & np.isfinite(data.stop))
-        p = predict(model, names, data.names, data.matrix[r], data.stop[r])
+        p = predict(model, names, data.names, data.matrix, data.stop[r], rows=r)
         rows.append(r)
         sides.append(np.where(p[:, 0] >= p[:, 1], 1.0, -1.0))
         preds.append(p.max(1))
