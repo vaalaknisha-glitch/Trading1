@@ -222,6 +222,8 @@ def test_scalp_run_end_to_end(tmp_path, monkeypatch):
     assert set(m['book']) == {1, 2} and any(n.startswith('book_') for n in m['meta']['book_entries'][2])
     assert m['exit'] is not None and m['meta']['exit_names'][-len(scalp.EXIT_STATE):] == scalp.EXIT_STATE
     assert json.loads(scalp.REPORT.read_text(encoding='utf8'))['model'] == m['id']
+    # owner 29.10: the exit champion: first run has none, its checking model is saved for the next run
+    assert r['exit_champion']['kept'] is False and m['exit_check'] is not None and m['meta']['exit_check_names']
     # owner 29.10: the champion rule. First run: no champion, the new models win and keep their checking models
     assert all(r['champion'][d]['kept'] is False and r['champion'][d]['model'] == m['id'] for d in (1, 2))
     assert set(m['meta']['check_entries']) == {'1', '2'} and set(scalp.champions()) == {1, 2}
@@ -237,9 +239,39 @@ def test_scalp_run_end_to_end(tmp_path, monkeypatch):
         assert (scalp.FOLDER / m2['id'] / f'entry_d{d}.txt').read_text() == first[d]
         assert (scalp.FOLDER / m2['id'] / f'entry_check_d{d}.txt').exists()
     assert {d: c['version'] for d, c in scalp.champions().items()} == {1: 'v1', 2: 'v1'}
+    # the exit AI under the same margin: the working one stays, copied with its checking model into v2
+    ch = r2['exit_champion']
+    assert ch['kept'] and ch['min_trades'] == 5 and ch['from'] == m['id'] and ch['version'] == 'v1'
+    assert m2['meta']['exit_from'] == m['id'] and m2['meta']['exit_names'] == m['meta']['exit_names']
+    assert m2['exit'].model_to_string() == m['exit'].model_to_string() and m2['exit_check'] is not None
+    if ch['new'].get('trades'):                     # the check rows show the exit AI that trades
+        assert r2['test_exit'] == ch['old']
+    assert 'остался от v1' in r2['result']
     # the rule off: every training replaces the models again
     r3 = scalp.run(s.model_copy(update=dict(scalp_champion=False)), store, now=int(t[-1]) + 60, universe=syms)
     assert r3['version'] == 'v3' and r3['champion'] == {}
+    assert r3['exit_champion']['kept'] is False and 'exit_from' not in scalp.load()['meta']
+
+
+def test_exit_champion_rule_owner_29_10(monkeypatch):
+    # the fresh exit AI replaces the working one only when better by 0.1 % per trade on >= 5 check trades per day
+    s = Settings(scalp_test_hours=48)
+    champ = dict(id='old', version='v7', exit=Const(0.0), exit_check=Const(0.0), meta=dict(exit_check_names=['a']))
+    old = dict(trades=30, ai=0.20)
+    monkeypatch.setattr(scalp, 'exit_check', lambda cards, booster, names: dict(old))
+    new = lambda ai, n=30: dict(trades=n, ai=ai)
+    got = scalp.exit_champion({}, new(0.29), champ, s)
+    assert got['kept'] and got['min_trades'] == 10 and got['old'] == old and got['version'] == 'v7'
+    assert not scalp.exit_champion({}, new(0.30), champ, s)['kept']
+    assert scalp.exit_champion({}, new(5.0, 9), champ, s)['kept']                 # 9 trades < 10: stays
+    assert not scalp.exit_champion({}, new(5.0, 10), champ, s)['kept']
+    assert not scalp.exit_champion({}, new(-1.0), None, s)['kept']               # no working exit AI yet
+    assert not scalp.exit_champion({}, new(-1.0), dict(champ, exit_check=None), s)['kept']   # trained before the rule
+    assert scalp.exit_champion(None, None, champ, s)['kept']                     # no check this time: stays
+    champ['meta']['exit_from'], champ['meta']['exit_version'] = 'older', 'v3'      # a champion kept before keeps its origin
+    assert scalp.exit_champion({}, new(0.0), champ, s)['version'] == 'v3'
+    monkeypatch.setattr(scalp, 'exit_check', lambda cards, booster, names: dict(trades=0))
+    assert not scalp.exit_champion({}, new(-1.0), champ, s)['kept']             # it cannot score (features gone)
 
 
 def test_champion_pick():
