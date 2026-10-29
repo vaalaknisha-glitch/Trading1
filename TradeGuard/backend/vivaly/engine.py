@@ -118,6 +118,7 @@ class Engine:
         self.last_round = dict(t=None, candidates=[], opened=[], note='ИИ ещё не обучен')
         self.last_exit = dict(t=None, decisions=[])
         self.training = dict(running=False, last_start=None, last_report=None)
+        self.resume_schedule()
         self.pool = ThreadPoolExecutor(max_workers=max(2, min(4, (os.cpu_count() or 2))))
         self.procs = None                  # feature processes of the entry round (market_rows), started on first use
         self.errors: dict[str, str] = {}
@@ -1226,6 +1227,19 @@ class Engine:
                     self.errors.pop('decide', None)
                 except Exception as exc:
                     self.errors['decide'] = type(exc).__name__ + ': ' + str(exc)[:160]
+
+    def resume_schedule(self):
+        """Owner 29.10 (CPU): a restart keeps the training schedule. The last training's start (its report) counts as
+        last_start, so a restart no longer starts a training at once (00:04 and 00:19 PC each added one beside the
+        schedule); without a report (never trained) the first one starts as before."""
+        try:
+            report = scalp.last_report() if self.settings.scalp() else (
+                json.loads(train.REPORT.read_text(encoding='utf8')) if train.REPORT.exists() else None)
+        except (OSError, ValueError):
+            report = None
+        if isinstance(report, dict) and isinstance(report.get('started'), (int, float)):
+            self.training['last_start'] = min(float(report['started']), time.time())
+            self.training['last_report'] = report
 
     async def trainer_loop(self):
         while True:

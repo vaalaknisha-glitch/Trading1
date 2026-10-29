@@ -635,3 +635,20 @@ def test_engine_book_versions_paper_only(tmp_path):
     assert p['B7']['AUSDT']['decision']['book'] and p['B7']['AUSDT']['decision']['days'] == 7
     assert e.scalp_now['book']['7']['symbol'] == 'AUSDT' and e.scalp_now['book']['7']['above'] == 3
     assert not e.real.state['positions'] and e.scalp_pick['days'] in (7, 14)
+
+
+def test_restart_keeps_training_schedule(tmp_path, monkeypatch):
+    """Owner 29.10 (CPU): after a restart the last training's start counts, no training at once."""
+    import time
+    from types import SimpleNamespace
+    from backend.vivaly.engine import Engine
+    monkeypatch.setattr(scalp, 'REPORT', tmp_path / 'scalp_training.json')
+    s = Settings()
+    assert s.scalp()
+    eng = SimpleNamespace(settings=s, training=dict(running=False, last_start=None, last_report=None))
+    Engine.resume_schedule(eng)                       # never trained: the first training starts at once
+    assert eng.training['last_start'] is None
+    started = time.time() - 600
+    scalp.REPORT.write_text(json.dumps(dict(started=started, next_every_s=1800)), encoding='utf8')
+    Engine.resume_schedule(eng)
+    assert eng.training['last_start'] == started and eng.training['last_report']['next_every_s'] == 1800
