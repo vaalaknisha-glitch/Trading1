@@ -144,7 +144,7 @@ REPLAY_ROUNDS = 12          # evaluate_entry with the exit AI: replay rounds of 
 # The tests still close the trades like the bot (exit AI).
 FEW_SLOTS = (1, 3)           # evaluate_entry also reports the portfolio with this many slots (real: 1 bot)
 SIDE_LIMIT = 0.85            # side_check: one side above this share of the chosen recipe's test trades is flagged
-LOAD_SHARE = 0.8             # owner 27.10: training may use about 80 % of the PC's cores (threads(), coin_map())
+LOAD_SHARE = 0.6             # owner 29.10 23:24 PC: the PC hung during training, 20 % less (was 0.8 = 9 of 12 cores, now 7)
 PARALLEL_MIN_COINS = 8       # coin_map: fewer coins run in this process (starting the processes costs seconds)
 PARAMS = dict(objective='huber', alpha=1.0, learning_rate=0.05, num_leaves=31, min_data_in_leaf=200,
               feature_fraction=0.5, bagging_fraction=0.7, bagging_freq=1, lambda_l2=10.0, verbose=-1)
