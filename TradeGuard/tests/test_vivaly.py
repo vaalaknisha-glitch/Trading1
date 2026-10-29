@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 from backend.vivaly.bars import BarStore, COLS, C, fill
 from backend.vivaly.config import Settings, STOP_GRID_PCT
-from backend.vivaly import features, labels
+from backend.vivaly import features, indicators, labels
 from backend.vivaly.paper import Paper, Store
 from backend.vivaly.engine import Ring
 
@@ -58,6 +58,24 @@ def test_future_does_not_leak_into_features():
     y[6001:, C['high']] *= 1.5
     _, b = features.compute(t, y, at)
     assert np.allclose(a, b, equal_nan=True)
+
+
+def test_level_features_owner_29_10():
+    # 27 lv_ features (levels, round numbers, volume, sessions): causal, filled after a week of minutes, fast week max
+    t, x = walk(8 * 1440 + 500, seed=4)
+    at = np.arange(8 * 1440, len(t), 37)
+    names, full = features.compute(t, x, at)
+    lv = [i for i, n in enumerate(names) if n.startswith('lv_')]
+    assert len(lv) == 27 and 'lv_week_hi' in names and 'lv_session_min' in names
+    assert np.isfinite(full[:, lv]).mean() > 0.9
+    k = at[5]
+    _, cut = features.compute(t[:k + 1], x[:k + 1], [k])
+    assert np.allclose(full[5, lv], cut[0, lv], rtol=1e-4, atol=1e-6, equal_nan=True)
+    h = x[:, C['high']].copy()
+    h[100] = np.nan
+    for n in (5, 1440):
+        assert np.allclose(features._rmax_long(h, n), indicators.rmax(h, n), equal_nan=True)
+        assert np.allclose(features._rmin_long(h, n), indicators.rmin(h, n), equal_nan=True)
 
 
 def flat_path(prices, highs=None, lows=None):

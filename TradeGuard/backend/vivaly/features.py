@@ -4,10 +4,13 @@ compute() gives the features of one coin at chosen minute indices. Live and trai
 A row describes the market right after minute i closed (times[i] + 60 s).
 Groups: per timeframe 1m/5m/15m/1h/4h (trend, momentum, volatility, volume, taker flow, structure, candle),
 order book and resting limit volume, funding / premium / open interest / long-short / liquidations,
-volume profile, day levels, time, BTC/ETH and the coin against them. Cross-coin ranks: cross_section().
+volume profile, day levels, time, BTC/ETH and the coin against them, levels / round numbers / volume / sessions (lv_). Cross-coin ranks: cross_section().
 """
 import math
+import warnings
 import numpy as np
+from numpy.lib.stride_tricks import sliding_window_view
+from scipy.ndimage import maximum_filter1d
 from .bars import C, fill
 from .config import TIMEFRAMES
 from . import indicators as ind
@@ -242,6 +245,7 @@ def compute(times, rows, at, btc=None, eth=None):
                 col = np.where(pick >= 0, col, NAN)
             out[f'm{k}_{name}'] = col
     out.update(minute_features(times, x, rows, at, btc, eth))
+    out.update(level_features(times, x, at))
     names = list(out)
     return names, np.column_stack([np.asarray(out[n], dtype=np.float64) for n in names]).astype(np.float32)
 
@@ -356,6 +360,199 @@ def minute_features(times, x, raw, at, btc, eth):
     out['dow_sin'], out['dow_cos'] = np.sin(2 * np.pi * dow / 7), np.cos(2 * np.pi * dow / 7)
     out['to_funding'] = ((-t) % (8 * 3600)) / (8 * 3600)
     return out
+
+
+# ------------------------------------------------------------------ levels, volume, sessions (owner 29.10)
+def _rmax_long(x, n):
+    """ind.rmax for long windows in O(len): the week / day window of every minute (live asks it every minute per coin)."""
+    x = np.asarray(x, dtype=np.float64)
+    out = np.full_like(x, NAN)
+    if len(x) >= n:
+        bad = np.isnan(x)
+        m = maximum_filter1d(np.where(bad, -np.inf, x), n, origin=(n - 1) // 2)
+        m[ind.rsum(bad, n) > 0] = NAN                # like ind.rmax: a gap in the window gives NaN
+        out[n - 1:] = m[n - 1:]
+    return out
+
+
+def _rmin_long(x, n):
+    return -_rmax_long(-np.asarray(x, dtype=np.float64), n)
+
+
+def _closed_bars(times, x, k):
+    g, b = aggregate(times, x, k)
+    return g, b
+
+
+def _last_closed(times, at, g, k):
+    closed = (times[at] + 60) // (60 * k) - 1
+    pick = np.searchsorted(g, closed)
+    ok = (pick < len(g)) & (g[np.minimum(pick, len(g) - 1)] == closed)
+    return np.where(ok, pick, -1)
+
+
+def _swings(h, l, w=2):
+    """pivot highs / lows: bar extreme above (below) w bars each side. Known only w bars after the pivot."""
+    n = len(h)
+    ph = np.zeros(n, bool); pl = np.zeros(n, bool)
+    if n > 2 * w:
+        mid = slice(w, n - w)
+        with np.errstate(all='ignore'), warnings.catch_warnings():
+            warnings.simplefilter('ignore', RuntimeWarning)          # all-NaN windows
+            hi = np.nanmax(sliding_window_view(h, 2 * w + 1), axis=1)
+            lo = np.nanmin(sliding_window_view(l, 2 * w + 1), axis=1)
+            ph[mid] = np.isfinite(h[mid]) & (h[mid] >= hi)
+            pl[mid] = np.isfinite(l[mid]) & (l[mid] <= lo)
+    return ph, pl
+
+
+def _nearest_levels(c_now, lv_hi, lv_lo):
+    above = lv_hi[lv_hi > c_now]
+    below = lv_lo[lv_lo < c_now]
+    return (above.min() if len(above) else NAN), (below.max() if len(below) else NAN)
+
+
+def level_features(times, x, at):
+    """owner 29.10: 27 scalping features the model did not have (thread «Design entry target with adverse-move
+    penalty», research _research/feat25): round numbers, swing levels 15m / 1h and their touches, week high / low,
+    previous day's POC (and whether price came back to it), day VWAP in sigmas, position in the first hour's range,
+    range / squeeze, highs and lows slope, breakout and false breakout, volume streak / effort / climax / breakout
+    volume, minutes since the session open. Causal (bars up to minute i), distances in ATR15 units. x: filled bars.
+    Returns {name: column}, names prefixed 'lv_'."""
+    at = np.asarray(at, np.int64)
+    o, h, l, c = (x[:, C[n]] for n in ('open', 'high', 'low', 'close'))
+    qv = x[:, C['quote_volume']]
+    out = {}
+    # ATR15 in price units at each minute (last closed 15m bar, Wilder 14) like m15_atr_14
+    g15, b15 = _closed_bars(times, x, 15)
+    tr15 = ind.true_range(b15['h'], b15['l'], b15['c'])
+    atr15 = ind.wilder(tr15, 14)
+    p15 = _last_closed(times, at, g15, 15)
+    A = np.where(p15 >= 0, atr15[np.maximum(p15, 0)], NAN)
+    cn = c[at]
+    with np.errstate(all='ignore'):
+        # --- round numbers: step s = 10^(floor(log10 p) - 1): 0.2151 -> 0.01, 64000 -> 1000
+        s = 10.0 ** (np.floor(np.log10(cn)) - 1)
+        up1 = np.ceil(cn / s + 1e-9) * s
+        dn1 = np.floor(cn / s - 1e-9) * s
+        out['lv_round1_up'] = (up1 - cn) / A
+        out['lv_round1_dn'] = (cn - dn1) / A
+        for m in (5, 10):
+            st = s * m
+            out[f'lv_round{m}_dist'] = (cn - np.round(cn / st) * st) / A          # signed: + above the round number
+        # --- swing levels on 15m (last 3 days) and 1h (last 7 days), touches of the nearest ones (15m, last 24 h)
+        for k, look, tag in ((15, 288, 'm15'), (60, 168, 'm60')):
+            g, b = (g15, b15) if k == 15 else _closed_bars(times, x, k)
+            ph, pl = _swings(b['h'], b['l'])
+            pk = p15 if k == 15 else _last_closed(times, at, g, k)
+            res, sup = np.full(len(at), NAN), np.full(len(at), NAN)
+            t_res, t_sup = np.full(len(at), NAN), np.full(len(at), NAN)
+            for j, p in enumerate(pk):
+                if p < 0 or not np.isfinite(A[j]):
+                    continue
+                lo = max(0, p - look)
+                known = np.arange(lo, max(lo, p - 1))              # a pivot needs 2 later bars: up to p-2
+                hi_lv = b['h'][known][ph[known]]
+                lo_lv = b['l'][known][pl[known]]
+                r, sp = _nearest_levels(cn[j], hi_lv, lo_lv)
+                res[j], sup[j] = (r - cn[j]) / A[j], (cn[j] - sp) / A[j]
+                if k == 15:
+                    w = slice(max(0, p - 95), p + 1)
+                    if np.isfinite(r):
+                        t_res[j] = np.sum(np.abs(b['h'][w] - r) <= 0.25 * A[j])
+                    if np.isfinite(sp):
+                        t_sup[j] = np.sum(np.abs(b['l'][w] - sp) <= 0.25 * A[j])
+            out[f'lv_{tag}_res'], out[f'lv_{tag}_sup'] = res, sup
+            if k == 15:
+                out['lv_touch_res'], out['lv_touch_sup'] = t_res, t_sup
+        # --- week high / low
+        out['lv_week_hi'] = (_rmax_long(h, 10080)[at] - cn) / A
+        out['lv_week_lo'] = (cn - _rmin_long(l, 10080)[at]) / A
+        # --- previous UTC day POC and whether price has come back to it since (naked)
+        day = times // 86400
+        days = np.unique(day)
+        poc = {}
+        for d in days:
+            m = day == d
+            if m.sum() < 600:
+                continue
+            cc, ww = c[m], qv[m]
+            lo_, hi_ = np.nanmin(cc), np.nanmax(cc)
+            if not hi_ > lo_:
+                continue
+            hist, e = np.histogram(cc, bins=48, range=(lo_, hi_), weights=np.nan_to_num(ww))
+            poc[d] = (e[hist.argmax()] + e[hist.argmax() + 1]) / 2
+        pd_dist, naked = np.full(len(at), NAN), np.full(len(at), NAN)
+        first_of_day = {d: np.searchsorted(times, d * 86400) for d in days}
+        for j, i in enumerate(at):
+            d = day[i]
+            pv = poc.get(d - 1)
+            if pv is None or not np.isfinite(A[j]):
+                continue
+            pd_dist[j] = (cn[j] - pv) / A[j]
+            a0 = first_of_day[d]
+            naked[j] = float(not (np.nanmin(l[a0:i + 1]) <= pv <= np.nanmax(h[a0:i + 1])))
+        out['lv_prevpoc_dist'], out['lv_prevpoc_naked'] = pd_dist, naked
+        # --- day VWAP (anchored 00:00 UTC) in sigmas, position in the first-hour range
+        tp = (h + l + c) / 3
+        vw, sd, ib = np.full(len(at), NAN), np.full(len(at), NAN), np.full(len(at), NAN)
+        for j, i in enumerate(at):
+            a0 = first_of_day[day[i]]
+            if i - a0 < 30:
+                continue
+            ww = np.nan_to_num(qv[a0:i + 1]); tt = tp[a0:i + 1]
+            if ww.sum() <= 0:
+                continue
+            v = np.sum(ww * tt) / ww.sum()
+            sdv = np.sqrt(np.sum(ww * (tt - v) ** 2) / ww.sum())
+            vw[j] = (cn[j] - v) / sdv if sdv > 0 else NAN
+            if i - a0 >= 60:
+                ih, il = np.nanmax(h[a0:a0 + 60]), np.nanmin(l[a0:a0 + 60])
+                ib[j] = (cn[j] - il) / (ih - il) if ih > il else NAN
+        out['lv_vwap_day_sigma'], out['lv_ib_pos'] = vw, ib
+        # --- consolidation / squeeze toward a level / breakout / false breakout (1m bars)
+        r60 = ind.rmax(h, 60) - ind.rmin(l, 60)
+        out['lv_range60_atr'] = r60[at] / A
+        out['lv_range60_vs_day'] = (r60 / (_rmax_long(h, 1440) - _rmin_long(l, 1440)))[at]
+        xs = np.arange(12) - 5.5
+        b5h, b5l = ind.rmax(h, 5), ind.rmin(l, 5)
+        idx = at[:, None] - 5 * np.arange(11, -1, -1)[None, :]
+        okk = idx.min(1) >= 0
+        idx = np.maximum(idx, 0)
+        hs, ls = b5h[idx], b5l[idx]
+        out['lv_highs_slope'] = np.where(okk, (hs * xs).sum(1) / (xs ** 2).sum() / A, NAN)
+        out['lv_lows_slope'] = np.where(okk, (ls * xs).sum(1) / (xs ** 2).sum() / A, NAN)
+        prev_hi = ind.shift(ind.rmax(h, 60), 5)[at]          # range of minutes i-64 .. i-5
+        prev_lo = ind.shift(ind.rmin(l, 60), 5)[at]
+        out['lv_breakout'] = np.where(cn > prev_hi, (cn - prev_hi) / A, np.where(cn < prev_lo, (cn - prev_lo) / A, 0.0))
+        hi5, lo5 = ind.rmax(h, 5)[at], ind.rmin(l, 5)[at]
+        fb_up = np.where((hi5 > prev_hi) & (cn < prev_hi), (hi5 - prev_hi) / A, 0.0)
+        fb_dn = np.where((lo5 < prev_lo) & (cn > prev_lo), (prev_lo - lo5) / A, 0.0)
+        out['lv_false_break'] = fb_dn - fb_up                  # + = stop run below and back (bullish), - = above
+        # --- volume
+        g5, b5 = _closed_bars(times, x, 5)
+        v5 = b5['qv']
+        inc = np.r_[False, v5[1:] > v5[:-1]]
+        streak = np.zeros(len(v5))
+        for j in range(1, len(v5)):
+            streak[j] = streak[j - 1] + 1 if inc[j] else 0
+        p5 = _last_closed(times, at, g5, 5)
+        out['lv_vol_up_streak'] = np.where(p5 >= 0, streak[np.maximum(p5, 0)], NAN)
+        q15, q1440 = ind.rsum(qv, 15), ind.rsum(qv, 1440)
+        rng15 = ind.rmax(h, 15) - ind.rmin(l, 15)
+        out['lv_effort_result'] = ((q15 * 96 / q1440)[at]) / (rng15[at] / A)
+        q5 = ind.rsum(qv, 5)
+        volr5 = (q5 * 288 / q1440)[at]
+        near_hi = (ind.rmax(h, 60)[at] - cn) <= 0.2 * A
+        near_lo = (cn - ind.rmin(l, 60)[at]) <= 0.2 * A
+        out['lv_climax'] = volr5 * np.where(near_hi, 1.0, np.where(near_lo, -1.0, 0.0))
+        out['lv_breakout_vol'] = (q5 / ind.shift(ind.rsum(qv, 60), 5) * 12)[at]
+        # --- sessions: minutes since the last of Asia 00:00, Europe 07:00, US 13:30 UTC opens
+        mod = ((times[at] + 60) % 86400) / 60
+        opens = np.array([0, 420, 810])
+        since = np.min(np.where(mod[:, None] >= opens[None, :], mod[:, None] - opens[None, :], 1e9), 1)
+        out['lv_session_min'] = since
+    return {n: np.where(np.isfinite(v), v, NAN) for n, v in out.items()}
 
 
 BREADTH = (5, 15)
