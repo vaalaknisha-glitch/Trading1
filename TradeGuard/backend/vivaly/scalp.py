@@ -5,7 +5,8 @@ Replaces the entry goals 1-4 and the exit goals of train.py (kept there, switche
 Entry AI. Every scalp_every_min minutes per coin (every phase of the 5 and 15 minute candles, the bot decides every
 minute), for LONG and SHORT: the trade entered at the close of that minute (+- half the spread), closed at market
 scalp_hold_min (15) minutes later, or at its hard stop when that comes first. Stop = scalp_stop_atr15 (2) x the coin's
-15-minute ATR, at least scalp_stop_min_pct, at most scalp_stop_max_pct (10 %) of the price. The label is the net result
+15-minute ATR, at least scalp_stop_min_pct, at most scalp_stop_max_pct (10 %) of the price; a coin whose stop would be
+wider than scalp_skip_stop_pct (8 %, owner 29.10) is not entered, learned or tested. The label is the net result
 after fees, slippage and funding, with losses x scalp_loss_mult (2) and stop-outs x scalp_stop_mult (3); profits as they
 are. Regression, the bigger the better. The bot enters when the prediction is at least scalp_min_pred_pct (-0.2 %, owner 29.10; was +0.5 %).
 
@@ -52,9 +53,12 @@ PARAMS = dict(train.PARAMS, objective='regression')   # l2: the mean, which is w
 
 
 def stop_pct(atr15, settings):
-    """Hard stop in % of the price from the 15-minute ATR (fraction of price); NaN when the ATR is unknown."""
+    """Hard stop in % of the price from the 15-minute ATR (fraction of price); NaN when the ATR is unknown or the stop
+    is wider than scalp_skip_stop_pct (owner 29.10: no entry there, and the row is not learned or tested)."""
     with np.errstate(invalid='ignore'):
         v = settings.scalp_stop_atr15 * np.asarray(atr15, np.float64) * 100
+        if settings.scalp_skip_stop_pct is not None:
+            v = np.where(v > settings.scalp_skip_stop_pct, np.nan, v)
         return np.where(np.isfinite(v), np.clip(v, settings.scalp_stop_min_pct, settings.scalp_stop_max_pct), np.nan)
 
 

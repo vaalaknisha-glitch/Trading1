@@ -633,7 +633,7 @@ function scalpEntry(s){
     `<div class="how"><h4>Лучший прогноз каждого раунда, последние 4 часа · версия ${dayW(rd)}</h4>${spark(sc.history,thr)}</div>`+
     how('Как работает ИИ входа',[
       'Каждую минуту ИИ смотрит на 100 самых волатильных монет (в листинге не меньше 30 дней) и для каждой оценивает лонг и шорт.',
-      `Оценка — чистый итог сделки через ${set.scalp_hold_min||15} минут после комиссий и проскальзывания. Стоп ${NUM(set.scalp_stop_atr15||2)} ATR(15м), от ${NUM(set.scalp_stop_min_pct||0.4)} до ${NUM(set.scalp_stop_max_pct||10)} % от цены.`,
+      `Оценка — чистый итог сделки через ${set.scalp_hold_min||15} минут после комиссий и проскальзывания. Стоп ${NUM(set.scalp_stop_atr15||2)} ATR(15м), от ${NUM(set.scalp_stop_min_pct||0.4)} до ${NUM(set.scalp_stop_max_pct||10)} % от цены${set.scalp_skip_stop_pct!=null?`; если стоп шире ${NUM(set.scalp_skip_stop_pct)} %, монету не берём`:''}.`,
       'При обучении убыток считается вдвое, сделка, дошедшая до стопа, — втрое; плюс как есть. Так ИИ учится избегать минусов, а не просто гнаться за плюсом.',
       `Вход, если прогноз не ниже ${thr>0?'+':''}${NUM(thr)} %. Каждая версия (${days.join(', ')} дн. истории) торгует на своём бумажном счёте: до ${set.scalp_positions||10} сделок, плечо ${set.scalp_leverage||5}x, по ${NUM((set.scalp_paper_deposit||500)*(set.scalp_deposit_share||0.1))} USDT маржи на сделку. На одной монете одна сделка.`,
       set.scalp_real_versions==='fixed'?`Реал берёт сигналы только версии ${dayW(rd)}, вход при прогнозе от ${set.scalp_real_min_pred_pct>0?'+':''}${NUM(set.scalp_real_min_pred_pct)} %. Реал торгует по вашим настройкам.`
