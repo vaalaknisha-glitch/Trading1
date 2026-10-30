@@ -5,12 +5,28 @@ already gone held ~31 GB (vivaly.restart stops only the scanner, its helpers sta
 ~800 MB because numpy's OpenBLAS keeps buffers per core (97 MB with one BLAS thread). Now a helper uses one BLAS
 thread and ends itself as soon as the process that started it is gone.
 """
+import ctypes
 import multiprocessing
 import os
 import threading
 
 # read by OpenBLAS / MKL when numpy loads in a new process (the running process keeps its own threads)
 BLAS_VARS = ('OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS')
+NORMAL_PRIORITY_CLASS = 0x20
+
+
+def normal_priority():
+    """The scanner runs at normal priority. Owner 30.10 (CPU): started by the restart helper it inherited below-normal
+    from the scheduled task, the same as the trainer, so training took the CPU from the live rounds as an equal. Its
+    feature processes inherit normal, the trainer stays below normal (engine.trainer_loop)."""
+    if os.name != 'nt':
+        return
+    try:
+        kernel = ctypes.windll.kernel32
+        kernel.GetCurrentProcess.restype = ctypes.c_void_p
+        kernel.SetPriorityClass(ctypes.c_void_p(kernel.GetCurrentProcess()), NORMAL_PRIORITY_CLASS)
+    except (OSError, AttributeError):
+        pass
 
 
 def one_blas_thread():

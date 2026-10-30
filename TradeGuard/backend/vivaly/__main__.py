@@ -1,9 +1,11 @@
 import socket
 import sys
 from .config import HOME, PORT
+from .procs import normal_priority
 
 
 def main():
+    normal_priority()
     HOME.mkdir(parents=True, exist_ok=True)
     if sys.stdout is None:
         sys.stdout = open(HOME / 'server.log', 'a', encoding='utf8')

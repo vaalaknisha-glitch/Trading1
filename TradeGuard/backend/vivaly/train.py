@@ -160,17 +160,22 @@ REPLAY_ROUNDS = 12          # evaluate_entry with the exit AI: replay rounds of 
 # The tests still close the trades like the bot (exit AI).
 FEW_SLOTS = (1, 3)           # evaluate_entry also reports the portfolio with this many slots (real: 1 bot)
 SIDE_LIMIT = 0.85            # side_check: one side above this share of the chosen recipe's test trades is flagged
-LOAD_SHARE = 0.6             # owner 29.10 23:24 PC: the PC hung during training, 20 % less (was 0.8 = 9 of 12 cores, now 7)
+# owner 29.10 23:24 PC: the PC hung during training, 20 % less (was 0.8 = 9 of 12 cores, then 0.6 = 7). Owner 30.10 (CPU): 6 of
+# 12, the PC's physical cores; the model's predictions differ by ~1e-17 from those with 7 threads
+LOAD_SHARE = 0.5
 PARALLEL_MIN_COINS = 8       # coin_map: fewer coins run in this process (starting the processes costs seconds)
+SMALL_PREDICT = 300          # threads(): up to this many rows a prediction runs on one thread
 PARAMS = dict(objective='huber', alpha=1.0, learning_rate=0.05, num_leaves=31, min_data_in_leaf=200,
               feature_fraction=0.5, bagging_fraction=0.7, bagging_freq=1, lambda_l2=10.0, verbose=-1)
 
 
-def threads():
+def threads(rows=None):
     # owner 27.10: the PC had half its cores idle during training; he wants it loaded to about 80 % (LOAD_SHARE). The
     # trainer runs at below-normal priority (engine starts it so), so the live bot still gets the CPU first.
     # Inside a coin_map process: 1 (the processes already fill those cores)
-    if _IN_POOL:
+    # rows (owner 30.10, CPU): a prediction of up to SMALL_PREDICT rows needs no thread team: measured the same numbers
+    # with 1.5x less CPU at 100 rows, 7x less at 10 rows, for ~1 ms more
+    if _IN_POOL or (rows is not None and rows <= SMALL_PREDICT):
         return 1
     return max(1, int((os.cpu_count() or 2) * LOAD_SHARE))
 

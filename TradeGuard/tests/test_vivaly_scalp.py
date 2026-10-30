@@ -197,6 +197,33 @@ def test_entry_predict_in_pieces(monkeypatch):
     assert scalp.predict(booster, names, names[:4], m, stop[:0], rows=rows[:0]).shape == (0, 2)
 
 
+def test_training_rows_without_a_copy_give_the_same_model(monkeypatch):
+    # owner 30.10 (memory): LightGBM reads the rows through TrainRows; the very same model as from the copy they replace
+    rng = np.random.default_rng(1)
+    m = rng.normal(size=(6000, 5)).astype(np.float32)
+    m[rng.random(m.shape) < 0.05] = np.nan
+    m[rng.random(m.shape) < 0.2] = 0.0
+    stop = rng.uniform(0.5, 3, 6000).astype(np.float32)
+    keep = np.sort(rng.choice(6000, 5000, replace=False))
+    sides = [(keep[:4000], 1.0), (keep[1000:], -1.0)]
+    cols = np.array([0, 1, 3, 4])
+    rows = scalp.TrainRows(m, stop, sides, cols)
+    X = np.vstack([np.column_stack([m[np.ix_(r, cols)], np.full(len(r), sg), stop[r]]) for r, sg in sides]).astype(np.float32)
+    assert len(rows) == len(X) and np.array_equal(rows[0:len(X)], X, equal_nan=True)
+    assert np.array_equal(rows[len(X) - 1], X[-1], equal_nan=True) and rows[3].dtype == np.float64
+    y = np.nan_to_num(X[:, 0]) * X[:, 4] + rng.normal(size=len(X))
+    names = ['a', 'b', 'c', 'd'] + scalp.ENTRY_EXTRA
+    monkeypatch.setattr(scalp, 'ROUNDS', 15)
+    monkeypatch.setattr(scalp, 'PARAMS', dict(scalp.PARAMS, min_data_in_leaf=20))
+    tree = lambda b: b.model_to_string().split('feature_importances')[0]
+    assert tree(scalp.fit(rows, y, names)) == tree(scalp.fit(X, y, names))
+
+
+def test_small_predictions_run_on_one_thread():
+    assert train.threads(10) == 1 and train.threads(train.SMALL_PREDICT) == 1
+    assert train.threads(train.SMALL_PREDICT + 1) == train.threads()
+
+
 def test_coin_outside_the_window_lists_is_not_loaded(tmp_path):
     # 30.10: a coin that was in no list during the window gives no rows and its day files are not read at all
     s = Settings(history_days=1, scalp_every_min=1)

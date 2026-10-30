@@ -74,8 +74,21 @@ def test_level_features_owner_29_10():
     h = x[:, C['high']].copy()
     h[100] = np.nan
     for n in (5, 1440):
-        assert np.allclose(features._rmax_long(h, n), indicators.rmax(h, n), equal_nan=True)
-        assert np.allclose(features._rmin_long(h, n), indicators.rmin(h, n), equal_nan=True)
+        assert np.array_equal(indicators.rmax(h, n), indicators._window(h, n, np.max), equal_nan=True)
+        assert np.array_equal(indicators.rmin(h, n), indicators._window(h, n, np.min), equal_nan=True)
+
+
+def test_rolling_max_min_equal_the_plain_window():
+    """owner 30.10 (CPU): the fast rmax / rmin give the very same numbers as np.max / np.min over each window."""
+    rng = np.random.default_rng(3)
+    for size, n in ((1, 1), (5, 5), (5, 6), (50, 1), (50, 2), (300, 7), (300, 14), (3000, 100), (3000, 1440)):
+        v = rng.normal(size=size)
+        v[rng.random(size) < 0.02] = np.nan
+        v[rng.random(size) < 0.2] = 0.0
+        v[rng.random(size) < 0.005] = np.inf
+        v[rng.random(size) < 0.005] = -np.inf
+        assert np.array_equal(indicators.rmax(v, n), indicators._window(v, n, np.max), equal_nan=True)
+        assert np.array_equal(indicators.rmin(v, n), indicators._window(v, n, np.min), equal_nan=True)
 
 
 def flat_path(prices, highs=None, lows=None):

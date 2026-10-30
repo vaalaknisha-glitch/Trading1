@@ -12,7 +12,6 @@ import math
 import warnings
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
-from scipy.ndimage import maximum_filter1d
 from .bars import C, fill
 from .config import TIMEFRAMES
 from . import indicators as ind
@@ -365,22 +364,6 @@ def minute_features(times, x, raw, at, btc, eth):
 
 
 # ------------------------------------------------------------------ levels, volume, sessions (owner 29.10)
-def _rmax_long(x, n):
-    """ind.rmax for long windows in O(len): the week / day window of every minute (live asks it every minute per coin)."""
-    x = np.asarray(x, dtype=np.float64)
-    out = np.full_like(x, NAN)
-    if len(x) >= n:
-        bad = np.isnan(x)
-        m = maximum_filter1d(np.where(bad, -np.inf, x), n, origin=(n - 1) // 2)
-        m[ind.rsum(bad, n) > 0] = NAN                # like ind.rmax: a gap in the window gives NaN
-        out[n - 1:] = m[n - 1:]
-    return out
-
-
-def _rmin_long(x, n):
-    return -_rmax_long(-np.asarray(x, dtype=np.float64), n)
-
-
 def _closed_bars(times, x, k):
     g, b = aggregate(times, x, k)
     return g, b
@@ -468,8 +451,8 @@ def level_features(times, x, at):
             if k == 15:
                 out['lv_touch_res'], out['lv_touch_sup'] = t_res, t_sup
         # --- week high / low
-        out['lv_week_hi'] = (_rmax_long(h, 10080)[at] - cn) / A
-        out['lv_week_lo'] = (cn - _rmin_long(l, 10080)[at]) / A
+        out['lv_week_hi'] = (ind.rmax(h, 10080)[at] - cn) / A
+        out['lv_week_lo'] = (cn - ind.rmin(l, 10080)[at]) / A
         # --- previous UTC day POC and whether price has come back to it since (naked)
         day = times // 86400
         days = np.unique(day)
@@ -515,7 +498,7 @@ def level_features(times, x, at):
         # --- consolidation / squeeze toward a level / breakout / false breakout (1m bars)
         r60 = ind.rmax(h, 60) - ind.rmin(l, 60)
         out['lv_range60_atr'] = r60[at] / A
-        out['lv_range60_vs_day'] = (r60 / (_rmax_long(h, 1440) - _rmin_long(l, 1440)))[at]
+        out['lv_range60_vs_day'] = (r60 / (ind.rmax(h, 1440) - ind.rmin(l, 1440)))[at]
         xs = np.arange(12) - 5.5
         b5h, b5l = ind.rmax(h, 5), ind.rmin(l, 5)
         idx = at[:, None] - 5 * np.arange(11, -1, -1)[None, :]
