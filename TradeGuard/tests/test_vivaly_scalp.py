@@ -808,9 +808,52 @@ def test_enter_eval_takes_what_the_evaluator_expects_above_zero(tmp_path):
     now = 1000.0
     e.feed = SimpleNamespace(quotes={c: dict(t=now, bid=10.0, ask=10.0) for c in coins})
     opened = []
-    out = e.enter_eval(coins, names, m, np.full(4, 2.0), {7: pred}, dict(t=now - 1), now, opened, {})
+    out = e.enter_eval(coins, names, m, np.full(4, 2.0), np.ones(4, bool), {7: pred}, dict(t=now - 1), now, opened, {})
     book = e.paper.positions['O7']
     assert set(book) == {'AUSDT'} and book['AUSDT']['side'] == 'LONG'                # B is a short against the rise
     assert out['7']['candidates'] == 3 and out['7']['above'] == 1 and np.isclose(book['AUSDT']['decision']['eval_pct'], 1.0)
     e.model = dict(eval=None)                                                        # not trained yet: no entries
-    assert e.enter_eval(coins, names, m, np.full(4, 2.0), {7: pred}, dict(t=now - 1), now, [], {})['7']['candidates'] == 3
+    assert e.enter_eval(coins, names, m, np.full(4, 2.0), np.ones(4, bool), {7: pred}, dict(t=now - 1), now, [], {})['7']['candidates'] == 3
+
+
+def test_new_model_must_win_both_halves():
+    s = Settings()
+    old = dict(trades=30, mean=0.1, k_plus=0.2, halves=[dict(k_plus=0.2), dict(k_plus=0.2)])
+    new = lambda a, b: dict(trades=30, mean=0.1, k_plus=0.25, halves=[dict(k_plus=a), dict(k_plus=b)])
+    assert scalp.champion_pick(new(0.21, 0.29), old, s, 48)[0] is False
+    keep, why = scalp.champion_pick(new(0.19, 0.31), old, s, 48)
+    assert keep is True and 'половинах' in why
+    assert scalp.champion_pick(new(None, 0.5), old, s, 48)[0] is True                # no trades in a half loses
+    assert scalp.champion_pick(new(0.19, 0.31), old, Settings(scalp_champion_halves=False), 48)[0] is False
+    assert scalp.halves_better([0.1, 0.2], [None, 0.1]) and scalp.halves_better(None, [1, 1])
+    assert not scalp.halves_better([0.1, 0.1], [0.1, 0.0])
+
+
+def test_rollback_verdict_and_paper_trades(tmp_path, monkeypatch):
+    from backend.vivaly.paper import Paper, Store
+    s = Settings()
+    assert scalp.rollback_verdict([0.1] * 24, [1.0] * 30, s)[0] == 'wait'
+    assert scalp.rollback_verdict([0.1] * 25, [0.4] * 25, s)[0] == 'back'
+    assert scalp.rollback_verdict([0.1] * 25, [0.39] * 25, s)[0] == 'stay'
+    db = tmp_path / 'v.sqlite'
+    p = Paper(Store(db), s)
+    assert {'PE7', 'PX30'} <= set(p.accounts)
+    assert p.open('PE7', 'XUSDT', 'LONG', 100.0, 100.0, 2.0, 1000.0, dict(target='scalp15'))
+    p.close('PE7', 'XUSDT', 101.0, 'AI_EXIT', 2000.0, slip=False)
+    monkeypatch.setattr(scalp, 'PAPER_DB', db)
+    got = scalp.trade_net(['PE7', 'O7'], 900.0)
+    assert len(got) == 1 and 0.7 < got[0] < 1.0 and scalp.trade_net(['PE7'], 1500.0) == []
+
+
+def test_prev_models_are_saved_and_loaded(tmp_path, monkeypatch):
+    import lightgbm as lgb
+    monkeypatch.setattr(scalp, 'FOLDER', tmp_path)
+    X = np.random.default_rng(1).normal(size=(200, 3))
+    b = lgb.train(dict(verbose=-1, objective='regression'), lgb.Dataset(X, X[:, 0]), num_boost_round=3)
+    prev = dict(entry={7: dict(entry=b, check=b, names=['a'], check_names=['a'], model='m', version='v1', champ_since=1.0,
+                               since=2.0)},
+                exit=dict(exit=b, exit_check=b, names=['e'], check_names=['e'], model='m', version='v1', trained=1.0, since=3.0))
+    meta = scalp.save({}, None, dict(entries={}), prev=prev)
+    got = scalp.prev_models()
+    assert meta['rollback']['entry'][7]['version'] == 'v1' and got['entry'][7]['since'] == 2.0 and got['exit']['names'] == ['e']
+    assert np.allclose(got['entry'][7]['entry'].predict(X), b.predict(X)) and got['exit']['exit'] is not None

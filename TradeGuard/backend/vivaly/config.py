@@ -244,6 +244,15 @@ class Settings(BaseModel):
     scalp_eval_min_pct: float = 0.0
     scalp_eval_deposit: float = Field(500.0, gt=0)
     scalp_eval_min_trades: int = Field(20, ge=1)
+    # Owner 30.10 (13:53 PC): safeguards of the champion rule, entry and exit AI. Halves: the new model must also be better
+    # in each 24 h half of the 48 h check (entry: mean K+, exit: mean net %; the full check keeps its own bars). Rollback:
+    # the model a new one replaced trades on in the background, paper accounts PE<d> (previous entry model) and PX<d>
+    # (the same entries, previous exit AI), hidden on the panels. Once both sides have scalp_rollback_trades trades, the
+    # next training compares them: the new one worse by scalp_rollback_margin_pct % per trade or more goes back, else the
+    # previous model is dropped. 0 trades = no rollback.
+    scalp_champion_halves: bool = True
+    scalp_rollback_trades: int = Field(25, ge=0)
+    scalp_rollback_margin_pct: float = Field(0.3, ge=0)
     scalp_pick_window_h: float = Field(72, gt=0)
     scalp_pick_min_trades: int = Field(30, ge=1)
     scalp_pick_margin_pct: float = Field(1.0, ge=0)
@@ -259,6 +268,9 @@ class Settings(BaseModel):
         name, deposit = ('O', self.scalp_eval_deposit) if self.scalp_eval else ('S', self.scalp_paper_deposit)
         out = [Account(name=f'{name}{d}', margin=round(deposit * self.scalp_deposit_share, 4),
                        leverage=self.scalp_leverage, max_positions=self.scalp_positions) for d in self.scalp_days]
+        if self.scalp_eval and self.scalp_rollback_trades:    # owner 30.10: the replaced models trade on in the background
+            out += [Account(name=f'{tag}{d}', margin=round(deposit * self.scalp_deposit_share, 4), leverage=self.scalp_leverage,
+                            max_positions=self.scalp_positions) for tag in ('PE', 'PX') for d in self.scalp_days]
         if not self.scalp_eval and self.scalp_free_min_pred_pct is not None:   # owner 28.10: every version without the threshold too
             out += [Account(name=f'F{d}', margin=round(self.scalp_free_deposit * self.scalp_deposit_share, 4),
                             leverage=self.scalp_leverage, max_positions=self.scalp_positions) for d in self.scalp_days]

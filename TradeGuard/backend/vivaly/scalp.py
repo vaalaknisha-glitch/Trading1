@@ -41,11 +41,16 @@ It sees the entry prediction, side, stop and the formation (EVAL_*: where the pr
 volume, volatility, BTC, funding), signed in the trade's direction. Entry when it expects more than scalp_eval_min_pct.
 Its champion rule: Settings.scalp_eval_min_trades and scalp_champion_margin_pct on the 48 h check (eval_champion).
 
+Safeguards of the champion rule (owner 30.10): halves_better (a new model must win each 24 h half of the check too) and
+rollback (prev_models, rollback_verdict: the replaced model trades on in the background, accounts PE / PX, and comes back
+when the new one is clearly worse over the next Settings.scalp_rollback_trades trades).
+
 Run: python -m backend.vivaly.train   (the scanner starts it; Settings.entry_mode 'scalp15' runs this module)
 """
 import json
 import os
 import shutil
+import sqlite3
 import time
 import numpy as np
 from .bars import BarStore, fill, C
@@ -55,6 +60,7 @@ from . import features, labels, train
 FOLDER = train.MODELS / 'scalp'
 REPORT = HOME / 'scalp_training.json'
 HISTORY = HOME / 'scalp_history.jsonl'
+PAPER_DB = HOME / 'vivaly.sqlite'
 TARGET = 'scalp15'
 TITLE = 'Скальп 15'
 SIDES = (('LONG', 1.0), ('SHORT', -1.0))
@@ -374,6 +380,10 @@ def entry_check(data, model, names, test, settings, threshold=None, hours=None):
                p99=round(float(np.quantile(best, 0.99)), 3) if len(best) else None,
                # owner 28.10: the plain truth of the best-predicted decisions, also when none reaches the threshold
                top100=summary(net[ok][np.argsort(-best[ok])[:100]], days, settings)['mean'])
+    # owner 30.10: the check's two halves (scalp_champion_halves)
+    late = data.time[rows][tk] >= (data.time[rows].min() + data.time[rows].max()) / 2 if len(rows) else np.empty(0, bool)
+    res['halves'] = [dict(trades=int(h.sum()), k_plus=k_coefs(best_pt[tk][h], worst_pt[tk][h], data.stop[rows][tk][h], settings)[1])
+                     for h in (~late, late)]
     trades = dict(row=rows[tk], side=np.where(side[tk] == 'LONG', 1.0, -1.0), pred=best[tk])
     cand = dict(row=rows[ok], side=np.where(side[ok] == 'LONG', 1.0, -1.0), pred=best[ok])
     return res, trades, cand
@@ -463,7 +473,8 @@ def exit_predict(booster, model_names, names, features_, state):
 def exit_check(cards, booster, names):
     """Test trades closed by the exit AI (first minute from EXIT_MIN_CLOSE_MIN with its prediction below 0, else held to
     the end) against holding
-    15 minutes and holding to the end. % of the price per trade after fees."""
+    15 minutes and holding to the end. % of the price per trade after fees. cards['late'] (by trade number): the second
+    half of the check, gives `halves`, the AI's mean in each half."""
     pred = exit_predict(booster, names, cards['names'], cards['features'], cards['state'])
     out = dict(trades=0)
     if pred is None or not len(pred):
@@ -484,8 +495,12 @@ def exit_check(cards, booster, names):
         h15.append(cards['now'][at15[0]] if len(at15) else cards['hold'][r[0]])
     hold = [cards['hold'][np.flatnonzero(cards['trade'] == n)[0]] for n in np.unique(cards['trade'])]
     mean = lambda v: round(float(np.mean(v)), 4)
-    return dict(trades=len(res), ai=mean(res), hold15=mean(h15), hold60=mean(hold), ai_closed=closed,
-                minutes=round(float(np.median(minute)), 1))
+    out = dict(trades=len(res), ai=mean(res), hold15=mean(h15), hold60=mean(hold), ai_closed=closed,
+               minutes=round(float(np.median(minute)), 1))
+    if cards.get('late') is not None:
+        late, got = cards['late'][np.unique(cards['trade'])], np.asarray(res)
+        out['halves'] = [mean(got[h]) if h.any() else None for h in (~late, late)]
+    return out
 
 
 def check_trades(checks):
@@ -500,6 +515,14 @@ def check_trades(checks):
     _, first = np.unique(row, return_index=True)
     first = np.sort(first)
     return {k: np.concatenate([p[k] for p in parts])[first] for k in parts[0]}
+
+
+def halves_better(new, old):
+    """Owner 30.10: the new model is better in both halves of the check. new / old: the two halves' numbers; no number
+    for the new one loses, none for the old one wins. Without halves (a model checked before the rule): True."""
+    if not new or not old:
+        return True
+    return all(n is not None and (o is None or n > o) for n, o in zip(new, old))
 
 
 def exit_champion(tcards, new, champ, settings):
@@ -529,7 +552,12 @@ def exit_champion(tcards, new, champ, settings):
     if settings.scalp_champion_replace_minute and train.uses_minute_bars(champ['meta']['exit_check_names']):
         # owner 30.10: the working exit AI still uses the 1-minute candles: it counts as none
         return dict(out, reason='действующий ИИ выхода на минутных свечах, у нового хватает сделок: новый')
+    if champ.get('rolled_back'):
+        return dict(out, kept=True, reason='откат: новый был хуже прежнего на сделках бота')
     if round(new['ai'] - old['ai'], 6) >= margin:          # rounded: 0.30 - 0.20 is 0.0999... in floats
+        if settings.scalp_champion_halves and not halves_better(new.get('halves'), old.get('halves')):
+            return dict(out, kept=True, reason=f"новый не лучше в обеих половинах проверки ({new.get('halves')} против "
+                                               f"{old.get('halves')}): остаётся действующий")
         return dict(out, reason=f"новый лучше на {new['ai'] - old['ai']:.2f} % на сделку")
     return dict(out, kept=True, reason=f"новый не лучше на {margin:g} % ({new['ai'] - old['ai']:+.2f} %): остаётся действующий")
 
@@ -808,13 +836,13 @@ def champion_info():
         return {}
 
 
-def save(entries, exit_, meta, book=None, checks=None, exit_check_=None, eval_=None, eval_check_=None):
+def save(entries, exit_, meta, book=None, checks=None, exit_check_=None, eval_=None, eval_check_=None, prev=None):
     """entries: days -> entry booster (one per version); meta['entries']: days -> its feature names. book: the B versions
     (days -> booster, owner 29.10), meta['book_entries']: their feature names. checks: days -> the checking model of the
     version's working model (owner 29.10, the champion rule), meta['check_entries']: its feature names.
     meta['champion'][d] with model None (the new model won) gets this folder's id and version. exit_check_: the exit
     AI's checking model (owner 29.10, the exit champion compares it), meta['exit_check_names']. eval_ / eval_check_: the
-    entry evaluator and its checking model (owner 30.10)."""
+    entry evaluator and its checking model (owner 30.10). prev: the replaced models (prev_models), kept for the rollback."""
     stamp = time.strftime('%Y%m%d-%H%M%S', time.gmtime())
     folder = FOLDER / stamp
     folder.mkdir(parents=True, exist_ok=True)
@@ -832,6 +860,7 @@ def save(entries, exit_, meta, book=None, checks=None, exit_check_=None, eval_=N
         eval_.save_model(str(folder / 'eval.txt'))
     if eval_check_ is not None:
         eval_check_.save_model(str(folder / 'eval_check.txt'))
+    meta = dict(meta, rollback=save_prev(folder, prev)) if prev else meta
     old = champion_info()
     n = int(old.get('n') or 0) + 1
     meta = {**meta, 'id': stamp, 'version': f'v{n}', 'target': TARGET, 'target_title': TITLE}
@@ -848,6 +877,72 @@ def save(entries, exit_, meta, book=None, checks=None, exit_check_=None, eval_=N
         if name != stamp:
             shutil.rmtree(FOLDER / name, ignore_errors=True)
     return meta
+
+
+def save_prev(folder, prev):
+    """Writes the replaced models into the new model folder (each training carries them on), returns meta['rollback']."""
+    out = dict(entry={}, exit=None)
+    for d, r in prev['entry'].items():
+        r['entry'].save_model(str(folder / f'prev_entry_d{d}.txt'))
+        r['check'].save_model(str(folder / f'prev_entry_check_d{d}.txt'))
+        out['entry'][d] = {k: v for k, v in r.items() if k not in ('entry', 'check')}
+    if prev['exit']:
+        prev['exit']['exit'].save_model(str(folder / 'prev_exit.txt'))
+        prev['exit']['exit_check'].save_model(str(folder / 'prev_exit_check.txt'))
+        out['exit'] = {k: v for k, v in prev['exit'].items() if k not in ('exit', 'exit_check')}
+    return out
+
+
+def prev_models(info=None):
+    """The models the working ones replaced (owner 30.10, rollback): dict(entry {days: dict(entry, check, names, check_names,
+    model, version, champ_since, since)}, exit dict(exit, exit_check, names, check_names, model, version, trained, since)
+    or None)."""
+    import lightgbm as lgb
+    empty = dict(entry={}, exit=None)
+    info = info or champion_info()
+    if not info.get('id'):
+        return empty
+    folder = FOLDER / info['id']
+    try:
+        rb = json.loads((folder / 'meta.json').read_text(encoding='utf8')).get('rollback') or {}
+        entry = {int(d): dict(r, entry=lgb.Booster(model_file=str(folder / f'prev_entry_d{d}.txt')),
+                              check=lgb.Booster(model_file=str(folder / f'prev_entry_check_d{d}.txt')))
+                 for d, r in (rb.get('entry') or {}).items()}
+        ex = rb.get('exit')
+        if ex:
+            ex = dict(ex, exit=lgb.Booster(model_file=str(folder / 'prev_exit.txt')),
+                      exit_check=lgb.Booster(model_file=str(folder / 'prev_exit_check.txt')))
+        return dict(entry=entry, exit=ex or None)
+    except (OSError, ValueError, lgb.basic.LightGBMError):   # a broken file: nothing to roll back to
+        return empty
+
+
+def trade_net(accounts, since):
+    """Net % of the price of each closed paper trade of these accounts opened since `since`."""
+    try:
+        c = sqlite3.connect(f'file:{PAPER_DB.as_posix()}?mode=ro', uri=True, timeout=10)
+    except sqlite3.Error:
+        return []
+    try:
+        marks = ','.join('?' * len(accounts))
+        return [r[0] for r in c.execute(
+            f"SELECT 100.0 * pnl / (json_extract(body,'$.margin') * json_extract(body,'$.leverage')) FROM trades "
+            f"WHERE account IN ({marks}) AND opened >= ? AND closed IS NOT NULL", (*accounts, since))]
+    except sqlite3.Error:
+        return []
+    finally:
+        c.close()
+
+
+def rollback_verdict(new, old, settings):
+    """The working model's trades against the replaced one's (trade_net). Returns ('wait' | 'back' | 'stay', text):
+    both sides need scalp_rollback_trades trades, then 'back' when the working one is worse by the margin."""
+    need, margin = settings.scalp_rollback_trades, settings.scalp_rollback_margin_pct
+    if min(len(new), len(old)) < need:
+        return 'wait', f'сделок {len(new)} и {len(old)}, нужно по {need}'
+    a, b = float(np.mean(new)), float(np.mean(old))
+    text = f'новая {a:+.2f} % на сделку, прежняя {b:+.2f} % ({len(new)} и {len(old)} сделок)'
+    return ('back', text) if b - a >= margin else ('stay', text)
 
 
 def load():
@@ -871,7 +966,7 @@ def load():
     ev = {f: lgb.Booster(model_file=str(folder / f'{f}.txt')) if same and (folder / f'{f}.txt').exists() else None
           for f in ('eval', 'eval_check')}
     return dict(id=info['id'], entries=entries, book=book, exit=exit_, exit_check=exit_check_, meta=meta,
-                version=info.get('version'), **ev)
+                version=info.get('version'), prev=prev_models(info), **ev)
 
 
 def champions():
@@ -927,6 +1022,9 @@ def champion_pick(new, old, settings, hours, minute=False):
         if (old.get('trades') or 0) < need or okp is None:
             return False, f"у прежней {old.get('trades') or 0} сделок, нужно от {need:g}: новая"
         if kp is not None and kp >= okp + step - 1e-9:
+            nh, oh = [[h.get('k_plus') for h in (r.get('halves') or [])] for r in (new, old)]
+            if settings.scalp_champion_halves and not halves_better(nh, oh):
+                return True, f'новая не лучше в обеих половинах проверки (K+ {nh} против {oh}): остаётся прежняя'
             return False, f'у новой K+ {kp}, у прежней {okp} (нужно выше на {step:g}): новая'
         return True, f'у новой K+ {kp if kp is not None else "—"}, у прежней {okp} (нужно выше на {step:g}): остаётся прежняя'
     km, kp = new.get('k_minus'), new.get('k_plus')
@@ -1042,6 +1140,30 @@ def run(settings=None, store=None, now=None, universe=None):
     # versions whose champion stays (step 3 then copies it instead of training a new working model)
     champs = champions() if settings.scalp_champion else {}
     check_models, kept, report['champion'] = {}, {}, {}
+    # owner 30.10: the rollback. prev: the replaced models; a working model clearly worse on paper goes back now
+    prev, back, report['rollback'] = dict(entry={}, exit=None), {}, dict(entry={}, exit=None)
+    if settings.scalp_champion and settings.scalp_rollback_trades and settings.scalp_eval:
+        prev = prev_models()
+    for d, r in list(prev['entry'].items()):
+        state, text = rollback_verdict(trade_net([f'O{d}'], r['since']), trade_net([f'PE{d}'], r['since']), settings)
+        report['rollback']['entry'][d] = dict(state=state, text=text, version=r['version'])
+        if state == 'back':
+            back[d] = text
+            champs[d] = dict(entry=r['entry'], names=r['names'], check=r['check'], check_names=r['check_names'],
+                             model=r['model'], version=r['version'], since=r.get('champ_since'))
+        if state != 'wait':
+            del prev['entry'][d]
+    exit_back = None
+    if prev['exit']:
+        days_ = list(settings.scalp_days)
+        state, exit_back = rollback_verdict(trade_net([f'O{d}' for d in days_], prev['exit']['since']),
+                                            trade_net([f'PX{d}' for d in days_], prev['exit']['since']), settings)
+        report['rollback']['exit'] = dict(state=state, text=exit_back, version=prev['exit']['version'])
+        exit_prev, exit_back = prev['exit'], exit_back if state == 'back' else None
+        if state != 'wait':
+            prev['exit'] = None
+    else:
+        exit_prev = None
     for i, d in enumerate(days_list):
         train.progress('entry', 1 + i, n_entry, f'проверка версии {d} дн. на последних {settings.scalp_test_hours} ч')
         X, y, names = data.training((t >= eval_mask_end - d * 86400) & (t < eval_mask_end), rng)
@@ -1064,6 +1186,8 @@ def run(settings=None, store=None, now=None, universe=None):
                 old = None
         minute = bool(c) and settings.scalp_champion_replace_minute and train.uses_minute_bars(c['check_names'])
         keep, why = champion_pick(res, old[0] if old else None, settings, settings.scalp_test_hours, minute)
+        if d in back and old:                 # owner 30.10: this training the rolled back model stays
+            keep, why = True, f'откат: {back[d]}'
         brief = lambda r: dict(trades=r.get('trades'), mean=r.get('mean'), deposit_pct=r.get('deposit_pct'),
                                k_minus=r.get('k_minus'), k_plus=r.get('k_plus'))
         info = dict(kept=keep, why=why, new=brief(res), old=brief(old[0]) if old else None,
@@ -1079,6 +1203,9 @@ def run(settings=None, store=None, now=None, universe=None):
             report['variants'][d] = dict(old[0])
         else:
             info.update(model=None, version=None, since=None)
+            if c is not None and not minute and settings.scalp_rollback_trades and settings.scalp_eval:
+                prev['entry'][d] = dict(entry=c['entry'], check=c['check'], names=c['names'], check_names=c['check_names'],
+                                        model=c['model'], version=c['version'], champ_since=c['since'], since=time.time())
         report['variants'][d]['champion'] = info
         report['champion'][d] = info
     # owner 29.10 (23:09 PC): a version kept its model (the new one did not pass): the next training in
@@ -1151,6 +1278,10 @@ def run(settings=None, store=None, now=None, universe=None):
         champ = load()
     except Exception as e:                     # a broken folder: no champion, the fresh exit AI goes live
         champ, report['exit_champion_error'] = None, repr(e)
+    if champ and exit_back:                    # owner 30.10: the replaced exit AI comes back
+        champ.update(exit=exit_prev['exit'], exit_check=exit_prev['exit_check'], rolled_back=True)
+        champ['meta'].update(exit_names=exit_prev['names'], exit_check_names=exit_prev['check_names'], exit_from=exit_prev['model'],
+                             exit_version=exit_prev['version'], exit_trained=exit_prev.get('trained'))
     decision = None
     if cards is not None and len(cards['label']) >= 2000:
         report['exit_cards'].update(rows=int(len(cards['label'])))
@@ -1162,6 +1293,8 @@ def run(settings=None, store=None, now=None, universe=None):
             keep = tdata.time[tt['row']] < end_exit          # test trades whose hour is over
             tt = {k: v[keep] for k, v in tt.items()}
         tcards = exit_cards(tdata, tt, settings) if len(tt['row']) else None
+        if tcards is not None:                 # owner 30.10: the two halves of the check (scalp_champion_halves)
+            tcards['late'] = tdata.time[tt['row']] >= (test_start + complete) / 2
         if before.sum() >= 2000 and tcards is not None:
             sub = {k: (v[before] if isinstance(v, np.ndarray) else v) for k, v in cards.items()}
             ebooster, enames = exit_fit(sub, rng, settings.scalp_live_min_finite)
@@ -1206,6 +1339,13 @@ def run(settings=None, store=None, now=None, universe=None):
                          exit_trained=champ['meta'].get('exit_trained') or champ['meta'].get('trained'))
     report['exit_champion'] = decision
     del pool_cards
+    if (not decision['kept'] and champ and champ.get('exit') is not None and champ.get('exit_check') is not None
+            and exit_ is not champ['exit'] and settings.scalp_rollback_trades and settings.scalp_eval
+            and not train.uses_minute_bars(champ['meta'].get('exit_check_names'))):
+        prev['exit'] = dict(exit=champ['exit'], exit_check=champ['exit_check'], names=champ['meta'].get('exit_names'),
+                            check_names=champ['meta'].get('exit_check_names'), model=decision.get('from'),
+                            version=decision.get('version'), trained=champ['meta'].get('exit_trained') or champ['meta'].get('trained'),
+                            since=time.time())
     if settings.scalp_eval and eval_info is None:       # no check this time: the working evaluator stays
         eval_, eval_check_ = (champ or {}).get('eval'), (champ or {}).get('eval_check')
         eval_info = dict(kept=eval_ is not None, reason='нет проверки: остаётся действующий' if eval_ is not None else 'нет проверки')
@@ -1227,7 +1367,7 @@ def run(settings=None, store=None, now=None, universe=None):
                 eval_names=EVAL_NAMES if eval_ is not None else None, evaluator=eval_info, **eval_from,
                 **(exit_from or {}))
     meta = save(entries, exit_, meta, book, {d: check_models[d][0] for d in entries if d in check_models},
-                exit_check_=ebooster, eval_=eval_, eval_check_=eval_check_)
+                exit_check_=ebooster, eval_=eval_, eval_check_=eval_check_, prev=prev)
     report.update(model=meta['id'], version=meta['version'])
     report['champion'] = meta['champion']
     timing['exit'] = round(time.time() - started)
