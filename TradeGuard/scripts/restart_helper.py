@@ -9,8 +9,9 @@ Nothing else can be triggered: unknown files are ignored.
 Watchdog (owner's decision 15.10.2026), every 2 minutes; writes data/control/health.json, logs only changes:
   - panel server (port 8790) down -> started (read-only viewer).
   - new AI bot (port 8800) down on two checks in a row -> started (real entries back on only if they were on before).
-  - new AI bot answers but its status.json is older than 10 min, or no training finished for 3 h while none runs
-    -> log line only (nothing is restarted: the owner decides).
+  - new AI bot answers but its status.json is older than 10 min, or no training finished for 4 h while none runs
+    -> log line only (nothing is restarted: the owner decides). While Pause-Vivaly.bat holds data/vivaly/pause.flag
+    training is off on purpose: shown as «пауза», no warning (30.10.2026).
   - flow recorder: its lock file is free (process gone) -> started via its Windows task (direct start as a fallback).
   - at most 3 automatic starts per service per hour.
   - free disk space < 30 GB -> log line.
@@ -109,7 +110,7 @@ FLOW_KEEP_DAYS = 14
 HEALTH = CTRL / "health.json"
 VIVALY_HOME = ROOT / "data" / "vivaly"
 STATUS_STALE_S = 600         # vivaly rewrites status.json every few seconds
-TRAIN_STALE_S = 4 * 3600     # training every 2 h (owner 29.10): 4 h without a finished one (and none running) is worth a look
+TRAIN_STALE_S = 4 * 3600     # training every hour (owner 29.10): 4 h without a finished one (and none running) is worth a look
 GIT_EVERY_S = 3600
 SERVICES = {  # name: (lock file held by the running bot, Windows task, module)
     "flow": (ROOT / "data" / "flow" / "recorder.lock", "TradeGuard-Flow-Recorder", "backend.flow_recorder"),
@@ -235,7 +236,9 @@ class Watchdog:
         if not finished:
             return  # no training yet (fresh install)
         done = now - max(finished)
-        if (VIVALY_HOME / "train.lock").exists():
+        if (VIVALY_HOME / "pause.flag").exists():     # Pause-Vivaly.bat: no training on purpose
+            self.note("training", "пауза (Pause-Vivaly.bat): обучение и новые сделки выключены")
+        elif (VIVALY_HOME / "train.lock").exists():
             self.note("training", "ok")
         else:
             self.note("training", "ok" if done < TRAIN_STALE_S else f"ВНИМАНИЕ: обучение ИИ не завершалось {done / 3600:.1f} ч")

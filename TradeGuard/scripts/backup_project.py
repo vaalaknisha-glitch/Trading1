@@ -5,7 +5,8 @@
 Копия последних CLOUD_KEEP архивов кладётся в OneDrive (папка Vivaly-Backups), если OneDrive есть на ПК:
 так бекап переживёт поломку диска (решение владельца 26.10.2026).
 Что НЕ попадает в архив: сырые записи потока data\\flow, .venv, node_modules, данные _research,
-ключи .secrets и любые файлы больше 25 МБ. Минутные данные нового ИИ (data\\vivaly\\bars) попадают
+ключи .secrets, рабочие копии Claude (.claude), папки _to_delete_* и временные _research/*_tmp
+(30.10.2026: вместе они раздували архив с 390 до 750 МБ), и любые файлы больше 25 МБ. Минутные данные нового ИИ (data\\vivaly\\bars) попадают
 только с 25.10.2026, с запуска сервиса: стакан, ликвидации и премию с этого дня нельзя скачать заново. Более старые
 дни сервис сам качает из архива Binance (год истории для ~100–300 монет — десятки ГБ, в OneDrive не влезут).
 Базы *.sqlite копируются через sqlite3 backup (целый снимок, даже пока бот пишет), -wal/-shm не нужны.
@@ -20,7 +21,7 @@ KEEP = 5
 CLOUD_KEEP = 2
 KEEP_DAYS = 14
 MAX_FILE = 25*1024*1024
-SKIP_NAMES = {'.venv', 'node_modules', '__pycache__', '.pytest_cache', '.git', '_backups', '.secrets'}
+SKIP_NAMES = {'.venv', 'node_modules', '__pycache__', '.pytest_cache', '.git', '_backups', '.secrets', '.claude'}
 SKIP_DIRS = {
     '_research/data', '_research/csv', '_research/binance_flow', '_research/flow5m', '_research/flow5m2',
     '_research/binance_all', '_research/bybit_funding',
@@ -31,11 +32,18 @@ BARS = 'TradeGuard/data/vivaly/bars/'
 BARS_FROM = '2026-10-25'          # older day files come from the Binance archive again (see the top)
 
 
+def skip_dir(rel, d):
+    """Folders left out: SKIP_NAMES anywhere, SKIP_DIRS, _to_delete_* (waiting for the owner's OK) and _research/*_tmp."""
+    path = (rel + '/' + d).lstrip('/')
+    return (d in SKIP_NAMES or path in SKIP_DIRS or d.startswith('_to_delete')
+            or (rel == '_research' and d.endswith('_tmp')))
+
+
 def files():
     for dp, dn, fn in os.walk(ROOT):
         rel = Path(dp).relative_to(ROOT).as_posix()
         rel = '' if rel == '.' else rel
-        dn[:] = [d for d in dn if d not in SKIP_NAMES and (rel + '/' + d).lstrip('/') not in SKIP_DIRS]
+        dn[:] = [d for d in dn if not skip_dir(rel, d)]
         for f in fn:
             r = (rel + '/' + f).lstrip('/')
             if r in SKIP_FILES or f.endswith(('.sqlite-wal', '.sqlite-shm')):
@@ -91,7 +99,7 @@ def main():
                 except OSError as exc:  # файл занят другим процессом
                     skipped.append(f'{r}: {exc}')
             note = (f'Бекап {time.strftime("%Y-%m-%d %H:%M")}\nФайлов: {n}, исходный объём {size/1e6:.1f} МБ\n'
-                    'Не включены: state.sqlite сканера, data\\flow, старые эксперименты, .venv, .secrets, файлы >25 МБ.\n')
+                    'Не включены: data\\flow, данные экспериментов, .claude, _to_delete_*, .venv, .secrets, файлы >25 МБ.\n')
             if skipped:
                 note += 'Не прочитались:\n' + '\n'.join(skipped) + '\n'
             z.writestr('BACKUP_README.txt', note)
