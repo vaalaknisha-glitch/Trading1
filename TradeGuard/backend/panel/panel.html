@@ -390,10 +390,10 @@ function renderSum(){
         `вход: ${set.scalp_champion_entry_rule==='deposit'?`сумма % к депозиту выше на ${p2(set.scalp_champion_deposit_step??0.1)} и выше в обеих половинах проверки`:set.scalp_champion_entry_rule==='full'?`+${p2(set.scalp_champion_margin_pct??0.1)} % на сделку, K+ выше, K− не выше`:`K+ выше хотя бы на ${p2(set.scalp_champion_k_plus_step??0.01)}`}, от ${num(set.scalp_champion_entry_min_per_day??10,0)} сделок в сутки, не прошла — повтор через ${every(set.scalp_train_retry_s||1800)} · выход: +${p2(set.scalp_champion_margin_pct??0.1)} % на сделку, от ${num(set.scalp_champion_min_per_day??5,0)} сделок в сутки`],
     ].map(c1).join('')+'</dl>';
   // 5. settings of the scanner: short values, two columns
-  const S=set, f=x=>num(x*100,3).replace(/0+$/,'').replace(/,$/,''), nAcc=Object.keys(A).filter(k=>/^[SF]\d+$/.test(k)).length;
+  const S=set, f=x=>num(x*100,3).replace(/0+$/,'').replace(/,$/,''), nAcc=Object.keys(A).filter(k=>/^[SFO]\d+$/.test(k)).length;
   const L=[['Монеты',`топ-${S.universe_size} по волатильности`,`оборот от ${num((S.min_turnover_usdt||0)/1e6,0)} млн USDT в сутки, в листинге от ${S.min_listing_days} дн.`],
       ['Цель ИИ входа',`итог через ${S.scalp_hold_min} мин после комиссий`,`в обучении убыток ×${num(S.scalp_loss_mult??2,0)}, стоп ×${num(S.scalp_stop_mult??3,0)}`],
-      ['Порог входа',`S от ${thr(S.scalp_min_pred_pct??0)}`+(S.scalp_free_min_pred_pct!=null?` · F выше ${p2(S.scalp_free_min_pred_pct)} %`:''),`реал — выше ${p2(S.scalp_real_min_pred_pct??0)} %`],
+      S.scalp_eval?['Вход на бумаге',`решает ИИ-оценщик`,`кандидаты от ${thr(S.scalp_eval_floor_pct)}, вход если ждёт больше ${p2(S.scalp_eval_min_pct)} %; реал — выше ${p2(S.scalp_real_min_pred_pct??0)} %`]:['Порог входа',`S от ${thr(S.scalp_min_pred_pct??0)}`+(S.scalp_free_min_pred_pct!=null?` · F выше ${p2(S.scalp_free_min_pred_pct)} %`:''),`реал — выше ${p2(S.scalp_real_min_pred_pct??0)} %`],
       ['Стоп',`${num(S.scalp_stop_atr15,0)} ATR(15м), ${num(S.scalp_stop_min_pct,1)}–${num(S.scalp_stop_max_pct,0)} %`,S.scalp_skip_stop_pct!=null?`шире ${num(S.scalp_skip_stop_pct,0)} % — монету не берём`:''],
       ['Бумага',`${nAcc} ${plural(nAcc,'счёт','счёта','счетов')} × ${S.scalp_positions} сделок`,`по ${num(S.scalp_paper_deposit*S.scalp_deposit_share,0)} USDT маржи, ${num(S.scalp_leverage,0)}x`],
       ['Пауза монеты',`${Math.round((S.pause_after_close_s||0)/60)} мин после сделки`],
