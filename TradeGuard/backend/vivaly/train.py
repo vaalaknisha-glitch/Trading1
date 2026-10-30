@@ -49,6 +49,21 @@ EXTRA_ENTRY = ['side', 'stop_pct', 'stop_to_atr_5', 'stop_to_atr_60']
 STATE = ['pos_unrealized', 'pos_best', 'pos_hours', 'pos_stop_pct', 'pos_to_stop', 'pos_be_on', 'pos_side']
 NEEDED = ('m5_atr_14', 'm60_atr_14')       # entry_extra uses them
 DROP = ('book_known', 'liq_known')          # "this row is from the last days" flags, never learned
+# owner 30.10 (feature importance: ATR 1m and the other 1-minute candle features led the entry AI): no model learns the
+# 1-minute candles any more, neither entry nor exit. The 5m / 15m / 1h / 4h bars and the day features stay. The
+# features are still computed (the working models that use them keep trading until a new model takes over).
+MINUTE_BARS = ('m1_',)
+MINUTE_BAR_FEATURES = ('rv_1440', 'btc_rv_60', 'zero_volume_share_60')   # built from single 1-minute candles too
+
+
+def minute_bar(name):
+    return name.startswith(MINUTE_BARS) or name in MINUTE_BAR_FEATURES
+
+
+def uses_minute_bars(names):
+    """True when a model's feature names hold a 1-minute candle feature (trained before owner 30.10)."""
+    return any(minute_bar(n) for n in names or ())
+
 MIN_FINITE = 0.5                            # a feature is used only when known on at least half of the training rows
 # owner 29.10 (training audit): the live-only features (order book, liquidations, premium: the Binance archive has none)
 # enter only when known on at least LIVE_MIN_FINITE of the rows; at half the window their gaps would mark "the last days"
@@ -283,12 +298,13 @@ def entry_predict(booster, model_names, names, matrix):
 
 def select(names, matrix, rng, sample=50_000, live_min=LIVE_MIN_FINITE):
     """Features used by one model: known on at least MIN_FINITE of its training rows (live_min, LIVE_MIN_FINITE, for the
-    LIVE_ONLY ones: the archive history has no order book, premium or liquidations), without the DROP flags."""
+    LIVE_ONLY ones: the archive history has no order book, premium or liquidations), without the DROP flags and the
+    1-minute candle features (owner 30.10)."""
     if len(matrix) > sample:
         matrix = matrix[np.sort(rng.choice(len(matrix), size=sample, replace=False))]
     share = np.isfinite(matrix).mean(0) if len(matrix) else np.zeros(len(names))
     need = lambda n: live_min if n.startswith(LIVE_ONLY) else MIN_FINITE
-    return [n for n, s in zip(names, share) if n not in DROP and (s >= need(n) or n in NEEDED)]
+    return [n for n, s in zip(names, share) if n not in DROP and not minute_bar(n) and (s >= need(n) or n in NEEDED)]
 
 
 def group_median(groups, values, min_count=10):

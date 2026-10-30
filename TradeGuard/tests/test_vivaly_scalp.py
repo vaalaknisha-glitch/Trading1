@@ -358,6 +358,33 @@ def test_champion_k_plus_only_owner_30_10():
     assert scalp.champion_pick(dict(trades=25, mean=0.06, k_plus=0.153), dict(trades=31, k_plus=0.17, mean=-0.5), s, 48)[0]
     assert scalp.champion_pick(dict(trades=40, mean=0.81, k_plus=0.257), dict(trades=32, k_plus=0.169, mean=-0.47), s, 48)[0] is False
 
+
+def test_minute_candles_out_owner_30_10(monkeypatch):
+    """Owner 30.10: no model learns the 1-minute candles; a working model that still uses them counts as none once the
+    new one has its check trades (scalp_champion_replace_minute), entry and exit."""
+    assert train.minute_bar('m1_atr_14') and train.minute_bar('rv_1440') and train.minute_bar('btc_rv_60')
+    assert not any(train.minute_bar(n) for n in ('m5_atr_14', 'm15_ret_1', 'm240_rsi_14', 'ret_1440', 'lv_range60_atr',
+                                                 'btc_ret_5', 'xs_5_breadth', 'book_imb_top20', 'm5_form_ret'))
+    names = ['m1_ret_1', 'm1_atr_14', 'm5_ret_1', 'm15_atr_14', 'rv_1440', 'day_ret']
+    use = train.select(names, np.ones((10, len(names)), np.float32), np.random.default_rng(0))
+    assert use == ['m5_ret_1', 'm15_atr_14', 'day_ret']
+    s = Settings()
+    assert s.scalp_champion_replace_minute
+    old = dict(trades=65, mean=0.12, k_plus=0.50)
+    new = dict(trades=20, mean=-0.1, k_plus=0.21)
+    assert scalp.champion_pick(new, old, s, 48)[0]                                   # K+ lower: old stays...
+    assert scalp.champion_pick(new, old, s, 48, minute=True)[0] is False            # ...unless it uses 1m candles
+    assert scalp.champion_pick(dict(new, trades=19), old, s, 48, minute=True)[0]    # still 20 trades needed
+    champ = dict(id='old', version='v7', exit=Const(0.0), exit_check=Const(0.0), meta=dict(exit_check_names=['m1_ret_1']))
+    monkeypatch.setattr(scalp, 'exit_check', lambda cards, booster, names: dict(trades=30, ai=0.50))
+    assert not scalp.exit_champion({}, dict(trades=30, ai=0.0), champ, s)['kept']   # 1m champion: the new one
+    assert scalp.exit_champion({}, dict(trades=9, ai=0.0), champ, s)['kept']        # 9 < 10 trades: stays
+    off = Settings(scalp_champion_replace_minute=False)
+    assert scalp.exit_champion({}, dict(trades=30, ai=0.0), champ, off)['kept']
+    champ['meta']['exit_check_names'] = ['m5_ret_1']
+    assert scalp.exit_champion({}, dict(trades=30, ai=0.0), champ, s)['kept']       # no 1m: the usual +0.1 % rule
+
+
 def test_champion_k_bars_owner_29_10_2309():
     # owner 29.10 23:09 PC: entry needs 10 trades a day (20 in 48 h), mean K- <= 0.3 and K+ >= 0.9, hard bars (now off
     # by default, owner 00:22 PC; still settable)

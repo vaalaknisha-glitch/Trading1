@@ -503,6 +503,9 @@ def exit_champion(tcards, new, champ, settings):
         return dict(out, reason='действующий не может посчитать эти сделки (нет его признаков)')
     if new['trades'] < need:
         return dict(out, kept=True, reason=f"мало сделок в проверке ({new['trades']} < {need}): остаётся действующий")
+    if settings.scalp_champion_replace_minute and train.uses_minute_bars(champ['meta']['exit_check_names']):
+        # owner 30.10: the working exit AI still uses the 1-minute candles: it counts as none
+        return dict(out, reason='действующий ИИ выхода на минутных свечах, у нового хватает сделок: новый')
     if round(new['ai'] - old['ai'], 6) >= margin:          # rounded: 0.30 - 0.20 is 0.0999... in floats
         return dict(out, reason=f"новый лучше на {new['ai'] - old['ai']:.2f} % на сделку")
     return dict(out, kept=True, reason=f"новый не лучше на {margin:g} % ({new['ai'] - old['ai']:+.2f} %): остаётся действующий")
@@ -716,7 +719,7 @@ def champions():
     return out
 
 
-def champion_pick(new, old, settings, hours):
+def champion_pick(new, old, settings, hours, minute=False):
     """Owner 29.10 (the champion rule): keep the version's working model (old: its entry_check on this test, None
     without a champion) or take the new one (new: the new checking model's). The new one needs at least
     scalp_champion_entry_min_per_day trades a day (owner 29.10 23:09 PC: 10), mean K- at most scalp_champion_k_minus_max
@@ -724,13 +727,17 @@ def champion_pick(new, old, settings, hours):
     (owner 29.10 00:22 PC) a K+ above and a K- not above the champion's, and a mean net % per trade at least
     scalp_champion_margin_pct above the champion's (a champion with fewer trades counts 0 %). Owner 30.10 (02:05 PC):
     with scalp_champion_entry_rule 'k_plus' only the trades and a mean K+ at least scalp_champion_k_plus_step above the
-    champion's count (a champion below the trades counts as none). (keep_old, why)."""
+    champion's count (a champion below the trades counts as none). Owner 30.10: minute = the champion still uses the
+    1-minute candles (settings.scalp_champion_replace_minute): it counts as none once the new one has the trades.
+    (keep_old, why)."""
     if old is None:
         return False, 'чемпиона нет: новая модель'
     need = settings.scalp_champion_entry_min_per_day * hours / 24
     nt, nm = new.get('trades') or 0, new.get('mean')
     if nt < need or nm is None:
         return True, f'у новой {nt} сделок, нужно от {need:g}: остаётся прежняя'
+    if minute:
+        return False, 'прежняя модель на минутных свечах, у новой хватает сделок: новая'
     if settings.scalp_champion_entry_rule == 'k_plus':
         kp, okp, step = new.get('k_plus'), old.get('k_plus'), settings.scalp_champion_k_plus_step
         if (old.get('trades') or 0) < need or okp is None:
@@ -871,7 +878,8 @@ def run(settings=None, store=None, now=None, universe=None):
                 old = entry_check(tdata, c['check'], c['check_names'], test, settings)
             except Exception:                 # a feature the champion needs is not computed any more: no champion
                 old = None
-        keep, why = champion_pick(res, old[0] if old else None, settings, settings.scalp_test_hours)
+        minute = bool(c) and settings.scalp_champion_replace_minute and train.uses_minute_bars(c['check_names'])
+        keep, why = champion_pick(res, old[0] if old else None, settings, settings.scalp_test_hours, minute)
         brief = lambda r: dict(trades=r.get('trades'), mean=r.get('mean'), deposit_pct=r.get('deposit_pct'),
                                k_minus=r.get('k_minus'), k_plus=r.get('k_plus'))
         info = dict(kept=keep, why=why, new=brief(res), old=brief(old[0]) if old else None,

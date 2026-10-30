@@ -216,6 +216,11 @@ class Settings(BaseModel):
     # AI). A working model below that many trades counts as none. 'full' = the rule before (bars, relative K, money).
     scalp_champion_entry_rule: Literal['k_plus', 'full'] = 'k_plus'
     scalp_champion_k_plus_step: float = Field(0.01, ge=0)
+    # Owner 30.10: the models no longer learn the 1-minute candles (train.MINUTE_BARS). True = a working entry or exit
+    # model that still uses them counts as none: the first new model with enough check trades (entry: the
+    # scalp_champion_entry_min_per_day, exit: scalp_champion_min_per_day) takes over, without the K+ / +0.1 % step.
+    # False = the old models compete by the usual champion rule and stay until a new one beats them.
+    scalp_champion_replace_minute: bool = True
     scalp_train_retry_s: int = Field(1800, ge=600)
     # Owner 29.10 (18:08 PC): two more paper versions B7 / B14 (7 and 14 days, no 30) on the same features PLUS the live
     # order book, liquidations and premium, which the other versions drop below train.LIVE_MIN_FINITE (recorded live
