@@ -219,7 +219,7 @@ def test_scalp_run_end_to_end(tmp_path, monkeypatch):
     monkeypatch.setattr(scalp, 'REPORT', tmp_path / 'scalp_training.json')
     monkeypatch.setattr(scalp, 'HISTORY', tmp_path / 'scalp_history.jsonl')
     monkeypatch.setattr(train, 'PROGRESS', tmp_path / 'train_progress.json')
-    monkeypatch.setattr(scalp, 'EXIT_DAYS', 2)
+    monkeypatch.setattr(scalp, 'EXIT_DAYS', 3)
     monkeypatch.setattr(scalp, 'EXIT_MIN_TRADES', 300)
     monkeypatch.setattr(scalp, 'ROUNDS', 20)
     store = BarStore(tmp_path / 'bars')
@@ -262,7 +262,10 @@ def test_scalp_run_end_to_end(tmp_path, monkeypatch):
     assert any(n.startswith('book_') for n in m['meta']['exit_names'])
     assert m['exit'] is not None and m['meta']['exit_names'][-len(scalp.EXIT_STATE):] == scalp.EXIT_STATE
     assert json.loads(scalp.REPORT.read_text(encoding='utf8'))['model'] == m['id']
-    assert (m['eval'] is None) == (r['evaluator']['cards'] < scalp.EVAL_MIN_CARDS)
+    assert m['eval'] is not None and r['evaluator']['cards'] >= scalp.EVAL_MIN_CARDS and r['evaluator']['gate_labels']
+    # owner 30.10 (16:20 PC): the cards come from every version's own predictions, the evaluator knows the version
+    assert set(r['exit_cards']['versions']) == {1, 2} and m['meta']['eval_names'] == scalp.EVAL_NAMES
+    assert r['evaluator']['check_cards'] >= scalp.EVAL_MIN_CARDS // 2       # the separate marking before the check
     # owner 29.10: the exit champion: first run has none, its checking model is saved for the next run
     assert r['exit_champion']['kept'] is False and m['exit_check'] is not None and m['meta']['exit_check_names']
     # owner 29.10: the champion rule. First run: no champion, the new models win and keep their checking models
@@ -759,9 +762,13 @@ def test_evaluator_rows_are_signed_by_the_trade():
     m[:, names.index('m15_donchian_55')] = 0.9
     m[:, names.index('m60_rsi_14')] = 70.0
     m[:, names.index('m5_vol_z')] = 3.0
-    x = scalp.eval_rows(names, m, [0, 1], [1.0, -1.0], [2.0, 3.0], [-0.1, 0.2])
+    x = scalp.eval_rows(names, m, [0, 1], [1.0, -1.0], [2.0, 3.0], [-0.1, 0.2], 14)
     col = lambda n: scalp.EVAL_NAMES.index(n)
-    assert x.shape == (2, len(scalp.EVAL_NAMES)) and len(scalp.EVAL_NAMES) <= 25
+    assert x.shape == (2, len(scalp.EVAL_NAMES)) and len(scalp.EVAL_NAMES) <= 26
+    assert np.allclose(x[:, col('days')], [14, 14])                    # owner 30.10: the version of the prediction
+    old = scalp.eval_rows(names, m, [0, 1], [1.0, -1.0], [2.0, 3.0], [-0.1, 0.2], 14, scalp.EVAL_NAMES_V1)
+    assert old.shape == (2, len(scalp.EVAL_NAMES_V1))                  # an evaluator learned before 'days' still counts
+    x = x[:, :-1]
     assert np.allclose(x[:, col('m5_ret_3')], [0.02, -0.02])            # the same rise: with a long, against a short
     assert np.allclose(x[:, col('m15_donchian_55')], [0.9, 0.1])        # near the high: far for a long, near the short's "low"
     assert np.allclose(x[:, col('m60_rsi_14')], [70.0, 30.0]) and np.allclose(x[:, col('m5_vol_z')], [3.0, 3.0])
@@ -774,6 +781,50 @@ def test_exit_outcome_first_close_from_minute_5_else_hold():
                  now=np.array([0.3, 0.1, 0.2, 1.0, 2.0, 3.0, 9.0], np.float32), hold=np.full(7, -1.5, np.float32))
     got = scalp.exit_outcome(cards, np.array([-1, -1, 1, 1, 1, 1, np.nan], np.float32))
     assert np.isclose(got[1], 0.3) and np.isclose(got[2], -1.5) and 3 not in got     # minute 4 does not count; no model
+
+
+def test_exit_outcome_gate_holds_a_close_on_owner_30_10():
+    cards = dict(trade=np.array([1, 1, 1]), minute=np.array([5, 6, 7]),
+                 now=np.array([0.1, 0.2, 0.3], np.float32), hold=np.full(3, -1.0, np.float32))
+    pred = np.array([-1, -1, -1], np.float32)
+    assert np.isclose(scalp.exit_outcome(cards, pred)[1], 0.1)
+    assert np.isclose(scalp.exit_outcome(cards, pred, np.array([0.5, np.nan, -0.1], np.float32))[1], 0.2)
+    assert np.isclose(scalp.exit_outcome(cards, pred, np.array([0.5, 0.5, 0.5], np.float32))[1], -1.0)
+
+
+def test_oof_trades_every_versions_own_predictions_owner_30_10(monkeypatch):
+    # rows 0..3; version 7 wants rows 0, 1 (LONG), version 14 rows 1 (LONG, the same trade) and 2 (SHORT)
+    got = {7: (np.array([0, 1, 3]), np.array([1.0, 1.0, 1.0]), np.array([-0.1, -0.3, -0.9])),
+           14: (np.array([1, 2]), np.array([1.0, -1.0]), np.array([-0.2, -0.5]))}
+    monkeypatch.setattr(scalp, 'version_preds', lambda *a: got)
+    monkeypatch.setattr(scalp, 'EXIT_MIN_TRADES', 2)
+
+    class Eval:
+        def feature_name(self):
+            return scalp.EVAL_NAMES
+
+        def predict(self, x, num_threads=1):
+            return x[:, scalp.EVAL_NAMES.index('entry_pred')] + 0.25        # passes predictions above -0.25
+
+    class Data:
+        names = scalp.EVAL_FEATURES
+        matrix = np.zeros((4, len(names)), np.float32)
+        stop = np.ones(4, np.float32)
+
+    s = Settings()
+    trades, cands, info = scalp.oof_trades(Data, s, np.random.default_rng(0), 0, 0, 0, {}, Eval())
+    assert info['source'] == 'evaluator' and info['versions'] == {7: 3, 14: 2}
+    key = sorted(zip(trades['row'].tolist(), trades['side'].tolist()))
+    assert key == [(0, 1.0), (1, 1.0), (2, -1.0)]                     # row 1 LONG once; row 3 below the floor
+    assert int(trades['exit'].sum()) == 2                             # the exit AI learns the 2 best (EXIT_MIN_TRADES)
+    assert sorted(cands['days'].tolist()) == [7, 7, 14, 14]
+    one = cands['trade'][cands['row'] == 1]
+    assert len(one) == 2 and one[0] == one[1]                         # both versions' candidate -> the same trade
+    cards = dict(trade=np.arange(3), minute=np.full(3, 10), now=np.array([0.5, 0.6, 0.7], np.float32),
+                 hold=np.zeros(3, np.float32))
+    pool = scalp.eval_cards(cands, cards, np.full(3, -1.0, np.float32), s)
+    assert len(pool['row']) == 4 and set(pool['days'].tolist()) == {7, 14}
+    assert np.allclose(pool['net'][pool['row'] == 1], trades['row'].tolist().index(1) * 0.1 + 0.5)
 
 
 def test_exit_oof_trades_learn_what_the_evaluator_passes():
