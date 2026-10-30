@@ -44,7 +44,7 @@ Its champion rule: Settings.scalp_eval_min_trades and scalp_champion_deposit_ste
 Exit evaluator (owner 30.10, «оценщик выхода»). When the exit AI says close, it decides whether to close now or hold on: a
 small model on the moments the exit AI said close (an exit AI that did not see that half), label = net % of holding to the
 end minus closing now, same formation as the entry evaluator plus the trade's state and the exit AI's prediction. Above 0:
-hold, the exit AI asks again next minute. Paper only. Champion: exit_gate_champion.
+hold, the exit AI asks again next minute. Paper and real alike. Champion: exit_gate_champion.
 
 Safeguards of the champion rule (owner 30.10): halves_better (a new model must win each 24 h half of the check too) and
 rollback (prev_models, rollback_verdict: the replaced model trades on in the background, accounts PE / PX, and comes back

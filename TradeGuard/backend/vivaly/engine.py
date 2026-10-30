@@ -1215,7 +1215,7 @@ class Engine:
                         p['exit_ai_pct'] = round(hold, 3)
                         asked = age <= 60 or age % scalp.EXIT_STEP_MIN == 0      # the minutes it learned
                         reason = 'AI_EXIT' if hold < 0 and age >= scalp.EXIT_MIN_CLOSE_MIN and asked else None
-                        if reason and account != 'REAL' and m.get('exit_gate') is not None:   # owner 30.10: paper only
+                        if reason and m.get('exit_gate') is not None:      # owner 30.10: paper and real alike
                             score = scalp.exit_gate_score(m['exit_gate'], names, vec, state, [hold])
                             if score is not None:
                                 p['exit_eval_pct'] = round(float(score[0]), 3)

@@ -257,7 +257,7 @@ class Settings(BaseModel):
     scalp_eval_deposit: float = Field(500.0, gt=0)
     scalp_eval_min_trades: int = Field(20, ge=1)
     # Owner 30.10 (14:39 PC): the exit evaluator («оценщик выхода», scalp.py): when the exit AI says close, it decides close
-    # or hold on (paper accounts; real keeps the plain exit AI). Replaces its working one (none = the plain exit AI) by the
+    # or hold on (paper and real alike). Replaces its working one (none = the plain exit AI) by the
     # exit AI's rule: scalp_champion_min_per_day trades, scalp_champion_margin_pct % per trade more, in both check halves.
     scalp_exit_eval: bool = True
     # Owner 30.10 (13:53 PC): safeguards of the champion rule, entry and exit AI. Halves: the new model must also be better
