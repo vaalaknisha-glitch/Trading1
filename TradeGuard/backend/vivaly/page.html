@@ -312,7 +312,7 @@ function trainProgress(t,first){
   const rows=[row(long?'ИИ вход (длинные)':'ИИ вход',en,'ждёт'),ex?row('ИИ выход',ex,'начнётся после входа'):''];
   if(first==='exit')rows.reverse();
   return `<div class="tp">${rows.join('')}<small>Обучение идёт с ${hm(p.started)} · сейчас: ${stepText(p)} (шаг ${p.step+1} из ${p.steps}) · всё закончится ≈ ${hm(fin)}${(p.expected||{}).runs?'':' · время пока примерное: нет прошлых обучений'}</small></div>`;}
-const nextTrain=(t,set,first)=>t.running?'идёт сейчас':t.last_start?'≈ '+hm(t.last_start+(set.train_every_s||3600)):first;
+const nextTrain=(t,set,first)=>t.train_paused?'на паузе':t.running?'идёт сейчас':t.last_start?'≈ '+hm(t.last_start+(set.train_every_s||3600)):first;
 function training(s){
   const t=s.training||{},r=t.last_report,set=s.settings||{},m=s.model;
   const every=Math.round((set.train_every_s||3600)/60),hours=set.test_hours||48,lm=set.ledger_min_hours||24;
@@ -673,7 +673,7 @@ function evalCells(r,d){
 }
 function scalpEntry(s){
   const t=s.training||{},r=t.last_report||{},set=s.settings||{},m=s.model,sc=s.scalp||{},now=sc.now||{},thr=set.scalp_min_pred_pct,pick=sc.pick||{};
-  const ev=set.scalp_train_every_s||3600,next=t.running?'идёт сейчас':t.last_start?'≈ '+hm(t.last_start+ev):(s.backfill||{}).state==='READY'?'в течение минуты':'после загрузки истории';
+  const ev=set.scalp_train_every_s||3600,next=t.train_paused?'на паузе (кнопка в пульте)':t.running?'идёт сейчас':t.last_start?'≈ '+hm(t.last_start+ev):(s.backfill||{}).state==='READY'?'в течение минуты':'после загрузки истории';
   const days=(m&&m.days)||sc.days||[7,14,30],rd=realDays(s),te=(r.variants||{})[rd]||r.test_entry||{},th=set.scalp_test_hours||48;
   $('training').classList.toggle('on',!!m);
   const sub=m?[`модель входа ${versLine(entryVers(m,r))}`,...(set.scalp_eval?[`оценщик входа ${(r.evaluator||{}).version||r.version||m.version}`]:[]),...(r.exit_gate&&(r.exit_gate.kept?r.exit_gate.version:r.exit_gate.new)?[`оценщик выхода ${r.exit_gate.kept?r.exit_gate.version:r.version}`]:[]),`последнее обучение ${r.version||m.version} от ${time(r.started||m.trained)}`].join(' · '):'Первое обучение начнётся, когда загрузится история всех монет.';
@@ -783,7 +783,7 @@ function scalpExit(s){
   const t=s.training||{},r=t.last_report||{},m=s.model,set=s.settings||{},tx=r.test_exit||{},c=r.exit_cards||{},hasAI=m&&m.exit_goal==='scalp';
   const ch=r.exit_champion,chm=x=>x&&x.trades?`${pc(x.ai)} · ${x.trades} сд.`:'—';   // owner 29.10: the exit AI champion (scalp.exit_champion)
   const pen=r.exit_penalty||{missed:2,missed_big:3,missed_big_pct:2,held_loss:2,stop:3};   // before 29.10 the report had no exit_penalty: x2 / x2
-  const ev=set.scalp_train_every_s||3600,next=t.running?'идёт сейчас':t.last_start?'≈ '+hm(t.last_start+ev):'—';
+  const ev=set.scalp_train_every_s||3600,next=t.train_paused?'на паузе (кнопка в пульте)':t.running?'идёт сейчас':t.last_start?'≈ '+hm(t.last_start+ev):'—';
   // owner 30.10: the exit evaluator has the last word, so the tiles show the exit AI together with the working one
   const g=r.exit_gate||{},gw=g.kept?g.old:g.new,gv=g.kept?g.version:(g.new?r.version:null),T=gw&&gw.trades?gw:tx;
   $('exitNow').classList.toggle('on',!!hasAI);

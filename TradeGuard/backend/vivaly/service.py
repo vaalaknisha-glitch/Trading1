@@ -65,7 +65,8 @@ app = FastAPI(lifespan=lifespan)
 @app.middleware('http')
 async def cors(request, call_next):
     origin = request.headers.get('origin')
-    if request.url.path.startswith('/api/real'):
+    # the training pause (owner 30.10) is a button like the real ones: only from this PC's pages
+    if request.url.path.startswith(('/api/real', '/api/training')):
         if request.headers.get('host') not in HOSTS or (origin is not None and origin not in ORIGINS):
             return JSONResponse({'error': 'FORBIDDEN'}, status_code=403)
         if request.method == 'OPTIONS':
@@ -103,6 +104,10 @@ class EntryDaysBody(Body):
 
 class CloseOneBody(Body):
     symbol: str = Field(max_length=40)
+
+
+class TrainPauseBody(Body):
+    on: bool
 
 
 class DisconnectBody(Body):
@@ -191,6 +196,15 @@ async def real_close_one(body: CloseOneBody, request: Request):
 @app.post('/api/real/disconnect')
 async def real_disconnect(body: DisconnectBody, request: Request):
     return await act(request, lambda: engine.real.disconnect(body.forget))
+
+
+@app.post('/api/training/pause')
+async def training_pause(body: TrainPauseBody, request: Request):
+    # owner 30.10 22:34 PC: «Пауза обучения» / «Продолжить обучение» — only the training stops, paper and real trade on
+    if not request.headers.get('content-type', '').startswith('application/json'):
+        return JSONResponse(dict(ok=False, error='JSON_REQUIRED'), status_code=409)
+    result = await asyncio.to_thread(engine.pause_training, body.on)
+    return JSONResponse(safe(dict(ok=True, **result)))
 
 
 @app.get('/', response_class=HTMLResponse)

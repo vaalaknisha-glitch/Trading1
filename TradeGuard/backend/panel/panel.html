@@ -151,6 +151,7 @@ nav .bell{position:relative}
 .st6{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));border:1px solid var(--line);border-radius:12px;background:var(--card);overflow:hidden}
 .st6>div{padding:10px 14px;border-right:1px solid var(--line);min-width:0}.st6>div:last-child{border-right:0}
 .st6 b{display:flex;align-items:center;font-size:13px;font-weight:600;white-space:nowrap}.st6 small{display:block;color:var(--muted);font-size:12px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tp-ctl{display:inline-flex;align-items:center;gap:14px}#trPause{padding:4px 12px;font-size:13px}#trPause.paused{background:var(--accent);border-color:var(--accent);color:#fff}
 .sh{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:22px 0 8px}.sh h3{margin:0;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}.sh a{font-size:13px;color:var(--accent);cursor:pointer}
 .sb{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}.sb-e{padding:12px 16px;color:var(--muted);font-size:13px}
 table.sm{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
@@ -187,7 +188,7 @@ dl.dd dt{color:var(--muted);font-size:13px;padding-right:0}dl.dd dd{font-size:14
     <h1 class="t" style="margin-bottom:14px">Сводка</h1><div class="st6" id="sumSvc"></div>
     <div class="sh"><h3>Виртуальные счета · бумага</h3><a data-go="ai">сделки и графики →</a></div><div class="sb" id="sumAcc"></div>
     <div class="sh"><h3>Реальная торговля · Binance</h3><a data-go="real">открыть →</a></div><div class="sb" id="sumReal"></div>
-    <div class="sh"><h3>ИИ и обучение</h3><a data-go="aiin">подробнее →</a></div><div class="sb" id="sumAi"></div>
+    <div class="sh"><h3>ИИ и обучение</h3><span class="tp-ctl"><button class="btn" id="trPause" hidden></button><a data-go="aiin">подробнее →</a></span></div><div class="sb" id="sumAi"></div>
     <div class="sh"><h3>Настройки сканера</h3></div><div class="sb" id="sumSet"></div></div></section>
   <section id="ai" class="frame"><iframe data-src="http://127.0.0.1:8800/"></iframe></section>
   <section id="aiin" class="frame"><iframe data-src="http://127.0.0.1:8800/?view=entry"></iframe></section>
@@ -351,7 +352,7 @@ function renderSum(){
   const bk=h.last_backup_date?new Date(h.last_backup_date).toLocaleDateString('ru-RU',{day:'2-digit',month:'2-digit'}):null;
   $('#sumSvc').innerHTML=[
     tile(!v?false:(v.training||{}).paused?null:true,'Сканер',!v?'не отвечает':(v.training||{}).paused?'на паузе':bf.state!=='READY'?`история ${bf.done||0} из ${bf.total||v.universe||'…'}`:!m?'ждёт обучения':`торгует · ${bf.done??v.ready} монет`,
-      !v?'Запустите «Vivaly BOT.bat» на рабочем столе':(v.training||{}).paused?'Пауза владельца: нет обучения и новых сделок. Снять — Resume-Vivaly.bat':'ИИ ищет входы каждую минуту: бумажные счета и реал'),
+      !v?'Запустите «Vivaly BOT.bat» на рабочем столе':(v.training||{}).paused?'Пауза владельца: нет обучения и новых сделок. Снять — Resume-Vivaly.bat':(v.training||{}).train_paused?'ИИ ищет входы каждую минуту: бумажные счета и реал. Обучение на паузе — кнопка в блоке «ИИ и обучение»':'ИИ ищет входы каждую минуту: бумажные счета и реал'),
     tile(R?(R.armed?true:null):false,'Реал',!R?'нет связи':(R.armed?'включён':'выключен')+(P.length?` · ${P.length} открыт${P.length===1?'а':'о'}`:R.armed?' · ждёт вход':R.connected?' · ключ есть':' · нет ключа')),
     // owner 30.10: the Bybit flow recorder is switched off (never used by the AI), so this tile shows the bot's own Binance feed
     tile(!fh?null:fh.quotes_fresh>=0.8*fh.coins&&!(fh.down_s>30),'Связь с биржей',!fh?'нет данных':fh.drops_1h>=3?`${fh.quotes_fresh}/${fh.coins} · обрывов ${fh.drops_1h}`:`${fh.quotes_fresh} из ${fh.coins} монет`,'Binance: свежие цены монет и обрывы соединения за последний час; сканер переподключается сам'),
@@ -383,7 +384,7 @@ function renderSum(){
   // 4. AI and training: one list, label | value (owner 30.10: the old cards wrapped labels into two lines)
   const tr=v&&v.training||{}, rep=tr.last_report, sn=v&&v.scalp&&v.scalp.now||{};
   const evS=set.scalp_train_every_s||3600, every=s=>s%3600===0?(s===3600?'час':s/3600+' ч'):Math.round(s/60)+' минут';
-  const nextT=tr.running?'идёт сейчас':tr.last_start?'около '+hm(tr.last_start+evS):bf.state==='READY'?'в течение минуты':'после загрузки истории';
+  const nextT=tr.train_paused?'не начнётся, пока пауза':tr.running?'идёт сейчас':tr.last_start?'около '+hm(tr.last_start+evS):bf.state==='READY'?'в течение минуты':'после загрузки истории';
   const ev=m?entryVers(m,rep):[], c1=x=>`<dt>${x[0]}</dt><dd>${x[1]}${x[2]?`<small>${x[2]}</small>`:''}</dd>`;
   $('#sumAi').innerHTML=!v?'<div class="sb-e">Сканер не отвечает — данных нет.</div>':!m?'<div class="sb-e">ИИ ещё не обучен — первое обучение после загрузки истории монет.</div>':
     '<dl class="dd">'+[
@@ -392,10 +393,12 @@ function renderSum(){
       evalReal?['Реал входит',only?`по сигналам оценщика, только ${dayW(only)}`:'по сигналам оценщика, все версии',only?'ваш выбор в разделе «Реальная торговля»':'на монету одна сделка, при нескольких сигналах вход по самой высокой оценке']:['Реал идёт за',rd?`версией ${dayW(rd)}`:'—',pk.why?esc(dec(pk.why)):''],
       ((b,e)=>['Сейчас',b.best==null?'—':`лучший прогноз ИИ входа ${sgp(b.best)} · ${coin(b.symbol)} ${b.side==='LONG'?'лонг':'шорт'}`,sn.coins?(set.scalp_eval?`к оценщику прошло сигналов: ${e.reduce((a,x)=>a+(x.candidates||0),0)}, он взял бы ${e.reduce((a,x)=>a+(x.above||0),0)}`:`выше порога ${thr(set.scalp_min_pred_pct??0)}: ${sn.above||0} из ${sn.coins} монет`):''])(set.scalp_eval?Object.values(sn.versions||{}).filter(x=>x.best!=null).sort((a,b)=>b.best-a.best)[0]||{}:sn,Object.values(sn.evaluator||{})),
       ((g)=>['ИИ выхода',`<b>${esc(exitVer(m,rep))}</b>${g&&(g.kept?g.version:g.new)?` + оценщик выхода <b>${esc(g.kept?g.version:rep.version)}</b>`:''} · решают каждую минуту`,`ИИ выхода говорит «закрывать», когда его прогноз ниже 0 (не раньше ${(rep&&rep.exit_min_close_min)||5}-й минуты)${g&&(g.kept?g.version:g.new)?', последнее слово у оценщика выхода: закрыть или держать':''}; закрытия по времени нет; стоп стоит на бирже`])(rep&&rep.exit_gate),
+      tr.train_paused?['Обучение','<b style="color:var(--warn)">на паузе</b>'+(tr.train_paused_since?` с ${dtm(tr.train_paused_since)}`:'')+' · бумага и реал торгуют на текущих моделях',`кнопка «Продолжить обучение» вверху блока; ${rep?`последнее обучение ${dtm(rep.started)}: ${lastTrain(rep)}`:''}`]:
       ['Обучение',`раз в ${every(evS)}, все версии сразу · следующее ${nextT}`,rep?`последнее ${dtm(rep.started)}: ${lastTrain(rep)}`:''],
       ['Правило чемпиона','новая модель включается, только если она лучше текущей на той же проверке '+(set.scalp_test_hours||48)+' ч',
         `вход: ${set.scalp_champion_entry_rule==='deposit'?`на сделках как на счетах O сумма % к депозиту выше на ${p2(set.scalp_champion_deposit_step??0.1)} и выше в обеих половинах проверки`:set.scalp_champion_entry_rule==='full'?`+${p2(set.scalp_champion_margin_pct??0.1)} % на сделку, K+ выше, K− не выше`:`K+ выше хотя бы на ${p2(set.scalp_champion_k_plus_step??0.01)}`}, ${set.scalp_champion_entry_rule==='deposit'?`от ${num(set.scalp_champion_held_min_trades??10,0)} сделок на проверке`:`от ${num(set.scalp_champion_entry_min_per_day??10,0)} сделок в сутки`}, не прошла — следующее обучение через ${every(set.scalp_train_every_s||3600)} · выход: +${p2(set.scalp_champion_margin_pct??0.1)} % на сделку и лучше в обеих половинах, от ${num((set.scalp_champion_min_per_day??5)*(set.scalp_test_hours||48)/24,0)} сделок на проверке · оценщики меняются по тем же правилам · заменённая модель ещё ${set.scalp_rollback_trades||25} сделок торгует в фоне: если новая хуже, возвращается прежняя`],
     ].map(c1).join('')+'</dl>';
+  trPauseBtn(tr);
   // 5. settings of the scanner: short values, two columns
   const S=set, f=x=>num(x*100,3).replace(/0+$/,'').replace(/,$/,''), nAcc=Object.keys(A).filter(k=>/^[SFO]\d+$/.test(k)).length;
   const L=[['Монеты',`топ-${S.universe_size} по волатильности`,`оборот от ${num((S.min_turnover_usdt||0)/1e6,0)} млн USDT в сутки, в листинге от ${S.min_listing_days} дн.`],
@@ -411,6 +414,23 @@ function renderSum(){
   $('#sumSet').innerHTML=v?`<div class="two-dd"><dl class="dd">${L.slice(0,half).map(c1).join('')}</dl><dl class="dd">${L.slice(half).map(c1).join('')}</dl></div>`:'<div class="sb-e">Сканер не отвечает.</div>';
 }
 const ok=x=>x==='ok';
+// owner 30.10 22:34 PC: «Пауза обучения» stops only the training (the running one too); paper and real keep trading
+let trBusy=false;
+function trPauseBtn(tr){const b=$('#trPause');if(!b)return;b.hidden=!viv;if(!viv||trBusy)return;
+  const p=!!tr.train_paused;b.classList.toggle('paused',p);
+  b.textContent=p?'▶ Продолжить обучение':'❚❚ Пауза обучения';
+  b.title=p?'Обучение снова пойдёт раз в час; если час уже прошёл — начнётся в течение минуты':'Остановить обучение ИИ (и текущее, если идёт). Бумажные счета и реал продолжают торговать на текущих моделях';}
+$('#trPause').onclick=async()=>{
+  const tr=viv&&viv.training||{},on=!tr.train_paused;
+  if(on&&!confirm('Поставить обучение на паузу?\n\n'+(tr.running?'Идущее сейчас обучение будет остановлено, его результат не сохранится. ':'')+'Бумажные счета и реал продолжат торговать на текущих моделях.'))return;
+  const b=$('#trPause');trBusy=true;b.disabled=true;b.textContent=on?'Останавливаю…':'Включаю…';
+  try{const r=await fetch('http://127.0.0.1:8800/api/training/pause',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({on})});
+    const j=await r.json().catch(()=>({}));
+    if(!r.ok||!j.ok)alert('Не получилось: '+(r.status===404?'сканер ещё на старой версии — перезапустите сканер':(j.error||'код '+r.status)));
+    else if(on&&j.outside)alert('Обучение на паузе. Но сейчас идёт обучение, запущенное вручную (не ботом) — его бот не останавливает, оно доработает само.');
+  }catch(e){alert('Сканер не отвечает — запустите «Vivaly BOT».');}
+  finally{trBusy=false;b.disabled=false;await load();}
+};
 
 // ---- Служебное: журнал помощника ----
 let logLines=[];

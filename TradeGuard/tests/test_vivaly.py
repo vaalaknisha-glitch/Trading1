@@ -1386,6 +1386,51 @@ def test_training_started_by_hand_shows_as_running(tmp_path, monkeypatch):
     assert not started and eng.trainer is None, eng.errors
 
 
+def test_training_pause_button_stops_only_training(tmp_path, monkeypatch):
+    """Owner 30.10 22:34 PC: «Пауза обучения» in the panel stops the running training and starts no new one while the
+    flag exists (it survives a restart); trading is not touched. «Продолжить обучение» deletes the flag."""
+    import asyncio, subprocess, sys
+    from backend.vivaly import engine, train
+    from backend.vivaly.config import Settings
+    monkeypatch.setattr(engine, 'TRAIN_PAUSE', tmp_path / 'train_pause.flag')
+    monkeypatch.setattr(engine, 'PAUSE', tmp_path / 'pause.flag')
+    for name, file in (('LOCK', 'train.lock'), ('PROGRESS', 'p.json'), ('LONG_REPORT', 'long.json'), ('REPORT', 'training.json')):
+        monkeypatch.setattr(train, name, tmp_path / file)
+    events = []
+    eng = object.__new__(engine.Engine)
+    eng.settings, eng.deep, eng.errors = Settings(), {}, {}
+    eng.backfill = dict(state='READY')
+    eng.store = type('S', (), {'event': lambda self, kind, body: events.append(kind)})()
+    eng.training = dict(running=True, last_start=None, last_report=None)
+    eng.trainer = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])
+    train.PROGRESS.write_text('{}', encoding='utf8')
+    out = eng.pause_training(True)
+    assert out['stopped'] and eng.trainer is None and engine.TRAIN_PAUSE.exists() and not train.PROGRESS.exists()
+    assert events == ['TRAIN_STOPPED'] and not eng.training['running']
+    started = []
+    eng.flush = lambda: started.append(1)
+
+    class Stop(Exception):
+        pass
+
+    async def stop(_):
+        raise Stop
+
+    monkeypatch.setattr(engine.asyncio, 'sleep', stop)
+    try:
+        asyncio.run(eng.trainer_loop())          # due (never trained), but paused
+    except Stop:
+        pass
+    assert not started and eng.training['train_paused'] and eng.training['train_paused_since'], eng.errors
+    assert not eng.pause_training(False)['stopped'] and not engine.TRAIN_PAUSE.exists()
+    monkeypatch.setattr(engine.subprocess, 'Popen', lambda *a, **k: type('P', (), {'poll': lambda self: None})())
+    try:
+        asyncio.run(eng.trainer_loop())
+    except Stop:
+        pass
+    assert started and not eng.training['train_paused'], eng.errors
+
+
 def test_trailing_stop_is_never_closer_than_five_round_trip_costs():
     """Owner 28.10: a trailing distance of the exit AI is widened to Settings.trail_floor (5 x 0.21 % = 1.05 %) in the
     labels and in the bot (0.3-0.6 % closed most trades within minutes on noise)."""

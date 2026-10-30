@@ -139,6 +139,10 @@ def test_watchdog_shows_pause_instead_of_late_training(tmp_path, monkeypatch):
     dog.vivaly_fresh()
     assert dog.state["training"].startswith("пауза")
     (tmp_path / "pause.flag").unlink()
+    (tmp_path / "train_pause.flag").write_text("paused", encoding="utf-8")    # panel «Пауза обучения» (30.10)
+    dog.vivaly_fresh()
+    assert dog.state["training"].startswith("пауза обучения")
+    (tmp_path / "train_pause.flag").unlink()
     dog.vivaly_fresh()
     assert dog.state["training"].startswith("ВНИМАНИЕ")
 

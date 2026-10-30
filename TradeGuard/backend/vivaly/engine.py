@@ -18,6 +18,9 @@ from . import features, labels, procs, rowpool, scalp, train, universe
 # owner 29.10: while this file exists the bot starts no training and opens no new trades (saves the PC while the entry /
 # exit AI are reworked); exits of open positions and data recording go on. Resume-Vivaly.bat deletes it.
 PAUSE = HOME / 'pause.flag'
+# owner 30.10 22:34 PC: the panel button «Пауза обучения» pauses ONLY the training; paper and real keep trading on the
+# working models. The flag survives a restart; «Продолжить обучение» deletes it.
+TRAIN_PAUSE = HOME / 'train_pause.flag'
 
 MINUTE = 60
 
@@ -1426,7 +1429,12 @@ class Engine:
                             and (time.time() - last_long.get('started', 0) >= self.settings.long_every_s
                                  or ready // 30 > last_long.get('depth', 0) // 30))
                 self.training['paused'] = PAUSE.exists()
-                if not running and not self.training['paused'] and (due or long_due) and self.backfill['state'] == 'READY':
+                try:
+                    self.training['train_paused_since'] = TRAIN_PAUSE.stat().st_mtime
+                except OSError:
+                    self.training['train_paused_since'] = None
+                self.training['train_paused'] = self.training['train_paused_since'] is not None
+                if not running and not self.training['paused'] and not self.training['train_paused'] and (due or long_due) and self.backfill['state'] == 'READY':
                     self.flush()
                     log = open(HOME / 'train.log', 'a', encoding='utf8')
                     flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0) | getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0)
@@ -1447,6 +1455,36 @@ class Engine:
             except Exception as exc:
                 self.errors['train'] = type(exc).__name__ + ': ' + str(exc)[:160]
             await asyncio.sleep(30)
+
+    def pause_training(self, on):
+        """Owner 30.10: «Пауза обучения» in the panel. On: no new training starts and the one the bot started is stopped
+        (with its worker processes), its half-done run leaves the working models as they are; trading goes on. Off: the
+        next training starts as soon as it is due (at once when the hour has passed)."""
+        stopped = False
+        if on:
+            TRAIN_PAUSE.write_text(time.strftime('%Y-%m-%d %H:%M:%S'), encoding='utf8')
+            trainer = self.trainer
+            if trainer is not None and trainer.poll() is None:
+                stopped = True
+                if os.name == 'nt':           # the training has its own process pool: stop the whole tree
+                    subprocess.run(['taskkill', '/F', '/T', '/PID', str(trainer.pid)], capture_output=True,
+                                   creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+                else:
+                    trainer.kill()
+                try:
+                    trainer.wait(timeout=30)
+                except subprocess.TimeoutExpired:
+                    pass
+                self.trainer = None
+                train.PROGRESS.unlink(missing_ok=True)
+                train.LOCK.unlink(missing_ok=True)
+                self.training['running'] = False
+                self.store.event('TRAIN_STOPPED', dict(reason='пауза обучения'))
+        else:
+            TRAIN_PAUSE.unlink(missing_ok=True)
+        self.training['train_paused'] = on
+        self.training['train_paused_since'] = time.time() if on else None
+        return dict(train_paused=on, stopped=stopped, outside=bool(self.training.get('outside')))
 
     async def universe_loop(self):
         reuse = True
