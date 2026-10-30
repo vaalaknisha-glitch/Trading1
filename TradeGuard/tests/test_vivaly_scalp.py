@@ -976,6 +976,14 @@ def test_real_takes_the_evaluator_signals_of_every_version(tmp_path):
     out = e.eval_real(coins, names, m, np.full(4, 2.0), preds, dict(t=now - 1), now)
     assert [(v, sym, side, dec['days']) for v, sym, side, _, dec in sorted(out, key=lambda r: -r[0])] == [
         (2.0, 'BUSDT', 'LONG', 14), (1.0, 'AUSDT', 'LONG', 7), (1.0, 'AUSDT', 'LONG', 14)]    # C below 0, D no fresh quote
+    # owner 30.10 (2.6): a version below 10 trades on the evaluator's check does not enter, paper and real alike
+    check = dict(kept=False, new=dict(variants={'7': dict(trades=12), '14': dict(trades=3), '30': dict(trades=15)}))
+    e.model = dict(eval=Eval(), version='v99', meta=dict(champion={'7': dict(version='v94')}, evaluator=check))
+    out = e.eval_real(coins, names, m, np.full(4, 2.0), preds, dict(t=now - 1), now)
+    assert [(sym, dec['days']) for _, sym, _, _, dec in out] == [('AUSDT', 7)]                 # 14 days: 3 trades
+    assert e.eval_version_ok(14) is False and e.eval_version_ok(7) and e.eval_version_ok(30)
+    e.model['meta']['evaluator'] = dict(kept=True, reason='нет проверки: остаётся действующий')
+    assert e.eval_version_ok(14)                                                             # no numbers: no limit
     e.model = dict(eval=None)
     assert e.eval_real(coins, names, m, np.full(4, 2.0), preds, dict(t=now - 1), now) == []  # no evaluator: no signals
 
