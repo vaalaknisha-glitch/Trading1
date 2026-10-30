@@ -869,7 +869,7 @@ def test_enter_eval_takes_what_the_evaluator_expects_above_zero(tmp_path):
     e = Engine.__new__(Engine)
     from backend.vivaly.paper import Paper, Store
     e.settings, e.paper = s, Paper(Store(tmp_path / 'v.sqlite'), s)
-    e.model = dict(eval=Eval())
+    e.model = dict(eval=Eval(), version='v99', meta=dict(champion={'7': dict(version='v94')}))
     coins = ['AUSDT', 'BUSDT', 'CUSDT', 'DUSDT']
     names = scalp.EVAL_FEATURES
     m = np.ones((4, len(names)), np.float32)
@@ -882,6 +882,7 @@ def test_enter_eval_takes_what_the_evaluator_expects_above_zero(tmp_path):
     book = e.paper.positions['O7']
     assert set(book) == {'AUSDT'} and book['AUSDT']['side'] == 'LONG'                # B is a short against the rise
     assert out['7']['candidates'] == 3 and out['7']['above'] == 1 and np.isclose(book['AUSDT']['decision']['eval_pct'], 1.0)
+    assert book['AUSDT']['decision']['version'] == 'v94'                             # the model that trades, not the training's number
     e.model = dict(eval=None)                                                        # not trained yet: no entries
     assert e.enter_eval(coins, names, m, np.full(4, 2.0), np.ones(4, bool), {7: pred}, dict(t=now - 1), now, [], {})['7']['candidates'] == 3
 
@@ -911,7 +912,7 @@ def test_real_takes_the_evaluator_signals_of_every_version(tmp_path):
 
     e = Engine.__new__(Engine)
     e.settings = Settings(scalp_days=[7, 14, 30])
-    e.model = dict(eval=Eval())
+    e.model = dict(eval=Eval(), version='v99', meta=dict(champion={'7': dict(version='v94')}))
     coins = ['AUSDT', 'BUSDT', 'CUSDT', 'DUSDT']
     names = scalp.EVAL_FEATURES
     m = np.ones((4, len(names)), np.float32)
