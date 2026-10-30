@@ -30,8 +30,8 @@ B versions (owner 29.10, off since 21:37 PC, scalp_book_min_pred_pct None): the 
 liquidations and premium forced in (BOOK_MIN_FINITE; recorded since 26.10, empty in older rows), checked on the last
 scalp_book_test_hours, paper accounts B7 / B14 from scalp_book_min_pred_pct, never for real.
 
-Every scalp_train_every_s (1 h, owner 29.10 21:37 PC), after scalp_train_retry_s (30 min) when a version kept its model
-(in practice nearly every training); no extra training because nothing traded. The models are checked on the last
+Every scalp_train_every_s (1 h, owner 29.10 21:37 PC), also when a version kept its model (owner 30.10 22:01 PC: no
+30-minute retry any more, it loaded the PC too much); no extra training because nothing traded. The models are checked on the last
 scalp_test_hours that the checking models did not see. Exit AI champion (owner 29.10): the fresh exit AI goes live only
 when its checking model beats the working one's checking model on the same check trades by scalp_champion_margin_pct
 % per trade, with at least scalp_champion_min_per_day trades per day of the test; otherwise the working exit AI stays
@@ -1617,10 +1617,9 @@ def run(settings=None, store=None, now=None, universe=None):
         report['variants'][d]['champion'] = info
         report['champion'][d] = info
     del held_exit
-    # owner 29.10 (23:09 PC): a version kept its model (the new one did not pass): the next training in
-    # scalp_train_retry_s (30 min) instead of scalp_train_every_s (engine.trainer_loop reads next_every_s)
-    report['next_every_s'] = (settings.scalp_train_retry_s if any(c['kept'] for c in report['champion'].values())
-                              else settings.scalp_train_every_s)
+    # owner 30.10 (22:01 PC): the next training always after scalp_train_every_s (1 h), also when a version kept its
+    # model (the 30-minute retry of 29.10 23:09 PC is gone: it loaded the PC too much)
+    report['next_every_s'] = settings.scalp_train_every_s
     if not checks:
         report['error'] = 'мало данных для обучения'
         return finish(report)

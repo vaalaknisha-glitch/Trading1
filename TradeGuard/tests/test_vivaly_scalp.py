@@ -409,7 +409,7 @@ def test_champion_k_bars_owner_29_10_2309():
     s = Settings(scalp_champion_k_minus_max=0.3, scalp_champion_k_plus_min=0.9, scalp_champion_k_relative=False,
                  scalp_champion_entry_rule='full')
     assert s.scalp_champion_entry_min_per_day == 10.0
-    assert s.scalp_champion_min_per_day == 5.0 and s.scalp_train_retry_s == 1800       # the exit AI keeps 5 a day
+    assert s.scalp_champion_min_per_day == 5.0 and not hasattr(s, 'scalp_train_retry_s')       # the exit AI keeps 5 a day
     pick = lambda new, old=dict(trades=40, mean=0.0): scalp.champion_pick(new, old, s, 48)[0]
     good = dict(trades=20, mean=0.2, k_minus=0.3, k_plus=0.9)
     assert pick(good) is False
