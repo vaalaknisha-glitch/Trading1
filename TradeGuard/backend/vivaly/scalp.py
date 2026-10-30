@@ -18,8 +18,8 @@ version that did not see those days (version_preds, owner 30.10). Minutes 1 ... 
 EXIT_STEP_MIN up to EXIT_MAX_MIN (240) are its cards: the coin's market features at that minute plus the trade's own state (net
 result now after fees, minutes in the trade, best and worst net result so far, the entry prediction, side, stop). The
 label = result of holding to the end (minute EXIT_MAX_MIN, 240, or the stop) minus result of closing now, after fees, with
-penalties: closing early would miss upside -> the missed part x2 (x3 above 2 %); holding loses -> the loss x2, x2.5 above 1 %,
-x3 above 2 %, x4 above 4 % of the price (owner 30.10, was x1: the AI held losing trades to the stop), at least x3 when the
+penalties: closing early would miss upside -> the missed part x2 (x3 above 2 %); holding loses -> the loss x1, from 1 % x2,
+from 3 % x3, from 4 % of the price x4 (owner 31.10, was a flat x1: the AI held losing trades to the stop), at least x3 when the
 stop is hit. The bot asks it every minute and closes when the prediction is below 0 (owner 29.10: not before minute
 EXIT_MIN_CLOSE_MIN, until then only the stop); no closing by time (owner 30.10). No trailing, no break-even; the exchange stop stays as protection.
 
@@ -88,7 +88,7 @@ EXIT_STATE = ['pos_net', 'pos_minutes', 'pos_best', 'pos_worst', 'pos_entry_pred
               'pos_to_stop']
 EXIT_MISSED_BIG = 2.0        # % of missed upside above which closing early counts EXIT_MISSED_BIG_MULT
 # owner 29.10: the label's penalties (hold to the end minus close now). Missed upside x2 / x3, held into the stop x3.
-# Owner 30.10 (21:26 PC): the held loss grows with its size: Settings.scalp_exit_held_edges / _mults.
+# Owner 31.10 (01:45 PC): the held loss grows with its size: Settings.scalp_exit_held_edges / _mults.
 EXIT_MISSED_MULT = 2.0
 EXIT_MISSED_BIG_MULT = 3.0
 EXIT_STOP_MULT = 3.0
@@ -130,7 +130,7 @@ EXIT_GATE_MIN_ROWS = 2000    # fewer: no new exit evaluator
 
 def held_mult(loss, settings):
     """Penalty of a held loss (% of the price, > 0): scalp_exit_held_mults by scalp_exit_held_edges."""
-    return np.asarray(settings.scalp_exit_held_mults)[np.searchsorted(settings.scalp_exit_held_edges, loss)]
+    return np.asarray(settings.scalp_exit_held_mults)[np.searchsorted(settings.scalp_exit_held_edges, loss, side='right')]
 
 
 def stop_pct(atr15, settings):

@@ -92,20 +92,21 @@ def held_case(tmp_path, name, price, stop):
     return scalp.exit_coin(item, store, (int(t[0]), int(t[-1]) + 60), s, {'btc': None, 'eth': None})
 
 
-def test_exit_held_loss_grows_with_size_owner_30_10(tmp_path):
-    # owner 30.10: a held loss x2, x2.5 above 1 %, x3 above 2 %, x4 above 4 %; missed upside x2 / x3, into the stop at least x3
+def test_exit_held_loss_grows_with_size_owner_31_10(tmp_path):
+    # owner 31.10: a held loss x1, from 1 % x2, from 3 % x3, from 4 % x4; missed upside x2 / x3, into the stop at least x3
     assert (scalp.EXIT_MISSED_MULT, scalp.EXIT_MISSED_BIG_MULT, scalp.EXIT_STOP_MULT) == (2, 3, 3)
-    for name, price, mult in (('AUSDT', 99.5, 2.0), ('BUSDT', 98.5, 2.5), ('CUSDT', 97.5, 3.0), ('DUSDT', 95.0, 4.0)):
+    for name, price, mult in (('AUSDT', 99.5, 1.0), ('BUSDT', 98.5, 2.0), ('CUSDT', 96.5, 3.0), ('DUSDT', 95.0, 4.0)):
         names, f, state, label, tid, minute, now, hold, stopped = held_case(tmp_path, name, price, 8.0)
         early = minute < 10
         assert not stopped.any() and (label[early] < 0).all()
         assert np.allclose(label[early], mult * (hold - now)[early], atol=1e-3)
     names, f, state, label, tid, minute, now, hold, stopped = held_case(tmp_path, 'EUSDT', 98.5, 1.2)
-    assert stopped.all() and np.allclose(label, 3 * (hold - now), atol=1e-3)          # x2.5 by size, x3 as a stop
+    assert stopped.all() and np.allclose(label, 3 * (hold - now), atol=1e-3)          # x2 by size, x3 as a stop
     names, f, state, label, tid, minute, now, hold, stopped = held_case(tmp_path, 'FUSDT', 94.0, 5.0)
     assert stopped.all() and np.allclose(label, 4 * (hold - now), atol=1e-3)          # above 4 % the stop gets x4 too
-    assert scalp.exit_penalty(Settings()) == dict(missed=2.0, missed_big=3.0, missed_big_pct=2.0, held_loss=2.0,
-                                        held_edges=[1.0, 2.0, 4.0], held_mults=[2.0, 2.5, 3.0, 4.0], stop=3.0)
+    assert scalp.exit_penalty(Settings()) == dict(missed=2.0, missed_big=3.0, missed_big_pct=2.0, held_loss=1.0,
+                                        held_edges=[1.0, 3.0, 4.0], held_mults=[1.0, 2.0, 3.0, 4.0], stop=3.0)
+    assert list(scalp.held_mult(np.array([0.5, 1.0, 2.9, 3.0, 3.9, 4.0, 9.0]), Settings())) == [1, 2, 2, 3, 3, 4, 4]
 
 
 def test_live_only_features_need_80_pct_of_rows():
@@ -272,7 +273,7 @@ def test_scalp_run_end_to_end(tmp_path, monkeypatch):
         rows = r['variants'][d]['exit_ai']
         assert [(x['threshold'], x['above']) for x in rows] == [(-1.0, False), (0.0, True)]
         assert all(x['trades'] == 0 or 1 <= x['minutes'] <= scalp.EXIT_MAX_MIN for x in rows)
-    assert r['exit_penalty']['held_loss'] == 2.0
+    assert r['exit_penalty']['held_loss'] == 1.0
     # owner 30.10: the evaluator: the exit AI learns only its own trades, the wider candidates get evaluator cards
     assert r['exit_cards']['candidates'] >= r['exit_cards']['trades'] and r['evaluator']['floor'] == -0.6
     # owner 29.10: the B versions (+ order book) on their own exam (last 12 h here), held by the same exit AI
