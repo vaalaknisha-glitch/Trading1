@@ -179,6 +179,27 @@ def test_entry_predict_in_pieces(monkeypatch):
     whole = scalp.predict(booster, names, names[:4], m, stop)
     monkeypatch.setattr(scalp, 'PREDICT_ROWS', 300)
     assert np.allclose(scalp.predict(booster, names, names[:4], m, stop), whole) and whole.shape == (1000, 2)
+    # 30.10: rows= predicts those rows of the matrix without copying it whole first; the same numbers
+    rows = np.sort(rng.choice(1000, 400, replace=False))
+    assert np.allclose(scalp.predict(booster, names, names[:4], m, stop[rows], rows=rows), whole[rows])
+    assert scalp.predict(booster, names, names[:4], m, stop[:0], rows=rows[:0]).shape == (0, 2)
+
+
+def test_coin_outside_the_window_lists_is_not_loaded(tmp_path):
+    # 30.10: a coin that was in no list during the window gives no rows and its day files are not read at all
+    s = Settings(history_days=1, scalp_every_min=1)
+    store = BarStore(tmp_path)
+    t, x = walk(6 * 1440, seed=3)
+    store.write('XUSDT', t, x)
+    start, end = int(t[3000]), int(t[6000])
+    span, ref = (int(t[0]), end + 3600), dict(btc=None, eth=None)
+    reads = []
+    store.load = lambda *a: reads.append(a) or BarStore.load(store, *a)
+    old = (start // 86400 - 3, start // 86400 - 2)
+    assert scalp.coin_rows(('XUSDT', old), store, span, start, end, s, ref) is None and not reads
+    inside = (start // 86400 + 1,)
+    got = scalp.coin_rows(('XUSDT', inside), store, span, start, end, s, ref)
+    assert reads and got is not None and set(got[2] // 86400) == set(inside)
 
 
 def test_scalp_run_end_to_end(tmp_path, monkeypatch):
