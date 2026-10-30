@@ -313,7 +313,7 @@ def test_exit_champion_rule_owner_29_10(monkeypatch):
     s = Settings(scalp_test_hours=48)
     champ = dict(id='old', version='v7', exit=Const(0.0), exit_check=Const(0.0), meta=dict(exit_check_names=['a']))
     old = dict(trades=30, ai=0.20)
-    monkeypatch.setattr(scalp, 'exit_check', lambda cards, booster, names: dict(old))
+    monkeypatch.setattr(scalp, 'exit_check', lambda cards, booster, names, **kw: dict(old))
     new = lambda ai, n=30: dict(trades=n, ai=ai)
     got = scalp.exit_champion({}, new(0.29), champ, s)
     assert got['kept'] and got['min_trades'] == 10 and got['old'] == old and got['version'] == 'v7'
@@ -325,7 +325,7 @@ def test_exit_champion_rule_owner_29_10(monkeypatch):
     assert scalp.exit_champion(None, None, champ, s)['kept']                     # no check this time: stays
     champ['meta']['exit_from'], champ['meta']['exit_version'] = 'older', 'v3'      # a champion kept before keeps its origin
     assert scalp.exit_champion({}, new(0.0), champ, s)['version'] == 'v3'
-    monkeypatch.setattr(scalp, 'exit_check', lambda cards, booster, names: dict(trades=0))
+    monkeypatch.setattr(scalp, 'exit_check', lambda cards, booster, names, **kw: dict(trades=0))
     assert not scalp.exit_champion({}, new(-1.0), champ, s)['kept']             # it cannot score (features gone)
 
 
@@ -394,7 +394,7 @@ def test_minute_candles_out_owner_30_10(monkeypatch):
     assert scalp.champion_pick(new, old, s, 48, minute=True)[0] is False            # ...unless it uses 1m candles
     assert scalp.champion_pick(dict(new, trades=19), old, s, 48, minute=True)[0]    # still 20 trades needed
     champ = dict(id='old', version='v7', exit=Const(0.0), exit_check=Const(0.0), meta=dict(exit_check_names=['m1_ret_1']))
-    monkeypatch.setattr(scalp, 'exit_check', lambda cards, booster, names: dict(trades=30, ai=0.50))
+    monkeypatch.setattr(scalp, 'exit_check', lambda cards, booster, names, **kw: dict(trades=30, ai=0.50))
     assert not scalp.exit_champion({}, dict(trades=30, ai=0.0), champ, s)['kept']   # 1m champion: the new one
     assert scalp.exit_champion({}, dict(trades=9, ai=0.0), champ, s)['kept']        # 9 < 10 trades: stays
     off = Settings(scalp_champion_replace_minute=False)
@@ -886,6 +886,25 @@ def test_exit_check_gate_holds_a_close_on():
     assert np.isclose(scalp.exit_check(cards, booster, model_names)['ai'], 0.5)
     got = scalp.exit_check(cards, booster, model_names, Gate())
     assert np.isclose(got['ai'], 0.8) and got['minutes'] == 8
+
+
+def test_champion_on_fresh_hours_owner_30_10():
+    """2.5: the working model's numbers on the check hours after it went to work (shown only, not a condition)."""
+    class Exit:
+        def predict(self, x, num_threads=1):
+            return np.full(len(x), -1.0)
+
+    names = scalp.EVAL_FEATURES
+    state = np.zeros((4, len(scalp.EXIT_STATE)), np.float32)
+    cards = dict(names=names, features=np.zeros((4, len(names)), np.float32), state=state, trade=np.array([0, 0, 1, 1]),
+                 minute=np.array([5, 6, 5, 6]), now=np.array([0.4, 0.1, -0.2, 0.3], np.float32), hold=np.zeros(4, np.float32),
+                 t=np.array([100.0, 500.0]))
+    got = scalp.exit_check(cards, Exit(), names + scalp.EXIT_STATE, since=300.0)
+    assert got['fresh']['trades'] == 1 and np.isclose(got['fresh']['ai'], -0.2) and got['trades'] == 2
+    assert 'fresh' not in scalp.exit_check(cards, Exit(), names + scalp.EXIT_STATE)
+    assert scalp.model_time('20261030-120000') == 1793361600.0 and scalp.model_time(None) is None
+    f = scalp.fresh_summary([0.5, -0.1], Settings(), 7.0)
+    assert f['trades'] == 2 and np.isclose(f['mean'], 0.2) and np.isclose(f['deposit_pct'], 0.2)
 
 
 def test_evaluator_champion_rule():

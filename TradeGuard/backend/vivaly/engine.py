@@ -1406,7 +1406,7 @@ class Engine:
                 self.training['outside'] = outside
                 running = running or outside
                 self.training['running'] = running
-                # owner 28.10: «Скальп 15» trains every scalp_train_every_s (owner 29.10: 2 h), not more often when nothing traded
+                # owner 28.10: «Скальп 15» trains every scalp_train_every_s (owner 29.10 21:37 PC: 1 h; 30 min after a training where a version kept its model, report next_every_s), not more often when nothing traded
                 every = self.settings.scalp_train_every_s if self.settings.scalp() else self.settings.train_every_s
                 # owner 29.10 (23:09 PC): a version kept its entry model (the new one did not pass): again in 30 min
                 if self.settings.scalp() and isinstance(self.training.get('last_report'), dict):

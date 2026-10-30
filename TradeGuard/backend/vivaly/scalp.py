@@ -8,11 +8,14 @@ scalp_hold_min (15) minutes later, or at its hard stop when that comes first. St
 15-minute ATR, at least scalp_stop_min_pct, at most scalp_stop_max_pct (10 %) of the price; a coin whose stop would be
 wider than scalp_skip_stop_pct (8 %, owner 29.10) is not entered, learned or tested. The label is the net result
 after fees, slippage and funding, with losses x scalp_loss_mult (2) and stop-outs x scalp_stop_mult (3); profits as they
-are. Regression, the bigger the better. The bot enters when the prediction is at least scalp_min_pred_pct (-0.2 %, owner 29.10; was +0.5 %).
+are. Regression, the bigger the better. With the evaluator on (owner 30.10, Settings.scalp_eval) the prediction only makes
+candidates (from scalp_eval_floor_pct, -0.6 %) and the entry evaluator decides; without it the bot enters from
+scalp_min_pred_pct (-0.2 %).
 
-Exit AI (owner 28.10). Its cards are the trades the entry AI would take (prediction >= scalp_min_pred_pct), predicted by an entry
-model that did not see those days (two halves of the window, each predicted by the model of the other half). Every
-minute 1 ... 59 of such a trade is a card: the coin's market features at that minute plus the trade's own state (net
+Exit AI (owner 28.10). Its cards are the trades the bot would take: the candidates the working entry evaluator passes
+(oof_trades; without the evaluator those from scalp_min_pred_pct), each version's own prediction by a model of that
+version that did not see those days (version_preds, owner 30.10). Minutes 1 ... 60 of such a trade and then every
+EXIT_STEP_MIN up to EXIT_MAX_MIN (240) are its cards: the coin's market features at that minute plus the trade's own state (net
 result now after fees, minutes in the trade, best and worst net result so far, the entry prediction, side, stop). The
 label = result of holding to the end (minute EXIT_MAX_MIN, 240, or the stop) minus result of closing now, after fees, with
 penalties: closing early would miss upside -> the missed part x2 (x3 above 2 %); holding loses -> the loss as it is (x1,
@@ -27,7 +30,8 @@ B versions (owner 29.10, off since 21:37 PC, scalp_book_min_pred_pct None): the 
 liquidations and premium forced in (BOOK_MIN_FINITE; recorded since 26.10, empty in older rows), checked on the last
 scalp_book_test_hours, paper accounts B7 / B14 from scalp_book_min_pred_pct, never for real.
 
-Every scalp_train_every_s (1 h, owner 29.10 21:37 PC; was 2 h, before 30 min); no extra training because nothing traded. The models are checked on the last
+Every scalp_train_every_s (1 h, owner 29.10 21:37 PC), after scalp_train_retry_s (30 min) when a version kept its model
+(in practice nearly every training); no extra training because nothing traded. The models are checked on the last
 scalp_test_hours that the checking models did not see. Exit AI champion (owner 29.10): the fresh exit AI goes live only
 when its checking model beats the working one's checking model on the same check trades by scalp_champion_margin_pct
 % per trade, with at least scalp_champion_min_per_day trades per day of the test; otherwise the working exit AI stays
@@ -489,7 +493,7 @@ def exit_predict(booster, model_names, names, features_, state):
     return booster.predict(np.hstack([np.atleast_2d(features_)[:, cols], np.atleast_2d(state)]), num_threads=1)
 
 
-def exit_check(cards, booster, names, gate=None):
+def exit_check(cards, booster, names, gate=None, since=None):
     """Test trades closed by the exit AI (first minute from EXIT_MIN_CLOSE_MIN with its prediction below 0, else held to
     the end) against holding
     15 minutes and holding to the end. % of the price per trade after fees. cards['late'] (by trade number): the second
@@ -526,6 +530,9 @@ def exit_check(cards, booster, names, gate=None):
     if cards.get('late') is not None:
         late, got = cards['late'][np.unique(cards['trade'])], np.asarray(res)
         out['halves'] = [mean(got[h]) if h.any() else None for h in (~late, late)]
+    if since is not None and cards.get('t') is not None:     # owner 30.10 (2.5): the trades entered after `since`
+        got = np.asarray(res)[cards['t'][np.unique(cards['trade'])] >= since]
+        out['fresh'] = dict(since=since, trades=int(len(got)), ai=mean(got) if len(got) else None)
     return out
 
 
@@ -584,8 +591,8 @@ def eval_trades(data, checks, evaluator, settings, hold=None):
 
 
 def exit_champion(tcards, new, champ, settings):
-    """owner 29.10: does the fresh exit AI replace the working one? tcards: the check trades (exit_cards of the best
-    version's test trades); new: exit_check of the fresh checking exit AI on them; champ: the working models (load()) or
+    """owner 29.10: does the fresh exit AI replace the working one? tcards: the check trades (exit_cards of eval_trades:
+    what the bot takes on the check, every version together); new: exit_check of the fresh checking exit AI on them; champ: the working models (load()) or
     None. Both checking models learned only cards before their own test, so neither saw these trades (the champion's
     working model did see most of them: that is why its checking model is compared). Returns dict(kept, reason,
     min_trades, new, old, from, version)."""
@@ -599,7 +606,9 @@ def exit_champion(tcards, new, champ, settings):
                 'version': champ['meta'].get('exit_version') or champ.get('version')})
     if champ.get('exit_check') is None:
         return dict(out, reason='у действующего ИИ выхода нет проверочной модели (обучен до правила чемпиона)')
-    old = exit_check(tcards, champ['exit_check'], champ['meta']['exit_check_names']) if tcards is not None else dict(trades=0)
+    since = champ['meta'].get('exit_trained') or model_time(champ['meta'].get('exit_from') or champ['id'])
+    old = (exit_check(tcards, champ['exit_check'], champ['meta']['exit_check_names'], since=since) if tcards is not None
+           else dict(trades=0))
     out['old'] = old
     if not (new or {}).get('trades'):
         return dict(out, kept=True, reason='нет проверки: остаётся действующий')
@@ -686,7 +695,7 @@ class ExitHold:
         return float((clo[-1] - cost) * 100), m
 
 
-def exit_hold_check(hold, data, cand, settings, threshold, above, hours=None, value=None):
+def exit_hold_check(hold, data, cand, settings, threshold, above, hours=None, value=None, since=None):
     """The 48 h test of one entry version with the trades held by the exit AI (ExitHold): what the bot would have taken
     from `threshold` (above: strictly above, like F) with scalp_positions slots and the coin pause. hours: the length of
     the test (the B versions: scalp_book_test_hours). value: what picks and ranks the entries (the evaluator's score),
@@ -709,6 +718,8 @@ def exit_hold_check(hold, data, cand, settings, threshold, above, hours=None, va
         res['halves'] = [summary(nets[h], 1.0, settings)['deposit_pct'] if h.any() else 0.0 for h in (~late, late)]
         res.update(minutes=round(float(np.median([got[i][1] for i in taken])), 1),
                    ai_closed=int(sum(got[i][1] < EXIT_MAX_MIN for i in taken)))
+        if since is not None:                  # owner 30.10 (2.5): only the trades entered after `since`
+            res['fresh'] = fresh_summary(nets[t[taken] >= since], settings, since)
     res.update(threshold=threshold, above=above, hold='exit_ai')
     return res
 
@@ -985,7 +996,8 @@ def exit_gate_step(data, trades, cards, marks, tcards, hb, hn, champ, settings, 
     if check is None:
         return work + (dict(info, reason='мало моментов закрытия'),)
     new = exit_check(tcards, hb, hn, check)
-    old = exit_check(tcards, hb, hn, work[1]) if work[1] is not None else None
+    since = model_time((champ or {}).get('meta', {}).get('exit_gate_from') or (champ or {}).get('id'))
+    old = exit_check(tcards, hb, hn, work[1], since) if work[1] is not None else None
     keep, why = exit_gate_champion(new, old if (old or {}).get('trades') else None, plain, settings)
     info.update(new=new, old=old, kept=keep, reason=why)
     if keep:
@@ -1030,7 +1042,23 @@ def eval_score(booster, names, matrix, rows, sign, stop, pred, threads=1, days=N
     return None if x is None else booster.predict(x, num_threads=threads)
 
 
-def eval_hold(booster, data, cand, hold, settings, days=None):
+def fresh_summary(net, settings, since):
+    """Owner 30.10 (2.5): the numbers of a working model on the check hours after it went to work (since), which it was
+    not chosen on. dict(since, trades, mean, deposit_pct)."""
+    r = summary(net, 1.0, settings)
+    return dict(since=since, trades=r['trades'], mean=r['mean'], deposit_pct=r['deposit_pct'])
+
+
+def model_time(stamp):
+    """The time of a model folder's name (UTC '%Y%m%d-%H%M%S'), None when it is not one."""
+    try:
+        import calendar
+        return float(calendar.timegm(time.strptime(str(stamp), '%Y%m%d-%H%M%S')))
+    except (TypeError, ValueError):
+        return None
+
+
+def eval_hold(booster, data, cand, hold, settings, days=None, since=None):
     """One version's 48 h check held by the exit AI (hold): its candidates from scalp_eval_floor_pct taken by the evaluator
     (booster; None: all of them), like an O account. exit_hold_check's result, None when a feature is not computed."""
     rows = np.flatnonzero(cand['pred'] >= settings.scalp_eval_floor_pct)
@@ -1046,16 +1074,16 @@ def eval_hold(booster, data, cand, hold, settings, days=None):
             return None
         value[rows] = got
         threshold, above = settings.scalp_eval_min_pct, True
-    return exit_hold_check(hold, data, cand, settings, threshold, above, value=value)
+    return exit_hold_check(hold, data, cand, settings, threshold, above, value=value, since=since)
 
 
-def eval_check(booster, data, checks, hold, settings):
+def eval_check(booster, data, checks, hold, settings, since=None):
     """The 48 h check of an evaluator (booster; None: all candidates from scalp_eval_floor_pct, no evaluator): every version
     trades its candidates like the bot, held by the exit AI. dict(trades, mean, total, deposit_pct, halves, variants) or None (no
     features)."""
     variants, total, trades, deposit, halves = {}, 0.0, 0, 0.0, [0.0, 0.0]
     for d, (_, _, cand) in checks.items():
-        res = eval_hold(booster, data, cand, hold, settings, d)
+        res = eval_hold(booster, data, cand, hold, settings, d, since)
         if res is None:
             return None
         variants[d] = res
@@ -1063,8 +1091,15 @@ def eval_check(booster, data, checks, hold, settings):
         total += res['total']
         deposit += res['deposit_pct']
         halves = [a + b for a, b in zip(halves, res.get('halves') or (0.0, 0.0))]
-    return dict(trades=trades, mean=round(total / trades, 4) if trades else None, total=round(total, 3),
-                deposit_pct=round(deposit, 3), halves=[round(h, 3) for h in halves], variants=variants)
+    out = dict(trades=trades, mean=round(total / trades, 4) if trades else None, total=round(total, 3),
+               deposit_pct=round(deposit, 3), halves=[round(h, 3) for h in halves], variants=variants)
+    if since is not None:                      # owner 30.10 (2.5): all versions together after `since`
+        fr = [v['fresh'] for v in variants.values() if v.get('fresh')]
+        n = sum(f['trades'] for f in fr)
+        tot = sum((f['mean'] or 0.0) * f['trades'] for f in fr)
+        out['fresh'] = dict(since=since, trades=n, mean=round(tot / n, 4) if n else None,
+                            deposit_pct=round(sum(f['deposit_pct'] for f in fr), 3))
+    return out
 
 
 def eval_champion(new, old, settings):
@@ -1110,8 +1145,11 @@ def eval_step(data, tdata, cands, cards, marks, checks, hold, champ, settings, t
         return work + (dict(info, reason=f'мало карточек до проверки ({int(before.sum())})'),)
     check = eval_fit(data, early, before)
     new = eval_check(check, tdata, checks, hold, settings)
-    old = eval_check(work[1], tdata, checks, hold, settings) if work[1] is not None else None
+    since = model_time((champ or {}).get('meta', {}).get('eval_from') or (champ or {}).get('id'))
+    old = eval_check(work[1], tdata, checks, hold, settings, since) if work[1] is not None else None
     keep, why = eval_champion(new, old, settings)
+    if old and old.get('fresh'):               # owner 30.10 (2.5): the working one on the hours after it went to work
+        info['old_fresh'] = old['fresh']
     info.update(new=new, old=old, kept=keep, reason=why)
     if keep:
         return work + (info,)
@@ -1549,7 +1587,7 @@ def run(settings=None, store=None, now=None, universe=None):
         judged, judged_old, need, held = res, old[0] if old else None, None, False
         if held_exit is not None:
             hn = eval_hold(held_eval, tdata, cand_d, held_exit, settings, d)
-            ho = eval_hold(held_eval, tdata, old[2], held_exit, settings, d) if old else None
+            ho = eval_hold(held_eval, tdata, old[2], held_exit, settings, d, c.get('since')) if old else None
             if hn is not None and (ho is not None or not old):
                 judged, judged_old = entry_held(res, hn), entry_held(old[0], ho) if old else None
                 need, held = settings.scalp_champion_held_min_trades, True
@@ -1558,7 +1596,9 @@ def run(settings=None, store=None, now=None, universe=None):
             keep, why = True, f'откат: {back[d]}'
         brief = lambda r: dict(trades=r.get('trades'), mean=r.get('mean'), deposit_pct=r.get('deposit_pct'),
                                k_minus=r.get('k_minus'), k_plus=r.get('k_plus'))
+        fresh_old = (ho or {}).get('fresh') if held else None     # owner 30.10 (2.5): the hours after it went to work
         info = dict(kept=keep, why=why, new=brief(judged), old=brief(judged_old) if judged_old else None, held=held,
+                    old_fresh=fresh_old,
                     need=need if held else round(settings.scalp_champion_entry_min_per_day * settings.scalp_test_hours / 24, 2),
                     margin=settings.scalp_champion_margin_pct, k_minus_max=settings.scalp_champion_k_minus_max,
                     k_plus_min=settings.scalp_champion_k_plus_min, k_relative=settings.scalp_champion_k_relative,
@@ -1660,6 +1700,7 @@ def run(settings=None, store=None, now=None, universe=None):
         tcards = exit_cards(tdata, tt, settings) if len(tt['row']) else None
         if tcards is not None:                 # owner 30.10: the two halves of the check (scalp_champion_halves)
             tcards['late'] = tdata.time[tt['row']] >= (test_start + complete) / 2
+            tcards['t'] = tdata.time[tt['row']]       # owner 30.10 (2.5): entry time per trade
         if before.sum() >= 2000 and tcards is not None:
             sub = {k: (v[before] if isinstance(v, np.ndarray) else v) for k, v in cards.items()}
             ebooster, enames = exit_fit(sub, rng, settings.scalp_live_min_finite)

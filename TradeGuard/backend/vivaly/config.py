@@ -154,7 +154,8 @@ class Settings(BaseModel):
     scalp_stop_mult: float = Field(3.0, ge=1)
     # Owner 29.10 (07:34 UTC, year walk-forward 29.09-27.10): S7 / S14 / S30 enter from -0.2 (was +0.5). The prediction is
     # on the penalised label scale (median about -0.5): above about -0.4 the real net was positive in every version and
-    # week, +0.5 gave only 3-108 trades. Also sets the 48 h check trades and the exit AI's training trades.
+    # week, +0.5 gave only 3-108 trades. Owner 30.10: with scalp_eval on nobody trades from it any more (the evaluator
+    # decides); it stays for the version rows of the check (K- / K+) and as the rule with scalp_eval off.
     scalp_min_pred_pct: float = -0.2
     # Owner 28.10 (19:14 PC): every version also trades on paper WITHOUT the threshold, accounts F7 / F14 / F30: entry on
     # any prediction above scalp_free_min_pred_pct (0: any expected profit), deposit scalp_free_deposit, same positions /
