@@ -170,7 +170,9 @@ class Settings(BaseModel):
     # Owner 29.10 (17:52 PC): 'mean' = real takes ONE of the versions scalp_real_pick_days (7 / 14), strictly above
     # scalp_real_min_pred_pct (0.0), the one whose 48 h check held by the exit AI above 0 (the grey row «выше 0 %, держит
     # ИИ выхода») gives more net % per trade after fees; re-picked after every training. No trades / a tie: keep the current.
-    scalp_real_versions: Literal['all', 'best', 'fixed', 'mean'] = 'mean'
+    # Owner 30.10 (14:38 PC): 'eval' = real takes the evaluator's signals of every version, like O7 / O14 / O30; one coin
+    # once, the higher evaluator score wins. Needs scalp_eval. Margin, leverage and places stay real's own settings.
+    scalp_real_versions: Literal['all', 'best', 'fixed', 'mean', 'eval'] = 'eval'
     scalp_real_days: int = 7
     scalp_real_pick_days: list[int] = [7, 14]
     # Owner 30.10 (01:59 PC, audit C-1): a version takes part in that choice only with at least this many trades on the
