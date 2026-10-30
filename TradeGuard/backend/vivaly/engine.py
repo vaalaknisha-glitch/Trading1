@@ -1175,7 +1175,7 @@ class Engine:
     async def exits_scalp(self, boundary=None):
         """«Скальп 15» exit (owner 28.10): every minute the exit AI's prediction of holding to the end minus closing now
         (after fees, with its penalties); below 0 -> closed at market, owner 29.10: not before minute
-        scalp.EXIT_MIN_CLOSE_MIN (the prediction is still shown from minute 1). After scalp.EXIT_MAX_MIN minutes the trade is
+        scalp.EXIT_MIN_CLOSE_MIN (the prediction is still shown from minute 1). Owner 30.10: no closing by time while the exit AI works. Was: after scalp.EXIT_MAX_MIN minutes the trade is
         closed anyway. No trailing, no break-even; the hard stop (paper / exchange) stays as protection."""
         m, now = self.model, self.feed.now()
         self.mark_exit(dict(goal='scalp' if m['exit'] is not None else 'TIME', version=m.get('version')))
@@ -1200,7 +1200,7 @@ class Engine:
                 base = (p.get('fair_entry') or p['entry']) if account != 'REAL' else p['entry']
                 mid = (q['bid'] + q['ask']) / 2
                 hold, reason = None, None
-                if age >= scalp.EXIT_MAX_MIN:
+                if m['exit'] is None and age >= 60:      # owner 30.10: no time limit while the exit AI leads the trade
                     reason = 'TIME_60'
                 elif m['exit'] is not None and age >= 1 and rows.get(sym) is not None:
                     names, vec, _, _ = rows[sym]
@@ -1213,7 +1213,13 @@ class Engine:
                     if out is not None:
                         hold = float(out[0])
                         p['exit_ai_pct'] = round(hold, 3)
-                        reason = 'AI_EXIT' if hold < 0 and age >= scalp.EXIT_MIN_CLOSE_MIN else None
+                        asked = age <= 60 or age % scalp.EXIT_STEP_MIN == 0      # the minutes it learned
+                        reason = 'AI_EXIT' if hold < 0 and age >= scalp.EXIT_MIN_CLOSE_MIN and asked else None
+                        if reason and m.get('exit_gate') is not None:      # owner 30.10: paper and real alike
+                            score = scalp.exit_gate_score(m['exit_gate'], names, vec, state, [hold])
+                            if score is not None:
+                                p['exit_eval_pct'] = round(float(score[0]), 3)
+                                reason = None if score[0] > 0 else reason
                 decisions.append(dict(account=account, symbol=sym, minute=age, hold_value_pct=None if hold is None else round(hold, 3),
                                       action='CLOSE' if reason else 'HOLD', reason=reason))
                 if account == 'REAL':       # owner 29.10: every check of a real trade is kept with the trade

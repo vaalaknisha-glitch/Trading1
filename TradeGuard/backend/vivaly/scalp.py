@@ -14,11 +14,11 @@ Exit AI (owner 28.10). Its cards are the trades the entry AI would take (predict
 model that did not see those days (two halves of the window, each predicted by the model of the other half). Every
 minute 1 ... 59 of such a trade is a card: the coin's market features at that minute plus the trade's own state (net
 result now after fees, minutes in the trade, best and worst net result so far, the entry prediction, side, stop). The
-label = result of holding to the end (minute EXIT_MAX_MIN or the stop) minus result of closing now, after fees, with
+label = result of holding to the end (minute EXIT_MAX_MIN, 240, or the stop) minus result of closing now, after fees, with
 penalties: closing early would miss upside -> the missed part x2 (x3 above 2 %); holding loses -> the loss as it is (x1,
 owner 29.10: was x2, which cancelled the x2 of the missed side; now the AI leans to holding longer), x3 when the stop
 is hit. The bot asks it every minute and closes when the prediction is below 0 (owner 29.10: not before minute
-EXIT_MIN_CLOSE_MIN, until then only the stop); at minute EXIT_MAX_MIN the trade is closed anyway. No trailing, no break-even; the exchange stop stays as protection.
+EXIT_MIN_CLOSE_MIN, until then only the stop); no closing by time (owner 30.10). No trailing, no break-even; the exchange stop stays as protection.
 
 Order book, liquidations, premium (owner 29.10 21:37 PC): the versions 7 / 14 / 30 and the exit AI take them when
 known on Settings.scalp_live_min_finite (2 %) of their rows, so they learn them on the recorded days (since 26.10).
@@ -40,6 +40,11 @@ the label is the net % of the trade after fees, held like the bot holds it by an
 It sees the entry prediction, side, stop and the formation (EVAL_*: where the price came from, its place in the range,
 volume, volatility, BTC, funding), signed in the trade's direction. Entry when it expects more than scalp_eval_min_pct.
 Its champion rule: Settings.scalp_eval_min_trades and scalp_champion_deposit_step on the 48 h check (eval_champion).
+
+Exit evaluator (owner 30.10, «оценщик выхода»). When the exit AI says close, it decides whether to close now or hold on: a
+small model on the moments the exit AI said close (an exit AI that did not see that half), label = net % of holding to the
+end minus closing now, same formation as the entry evaluator plus the trade's state and the exit AI's prediction. Above 0:
+hold, the exit AI asks again next minute. Paper and real alike. Champion: exit_gate_champion.
 
 Safeguards of the champion rule (owner 30.10): halves_better (a new model must win each 24 h half of the check too) and
 rollback (prev_models, rollback_verdict: the replaced model trades on in the background, accounts PE / PX, and comes back
@@ -65,7 +70,12 @@ TARGET = 'scalp15'
 TITLE = 'Скальп 15'
 SIDES = (('LONG', 1.0), ('SHORT', -1.0))
 ENTRY_EXTRA = ['side', 'stop_pct']
-EXIT_MAX_MIN = 60            # owner 28.10: the exit AI may hold a trade up to an hour, then it is closed at market
+# owner 30.10 (14:48 PC): no closing by time, the exit AI or the stop ends a trade. EXIT_MAX_MIN is only how far the labels
+# look (was 60, the closing minute). Cards: every minute of the first hour, then every EXIT_STEP_MIN (memory / time); the
+# bot asks at the same minutes.
+EXIT_MAX_MIN = 240
+EXIT_STEP_MIN = 5
+EXIT_STEPS = np.r_[np.arange(1, 61), np.arange(65, EXIT_MAX_MIN, EXIT_STEP_MIN)]
 EXIT_MIN_CLOSE_MIN = 5       # owner 29.10: the exit AI may close from minute 5; before that only the stop (cards stay 1..59)
 EXIT_STATE = ['pos_net', 'pos_minutes', 'pos_best', 'pos_worst', 'pos_entry_pred', 'pos_side', 'pos_stop_pct',
               'pos_to_stop']
@@ -103,6 +113,10 @@ EVAL_ROUNDS = 150
 EVAL_CLIP = (-8.0, 8.0)
 EVAL_MAX_TRADES = 4000       # at most this many candidates (with the exit AI's trades) get exit cards (memory / time)
 EVAL_MIN_CARDS = 300         # fewer labelled candidates: no new evaluator
+EXIT_GATE_NAMES = EVAL_FEATURES + EXIT_STATE + ['exit_pred']
+EXIT_GATE_PARAMS = dict(EVAL_PARAMS, min_data_in_leaf=200)
+EXIT_GATE_ROWS = 60_000      # at most this many "close" moments learned (memory / time)
+EXIT_GATE_MIN_ROWS = 2000    # fewer: no new exit evaluator
 
 
 def stop_pct(atr15, settings):
@@ -411,7 +425,7 @@ def exit_coin(item, store, span, settings, ref):
         _, clo, best, worst, s, fill_, bad = paths(x, raw, a, sign, frac, m)
         hold = np.where(s < m, fill_, clo[:, -1]) - cost                 # holding to the end, after fees
         for j in np.flatnonzero(~bad):
-            k = np.arange(1, min(int(s[j]), m - 1) + 1)                   # still open after minute k (stop not hit)
+            k = EXIT_STEPS[EXIT_STEPS <= min(int(s[j]), m - 1)]           # still open after minute k (stop not hit)
             if not len(k):
                 continue
             now = clo[j, k - 1] - cost
@@ -469,20 +483,27 @@ def exit_predict(booster, model_names, names, features_, state):
     return booster.predict(np.hstack([np.atleast_2d(features_)[:, cols], np.atleast_2d(state)]), num_threads=1)
 
 
-def exit_check(cards, booster, names):
+def exit_check(cards, booster, names, gate=None):
     """Test trades closed by the exit AI (first minute from EXIT_MIN_CLOSE_MIN with its prediction below 0, else held to
     the end) against holding
     15 minutes and holding to the end. % of the price per trade after fees. cards['late'] (by trade number): the second
-    half of the check, gives `halves`, the AI's mean in each half."""
+    half of the check, gives `halves`, the AI's mean in each half. gate: the exit evaluator that may hold a close on."""
     pred = exit_predict(booster, names, cards['names'], cards['features'], cards['state'])
     out = dict(trades=0)
     if pred is None or not len(pred):
         return out
+    close = (pred < 0) & (cards['minute'] >= EXIT_MIN_CLOSE_MIN)
+    if gate is not None:
+        r = np.flatnonzero(close)
+        score = exit_gate_score(gate, cards['names'], cards['features'][r], cards['state'][r], pred[r], train.threads())
+        if score is None:
+            return out
+        close[r] = score <= 0
     res, closed, minute, h15 = [], 0, [], []
     for n in np.unique(cards['trade']):
         r = np.flatnonzero(cards['trade'] == n)
         r = r[np.argsort(cards['minute'][r])]
-        hit = np.flatnonzero((pred[r] < 0) & (cards['minute'][r] >= EXIT_MIN_CLOSE_MIN))
+        hit = np.flatnonzero(close[r])
         if len(hit):
             res.append(cards['now'][r[hit[0]]])
             minute.append(int(cards['minute'][r[hit[0]]]))
@@ -522,6 +543,38 @@ def halves_better(new, old):
     if not new or not old:
         return True
     return all(n is not None and (o is None or n > o) for n, o in zip(new, old))
+
+
+def eval_trades(data, checks, evaluator, settings, hold=None):
+    """Owner 30.10: the exit AI's check trades = what the bot takes on the check, the candidates the evaluator passes, one
+    at a time per coin, held by the working exit AI from the entry on (hold: ExitHold, no 15 minutes), every version
+    together (check_trades without an evaluator)."""
+    if evaluator is None:
+        return check_trades(checks)
+    parts = []
+    for d in sorted(checks):
+        c = checks[d][2]
+        keep = np.flatnonzero(c['pred'] >= settings.scalp_eval_floor_pct)
+        if not len(keep):
+            continue
+        r = c['row'][keep]
+        score = eval_score(evaluator, data.names, data.matrix, r, c['side'][keep], data.stop[r], c['pred'][keep], train.threads())
+        if score is None:
+            return check_trades(checks)
+        def minutes(i):
+            if hold is None:
+                return settings.scalp_hold_min
+            done = hold.trade(int(r[i]), float(c['side'][keep[i]]), float(c['pred'][keep[i]]))
+            return None if done is None else done[1]
+
+        got = keep[portfolio(data.time[r], data.symbol[r], score, minutes, settings, settings.scalp_eval_min_pct, True)]
+        parts.append({k: c[k][got] for k in c})
+    if not parts:
+        return check_trades(checks)
+    row = np.concatenate([p['row'] for p in parts])
+    _, first = np.unique(row, return_index=True)
+    first = np.sort(first)
+    return {k: np.concatenate([p[k] for p in parts])[first] for k in parts[0]}
 
 
 def exit_champion(tcards, new, champ, settings):
@@ -566,8 +619,8 @@ class ExitHold:
     EXIT_MIN_CLOSE_MIN) with a prediction below 0 (closed at that minute's close), the stop, or minute EXIT_MAX_MIN. data: the test Data (every minute), whose
     rows give the coin's features at each minute of the trade; booster / names: the checking exit AI."""
 
-    def __init__(self, data, booster, names, settings):
-        self.data, self.booster, self.settings = data, booster, settings
+    def __init__(self, data, booster, names, settings, gate=None):
+        self.data, self.booster, self.settings, self.gate = data, booster, settings, gate
         self.cols = train.columns(data.names, list(names[:-len(EXIT_STATE)]))
         self.cost = settings.round_trip_cost()
         self.bars, self.rows, self.memo = {}, {}, {}
@@ -600,12 +653,12 @@ class ExitHold:
         if bad[0]:
             return None
         s, clo, best, worst = int(s[0]), clo[0], best[0], worst[0]
-        k = np.arange(1, m)
+        k = EXIT_STEPS
         at, rr = self.rows[sym]
         pos = np.minimum(np.searchsorted(at, a + k), len(at) - 1)
         if not (at[pos] == a + k).all():           # every minute of the hour must be a test row
             return None
-        k = k[:min(s, m - 1)]                     # still open after minute k (stop not hit)
+        k = k[k <= min(s, m - 1)]                 # still open after minute k (stop not hit)
         if len(k):
             now = clo[k - 1] - cost
             state = np.column_stack([now * 100, k, (best[k - 1] - cost) * 100, (worst[k - 1] - cost) * 100,
@@ -613,7 +666,13 @@ class ExitHold:
                                      (clo[k - 1] + frac) * 100])
             p = self.booster.predict(np.hstack([d.matrix[rr[pos[:len(k)]]][:, self.cols], state]),
                                      num_threads=train.threads())
-            hit = np.flatnonzero((p < 0) & (k >= EXIT_MIN_CLOSE_MIN))
+            close = (p < 0) & (k >= EXIT_MIN_CLOSE_MIN)
+            if self.gate is not None and close.any():
+                c = np.flatnonzero(close)
+                score = exit_gate_score(self.gate, d.names, d.matrix[rr[pos[:len(k)]][c]], state[c], p[c], train.threads())
+                if score is not None:
+                    close[c] = score <= 0
+            hit = np.flatnonzero(close)
             if len(hit):
                 return float(now[hit[0]] * 100), int(k[hit[0]])
         if s < m:
@@ -648,10 +707,11 @@ def exit_hold_check(hold, data, cand, settings, threshold, above, hours=None, va
     return res
 
 
-def oof_trades(data, fit_mask, settings, rng, end_exit):
+def oof_trades(data, fit_mask, settings, rng, end_exit, evaluator=None):
     """Entries the entry AI would take in the window, each predicted by a model that did not see its half (owner 28.10):
     the first half by the model of the second, the second by the model of the first. Rows whose 60 minutes are not
-    over yet (end_exit) are left out."""
+    over yet (end_exit) are left out. Owner 30.10: with the evaluator on, the exit AI learns what the bot really takes,
+    the candidates the working evaluator passes (best filled up to EXIT_MIN_TRADES; without one, a sample of all)."""
     t = data.time
     lo, hi = t[fit_mask].min(), t[fit_mask].max()
     mid = (lo + hi) / 2
@@ -669,24 +729,37 @@ def oof_trades(data, fit_mask, settings, rng, end_exit):
         sides.append(np.where(p[:, 0] >= p[:, 1], 1.0, -1.0))
         preds.append(p.max(1))
     rows, sides, preds = np.concatenate(rows), np.concatenate(sides), np.concatenate(preds)
-    take = np.flatnonzero(preds >= settings.scalp_min_pred_pct)
-    source = 'threshold'
-    if len(take) < EXIT_MIN_TRADES:
-        take = np.argsort(-preds)[:EXIT_MIN_TRADES]
-        source = 'top'
+    above = int((preds >= settings.scalp_min_pred_pct).sum())
+    if settings.scalp_eval:
+        wide = np.flatnonzero(preds >= settings.scalp_eval_floor_pct)
+        score = None
+        if evaluator is not None and len(wide):
+            r = rows[wide]
+            score = eval_score(evaluator, data.names, data.matrix, r, sides[wide], data.stop[r], preds[wide], train.threads())
+        if score is None:
+            take, source = (wide if len(wide) <= EXIT_MIN_TRADES else rng.choice(wide, EXIT_MIN_TRADES, replace=False)), 'candidates'
+        else:
+            source = 'evaluator'
+            take = wide[score > settings.scalp_eval_min_pct]
+            if len(take) < EXIT_MIN_TRADES:
+                take = wide[np.argsort(-score)[:EXIT_MIN_TRADES]]
+    else:
+        wide = np.empty(0, np.int64)
+        take = np.flatnonzero(preds >= settings.scalp_min_pred_pct)
+        source = 'threshold'
+        if len(take) < EXIT_MIN_TRADES:
+            take = np.argsort(-preds)[:EXIT_MIN_TRADES]
+            source = 'top'
     if len(take) > EXIT_MAX_TRADES:
         take = np.sort(rng.choice(take, EXIT_MAX_TRADES, replace=False))
-    # owner 30.10: the evaluator's candidates come on top; the exit AI still learns exactly `take` (flag 'exit')
-    extra = np.empty(0, np.int64)
-    if settings.scalp_eval:
-        extra = np.setdiff1d(np.flatnonzero(preds >= settings.scalp_eval_floor_pct), take)
-        room = max(EVAL_MAX_TRADES - len(take), 0)
-        if len(extra) > room:
-            extra = rng.choice(extra, room, replace=False)
+    # owner 30.10: the evaluator's other candidates come on top, it must also see what it would refuse (flag 'exit')
+    extra = np.setdiff1d(wide, take)
+    room = max(EVAL_MAX_TRADES - len(take), 0)
+    if len(extra) > room:
+        extra = rng.choice(extra, room, replace=False)
     every = np.concatenate([take, extra]).astype(np.int64)
     return (dict(row=rows[every], side=sides[every], pred=preds[every], exit=np.arange(len(every)) < len(take)),
-            dict(source=source, trades=int(len(take)), above=int((preds >= settings.scalp_min_pred_pct).sum()),
-                 candidates=int(len(every))))
+            dict(source=source, trades=int(len(take)), above=above, candidates=int(len(every))))
 
 
 # ------------------------------------------------------------------ entry evaluator (owner 30.10)
@@ -694,44 +767,131 @@ def card_subset(cards, mask):
     return {k: (v[mask] if isinstance(v, np.ndarray) else v) for k, v in cards.items()}
 
 
-def exit_outcome(cards, booster, names):
-    """{trade number: net % after fees} of the trades held by this exit AI, the rule of exit_check."""
-    pred = exit_predict(booster, names, cards['names'], cards['features'], cards['state'])
-    if pred is None or not len(pred):
-        return {}
+def exit_outcome(cards, pred):
+    """{trade number: net % after fees} of the trades held by this exit AI (pred: its prediction per card row, NaN: none),
+    the rule of exit_check."""
     order = np.lexsort((cards['minute'], cards['trade']))
     trade = cards['trade'][order]
     first = np.flatnonzero(np.r_[True, trade[1:] != trade[:-1]])
     out = {}
     for a, b in zip(first, np.r_[first[1:], len(order)]):
         r = order[a:b]
+        if np.isnan(pred[r]).all():
+            continue
         hit = np.flatnonzero((pred[r] < 0) & (cards['minute'][r] >= EXIT_MIN_CLOSE_MIN))
         out[int(trade[a])] = float(cards['now'][r[hit[0]]] if len(hit) else cards['hold'][r[0]])
     return out
 
 
-def eval_cards(data, trades, cards, settings, rng):
-    """The evaluator's cards from the exit cards of oof_trades: dict(row, side, pred, net), net = held by an exit AI that
-    learned all candidates of the other half of the window (with only the exit AI's ~500 trades of a half it closed too
-    early, most trades at minute 5, and the labels showed 21 % winners against 39 % on the check). None without any."""
+def exit_oof(data, trades, cards, settings, rng):
+    """Per card row the prediction of an exit AI that learned all candidates of the other half of the window (NaN: no
+    such model). With only the exit AI's ~500 trades of a half it closed too early, most trades at minute 5, and the
+    labels showed 21 % winners against 39 % on the check. None without cards."""
     if cards is None:
         return None
     t = data.time[trades['row']][cards['trade']]
     mid = (t.min() + t.max()) / 2
     gap = (EXIT_MAX_MIN + 1) * 60
-    got = {}
+    out = np.full(len(t), np.nan, np.float32)
     for target, learn in ((t < mid, t >= mid + gap), (t >= mid, t < mid - gap)):
         if learn.sum() < 2000 or not target.any():
             continue
         booster, names = exit_fit(card_subset(cards, learn), rng, settings.scalp_live_min_finite)
-        got.update(exit_outcome(card_subset(cards, target), booster, names))
+        out[target] = exit_predict(booster, names, cards['names'], cards['features'][target], cards['state'][target])
         del booster
+    return out
+
+
+def eval_cards(trades, cards, oof, settings):
+    """The evaluator's cards from the exit cards of oof_trades: dict(row, side, pred, net), net = held by the exit AI of
+    exit_oof. None without any."""
+    if cards is None or oof is None:
+        return None
+    got = exit_outcome(cards, oof)
     if not got:
         return None
     n = np.array(sorted(got))
     n = n[trades['pred'][n] >= settings.scalp_eval_floor_pct]
     return dict(row=trades['row'][n], side=trades['side'][n], pred=trades['pred'][n],
                 net=np.array([got[int(i)] for i in n], np.float32))
+
+
+def signed_formation(x, sign):
+    """Formation columns (EVAL_FEATURES) in the trade's direction, in place."""
+    a, b = len(EVAL_SIGNED), len(EVAL_SIGNED) + len(EVAL_RANGE)
+    x[:, :a] *= sign[:, None]
+    short = sign < 0
+    x[short, a:b] = np.array([top for _, top in EVAL_RANGE], np.float32) - x[short, a:b]
+    return x
+
+
+def exit_gate_rows(names, features, state, pred):
+    """The exit evaluator's input (EXIT_GATE_NAMES), None when a feature is not computed."""
+    cols = train.columns(names, EVAL_FEATURES)
+    if cols is None:
+        return None
+    state = np.atleast_2d(state).astype(np.float32)
+    x = np.atleast_2d(features)[:, cols].astype(np.float32)
+    return np.column_stack([signed_formation(x, state[:, EXIT_STATE.index('pos_side')]), state, np.asarray(pred, np.float32)])
+
+
+def exit_gate_score(booster, names, features, state, pred, threads=1):
+    """Net % the exit evaluator expects from holding on instead of closing now; None when a feature is not computed."""
+    if not len(np.atleast_1d(pred)):
+        return np.empty(0)
+    x = exit_gate_rows(names, features, state, pred)
+    return None if x is None else booster.predict(x, num_threads=threads)
+
+
+def exit_gate_fit(cards, oof, mask, rng):
+    """Learns the moments of `mask` the exit AI said close. None with too few."""
+    import lightgbm as lgb
+    with np.errstate(invalid='ignore'):
+        r = np.flatnonzero(mask & (oof < 0) & (cards['minute'] >= EXIT_MIN_CLOSE_MIN))
+    if len(r) < EXIT_GATE_MIN_ROWS:
+        return None
+    if len(r) > EXIT_GATE_ROWS:
+        r = np.sort(rng.choice(r, EXIT_GATE_ROWS, replace=False))
+    X = exit_gate_rows(cards['names'], cards['features'][r], cards['state'][r], oof[r])
+    y = np.clip(cards['hold'][r] - cards['now'][r], *EVAL_CLIP)
+    ds = lgb.Dataset(X, y, feature_name=EXIT_GATE_NAMES, free_raw_data=True)
+    return lgb.train({**EXIT_GATE_PARAMS, 'num_threads': train.threads()}, ds, num_boost_round=EVAL_ROUNDS)
+
+
+def exit_gate_champion(new, ref, plain, settings):
+    """Owner 30.10: does the fresh exit evaluator replace ref (the working one on the check), or the plain exit AI (plain,
+    ref None)? The exit AI's rule. (keep_old, why)."""
+    base = ref or plain
+    what = 'действующий оценщик выхода' if ref else 'ИИ выхода без оценщика'
+    need = int(np.ceil(settings.scalp_champion_min_per_day * settings.scalp_test_hours / 24))
+    margin = settings.scalp_champion_margin_pct
+    if (new or {}).get('trades', 0) < need:
+        return True, f"мало сделок на проверке ({(new or {}).get('trades', 0)} < {need}): остаётся {what}"
+    gain = new['ai'] - base['ai']
+    if round(gain, 6) < margin:
+        return True, f'новый не лучше на {margin:g} % ({gain:+.2f} %): остаётся {what}'
+    if settings.scalp_champion_halves and not halves_better(new.get('halves'), base.get('halves')):
+        return True, f"новый не лучше в обеих половинах проверки ({new.get('halves')} против {base.get('halves')}): остаётся {what}"
+    return False, f'новый лучше на {gain:.2f} % на сделку, чем {what}'
+
+
+def exit_gate_step(data, trades, cards, oof, tcards, hb, hn, champ, settings, rng, test_start):
+    """One training of the exit evaluator. Returns (working booster, checking booster, report): the working pair stays when
+    the new one does not pass. tcards, hb, hn: the check trades and the exit AI's checking model."""
+    work = (champ or {}).get('exit_gate'), (champ or {}).get('exit_gate_check')
+    plain = exit_check(tcards, hb, hn)
+    info = dict(kept=True, plain=plain, new=None, old=None)
+    t = data.time[trades['row']][cards['trade']]
+    check = exit_gate_fit(cards, oof, t < test_start - (EXIT_MAX_MIN + 1) * 60, rng)
+    if check is None:
+        return work + (dict(info, reason='мало моментов закрытия'),)
+    new = exit_check(tcards, hb, hn, check)
+    old = exit_check(tcards, hb, hn, work[1]) if work[1] is not None else None
+    keep, why = exit_gate_champion(new, old if (old or {}).get('trades') else None, plain, settings)
+    info.update(new=new, old=old, kept=keep, reason=why)
+    if keep:
+        return work + (info,)
+    return exit_gate_fit(cards, oof, np.ones(len(t), bool), rng), check, info
 
 
 def eval_rows(names, matrix, rows, sign, stop, pred):
@@ -741,11 +901,7 @@ def eval_rows(names, matrix, rows, sign, stop, pred):
         return None
     x = matrix[np.ix_(np.asarray(rows), np.asarray(cols))].astype(np.float32)
     sign = np.asarray(sign, np.float32)
-    a, b = len(EVAL_SIGNED), len(EVAL_SIGNED) + len(EVAL_RANGE)
-    x[:, :a] *= sign[:, None]
-    short = sign < 0
-    x[short, a:b] = np.array([top for _, top in EVAL_RANGE], np.float32) - x[short, a:b]
-    return np.column_stack([x, sign, np.asarray(stop, np.float32), np.asarray(pred, np.float32)])
+    return np.column_stack([signed_formation(x, sign), sign, np.asarray(stop, np.float32), np.asarray(pred, np.float32)])
 
 
 def eval_fit(data, pool, mask=None):
@@ -822,13 +978,13 @@ def eval_champion(new, old, settings):
     return False, f"новый лучше на {gain:.2f} % депозита за проверку"
 
 
-def eval_step(data, tdata, trades, cards, checks, hold, champ, settings, rng, test_start):
+def eval_step(data, tdata, trades, cards, oof, checks, hold, champ, settings, test_start):
     """One training of the evaluator. Returns (working booster, checking booster, report): the working pair stays when the
     new one does not pass. The checking model learns the candidates before the test."""
     work = (champ or {}).get('eval'), (champ or {}).get('eval_check')
     info = dict(kept=work[0] is not None, floor=settings.scalp_eval_floor_pct, days=EXIT_DAYS, cards=0, new=None, old=None,
                 base=eval_check(None, tdata, checks, hold, settings))
-    pool = eval_cards(data, trades, cards, settings, rng)
+    pool = eval_cards(trades, cards, oof, settings)
     info['cards'] = 0 if pool is None else int(len(pool['row']))
     if pool is None or len(pool['row']) < EVAL_MIN_CARDS:
         return work + (dict(info, reason=f"мало карточек ({info['cards']} < {EVAL_MIN_CARDS})"),)
@@ -854,7 +1010,8 @@ def champion_info():
         return {}
 
 
-def save(entries, exit_, meta, book=None, checks=None, exit_check_=None, eval_=None, eval_check_=None, prev=None):
+def save(entries, exit_, meta, book=None, checks=None, exit_check_=None, eval_=None, eval_check_=None, prev=None,
+         gate=None, gate_check=None):
     """entries: days -> entry booster (one per version); meta['entries']: days -> its feature names. book: the B versions
     (days -> booster, owner 29.10), meta['book_entries']: their feature names. checks: days -> the checking model of the
     version's working model (owner 29.10, the champion rule), meta['check_entries']: its feature names.
@@ -878,6 +1035,10 @@ def save(entries, exit_, meta, book=None, checks=None, exit_check_=None, eval_=N
         eval_.save_model(str(folder / 'eval.txt'))
     if eval_check_ is not None:
         eval_check_.save_model(str(folder / 'eval_check.txt'))
+    if gate is not None:
+        gate.save_model(str(folder / 'exit_gate.txt'))
+    if gate_check is not None:
+        gate_check.save_model(str(folder / 'exit_gate_check.txt'))
     meta = dict(meta, rollback=save_prev(folder, prev)) if prev else meta
     old = champion_info()
     n = int(old.get('n') or 0) + 1
@@ -983,6 +1144,9 @@ def load():
     same = meta.get('eval_names') == EVAL_NAMES
     ev = {f: lgb.Booster(model_file=str(folder / f'{f}.txt')) if same and (folder / f'{f}.txt').exists() else None
           for f in ('eval', 'eval_check')}
+    same = meta.get('exit_gate_names') == EXIT_GATE_NAMES
+    ev.update({f: lgb.Booster(model_file=str(folder / f'{f}.txt')) if same and (folder / f'{f}.txt').exists() else None
+               for f in ('exit_gate', 'exit_gate_check')})
     return dict(id=info['id'], entries=entries, book=book, exit=exit_, exit_check=exit_check_, meta=meta,
                 version=info.get('version'), prev=prev_models(info), **ev)
 
@@ -1127,7 +1291,7 @@ def book_since(data):
 
 
 def steps(settings):
-    return 2 * len(settings.scalp_days) + 2 * len(book_days(settings)) + 2, 4 if settings.scalp_eval else 3
+    return 2 * len(settings.scalp_days) + 2 * len(book_days(settings)) + 2, 3 + bool(settings.scalp_eval) + bool(settings.scalp_exit_eval)
 
 
 def run(settings=None, store=None, now=None, universe=None):
@@ -1207,7 +1371,8 @@ def run(settings=None, store=None, now=None, universe=None):
     held_eval = held_exit = None
     if (settings.scalp_champion and settings.scalp_eval and settings.scalp_champion_entry_rule == 'deposit' and champ
             and champ.get('eval_check') is not None and champ.get('exit_check') is not None):
-        held_eval, held_exit = champ['eval_check'], ExitHold(tdata, champ['exit_check'], champ['meta']['exit_check_names'], settings)
+        held_eval, held_exit = champ['eval_check'], ExitHold(tdata, champ['exit_check'], champ['meta']['exit_check_names'], settings,
+                                                                  gate=champ.get('exit_gate_check'))
     for i, d in enumerate(days_list):
         train.progress('entry', 1 + i, n_entry, f'проверка версии {d} дн. на последних {settings.scalp_test_hours} ч')
         X, y, names = data.training((t >= eval_mask_end - d * 86400) & (t < eval_mask_end), rng)
@@ -1290,11 +1455,16 @@ def run(settings=None, store=None, now=None, universe=None):
         report['book_variants'][d] = res
     best = max(checks, key=lambda d: variant_score(checks[d][0]))
     report.update(best_test=best, test_entry=checks[best][0])
-    test_trades = check_trades(checks)
+    worker = None
+    if champ and champ.get('exit_check') is not None:
+        worker = ExitHold(tdata, champ['exit_check'], champ['meta']['exit_check_names'], settings, gate=champ.get('exit_gate_check'))
+    test_trades = eval_trades(tdata, checks, (champ or {}).get('eval_check') if settings.scalp_eval else None, settings, worker)
+    del worker
     # 2. entries for the exit AI's cards, predicted by models that did not see their days
     train.progress('entry', len(days_list) + len(bdays) + 1, n_entry, 'входы для карточек ИИ выхода (2 модели)')
     exit_days = EXIT_DAYS * 86400
-    trades, report['exit_cards'] = oof_trades(data, (t >= complete - exit_days) & (t < complete), settings, rng, end_exit)
+    trades, report['exit_cards'] = oof_trades(data, (t >= complete - exit_days) & (t < complete), settings, rng, end_exit,
+                                              (champ or {}).get('eval'))
     report['exit_cards']['days'] = EXIT_DAYS
     # 3. the working entry models: every version on its days up to the last complete label
     entries, names_of = {}, {}
@@ -1325,7 +1495,7 @@ def run(settings=None, store=None, now=None, universe=None):
     pool_cards = exit_cards(data, trades, settings)
     cards = pool_cards if pool_cards is None else card_subset(pool_cards, trades['exit'][pool_cards['trade']])
     exit_ = exit_names = ebooster = enames = None
-    eval_ = eval_check_ = eval_info = None
+    eval_ = eval_check_ = eval_info = gate_ = gate_check_ = gate_info = None
     decision = None
     if cards is not None and len(cards['label']) >= 2000:
         report['exit_cards'].update(rows=int(len(cards['label'])))
@@ -1348,7 +1518,12 @@ def run(settings=None, store=None, now=None, universe=None):
             hb, hn = ((champ['exit_check'], champ['meta']['exit_check_names']) if decision['kept'] else (ebooster, enames))
             # owner 29.10: every version's 48 h test also held by this exit AI (the one that trades), from the S threshold
             # and above the F one
-            hold = ExitHold(tdata, hb, hn, settings)
+            oof = exit_oof(data, trades, pool_cards, settings, rng) if settings.scalp_eval else None
+            if settings.scalp_exit_eval and oof is not None:
+                train.progress('exit', 3, n_exit, 'оценщик выхода')
+                gate_, gate_check_, gate_info = exit_gate_step(data, trades, pool_cards, oof, tcards, hb, hn, champ, settings,
+                                                               rng, test_start)
+            hold = ExitHold(tdata, hb, hn, settings, gate=gate_check_)
             rules = [(settings.scalp_min_pred_pct, False)]
             if settings.scalp_free_min_pred_pct is not None:
                 rules.append((settings.scalp_free_min_pred_pct, True))
@@ -1358,9 +1533,9 @@ def run(settings=None, store=None, now=None, universe=None):
             for d, cand_d in book_checks.items():          # owner 29.10: the B versions' exam held by the same exit AI
                 report['book_variants'][d]['exit_ai'] = [exit_hold_check(hold, tdata, cand_d, settings, bthr, False, bhours)]
             if settings.scalp_eval:                       # owner 30.10: the evaluator, held by the same exit AI
-                train.progress('exit', 3, n_exit, 'оценщик входа')
-                eval_, eval_check_, eval_info = eval_step(data, tdata, trades, pool_cards, checks, hold, champ, settings,
-                                                          rng, test_start)
+                train.progress('exit', n_exit - 1, n_exit, 'оценщик входа')
+                eval_, eval_check_, eval_info = eval_step(data, tdata, trades, pool_cards, oof, checks, hold, champ, settings,
+                                                          test_start)
             del hold
         else:
             report['test_exit'] = dict(trades=0, note='мало сделок для проверки')
@@ -1374,7 +1549,7 @@ def run(settings=None, store=None, now=None, universe=None):
         report['exit_cards'].update(rows=int(len(cards['label'])) if cards is not None else 0)
         decision = exit_champion(None, None, champ, settings)
         if not decision['kept']:
-            report['exit_note'] = 'мало карточек: выход по стопу и через 60 минут'
+            report['exit_note'] = 'мало карточек: выход только по стопу'
     exit_from = None
     if decision['kept']:                        # owner 29.10: the working exit AI stays (copied into the new folder)
         exit_, exit_names = champ['exit'], champ['meta'].get('exit_names')
@@ -1393,6 +1568,16 @@ def run(settings=None, store=None, now=None, universe=None):
     if settings.scalp_eval and eval_info is None:       # no check this time: the working evaluator stays
         eval_, eval_check_ = (champ or {}).get('eval'), (champ or {}).get('eval_check')
         eval_info = dict(kept=eval_ is not None, reason='нет проверки: остаётся действующий' if eval_ is not None else 'нет проверки')
+    if settings.scalp_exit_eval and gate_info is None:   # no check this time: the working exit evaluator stays
+        gate_, gate_check_ = (champ or {}).get('exit_gate'), (champ or {}).get('exit_gate_check')
+        gate_info = dict(kept=True, reason='нет проверки: остаётся как есть')
+    gate_from = {}
+    if gate_info:
+        report['exit_gate'] = gate_info
+        if gate_info.get('kept') and champ and gate_ is not None:
+            gate_from = dict(exit_gate_from=champ['meta'].get('exit_gate_from') or champ['id'],
+                             exit_gate_version=champ['meta'].get('exit_gate_version') or champ.get('version'))
+            gate_info['version'] = gate_from['exit_gate_version']
     eval_from = {}
     if eval_info:
         report['evaluator'] = eval_info
@@ -1409,9 +1594,10 @@ def run(settings=None, store=None, now=None, universe=None):
                 book_variants=report['book_variants'], book_min_pred=bthr, book_test_hours=bhours, book_since=since,
                 exit_check_names=enames if ebooster is not None else None, exit_champion=decision,
                 eval_names=EVAL_NAMES if eval_ is not None else None, evaluator=eval_info, **eval_from,
+                exit_gate_names=EXIT_GATE_NAMES if gate_ is not None else None, exit_gate=gate_info, **gate_from,
                 **(exit_from or {}))
     meta = save(entries, exit_, meta, book, {d: check_models[d][0] for d in entries if d in check_models},
-                exit_check_=ebooster, eval_=eval_, eval_check_=eval_check_, prev=prev)
+                exit_check_=ebooster, eval_=eval_, eval_check_=eval_check_, prev=prev, gate=gate_, gate_check=gate_check_)
     report.update(model=meta['id'], version=meta['version'])
     report['champion'] = meta['champion']
     timing['exit'] = round(time.time() - started)

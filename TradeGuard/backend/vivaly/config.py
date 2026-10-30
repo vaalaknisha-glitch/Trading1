@@ -252,10 +252,14 @@ class Settings(BaseModel):
     # scalp_champion_deposit_step % of deposit more in total and in both halves of the check; a working one below that many
     # trades counts as none.
     scalp_eval: bool = True
-    scalp_eval_floor_pct: float = -0.4
+    scalp_eval_floor_pct: float = -0.6                 # owner 30.10 14:43 PC: was -0.4, too few candidates in a quiet market
     scalp_eval_min_pct: float = 0.0
     scalp_eval_deposit: float = Field(500.0, gt=0)
     scalp_eval_min_trades: int = Field(20, ge=1)
+    # Owner 30.10 (14:39 PC): the exit evaluator («оценщик выхода», scalp.py): when the exit AI says close, it decides close
+    # or hold on (paper and real alike). Replaces its working one (none = the plain exit AI) by the
+    # exit AI's rule: scalp_champion_min_per_day trades, scalp_champion_margin_pct % per trade more, in both check halves.
+    scalp_exit_eval: bool = True
     # Owner 30.10 (13:53 PC): safeguards of the champion rule, entry and exit AI. Halves: the new model must also be better
     # in each 24 h half of the 48 h check (entry: total % of deposit, exit: mean net %; the full check keeps its own bars). Rollback:
     # the model a new one replaced trades on in the background, paper accounts PE<d> (previous entry model) and PX<d>
