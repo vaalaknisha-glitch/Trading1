@@ -334,6 +334,9 @@ function lastTrain(r){
   const ch=r.champion||{},ds=Object.keys(ch),acc=ds.filter(d=>!ch[d].kept),ex=r.exit_champion,out=[];
   if(ds.length)out.push(acc.length?`<span class="pos">новый ИИ входа: ${acc.map(d=>d+' дн.').join(', ')}</span>`+(acc.length<ds.length?', остальные прежние':''):'ИИ входа — новые не прошли проверку');
   if(ex)out.push(ex.kept?'ИИ выхода — прежний':'<span class="pos">новый ИИ выхода</span>');
+  // owner 30.10: both evaluators in the same line
+  if(r.evaluator)out.push(r.evaluator.kept?'оценщик входа — прежний':r.evaluator.new?'<span class="pos">новый оценщик входа</span>':'оценщик входа — нет');
+  if(r.exit_gate)out.push(r.exit_gate.kept?'оценщик выхода — прежний':'<span class="pos">новый оценщик выхода</span>');
   return out.join(' · ')||esc(r.result||'');}
 function renderSum(){
   const d=lastSum, h=d.health||{}, R=rv, v=viv, set=v&&v.settings||{};
@@ -357,12 +360,12 @@ function renderSum(){
   const A=v&&v.accounts||{}, pk=v&&v.scalp&&v.scalp.pick||{}, rd=pk.days, mean=set.scalp_real_versions==='mean', evalReal=set.scalp_eval&&set.scalp_real_versions==='eval';
   const accRow=n=>{const a=A[n];if(!a)return '';const s=a.settings,all=a.all,used=all.trades*s.margin,dd=+n.slice(1);
     const real=evalReal?n[0]==='O':rd===dd&&(n[0]===(mean?'F':'S'));
-    return `<tr><td><b>${dayW(dd)}</b>${real?' <span class="tag real">реал</span>':''}<small>${s.max_positions} × ${num(s.margin,0)} USDT, ${num(s.leverage,0)}x · комиссии ${num(all.fees)} · фандинг ${num(all.funding,2)}</small></td>`+
-      `<td>${sgn(all.pnl,'')}</td><td>${used?sgp(all.pnl/used*100):'—'}</td><td>${all.trades||'—'}</td><td>${all.trades?Math.round(100*(all.wins||0)/all.trades)+' %':'—'}</td></tr>`;};
+    return `<tr><td><b>${dayW(dd)}</b>${real?` <span class="tag real" title="${evalReal?'Реал входит по сигналам этой версии тоже: реал берёт сигналы всех версий':'Реал входит по сигналам этой версии'}">${evalReal?'и реал':'реал'}</span>`:''}<small>${s.max_positions} × ${num(s.margin,0)} USDT, ${num(s.leverage,0)}x · комиссии ${num(all.fees)} · фандинг ${num(all.funding,2)}</small></td>`+
+      `<td>${all.trades?sgn(all.pnl,''):'—'}</td><td>${used?sgp(all.pnl/used*100):'—'}</td><td>${all.trades||'—'}</td><td>${all.trades?Math.round(100*(all.wins||0)/all.trades)+' %':'—'}</td></tr>`;};
   const ds=(set.scalp_days||[]), grp=(t,k)=>ds.some(x=>A[k+x])?`<tr class="g"><td colspan="5">${t}</td></tr>`+ds.map(x=>accRow(k+x)).join(''):'';
   const p2=x=>(+x).toLocaleString('ru-RU',{maximumFractionDigits:2}), thr=x=>`${x>0?'+':''}${p2(x)} %`;
   $('#sumAcc').innerHTML=v?`<table class="sm"><thead><tr><th>Версия ИИ</th><th>Итог, USDT</th><th>В среднем на сделку, % маржи</th><th>Сделок</th><th>В плюс</th></tr></thead><tbody>`+
-      grp(`Вход решает ИИ-оценщик · бумага`,'O')+
+      grp(`Бумажные счета O: сделки выбирает ИИ-оценщик`,'O')+
       grp(`Вход при прогнозе от ${thr(set.scalp_min_pred_pct??0)}`,'S')+
       (set.scalp_free_min_pred_pct!=null?grp(`Вход при прогнозе выше ${p2(set.scalp_free_min_pred_pct)} %${mean?' · так же входит реал':''}`,'F'):'')+'</tbody></table>'
     :'<div class="sb-e">Сканер не отвечает — данных нет.</div>';
@@ -382,20 +385,22 @@ function renderSum(){
   $('#sumAi').innerHTML=!v?'<div class="sb-e">Сканер не отвечает — данных нет.</div>':!m?'<div class="sb-e">ИИ ещё не обучен — первое обучение после загрузки истории монет.</div>':
     '<dl class="dd">'+[
       ['ИИ входа',`«Скальп 15» · ${versText(ev)}`,`${ev.some(x=>x.since)?'в работе с '+dtm(Math.min(...ev.filter(x=>x.since).map(x=>x.since)))+' · ':''}ищет вход каждую минуту по ${sn.coins||set.universe_size||100} монетам`],
+      ...(set.scalp_eval?[['Оценщик входа',`<b>${esc((rep&&rep.evaluator||{}).version||(rep&&rep.version)||'—')}</b> · выбирает сделки`,`ИИ входа предлагает сделки с прогнозом от ${thr(set.scalp_eval_floor_pct)}, оценщик берёт те, где ждёт больше ${p2(set.scalp_eval_min_pct??0)} % после комиссий`]]:[]),
       evalReal?['Реал входит','по сигналам оценщика, все версии','на монету одна сделка, при нескольких сигналах вход по самой высокой оценке']:['Реал идёт за',rd?`версией ${dayW(rd)}`:'—',pk.why?esc(dec(pk.why)):''],
       ((b,e)=>['Сейчас',b.best==null?'—':`лучший прогноз ИИ входа ${sgp(b.best)} · ${coin(b.symbol)} ${b.side==='LONG'?'лонг':'шорт'}`,sn.coins?(set.scalp_eval?`к оценщику прошло сигналов: ${e.reduce((a,x)=>a+(x.candidates||0),0)}, он взял бы ${e.reduce((a,x)=>a+(x.above||0),0)}`:`выше порога ${thr(set.scalp_min_pred_pct??0)}: ${sn.above||0} из ${sn.coins} монет`):''])(set.scalp_eval?Object.values(sn.versions||{}).filter(x=>x.best!=null).sort((a,b)=>b.best-a.best)[0]||{}:sn,Object.values(sn.evaluator||{})),
-      ['ИИ выхода',`<b>${esc(exitVer(m,rep))}</b> · решает каждую минуту`,`закрывает при прогнозе ниже 0, не раньше ${(rep&&rep.exit_min_close_min)||5}-й и не позже ${(v.scalp||{}).exit_max_min||60}-й минуты; стоп стоит на бирже`],
+      ((g)=>['ИИ выхода',`<b>${esc(exitVer(m,rep))}</b>${g&&(g.kept?g.version:g.new)?` + оценщик выхода <b>${esc(g.kept?g.version:rep.version)}</b>`:''} · решают каждую минуту`,`ИИ выхода говорит «закрывать», когда его прогноз ниже 0 (не раньше ${(rep&&rep.exit_min_close_min)||5}-й минуты)${g&&(g.kept?g.version:g.new)?', последнее слово у оценщика выхода: закрыть или держать':''}; закрытия по времени нет; стоп стоит на бирже`])(rep&&rep.exit_gate),
       ['Обучение',`раз в ${every(evS)}, все версии сразу · следующее ${nextT}`,rep?`последнее ${dtm(rep.started)}: ${lastTrain(rep)}`:''],
       ['Правило чемпиона','новая модель включается, только если она лучше текущей на той же проверке '+(set.scalp_test_hours||48)+' ч',
-        `вход: ${set.scalp_champion_entry_rule==='deposit'?`на сделках как на счетах O сумма % к депозиту выше на ${p2(set.scalp_champion_deposit_step??0.1)} и выше в обеих половинах проверки`:set.scalp_champion_entry_rule==='full'?`+${p2(set.scalp_champion_margin_pct??0.1)} % на сделку, K+ выше, K− не выше`:`K+ выше хотя бы на ${p2(set.scalp_champion_k_plus_step??0.01)}`}, ${set.scalp_champion_entry_rule==='deposit'?`от ${num(set.scalp_champion_held_min_trades??10,0)} сделок на проверке`:`от ${num(set.scalp_champion_entry_min_per_day??10,0)} сделок в сутки`}, не прошла — повтор через ${every(set.scalp_train_retry_s||1800)} · выход: +${p2(set.scalp_champion_margin_pct??0.1)} % на сделку, от ${num(set.scalp_champion_min_per_day??5,0)} сделок в сутки`],
+        `вход: ${set.scalp_champion_entry_rule==='deposit'?`на сделках как на счетах O сумма % к депозиту выше на ${p2(set.scalp_champion_deposit_step??0.1)} и выше в обеих половинах проверки`:set.scalp_champion_entry_rule==='full'?`+${p2(set.scalp_champion_margin_pct??0.1)} % на сделку, K+ выше, K− не выше`:`K+ выше хотя бы на ${p2(set.scalp_champion_k_plus_step??0.01)}`}, ${set.scalp_champion_entry_rule==='deposit'?`от ${num(set.scalp_champion_held_min_trades??10,0)} сделок на проверке`:`от ${num(set.scalp_champion_entry_min_per_day??10,0)} сделок в сутки`}, не прошла — повтор через ${every(set.scalp_train_retry_s||1800)} · выход: +${p2(set.scalp_champion_margin_pct??0.1)} % на сделку и лучше в обеих половинах, от ${num((set.scalp_champion_min_per_day??5)*(set.scalp_test_hours||48)/24,0)} сделок на проверке · оценщики меняются по тем же правилам · заменённая модель ещё ${set.scalp_rollback_trades||25} сделок торгует в фоне: если новая хуже, возвращается прежняя`],
     ].map(c1).join('')+'</dl>';
   // 5. settings of the scanner: short values, two columns
   const S=set, f=x=>num(x*100,3).replace(/0+$/,'').replace(/,$/,''), nAcc=Object.keys(A).filter(k=>/^[SFO]\d+$/.test(k)).length;
   const L=[['Монеты',`топ-${S.universe_size} по волатильности`,`оборот от ${num((S.min_turnover_usdt||0)/1e6,0)} млн USDT в сутки, в листинге от ${S.min_listing_days} дн.`],
       ['Цель ИИ входа',`итог через ${S.scalp_hold_min} мин после комиссий`,`в обучении убыток ×${num(S.scalp_loss_mult??2,0)}, стоп ×${num(S.scalp_stop_mult??3,0)}`],
-      S.scalp_eval?['Вход на бумаге',`решает ИИ-оценщик`,`кандидаты от ${thr(S.scalp_eval_floor_pct)}, вход если ждёт больше ${p2(S.scalp_eval_min_pct)} %; реал — ${S.scalp_real_versions==='eval'?'так же':`выше ${p2(S.scalp_real_min_pred_pct??0)} %`}`]:['Порог входа',`S от ${thr(S.scalp_min_pred_pct??0)}`+(S.scalp_free_min_pred_pct!=null?` · F выше ${p2(S.scalp_free_min_pred_pct)} %`:''),`реал — выше ${p2(S.scalp_real_min_pred_pct??0)} %`],
+      ...(S.scalp_eval?[['Вход',`решает ИИ-оценщик${S.scalp_real_versions==='eval'?', бумага и реал одинаково':''}`,`кандидаты от ${thr(S.scalp_eval_floor_pct)}, вход если оценщик ждёт больше ${p2(S.scalp_eval_min_pct)} %${S.scalp_real_versions==='eval'?'':`; реал — выше ${p2(S.scalp_real_min_pred_pct??0)} %`}`],
+      ['Выход','ИИ выхода + оценщик выхода',`с ${(rep&&rep.exit_min_close_min)||5}-й минуты, по времени не закрывает; стоп на бирже`]]:[['Порог входа',`S от ${thr(S.scalp_min_pred_pct??0)}`+(S.scalp_free_min_pred_pct!=null?` · F выше ${p2(S.scalp_free_min_pred_pct)} %`:''),`реал — выше ${p2(S.scalp_real_min_pred_pct??0)} %`]]),
       ['Стоп',`${num(S.scalp_stop_atr15,0)} ATR(15м), ${num(S.scalp_stop_min_pct,1)}–${num(S.scalp_stop_max_pct,0)} %`,S.scalp_skip_stop_pct!=null?`шире ${num(S.scalp_skip_stop_pct,0)} % — монету не берём`:''],
-      ['Бумага',`${nAcc} ${plural(nAcc,'счёт','счёта','счетов')} × ${S.scalp_positions} сделок`,`по ${num(S.scalp_paper_deposit*S.scalp_deposit_share,0)} USDT маржи, ${num(S.scalp_leverage,0)}x`],
+      ['Бумага',`${nAcc} ${plural(nAcc,'счёт','счёта','счетов')} × ${S.scalp_positions} сделок`,`по ${num((S.scalp_eval?S.scalp_eval_deposit:S.scalp_paper_deposit)*S.scalp_deposit_share,0)} USDT маржи, ${num(S.scalp_leverage,0)}x`],
       ['Пауза монеты',`${Math.round((S.pause_after_close_s||0)/60)} мин после сделки`],
       ['Комиссии',`${f(S.taker_fee)} % + ${f(S.slippage)} % проскальзывание`,'на каждую сторону, во всех итогах'],
       ['Обучение',`история ${(S.scalp_days||[]).join(' / ')} дн., проверка ${S.scalp_test_hours} ч`,'проверка — часы, которых модель не видела']];
@@ -522,15 +527,15 @@ const RERR={ALREADY_CONNECTED:'Ключ уже подключён.',CONNECT_KEY_
   NETWORK:'Нет связи с Binance.',INVALID_KEY:'Binance не принял ключ.',IP_NOT_ALLOWED:'Ключ привязан к другому IP.'};
 const rErr=e=>{const k=Object.keys(RERR).find(k=>String(e).includes(k));return k?RERR[k]:String(e||'Ошибка');};
 const PH_IN='Прогноз ИИ входа в момент входа («Скальп 15»): чистый итог сделки через 15 минут, % от цены после комиссий, убытки в прогнозе считаются вдвое, стоп втрое',
-  PH_LEFT='Прогноз ИИ выхода сейчас, каждую минуту: насколько лучше держать сделку до конца (4 часа или стопа), чем закрыть сейчас, %. Ниже 0 — ИИ закрывает (не раньше 5-й минуты)';
+  PH_LEFT='Прогноз ИИ выхода сейчас, каждую минуту: насколько лучше держать сделку дальше (до 4 часов или стопа), чем закрыть сейчас, %. Ниже 0 — ИИ выхода за закрытие (не раньше 5-й минуты), но последнее слово у оценщика выхода: если он ждёт от удержания больше 0, сделка остаётся';
 // owner 27.10: like the scanner, every real trade names its entry AI (version + target) and exit AI (goal); details on hover.
 // The exit goal is stamped on the trade by the scanner (exit_by); an open trade without it is led by the goal working now.
 const R_TGT={scalp15:['скальп 15','«Скальп 15»: итог сделки за 15 минут'],rel:['лучше рынка','цель 1: лучше средней монеты'],goal:['чистый плюс','цель 2: чистый плюс'],fast:['+1 % быстро','цель 3: +1 % быстро'],grid:['сетка тейков','цель 4: сетка тейков']};
-const R_EXIT={whole:'до конца',h60:'час',h15:'15 мин',scalp:'ИИ, каждую минуту',TIME:'60 мин'},R_EXIT_T={scalp:'ИИ выхода «Скальп 15»: каждую минуту, держит не дольше 60 мин',TIME:'ИИ выхода ещё нет: стоп или 60 минут',whole:'Цель 1: до конца сделки',h60:'Цель 2: ближайший час',h15:'Цель 3: ближайшие 15 минут'};
+const R_EXIT={whole:'до конца',h60:'час',h15:'15 мин',scalp:'ИИ выхода + оценщик',TIME:'60 мин'},R_EXIT_T={scalp:'ИИ выхода «Скальп 15» решает каждую минуту, последнее слово у оценщика выхода; закрытия по времени нет (с 30.10)',TIME:'ИИ выхода ещё нет: стоп или 60 минут',whole:'Цель 1: до конца сделки',h60:'Цель 2: ближайший час',h15:'Цель 3: ближайшие 15 минут'};
 function rNowExit(){const m=viv&&viv.model;if(!m)return null;const es=((viv.training||{}).last_report||{}).exit_scores||{};
   return m.exit_goal?{goal:m.exit_goal,version:m.version}:m.exit_mode==='AI'?{goal:(es.pick||{}).goal||es.objective,version:m.version}:{goal:'RULE'};}
 function rAi(t,closed){const d=t.decision||{},k=d.target||((String(d.recipe||'').match(/^([a-z]+)_d\d+/)||[])[1])||'rel',dd=(String(d.recipe||'').match(/d(\d+)/)||[])[1];
-  const tg=R_TGT[k]||[k,k],inn=d.adopted?'<span title="Позиция была на Binance без записи бота (открыта вручную или ответ биржи потерялся); бот её подхватил: стоп на бирже по правилу Скальп 15, закрывает ИИ выхода (с 5-й минуты, не позже 60-й от открытия)">подхвачена</span>':d.version?`<span title="ИИ входа ${d.version}: ${tg[1]}${dd?', обучена на '+dd+' днях истории':''}">${d.version} · ${tg[0]}</span>`:'—';
+  const tg=R_TGT[k]||[k,k],inn=d.adopted?'<span title="Позиция была на Binance без записи бота (открыта вручную или ответ биржи потерялся); бот её подхватил: стоп на бирже по правилу Скальп 15, закрывает ИИ выхода вместе с оценщиком выхода (с 5-й минуты), закрытия по времени нет">подхвачена</span>':d.version&&k==='scalp15'?`<span title="Сделку открыла модель входа ${d.version} версии ${d.days||dd||'—'} дн. (цель: итог сделки за 15 минут). Её прогноз ${num(d.expected_pct)} %${d.eval_pct!=null?`, оценщик входа ждал ${d.eval_pct>0?'+':''}${num(d.eval_pct)} % после комиссий и пропустил сделку`:''}">вход ${d.version}${d.days||dd?' · '+(d.days||dd)+' дн.':''}${d.eval_pct!=null?` · оценщик ${d.eval_pct>0?'+':''}${num(d.eval_pct)} %`:''}</span>`:d.version?`<span title="ИИ входа ${d.version}: ${tg[1]}${dd?', обучена на '+dd+' днях истории':''}">${d.version} · ${tg[0]}</span>`:'—';
   const by=t.exit_by||(closed?null:rNowExit());let out='—';
   if(by&&by.goal==='RULE')out='<span title="ИИ выхода не было: закрывают стоп и безубыток">без ИИ</span>';
   else if(by&&by.goal){const ti=((((viv||{}).training||{}).last_report||{}).exit_scores||{}).goal_titles||{},full=ti[by.goal]||R_EXIT_T[by.goal]||by.goal,m=full.match(/^Цель (\d+):\s*(.*)$/);
@@ -597,7 +602,7 @@ function renderReal(){
   // open positions
   const TH=(t,h)=>`<th${h?` title="${h}"`:''}>${t}</th>`;
   $('#rcPos').innerHTML=P.length?`<table class="tt" id="rcPosT"><thead><tr>${TH('Монета')}${TH('Сторона')}${TH('Цена входа')}${TH('Стоп, %')}${TH('Маржа')}${TH('Сейчас, USDT')}${TH('% от маржи')}${TH('Прогноз на входе, %',PH_IN)}${TH('Прогноз на остаток, %',PH_LEFT)}${TH('ИИ вход / выход',PH_AI)}${TH('Открыта')}</tr></thead><tbody>${P.map(p=>
-    `<tr data-k="${key(p)}"><td>${plus(p,false)}${coin(p.symbol)}</td><td>${sideTag(p.side)}</td><td>${px(p.entry)}</td><td>${num(p.stop_pct,1)}</td><td>${num(p.margin)} × ${p.leverage}x</td><td>${sgn(p.unrealized,'')}</td><td>${p.margin?sgp(p.unrealized/p.margin*100):'—'}</td><td>${p.decision&&p.decision.expected_pct!=null?sgp(p.decision.expected_pct):'—'}</td><td>${p.exit_ai_pct!=null?sgp(p.exit_ai_pct):'—'}</td>${rAi(p,false)}<td>${dtm(p.opened)}</td></tr>`).join('')}</tbody></table>`
+    `<tr data-k="${key(p)}"><td>${plus(p,false)}${coin(p.symbol)}</td><td>${sideTag(p.side)}</td><td>${px(p.entry)}</td><td>${num(p.stop_pct,1)}</td><td>${num(p.margin)} × ${p.leverage}x</td><td>${sgn(p.unrealized,'')}</td><td>${p.margin?sgp(p.unrealized/p.margin*100):'—'}</td><td>${p.decision&&p.decision.expected_pct!=null?sgp(p.decision.expected_pct):'—'}</td><td>${p.exit_ai_pct!=null?sgp(p.exit_ai_pct):'—'}${p.exit_ai_pct!=null&&p.exit_ai_pct<0&&(Date.now()/1000-((p.decision||{}).t||p.opened))>=300&&p.exit_eval_pct>0?`<small style="display:block;font-size:11px;color:var(--muted)" title="ИИ выхода за закрытие, но оценщик выхода ждёт от удержания ещё ${num(p.exit_eval_pct)} % после комиссий и держит сделку. Через минуту ИИ выхода спросит снова">держит оценщик · +${num(p.exit_eval_pct)} %</small>`:''}</td>${rAi(p,false)}<td>${dtm(p.opened)}</td></tr>`).join('')}</tbody></table>`
     :'<div class="note" style="margin:0">Открытых сделок нет.</div>';
   $('#rcTrades').innerHTML=tr.length?`<table class="tt" id="rcTradesT"><thead><tr>${TH('Монета')}${TH('Сторона')}${TH('Закрыта по')}${TH('Ход цены, %')}${TH('Маржа')}${TH('Итог, USDT')}${TH('% от маржи')}${TH('Комиссии / фандинг, USDT')}${TH('ИИ вход / выход',PH_AI)}${TH('Время')}</tr></thead><tbody>${tr.map(t=>
     `<tr data-k="${key(t)}"><td>${plus(t,true)}${coin(t.symbol)}</td><td>${sideTag(t.side)}</td><td>${RREASON[t.reason]||esc(t.reason)}</td><td>${t.move_pct!=null?sgp(t.move_pct):'—'}</td><td>${num(t.margin)} × ${t.leverage}x</td><td>${sgn(t.pnl,'')}</td><td>${sgp(t.pnl_pct_margin)}</td><td>${num(t.fees,3)} / ${num(t.funding,3)}</td>${rAi(t,true)}<td>${dtm(t.opened)} → ${dtm(t.closed).slice(0,5)===dtm(t.opened).slice(0,5)?hm(t.closed):dtm(t.closed)}</td></tr>`).join('')}</tbody></table>`
@@ -628,6 +633,7 @@ $('#rcSave').onclick=()=>{const v={margin_usdt:+$('#rcMargin').value,leverage:Ma
   rPost('/settings',v,'Параметры сохранены.').then(ok=>{if(ok){rFilled=false;renderReal();}});};
 loadReal(); setInterval(()=>{if(!document.hidden&&(tabOn('real')||tabOn('sum')))loadReal();},5000);
 booted=true;
+const NOW_REASONS=['STOP','AI_EXIT','MANUAL_CLOSE','EXCHANGE_CLOSE','LIQUIDATION','PROTECTION_FAILURE'];  // what «Скальп 15» closes by since 30.10
 const CHART_COLORS={up:'ok',down:'bad',acc:'accent'},CHART_REASON=RREASON;
 // + : chart of a trade under its row (Binance USDT-M candles, loaded by this window directly from Binance).
 // Works like the Binance chart (owner 27.10): wheel = zoom at the cursor, drag = move (up/down too once prices were stretched), drag the price scale = stretch prices,
@@ -821,7 +827,7 @@ function pgCols(tb){const h=[...((tb.querySelector('tr')||{}).cells||[])].map(c=
 function pgPass(r,cols,f){for(const k in f){const v=f[k];if(!v||cols[k]==null)continue;const td=r.cells[cols[k]];
   if(k==='res'){const x=cellVal(td);if(v==='+'?!(x>0):!(x<0))return false;}else if(cellText(td)!==v)return false;}return true;}
 function pgFilters(rows,cols,f){return PG_F.filter(([k])=>cols[k]!=null).map(([k,,label])=>{
-  const opts=k==='res'?[['+','в плюс'],['-','в минус']]:[...new Set((k==='side'?['лонг','шорт']:Object.values(CHART_REASON)).concat(rows.map(r=>cellText(r.cells[cols[k]])),f[k]?[f[k]]:[]))].filter(Boolean).map(v=>[v,v]);  // owner: every choice is always listed, even with no such trades yet
+  const opts=k==='res'?[['+','в плюс'],['-','в минус']]:[...new Set((k==='side'?['лонг','шорт']:Object.entries(CHART_REASON).filter(([c])=>NOW_REASONS.includes(c)).map(x=>x[1])).concat(rows.map(r=>cellText(r.cells[cols[k]])),f[k]?[f[k]]:[]))].filter(Boolean).map(v=>[v,v]);  // owner: every choice the bot can close by today is always listed, even with no such trades yet; older reasons (60 минут, безубыток, трейлинг) only when such trades are in the table (30.10)
   return `<select data-f="${k}"${f[k]?' class="on"':''}><option value="">${label}: все</option>${opts.map(([v,t])=>`<option value="${v}"${v===f[k]?' selected':''}>${label}: ${t}</option>`).join('')}</select>`;}).join('');}
 function pageTable(tb){const box=tb.id&&document.querySelector(`.pager[data-for="${tb.id}"]`);if(!box)return;const st=pgState(tb.id);
   if(!box.dataset.ready){box.dataset.ready=1;
