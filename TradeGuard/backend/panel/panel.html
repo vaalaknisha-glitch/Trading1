@@ -386,7 +386,7 @@ function renderSum(){
       ['ИИ выхода',`<b>${esc(exitVer(m,rep))}</b> · решает каждую минуту`,`закрывает при прогнозе ниже 0, не раньше ${(rep&&rep.exit_min_close_min)||5}-й и не позже ${(v.scalp||{}).exit_max_min||60}-й минуты; стоп стоит на бирже`],
       ['Обучение',`раз в ${every(evS)}, все версии сразу · следующее ${nextT}`,rep?`последнее ${dtm(rep.started)}: ${lastTrain(rep)}`:''],
       ['Правило чемпиона','новая модель включается, только если она лучше текущей на той же проверке '+(set.scalp_test_hours||48)+' ч',
-        `вход: +${p2(set.scalp_champion_margin_pct??0.1)} % на сделку, K+ выше, K− не выше, от ${num(set.scalp_champion_entry_min_per_day??10,0)} сделок в сутки, не прошла — повтор через ${every(set.scalp_train_retry_s||1800)} · выход: +${p2(set.scalp_champion_margin_pct??0.1)} % на сделку, от ${num(set.scalp_champion_min_per_day??5,0)} сделок в сутки`],
+        `вход: ${set.scalp_champion_entry_rule==='full'?`+${p2(set.scalp_champion_margin_pct??0.1)} % на сделку, K+ выше, K− не выше`:`K+ выше хотя бы на ${p2(set.scalp_champion_k_plus_step??0.01)}`}, от ${num(set.scalp_champion_entry_min_per_day??10,0)} сделок в сутки, не прошла — повтор через ${every(set.scalp_train_retry_s||1800)} · выход: +${p2(set.scalp_champion_margin_pct??0.1)} % на сделку, от ${num(set.scalp_champion_min_per_day??5,0)} сделок в сутки`],
     ].map(c1).join('')+'</dl>';
   // 5. settings of the scanner: short values, two columns
   const S=set, f=x=>num(x*100,3).replace(/0+$/,'').replace(/,$/,''), nAcc=Object.keys(A).filter(k=>/^[SF]\d+$/.test(k)).length;
