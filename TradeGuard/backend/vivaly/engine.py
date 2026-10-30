@@ -1412,11 +1412,10 @@ class Engine:
                 self.training['outside'] = outside
                 running = running or outside
                 self.training['running'] = running
-                # owner 28.10: «Скальп 15» trains every scalp_train_every_s (owner 29.10 21:37 PC: 1 h; 30 min after a training where a version kept its model, report next_every_s), not more often when nothing traded
+                # owner 28.10: «Скальп 15» trains every scalp_train_every_s (owner 29.10 21:37 PC: 1 h), not more often when nothing
+                # traded; owner 30.10 22:01 PC: also after a training where a version kept its model (no 30-minute retry,
+                # an older report's next_every_s 1800 is ignored)
                 every = self.settings.scalp_train_every_s if self.settings.scalp() else self.settings.train_every_s
-                # owner 29.10 (23:09 PC): a version kept its entry model (the new one did not pass): again in 30 min
-                if self.settings.scalp() and isinstance(self.training.get('last_report'), dict):
-                    every = self.training['last_report'].get('next_every_s') or every
                 due = not self.training['last_start'] or time.time() - self.training['last_start'] >= every
                 # long variants (60 ... 360 days): every settings.long_every_s (12 h), and as soon as another 30 days of history are loaded
                 # for 90 % of the coins (one attempt per 6 h at most)
