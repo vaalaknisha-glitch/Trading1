@@ -864,6 +864,11 @@ class Engine:
                 self.eval_round(f'PE{d}', ['PE'], d, full, wide, coins, names, matrix, stop, named, now, opened, timing, {})
         return out
 
+    def entry_version(self, d):
+        """The entry model that really trades in version d: the champion rule may keep an older one in a newer training."""
+        m = self.model
+        return ((m['meta'].get('champion') or {}).get(str(d)) or {}).get('version') or m.get('version')
+
     def eval_real(self, coins, names, matrix, stop, preds, named, now):
         """Owner 30.10: real's signals, the entries the evaluator passes for every version, like O7 / O14 / O30. A list of
         (evaluator score, symbol, side, stop, decision); enter_scalp takes each coin once, the highest score first."""
@@ -884,7 +889,7 @@ class Engine:
                     continue
                 st = round(float(stop[i]), 3)
                 out.append((float(score[j]), coins[i], 'LONG' if sign[j] > 0 else 'SHORT', st,
-                            dict(named, days=d, expected_pct=float(best[i]), eval_pct=float(score[j]), stop_pct=st,
+                            dict(named, version=self.entry_version(d), days=d, expected_pct=float(best[i]), eval_pct=float(score[j]), stop_pct=st,
                                  long=round(float(pred[i, 0]), 3), short=round(float(pred[i, 1]), 3))))
         return out
 
@@ -916,7 +921,7 @@ class Engine:
                 account = f'{tag}{d}'
                 if account not in self.paper.accounts:
                     continue
-                decision = dict(named, days=d, expected_pct=float(best[i]), eval_pct=float(score[j]), stop_pct=st,
+                decision = dict(named, version=self.entry_version(d), days=d, expected_pct=float(best[i]), eval_pct=float(score[j]), stop_pct=st,
                                 long=round(float(pred[i, 0]), 3), short=round(float(pred[i, 1]), 3))
                 got = self.paper.open(account, sym, side, q['bid'], q['ask'], st, now, decision)
                 if got:
