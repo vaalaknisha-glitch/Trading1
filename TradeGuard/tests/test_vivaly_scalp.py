@@ -80,32 +80,33 @@ def test_exit_cards_hold_minus_close_with_penalties(tmp_path):
     assert len(names) == f.shape[1]
 
 
-def test_exit_held_loss_counts_x1_owner_29_10(tmp_path):
-    # owner 29.10: a loss of holding counts as it is (was x2), missed upside stays x2 / x3, held into the stop x3
-    assert (scalp.EXIT_MISSED_MULT, scalp.EXIT_MISSED_BIG_MULT, scalp.EXIT_HELD_LOSS_MULT, scalp.EXIT_STOP_MULT) == (2, 3, 1, 3)
+def held_case(tmp_path, name, price, stop):
     s = Settings(history_days=1)
     store = BarStore(tmp_path)
     t, x = flat(3 * 1440)
-    down = np.arange(len(t)) > 2000
     for k in ('open', 'high', 'low', 'close'):
-        x[down, C[k]] = 99.0                           # -1 % after minute 2000, the 3 % stop is not hit
+        x[np.arange(len(t)) > 2000, C[k]] = price
     x[:, C['volume']] = x[:, C['quote_volume']] = 1.0
-    store.write('XUSDT', t, x)
-    item = ('XUSDT', np.array([t[1990] + 60]), np.array([1.0]), np.array([3.0]), np.array([0.1]), np.array([0]))
-    names, f, state, label, tid, minute, now, hold, stopped = scalp.exit_coin(
-        item, store, (int(t[0]), int(t[-1]) + 60), s, {'btc': None, 'eth': None})
-    early = minute < 10
-    assert not stopped.any() and (label[early] < 0).all()
-    assert np.allclose(label[early], (hold - now)[early], atol=1e-4)          # x1, not x2
-    t, x = flat(3 * 1440)
-    x[2005, C['low']] = 96.0                           # the stop is hit at minute 15: holding into it counts x3
-    x[:, C['volume']] = x[:, C['quote_volume']] = 1.0
-    store.write('YUSDT', t, x)
-    item = ('YUSDT', np.array([t[1990] + 60]), np.array([1.0]), np.array([3.0]), np.array([0.1]), np.array([0]))
-    names, f, state, label, tid, minute, now, hold, stopped = scalp.exit_coin(
-        item, store, (int(t[0]), int(t[-1]) + 60), s, {'btc': None, 'eth': None})
-    assert stopped.all() and np.allclose(label, 3 * (hold - now), atol=1e-4)
-    assert scalp.exit_penalty() == dict(missed=2.0, missed_big=3.0, missed_big_pct=2.0, held_loss=1.0, stop=3.0)
+    store.write(name, t, x)
+    item = (name, np.array([t[1990] + 60]), np.array([1.0]), np.array([stop]), np.array([0.1]), np.array([0]))
+    return scalp.exit_coin(item, store, (int(t[0]), int(t[-1]) + 60), s, {'btc': None, 'eth': None})
+
+
+def test_exit_held_loss_grows_with_size_owner_31_10(tmp_path):
+    # owner 31.10: a held loss x1, from 1 % x2, from 3 % x3, from 4 % x4; missed upside x2 / x3, into the stop at least x3
+    assert (scalp.EXIT_MISSED_MULT, scalp.EXIT_MISSED_BIG_MULT, scalp.EXIT_STOP_MULT) == (2, 3, 3)
+    for name, price, mult in (('AUSDT', 99.5, 1.0), ('BUSDT', 98.5, 2.0), ('CUSDT', 96.5, 3.0), ('DUSDT', 95.0, 4.0)):
+        names, f, state, label, tid, minute, now, hold, stopped = held_case(tmp_path, name, price, 8.0)
+        early = minute < 10
+        assert not stopped.any() and (label[early] < 0).all()
+        assert np.allclose(label[early], mult * (hold - now)[early], atol=1e-3)
+    names, f, state, label, tid, minute, now, hold, stopped = held_case(tmp_path, 'EUSDT', 98.5, 1.2)
+    assert stopped.all() and np.allclose(label, 3 * (hold - now), atol=1e-3)          # x2 by size, x3 as a stop
+    names, f, state, label, tid, minute, now, hold, stopped = held_case(tmp_path, 'FUSDT', 94.0, 5.0)
+    assert stopped.all() and np.allclose(label, 4 * (hold - now), atol=1e-3)          # above 4 % the stop gets x4 too
+    assert scalp.exit_penalty(Settings()) == dict(missed=2.0, missed_big=3.0, missed_big_pct=2.0, held_loss=1.0,
+                                        held_edges=[1.0, 3.0, 4.0], held_mults=[1.0, 2.0, 3.0, 4.0], stop=3.0)
+    assert list(scalp.held_mult(np.array([0.5, 1.0, 2.9, 3.0, 3.9, 4.0, 9.0]), Settings())) == [1, 2, 2, 3, 3, 4, 4]
 
 
 def test_live_only_features_need_80_pct_of_rows():

@@ -4,12 +4,13 @@ No fixed ATR stop, take, time limit, trailing, spread filter or per-coin loss pa
 stop, the exit AI decides when to close. Kept: break-even at +1R, 15 min pause on a coin after any closed paper trade (owner 27.10),
 one trade per coin, honest fees/slippage/funding.
 """
+import os
 from pathlib import Path
 from typing import Literal
 from pydantic import BaseModel, Field
 
 ROOT = Path(__file__).resolve().parents[2]
-HOME = ROOT / 'data' / 'vivaly'
+HOME = Path(os.environ.get('VIVALY_HOME') or ROOT / 'data' / 'vivaly')    # the env: a replay run from a copy of the code
 PORT = 8800
 
 # Stop distances (% of entry price) the entry AI chooses from. Not a rule: the AI scores every level for every
@@ -270,6 +271,11 @@ class Settings(BaseModel):
     # or hold on (paper and real alike). Replaces its working one (the first goes in with enough trades) by the
     # exit AI's rule: scalp_champion_min_per_day trades, scalp_champion_margin_pct % per trade more, in both check halves.
     scalp_exit_eval: bool = True
+    # Owner 31.10 (01:45 PC): the held loss in the exit AI's label grows with its size, in % of the price: below 1 % x1, from
+    # 1 % x2, from 3 % x3, from 4 % x4 (was a flat x1 since 29.10: the exit AI held trades from +17 % of margin to the stop; a
+    # flat x2 before that closed too early). Settings, so that a replay can try other values (paper and real: one exit AI).
+    scalp_exit_held_edges: tuple[float, ...] = (1.0, 3.0, 4.0)
+    scalp_exit_held_mults: tuple[float, ...] = (1.0, 2.0, 3.0, 4.0)
     # Owner 30.10 (13:53 PC): safeguards of the champion rule, entry and exit AI. Halves: the new model must also be better
     # in each 24 h half of the 48 h check (entry: total % of deposit, exit: mean net %; the full check keeps its own bars). Rollback:
     # the model a new one replaced trades on in the background, paper accounts PE<d> (previous entry model) and PX<d>
