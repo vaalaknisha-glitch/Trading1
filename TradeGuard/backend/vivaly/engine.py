@@ -775,6 +775,7 @@ class Engine:
                 self.real.error(exc)
                 break
         book = self.enter_book(boundary, coins, names, matrix, stop, ok, named, now, opened, timing)
+        evaluator = self.enter_eval(coins, names, matrix, stop, preds, named, now, opened, timing)
         timing['end_s'] = round(time.time() - boundary, 1)
         top = table[0] if table else None
         above = versions[str(real_days)]['above']
@@ -782,7 +783,8 @@ class Engine:
         self.scalp_now = dict(t=boundary, best=top['expected_pct'] if top else None, symbol=top['symbol'] if top else None,
                               side=top['side'] if top else None, threshold=s.scalp_min_pred_pct, above=above,
                               longs=versions[str(real_days)]['longs'], shorts=versions[str(real_days)]['shorts'],
-                              coins=len(coins), real_days=real_days, best_any=overall, versions=versions, book=book)
+                              coins=len(coins), real_days=real_days, best_any=overall, versions=versions, book=book,
+                              evaluator=evaluator)
         self.scalp_history = (self.scalp_history + [[boundary, self.scalp_now['best'], overall]])[-240:]
         self.last_round = dict(t=boundary, candidates=table[:30], opened=opened, coins=len(coins), retired=retired,
                                above_edge=above, note=None, real_days=real_days, **info)
@@ -829,6 +831,47 @@ class Engine:
                                        expected_pct=round(float(best[i]), 3)))
             out[str(d)] = dict(top or dict(best=None, symbol=None, side=None),
                                above=int((best >= s.scalp_book_min_pred_pct).sum()))
+        return out
+
+    def enter_eval(self, coins, names, matrix, stop, preds, named, now, opened, timing):
+        """Owner 30.10: the evaluator decides the paper entries of O7 / O14 / O30, after real has entered (never delays it):
+        a version's candidates (prediction from scalp_eval_floor_pct, the coin's better side) enter when the evaluator
+        expects more than scalp_eval_min_pct, best first. Returns {days: the round's numbers} for the page."""
+        s, m = self.settings, self.model
+        out = {}
+        if not s.scalp_eval:
+            return out
+        for d, pred in sorted(preds.items()):
+            best = pred.max(1)
+            rows = np.flatnonzero(np.isfinite(best) & (best >= s.scalp_eval_floor_pct))
+            info = out[str(d)] = dict(candidates=int(len(rows)), above=0, best=None, symbol=None, side=None)
+            account = f'O{d}'
+            if not len(rows) or m.get('eval') is None or account not in self.paper.accounts:
+                continue
+            sign = np.where(pred[rows, 0] >= pred[rows, 1], 1.0, -1.0)
+            score = scalp.eval_score(m['eval'], names, matrix, rows, sign, stop[rows], best[rows])
+            if score is None:
+                info['note'] = 'оценщик обучен на других признаках: ждём переобучения'
+                continue
+            info['above'] = int((score > s.scalp_eval_min_pct).sum())
+            for j in np.argsort(-score):
+                i = rows[j]
+                sym, side = coins[i], 'LONG' if sign[j] > 0 else 'SHORT'
+                if info['best'] is None:
+                    info.update(best=round(float(score[j]), 3), symbol=sym, side=side)
+                if score[j] <= s.scalp_eval_min_pct:
+                    break
+                q = self.feed.quotes.get(sym)
+                if not q or now - q['t'] > 10:
+                    continue
+                st = round(float(stop[i]), 3)
+                decision = dict(named, days=d, expected_pct=float(best[i]), eval_pct=float(score[j]), stop_pct=st,
+                                long=round(float(pred[i, 0]), 3), short=round(float(pred[i, 1]), 3))
+                got = self.paper.open(account, sym, side, q['bid'], q['ask'], st, now, decision)
+                if got:
+                    timing.setdefault('first_eval_s', round(time.time() - named['t'], 1))
+                    opened.append(dict(account=account, symbol=sym, side=side, stop_pct=got['stop_pct'],
+                                       expected_pct=round(float(best[i]), 3), eval_pct=round(float(score[j]), 3)))
         return out
 
     def real_version(self, now):

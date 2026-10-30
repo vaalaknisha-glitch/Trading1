@@ -362,6 +362,7 @@ function renderSum(){
   const ds=(set.scalp_days||[]), grp=(t,k)=>ds.some(x=>A[k+x])?`<tr class="g"><td colspan="5">${t}</td></tr>`+ds.map(x=>accRow(k+x)).join(''):'';
   const p2=x=>(+x).toLocaleString('ru-RU',{maximumFractionDigits:2}), thr=x=>`${x>0?'+':''}${p2(x)} %`;
   $('#sumAcc').innerHTML=v?`<table class="sm"><thead><tr><th>Версия ИИ</th><th>Итог, USDT</th><th>В среднем на сделку, % маржи</th><th>Сделок</th><th>В плюс</th></tr></thead><tbody>`+
+      grp(`Вход решает ИИ-оценщик · бумага`,'O')+
       grp(`Вход при прогнозе от ${thr(set.scalp_min_pred_pct??0)}`,'S')+
       (set.scalp_free_min_pred_pct!=null?grp(`Вход при прогнозе выше ${p2(set.scalp_free_min_pred_pct)} %${mean?' · так же входит реал':''}`,'F'):'')+'</tbody></table>'
     :'<div class="sb-e">Сканер не отвечает — данных нет.</div>';

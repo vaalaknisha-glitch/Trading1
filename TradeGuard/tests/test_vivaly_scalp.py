@@ -234,6 +234,8 @@ def test_scalp_run_end_to_end(tmp_path, monkeypatch):
         assert [(x['threshold'], x['above']) for x in rows] == [(-1.0, False), (0.0, True)]
         assert all(x['trades'] == 0 or 1 <= x['minutes'] <= scalp.EXIT_MAX_MIN for x in rows)
     assert r['exit_penalty']['held_loss'] == 1.0
+    # owner 30.10: the evaluator: the exit AI learns only its own trades, the wider candidates get evaluator cards
+    assert r['exit_cards']['candidates'] >= r['exit_cards']['trades'] and r['evaluator']['floor'] == -0.4
     # owner 29.10: the B versions (+ order book) on their own exam (last 12 h here), held by the same exit AI
     assert set(r['book_variants']) == {1, 2} and r['book_since'] >= int(t[-1]) - 2 * 86400
     for d in (1, 2):
@@ -248,6 +250,7 @@ def test_scalp_run_end_to_end(tmp_path, monkeypatch):
     assert any(n.startswith('book_') for n in m['meta']['exit_names'])
     assert m['exit'] is not None and m['meta']['exit_names'][-len(scalp.EXIT_STATE):] == scalp.EXIT_STATE
     assert json.loads(scalp.REPORT.read_text(encoding='utf8'))['model'] == m['id']
+    assert (m['eval'] is None) == (r['evaluator']['cards'] < scalp.EVAL_MIN_CARDS)
     # owner 29.10: the exit champion: first run has none, its checking model is saved for the next run
     assert r['exit_champion']['kept'] is False and m['exit_check'] is not None and m['meta']['exit_check_names']
     # owner 29.10: the champion rule. First run: no champion, the new models win and keep their checking models
@@ -412,7 +415,7 @@ def test_champion_k_bars_owner_29_10_2309():
 
 def test_paper_accounts_per_version_and_wick_stop(tmp_path):
     from backend.vivaly.paper import Paper, Store
-    s = Settings(scalp_book_min_pred_pct=-0.2)
+    s = Settings(scalp_book_min_pred_pct=-0.2, scalp_eval=False)
     p = Paper(Store(tmp_path / 'v.sqlite'), s)
     assert {'S7', 'S14', 'S30', 'F7', 'F14', 'F30', 'B7', 'B14'} <= set(p.accounts) and 'B30' not in p.accounts
     assert s.min_listing_days == 30 and s.scalp_test_hours == 48 and s.scalp_book_test_hours == 24
@@ -476,7 +479,7 @@ def test_engine_scalp_round_and_exit(tmp_path):
         def predict(self, x, num_threads=1):
             return np.full(len(x), self.value)
 
-    s = Settings(scalp_min_pred_pct=0.5, scalp_real_versions='best')   # the round logic, old +0.5 threshold and pick
+    s = Settings(scalp_min_pred_pct=0.5, scalp_real_versions='best', scalp_eval=False)   # the round logic, old +0.5 threshold and pick
     t0 = 1_790_000_040
     names = ['f1', 'm15_atr_14']
     matrix = np.array([[0.9, 0.005], [-0.7, 0.005], [0.2, 0.005], [0.8, np.nan]], np.float32)
@@ -735,3 +738,79 @@ def test_restart_keeps_training_schedule(tmp_path, monkeypatch):
     scalp.REPORT.write_text(json.dumps(dict(started=started, next_every_s=1800)), encoding='utf8')
     Engine.resume_schedule(eng)
     assert eng.training['last_start'] == started and eng.training['last_report']['next_every_s'] == 1800
+
+
+def test_evaluator_rows_are_signed_by_the_trade():
+    names = ['x'] + scalp.EVAL_FEATURES
+    m = np.zeros((2, len(names)), np.float32)
+    m[:, names.index('m5_ret_3')] = 0.02
+    m[:, names.index('m15_donchian_55')] = 0.9
+    m[:, names.index('m60_rsi_14')] = 70.0
+    m[:, names.index('m5_vol_z')] = 3.0
+    x = scalp.eval_rows(names, m, [0, 1], [1.0, -1.0], [2.0, 3.0], [-0.1, 0.2])
+    col = lambda n: scalp.EVAL_NAMES.index(n)
+    assert x.shape == (2, len(scalp.EVAL_NAMES)) and len(scalp.EVAL_NAMES) <= 25
+    assert np.allclose(x[:, col('m5_ret_3')], [0.02, -0.02])            # the same rise: with a long, against a short
+    assert np.allclose(x[:, col('m15_donchian_55')], [0.9, 0.1])        # near the high: far for a long, near the short's "low"
+    assert np.allclose(x[:, col('m60_rsi_14')], [70.0, 30.0]) and np.allclose(x[:, col('m5_vol_z')], [3.0, 3.0])
+    assert np.allclose(x[:, -3:], [[1, 2, -0.1], [-1, 3, 0.2]])
+    assert scalp.eval_rows(['x'], m, [0], [1.0], [1.0], [0.0]) is None   # a missing feature: no score, no entry
+
+
+def test_exit_outcome_first_close_from_minute_5_else_hold():
+    class Exit:
+        def predict(self, x, num_threads=1):
+            return x[:, -1]
+
+    cards = dict(names=['f'], features=np.zeros((6, 1), np.float32), trade=np.array([1, 1, 1, 2, 2, 2]),
+                 minute=np.array([6, 4, 5, 4, 5, 6]), now=np.array([0.3, 0.1, 0.2, 1.0, 2.0, 3.0], np.float32),
+                 hold=np.full(6, -1.5, np.float32), state=np.array([-1, -1, 1, 1, 1, 1], np.float32)[:, None])
+    got = scalp.exit_outcome(cards, Exit(), ['f', 'p'])
+    assert np.isclose(got[1], 0.3) and np.isclose(got[2], -1.5)        # minute 4 does not count; never closed: held
+
+
+def test_evaluator_champion_rule():
+    s = Settings()
+    new = lambda n, m: dict(trades=n, mean=m)
+    assert scalp.eval_champion(new(25, 0.1), None, s)[0] is False                # none in work: the new one
+    assert scalp.eval_champion(new(0, None), None, s)[0] is False                # nothing better to keep
+    assert scalp.eval_champion(new(19, 2.0), new(30, 0.1), s)[0] is True         # below 20 trades
+    assert scalp.eval_champion(new(20, 0.2), new(5, 1.0), s)[0] is False         # a working one below 20 counts as none
+    assert scalp.eval_champion(new(20, 0.3), new(30, 0.2), s)[0] is False        # +0.1 % per trade passes
+    assert scalp.eval_champion(new(20, 0.29), new(30, 0.2), s)[0] is True
+
+
+def test_accounts_o_replace_s_and_f(tmp_path):
+    from backend.vivaly.paper import Paper, Store
+    p = Paper(Store(tmp_path / 'v.sqlite'), Settings())
+    assert {'O7', 'O14', 'O30'} <= set(p.accounts) and not {'S7', 'F7'} & set(p.accounts)
+    assert (p.accounts['O7'].margin, p.accounts['O7'].leverage, p.accounts['O7'].max_positions) == (50, 5, 10)
+
+
+def test_enter_eval_takes_what_the_evaluator_expects_above_zero(tmp_path):
+    from types import SimpleNamespace
+    from backend.vivaly.engine import Engine
+
+    class Eval:
+        def predict(self, x, num_threads=1):
+            return x[:, 0] * 100                             # the first feature, m5_ret_1 signed by the side
+
+    s = Settings(scalp_days=[7])
+    e = Engine.__new__(Engine)
+    from backend.vivaly.paper import Paper, Store
+    e.settings, e.paper = s, Paper(Store(tmp_path / 'v.sqlite'), s)
+    e.model = dict(eval=Eval())
+    coins = ['AUSDT', 'BUSDT', 'CUSDT', 'DUSDT']
+    names = scalp.EVAL_FEATURES
+    m = np.ones((4, len(names)), np.float32)
+    m[:, 0] = [0.01, 0.01, -0.01, 0.05]
+    pred = np.array([[-0.1, -0.3], [-0.3, -0.1], [-0.2, -0.3], [-0.5, -0.6]])        # D below the floor -0.4
+    now = 1000.0
+    e.feed = SimpleNamespace(quotes={c: dict(t=now, bid=10.0, ask=10.0) for c in coins})
+    opened = []
+    out = e.enter_eval(coins, names, m, np.full(4, 2.0), {7: pred}, dict(t=now - 1), now, opened, {})
+    book = e.paper.positions['O7']
+    assert set(book) == {'AUSDT'} and book['AUSDT']['side'] == 'LONG'                # B is a short against the rise
+    assert out['7']['candidates'] == 3 and out['7']['above'] == 1 and np.isclose(book['AUSDT']['decision']['eval_pct'], 1.0)
+    e.model = dict(eval=None)                                                        # not trained yet: no entries
+    assert e.enter_eval(coins, names, m, np.full(4, 2.0), {7: pred}, dict(t=now - 1), now, [], {})['7']['candidates'] == 3
