@@ -765,26 +765,34 @@ def eval_score(booster, names, matrix, rows, sign, stop, pred, threads=1):
     return None if x is None else booster.predict(x, num_threads=threads)
 
 
+def eval_hold(booster, data, cand, hold, settings):
+    """One version's 48 h check held by the exit AI (hold): its candidates from scalp_eval_floor_pct taken by the evaluator
+    (booster; None: all of them), like an O account. exit_hold_check's result, None when a feature is not computed."""
+    rows = np.flatnonzero(cand['pred'] >= settings.scalp_eval_floor_pct)
+    value = np.full(len(cand['pred']), -np.inf)
+    threshold, above = settings.scalp_eval_floor_pct, False
+    if booster is None:
+        value[rows] = cand['pred'][rows]
+    else:
+        r = cand['row'][rows]
+        got = eval_score(booster, data.names, data.matrix, r, cand['side'][rows], data.stop[r], cand['pred'][rows],
+                         train.threads())
+        if got is None:
+            return None
+        value[rows] = got
+        threshold, above = settings.scalp_eval_min_pct, True
+    return exit_hold_check(hold, data, cand, settings, threshold, above, value=value)
+
+
 def eval_check(booster, data, checks, hold, settings):
     """The 48 h check of an evaluator (booster; None: all candidates from scalp_eval_floor_pct, no evaluator): every version
     trades its candidates like the bot, held by the exit AI. dict(trades, mean, total, deposit_pct, halves, variants) or None (no
     features)."""
     variants, total, trades, deposit, halves = {}, 0.0, 0, 0.0, [0.0, 0.0]
     for d, (_, _, cand) in checks.items():
-        rows = np.flatnonzero(cand['pred'] >= settings.scalp_eval_floor_pct)
-        value = np.full(len(cand['pred']), -np.inf)
-        threshold, above = settings.scalp_eval_floor_pct, False
-        if booster is None:
-            value[rows] = cand['pred'][rows]
-        else:
-            r = cand['row'][rows]
-            got = eval_score(booster, data.names, data.matrix, r, cand['side'][rows], data.stop[r], cand['pred'][rows],
-                             train.threads())
-            if got is None:
-                return None
-            value[rows] = got
-            threshold, above = settings.scalp_eval_min_pct, True
-        res = exit_hold_check(hold, data, cand, settings, threshold, above, value=value)
+        res = eval_hold(booster, data, cand, hold, settings)
+        if res is None:
+            return None
         variants[d] = res
         trades += res['trades']
         total += res['total']
@@ -1008,7 +1016,12 @@ def champions():
     return out
 
 
-def champion_pick(new, old, settings, hours, minute=False):
+def entry_held(res, held):
+    """Owner 30.10: an entry check (res of entry_check) with its trade numbers from the O-account check (eval_hold)."""
+    return dict(res, trades=held['trades'], mean=held['mean'], deposit_pct=held['deposit_pct'], halves=held.get('halves'))
+
+
+def champion_pick(new, old, settings, hours, minute=False, need=None):
     """Owner 29.10 (the champion rule): keep the version's working model (old: its entry_check on this test, None
     without a champion) or take the new one (new: the new checking model's). The new one needs at least
     scalp_champion_entry_min_per_day trades a day (owner 29.10 23:09 PC: 10), mean K- at most scalp_champion_k_minus_max
@@ -1018,10 +1031,11 @@ def champion_pick(new, old, settings, hours, minute=False):
     with scalp_champion_entry_rule 'k_plus' only the trades and a mean K+ at least scalp_champion_k_plus_step above the
     champion's count (a champion below the trades counts as none). Owner 30.10: minute = the champion still uses the
     1-minute candles (settings.scalp_champion_replace_minute): it counts as none once the new one has the trades.
+    need: the trades asked, default from scalp_champion_entry_min_per_day (the O-account check: scalp_champion_held_min_trades).
     (keep_old, why)."""
     if old is None:
         return False, 'чемпиона нет: новая модель'
-    need = settings.scalp_champion_entry_min_per_day * hours / 24
+    need = settings.scalp_champion_entry_min_per_day * hours / 24 if need is None else need
     nt, nm = new.get('trades') or 0, new.get('mean')
     if nt < need or nm is None:
         return True, f'у новой {nt} сделок, нужно от {need:g}: остаётся прежняя'
@@ -1180,6 +1194,20 @@ def run(settings=None, store=None, now=None, universe=None):
             prev['exit'] = None
     else:
         exit_prev = None
+    try:
+        champ = load()
+    except Exception as e:                     # a broken folder: no champion, the fresh exit AI goes live
+        champ, report['exit_champion_error'] = None, repr(e)
+    if champ and exit_back:                    # owner 30.10: the replaced exit AI comes back
+        champ.update(exit=exit_prev['exit'], exit_check=exit_prev['exit_check'], rolled_back=True)
+        champ['meta'].update(exit_names=exit_prev['names'], exit_check_names=exit_prev['check_names'], exit_from=exit_prev['model'],
+                             exit_version=exit_prev['version'], exit_trained=exit_prev.get('trained'))
+    # owner 30.10: new and working entry model are judged on the trades the O accounts would take, by the same pair: the
+    # working evaluator's and exit AI's checking models, which learned only trades before their own, earlier check
+    held_eval = held_exit = None
+    if (settings.scalp_champion and settings.scalp_eval and settings.scalp_champion_entry_rule == 'deposit' and champ
+            and champ.get('eval_check') is not None and champ.get('exit_check') is not None):
+        held_eval, held_exit = champ['eval_check'], ExitHold(tdata, champ['exit_check'], champ['meta']['exit_check_names'], settings)
     for i, d in enumerate(days_list):
         train.progress('entry', 1 + i, n_entry, f'проверка версии {d} дн. на последних {settings.scalp_test_hours} ч')
         X, y, names = data.training((t >= eval_mask_end - d * 86400) & (t < eval_mask_end), rng)
@@ -1201,13 +1229,20 @@ def run(settings=None, store=None, now=None, universe=None):
             except Exception:                 # a feature the champion needs is not computed any more: no champion
                 old = None
         minute = bool(c) and settings.scalp_champion_replace_minute and train.uses_minute_bars(c['check_names'])
-        keep, why = champion_pick(res, old[0] if old else None, settings, settings.scalp_test_hours, minute)
+        judged, judged_old, need, held = res, old[0] if old else None, None, False
+        if held_exit is not None:
+            hn = eval_hold(held_eval, tdata, cand_d, held_exit, settings)
+            ho = eval_hold(held_eval, tdata, old[2], held_exit, settings) if old else None
+            if hn is not None and (ho is not None or not old):
+                judged, judged_old = entry_held(res, hn), entry_held(old[0], ho) if old else None
+                need, held = settings.scalp_champion_held_min_trades, True
+        keep, why = champion_pick(judged, judged_old, settings, settings.scalp_test_hours, minute, need)
         if d in back and old:                 # owner 30.10: this training the rolled back model stays
             keep, why = True, f'откат: {back[d]}'
         brief = lambda r: dict(trades=r.get('trades'), mean=r.get('mean'), deposit_pct=r.get('deposit_pct'),
                                k_minus=r.get('k_minus'), k_plus=r.get('k_plus'))
-        info = dict(kept=keep, why=why, new=brief(res), old=brief(old[0]) if old else None,
-                    need=round(settings.scalp_champion_entry_min_per_day * settings.scalp_test_hours / 24, 2),
+        info = dict(kept=keep, why=why, new=brief(judged), old=brief(judged_old) if judged_old else None, held=held,
+                    need=need if held else round(settings.scalp_champion_entry_min_per_day * settings.scalp_test_hours / 24, 2),
                     margin=settings.scalp_champion_margin_pct, k_minus_max=settings.scalp_champion_k_minus_max,
                     k_plus_min=settings.scalp_champion_k_plus_min, k_relative=settings.scalp_champion_k_relative,
                     rule=settings.scalp_champion_entry_rule, k_plus_step=settings.scalp_champion_k_plus_step)
@@ -1224,6 +1259,7 @@ def run(settings=None, store=None, now=None, universe=None):
                                         model=c['model'], version=c['version'], champ_since=c['since'], since=time.time())
         report['variants'][d]['champion'] = info
         report['champion'][d] = info
+    del held_exit
     # owner 29.10 (23:09 PC): a version kept its model (the new one did not pass): the next training in
     # scalp_train_retry_s (30 min) instead of scalp_train_every_s (engine.trainer_loop reads next_every_s)
     report['next_every_s'] = (settings.scalp_train_retry_s if any(c['kept'] for c in report['champion'].values())
@@ -1290,14 +1326,6 @@ def run(settings=None, store=None, now=None, universe=None):
     cards = pool_cards if pool_cards is None else card_subset(pool_cards, trades['exit'][pool_cards['trade']])
     exit_ = exit_names = ebooster = enames = None
     eval_ = eval_check_ = eval_info = None
-    try:
-        champ = load()
-    except Exception as e:                     # a broken folder: no champion, the fresh exit AI goes live
-        champ, report['exit_champion_error'] = None, repr(e)
-    if champ and exit_back:                    # owner 30.10: the replaced exit AI comes back
-        champ.update(exit=exit_prev['exit'], exit_check=exit_prev['exit_check'], rolled_back=True)
-        champ['meta'].update(exit_names=exit_prev['names'], exit_check_names=exit_prev['check_names'], exit_from=exit_prev['model'],
-                             exit_version=exit_prev['version'], exit_trained=exit_prev.get('trained'))
     decision = None
     if cards is not None and len(cards['label']) >= 2000:
         report['exit_cards'].update(rows=int(len(cards['label'])))
