@@ -17,11 +17,15 @@ Two passes:
 
 Run from TradeGuard:  python scripts/month_replay.py --month main --label "что проверяем"
 Then:                 python scripts/month_replay.py --compare data/replay/<run A> data/replay/<run B>
+Variants of the exit AI (owner 31.10): --variants <file.json>, {"name": {"label": "...", "set": {setting: value}}}, the first
+is the base. Every variant gets its own chain in <run>/<name>, on the same Data and the same entry model fits of each training
+moment (SharedEntry) and the same random seed, so a variant costs a fraction of a run and differs only by what it changes.
 """
 import argparse
 import bisect
 import calendar
 import csv
+import hashlib
 import json
 import os
 import sqlite3
@@ -84,12 +88,15 @@ class Clock:
 
     def __init__(self):
         self.now = self.real = None
+        self.frozen = False           # --variants: the same moment, so the same seed, for every variant
 
     def set(self, t):
         self.now, self.real = float(t), _time.time()
 
     def time(self):
-        return _time.time() if self.now is None else self.now + (_time.time() - self.real)
+        if self.now is None:
+            return _time.time()
+        return self.now if self.frozen else self.now + (_time.time() - self.real)
 
     def gmtime(self, secs=None):
         return _time.gmtime(self.time() if secs is None else secs)
@@ -112,6 +119,61 @@ def sandbox(out, home):
     scalp.time = CLOCK
     train.PROGRESS = out / 'progress.json'
     universe.PATH = home / 'universe_history.json'
+
+
+REUSED = object()                     # SharedEntry: X of a training whose model already exists
+
+
+class SharedEntry:
+    """--variants: inside `with`, scalp.run() of every variant of one training moment shares the Data objects and the entry
+    model fits (same rows = same model, by Data.training's mask); reset() at each new moment. exit_fit goes through
+    scalp.fit too, with its own names list: never kept, every variant learns its own exit AI."""
+
+    def __init__(self):
+        self.data, self.fits, self.last = {}, {}, None
+        self.saved = None
+
+    def reset(self):
+        self.data.clear()
+        self.fits.clear()
+        self.last = None
+
+    def __enter__(self):
+        self.saved = make, fit, training = scalp.Data, scalp.fit, scalp.Data.training
+
+        def shared_data(store, symbols, members, start, end, settings):
+            key = start, end, settings.scalp_every_min
+            if key not in self.data:
+                self.data[key] = make(store, symbols, members, start, end, settings)
+            return self.data[key]
+
+        def shared_training(data, mask, rng, live_min=None):
+            key = hashlib.sha1(np.packbits(mask).tobytes()).hexdigest(), len(mask), live_min
+            got = self.fits.get(key)
+            if got:
+                self.last = got
+                return REUSED, np.empty(got['n']), got['names']
+            X, y, names = training(data, mask, rng, live_min)
+            self.last = dict(key=key, n=len(y), names=names)
+            return X, y, names
+
+        def shared_fit(X, y, names):
+            if X is REUSED:
+                return self.last['booster']
+            booster, last = fit(X, y, names), self.last
+            self.last = None
+            if last and last['names'] is names:
+                self.fits[last['key']] = dict(last, booster=booster)
+            return booster
+
+        make.training = shared_training
+        scalp.Data, scalp.fit = shared_data, shared_fit
+        return self
+
+    def __exit__(self, *exc):
+        make, fit, training = self.saved
+        scalp.Data, scalp.fit, make.training = make, fit, training
+        self.reset()
 
 
 def live_settings(home, overrides):
@@ -231,6 +293,34 @@ def load_models(folder):
                                                              or meta.get('version') for d in entries},
                 exit_version=meta.get('exit_version') or meta.get('version'),
                 eval_version=meta.get('eval_version') or meta.get('version'))
+
+
+def train_variants(times, store, variants, home, root, log):
+    """Pass 1 of --variants: moment by moment, every variant trains its own chain in root/<name>. {name: blocks}."""
+    paths = {n: root / n / 'blocks.json' for n in variants}
+    blocks = {n: json.loads(p.read_text(encoding='utf8')) if p.exists() else [] for n, p in paths.items()}
+    started, made = _time.time(), 0
+    CLOCK.frozen = True
+    with SharedEntry() as shared:
+        for t in times:
+            todo = [n for n in variants if all(b['t'] != t for b in blocks[n])]
+            shared.reset()
+            store.cut = t
+            for n in todo:
+                wait_for_live_training(log)
+                sandbox(root / n, home)
+                CLOCK.set(t)
+                a = _time.time()
+                report = scalp.run(variants[n], store, now=t)
+                CLOCK.now = None
+                blocks[n].append(dict(t=t, **brief(report)))
+                paths[n].write_text(json.dumps(blocks[n], ensure_ascii=False, indent=1), encoding='utf8')
+                made += 1
+                left = (len(times) * len(variants) - sum(map(len, blocks.values()))) * (_time.time() - started) / made
+                log(f'{n}: обучение {len(blocks[n])}/{len(times)} на {pc(t)} (ПК): {report.get("version")} '
+                    f'{report.get("error") or ""} за {(_time.time() - a) / 60:.1f} мин; обучения закончатся ~{pc(_time.time() + left)}')
+    CLOCK.frozen = False
+    return {n: sorted(b, key=lambda x: x['t']) for n, b in blocks.items()}
 
 
 # ------------------------------------------------------------------ pass 2: trading
@@ -510,6 +600,65 @@ def commit_of():
         return None
 
 
+def trade_and_report(out, home, blocks, store, settings, limits, start, end, args, overrides, places, log):
+    """Pass 2 and the results of one run (or one variant): scalp.FOLDER is its models' folder."""
+    horizon, limit = (args.hold_limit_min, True) if args.hold_limit_min else (args.cap_min, False)
+    log('выход: ' + (f'закрытие на {horizon}-й минуте' if limit else f'без лимита времени (прогон ведёт сделку до {horizon} мин)'))
+    for j, b in enumerate(blocks):
+        b['t1'] = blocks[j + 1]['t'] if j + 1 < len(blocks) else end
+    models = [load_models(scalp.FOLDER / b['model']) if b.get('model') else dict(entries={}, eval=None, exit=None, gate=None,
+              version=None, entry_versions={}, exit_version=None, eval_version=None) for b in blocks]
+    members = members_of(home, settings, start, end)
+    books = {f'O{d}': Book(f'O{d}', settings.scalp_positions, settings.pause_after_close_s) for d in settings.scalp_days}
+    books['R'] = Book('R', places, settings.pause_after_close_s)
+    for k, b in enumerate(blocks):
+        if b['t1'] <= start:                    # warm-up trainings do not trade
+            continue
+        if b['t'] >= end:
+            continue
+        n = trade_block(k, max(b['t'], start), blocks, models, store, settings, books, members, horizon, limit)
+        log(f'торговля {pc(max(b["t"], start))} – {pc(b["t1"])}: {n} сделок')
+    trades = sorted((x for bk in books.values() for x in bk.trades), key=lambda x: (x['opened'], x['account']))
+    with (out / 'trades.csv').open('w', newline='', encoding='utf8') as f:
+        cols = ['account', 'days', 'symbol', 'side', 'opened', 'opened_pc', 'minutes', 'net_pct', 'reason', 'entry_pred',
+                'eval_pct', 'stop_pct', 'entry_version', 'eval_version', 'exit_version']
+        wr = csv.DictWriter(f, fieldnames=cols)
+        wr.writeheader()
+        for x in trades:
+            wr.writerow(dict(x, opened_pc=pc(x['opened'])))
+    summary = summarize(books, settings, limits, start, end, args.label, args.month, overrides)
+    summary.update(commit=commit_of(), train_every_h=args.train_every_h, real_places=places, folder=str(out),
+                   hold_limit_min=args.hold_limit_min, cap_min=None if limit else horizon)
+    (out / 'summary.json').write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding='utf8')
+    report_md(summary, blocks, out / 'otchet.md')
+    JOURNAL.parent.mkdir(parents=True, exist_ok=True)
+    with JOURNAL.open('a', encoding='utf8') as f:
+        f.write(json.dumps(dict(t=_time.time(), month=args.month, label=args.label, overrides=overrides, folder=str(out),
+                                commit=summary['commit'], accounts={k: dict(trades=v['trades'], deposit_pct=v['deposit_pct'],
+                                                                             weeks=v.get('weeks')) for k, v in summary['accounts'].items()}),
+                           ensure_ascii=False) + '\n')
+    log(f"готово: {out / 'otchet.md'}")
+
+
+def run_variants(args, home, out, store, start, end, places, log):
+    """--variants: the first variant is the base, the others are compared with it week by week."""
+    spec = json.loads(Path(args.variants).read_text(encoding='utf8'))
+    made = {n: live_settings(home, v.get('set') or {}) for n, v in spec.items()}
+    step = int(args.train_every_h * 3600)
+    times = [start - j * step for j in range(args.warm, 0, -1)] + list(range(start, end, step))
+    blocks = train_variants(times, store, {n: m[0] for n, m in made.items()}, home, out, log)
+    base = next(iter(spec))
+    for n, v in spec.items():
+        if (out / n / 'summary.json').exists():
+            continue
+        args.label = v.get('label') or n
+        sandbox(out / n, home)
+        trade_and_report(out / n, home, blocks[n], store, made[n][0], made[n][1], start, end, args, v.get('set') or {}, places, log)
+    text = '\n\n'.join(compare(out / base, out / n) for n in spec if n != base)
+    (out / 'compare.txt').write_text(text + '\n', encoding='utf8')
+    log('сравнение:\n' + text)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description='Месячная история «Скальп 15»: прогон всей цепочки бота без подглядывания')
     ap.add_argument('--month', default='main', help='main (29.09–29.10), control (30.08–29.09) или ГГГГ-ММ-ДД:ГГГГ-ММ-ДД')
@@ -527,6 +676,7 @@ def main(argv=None):
     ap.add_argument('--cap-min', type=int, default=720, help='без лимита: дальше этой минуты прогон сделку не ведёт')
     ap.add_argument('--from-trainings', default=None,
                     help='папка готового прогона: взять его обучения, считать только торговлю (быстро)')
+    ap.add_argument('--variants', default=None, help='json {имя: {label, set}}: варианты на одних входах, первый = база')
     ap.add_argument('--compare', nargs=2, metavar=('A', 'B'), help='сравнить два готовых прогона по неделям')
     args = ap.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):
@@ -573,6 +723,9 @@ def main(argv=None):
         log('контрольный месяц: каждый лишний взгляд на него делает его менее честным')
     sandbox(out, home)
     store = CutStore(home / 'bars')
+    if args.variants:
+        run_variants(args, home, out, store, start, end, places, log)
+        return 0
     if args.from_trainings:            # the trainings of another run (they do not depend on how trades are held)
         src = Path(args.from_trainings)
         scalp.FOLDER = src / 'models'
@@ -582,42 +735,7 @@ def main(argv=None):
         step = int(args.train_every_h * 3600)
         times = [start - j * step for j in range(args.warm, 0, -1)] + list(range(start, end, step))
         blocks = train_all(times, store, settings, out, log)
-    horizon, limit = (args.hold_limit_min, True) if args.hold_limit_min else (args.cap_min, False)
-    log('выход: ' + (f'закрытие на {horizon}-й минуте' if limit else f'без лимита времени (прогон ведёт сделку до {horizon} мин)'))
-    for j, b in enumerate(blocks):
-        b['t1'] = blocks[j + 1]['t'] if j + 1 < len(blocks) else end
-    models = [load_models(scalp.FOLDER / b['model']) if b.get('model') else dict(entries={}, eval=None, exit=None, gate=None,
-              version=None, entry_versions={}, exit_version=None, eval_version=None) for b in blocks]
-    members = members_of(home, settings, start, end)
-    books = {f'O{d}': Book(f'O{d}', settings.scalp_positions, settings.pause_after_close_s) for d in settings.scalp_days}
-    books['R'] = Book('R', places, settings.pause_after_close_s)
-    for k, b in enumerate(blocks):
-        if b['t1'] <= start:                    # warm-up trainings do not trade
-            continue
-        if b['t'] >= end:
-            continue
-        n = trade_block(k, max(b['t'], start), blocks, models, store, settings, books, members, horizon, limit)
-        log(f'торговля {pc(max(b["t"], start))} – {pc(b["t1"])}: {n} сделок')
-    trades = sorted((x for bk in books.values() for x in bk.trades), key=lambda x: (x['opened'], x['account']))
-    with (out / 'trades.csv').open('w', newline='', encoding='utf8') as f:
-        cols = ['account', 'days', 'symbol', 'side', 'opened', 'opened_pc', 'minutes', 'net_pct', 'reason', 'entry_pred',
-                'eval_pct', 'stop_pct', 'entry_version', 'eval_version', 'exit_version']
-        wr = csv.DictWriter(f, fieldnames=cols)
-        wr.writeheader()
-        for x in trades:
-            wr.writerow(dict(x, opened_pc=pc(x['opened'])))
-    summary = summarize(books, settings, limits, start, end, args.label, args.month, overrides)
-    summary.update(commit=commit_of(), train_every_h=args.train_every_h, real_places=places, folder=str(out),
-                   hold_limit_min=args.hold_limit_min, cap_min=None if limit else horizon)
-    (out / 'summary.json').write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding='utf8')
-    report_md(summary, blocks, out / 'otchet.md')
-    JOURNAL.parent.mkdir(parents=True, exist_ok=True)
-    with JOURNAL.open('a', encoding='utf8') as f:
-        f.write(json.dumps(dict(t=_time.time(), month=args.month, label=args.label, overrides=overrides, folder=str(out),
-                                commit=summary['commit'], accounts={k: dict(trades=v['trades'], deposit_pct=v['deposit_pct'],
-                                                                             weeks=v.get('weeks')) for k, v in summary['accounts'].items()}),
-                           ensure_ascii=False) + '\n')
-    log(f"готово: {out / 'otchet.md'}")
+    trade_and_report(out, home, blocks, store, settings, limits, start, end, args, overrides, places, log)
     return 0
 
 

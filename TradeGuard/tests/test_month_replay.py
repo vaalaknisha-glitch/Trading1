@@ -33,6 +33,38 @@ def test_clock_names_the_training_by_replayed_time():
     assert c.time() > 1_790_000_000 + 1e6
 
 
+def test_shared_entry_reuses_entry_fits_and_never_the_exit_fit(monkeypatch):
+    fits = []
+    monkeypatch.setattr(scalp, 'fit', lambda X, y, names: fits.append(1) or f'model{len(fits)}')
+
+    class FakeData:
+        span = (0, 1)
+
+        def __init__(self, *a):
+            self.made = a
+
+        def training(self, mask, rng, live_min=None):
+            return 'X', np.zeros(5), ['a']
+    monkeypatch.setattr(scalp, 'Data', FakeData)
+    mask = np.array([True, False, True])
+    with mr.SharedEntry() as shared:
+        d1, d2 = (scalp.Data('s', [], None, 0, 9, type('S', (), dict(scalp_every_min=4))) for _ in 'ab')
+        assert d1 is d2
+        got = [scalp.fit(*d1.training(mask, None)) for _ in 'ab']
+        assert got == ['model1', 'model1'] and len(fits) == 1
+        assert scalp.fit('X', np.zeros(5), ['exit']) == 'model2' and scalp.fit('X', np.zeros(5), ['exit']) == 'model3'
+        shared.reset()
+        assert scalp.fit(*d1.training(mask, None)) == 'model4'
+    assert scalp.Data is FakeData
+
+
+def test_clock_frozen_gives_every_variant_the_same_seed():
+    c = mr.Clock()
+    c.frozen = True
+    c.set(1_790_000_000)
+    assert c.time() == 1_790_000_000
+
+
 def test_book_places_one_coin_and_pause():
     b = mr.Book('O7', 2, 900)
     assert b.free(0, 'A')

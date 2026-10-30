@@ -4,12 +4,13 @@ No fixed ATR stop, take, time limit, trailing, spread filter or per-coin loss pa
 stop, the exit AI decides when to close. Kept: break-even at +1R, 15 min pause on a coin after any closed paper trade (owner 27.10),
 one trade per coin, honest fees/slippage/funding.
 """
+import os
 from pathlib import Path
 from typing import Literal
 from pydantic import BaseModel, Field
 
 ROOT = Path(__file__).resolve().parents[2]
-HOME = ROOT / 'data' / 'vivaly'
+HOME = Path(os.environ.get('VIVALY_HOME') or ROOT / 'data' / 'vivaly')    # the env: a replay run from a copy of the code
 PORT = 8800
 
 # Stop distances (% of entry price) the entry AI chooses from. Not a rule: the AI scores every level for every
