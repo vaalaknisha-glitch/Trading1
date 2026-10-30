@@ -7,8 +7,9 @@
 
 ## Запуск
 
-Запускается из `C:\Trading\Vivaly BOT.bat` (задача Windows «TradeGuard-Flow-Recorder», pythonw без окна);
-перезапуск — `Restart-Flow-Recorder.bat`. Сторож поднимает её, если она упала.
+**Выключена 30.10.2026 (решение владельца):** бот (`backend/vivaly`) эти данные не использует — у него свои минутные данные Binance
+(`data/vivaly/bars`: свечи, стакан, ликвидации, премия). `Vivaly BOT.bat` и сторож её больше не запускают, задача Windows
+«TradeGuard-Flow-Recorder» отключается `Install-Restart-Helper.bat`. Включить вручную — `Restart-Flow-Recorder.bat`.
 Повторный запуск защищён блокировкой файла Windows; второй процесс сразу завершается.
 
 В PowerShell из `C:\Trading\TradeGuard`:
