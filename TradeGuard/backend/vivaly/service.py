@@ -101,6 +101,10 @@ class EntryDaysBody(Body):
     days: int = Field(strict=True)
 
 
+class CloseOneBody(Body):
+    symbol: str = Field(max_length=40)
+
+
 class DisconnectBody(Body):
     forget: bool = False
 
@@ -177,6 +181,11 @@ async def real_entry_days(body: EntryDaysBody, request: Request):
 @app.post('/api/real/close_all')
 async def real_close_all(request: Request):
     return await act(request, engine.real.close_all)
+
+
+@app.post('/api/real/close_one')
+async def real_close_one(body: CloseOneBody, request: Request):
+    return await act(request, lambda: engine.real.close_one(body.symbol))
 
 
 @app.post('/api/real/disconnect')

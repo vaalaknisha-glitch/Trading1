@@ -355,6 +355,7 @@ def test_real_buttons_only_from_this_pc():
     assert TestClient(app, base_url='http://evil.example:8800').post('/api/real/arm', json={'on': True}).status_code == 403
     assert c.post('/api/real/entry_days', json={'days': 7}, headers={'Origin': 'https://evil.example'}).status_code == 403
     assert c.post('/api/real/entry_days', json={'days': '7'}).status_code == 422
+    assert c.post('/api/real/close_one', json={'symbol': 'AUSDT'}, headers={'Origin': 'https://evil.example'}).status_code == 403
     pre = c.options('/api/real/arm', headers={'Origin': 'http://127.0.0.1:8790', 'Access-Control-Request-Method': 'POST'})
     assert pre.status_code == 204 and pre.headers['access-control-allow-origin'] == 'http://127.0.0.1:8790'
 
@@ -856,4 +857,22 @@ def test_entry_version_choice_works_while_trading(setup, tmp_path):
             await r.set_entry_days(5)
         assert r.entry_days == 0
         del r.state['positions']['AUSDT']
+    run(go())
+
+
+def test_one_trade_closed_by_its_own_button(setup):
+    """Owner 30.10: one trade closes at market; entries stay on and the other trades are not touched."""
+    r, fake = setup
+
+    async def go():
+        await r.connect('k', 's')
+        await r.arm(True)
+        assert await r.enter('ABCUSDT', 'LONG', 2.0, {})
+        with pytest.raises(LiveError):
+            await r.close_one('XYZUSDT')
+        await r.close_one('ABCUSDT')
+        assert r.armed and r.state['positions'].get('ABCUSDT', {}).get('close_reason', 'MANUAL_CLOSE') == 'MANUAL_CLOSE'
+        assert [c for c in fake.calls if c[0] == 'POST' and c[1] == '/fapi/v1/order'][-1][2]['side'] == 'SELL'
+        kinds = [k for (k,) in r.store.db.execute('SELECT kind FROM events ORDER BY id')]
+        assert 'REAL_CLOSE_ONE' in kinds and 'REAL_CLOSE_ALL' not in kinds and 'REAL_DISARM' not in kinds
     run(go())

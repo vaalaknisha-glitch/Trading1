@@ -265,6 +265,16 @@ class Real:
             self.last_sync = 0
             self.note = 'Все сделки бота закрыты по рынку вашей кнопкой; новые входы остановлены'
 
+    async def close_one(self, symbol):
+        """Owner 30.10: one trade closed at market by its own button in the panel; entries and the other trades go on."""
+        async with self.lock:
+            if not self.client:
+                raise LiveError('CONNECT_KEY_FIRST')
+            if symbol not in self.state['positions']:
+                raise LiveError('POSITION_NOT_FOUND')
+            self.store.event('REAL_CLOSE_ONE', dict(symbol=symbol))
+            await self.close_position(symbol, 'MANUAL_CLOSE')
+
     async def disconnect(self, forget=False):
         async with self.lock:
             self.disarm()
