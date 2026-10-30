@@ -885,24 +885,27 @@ class Engine:
     def real_by_mean(self, have, current):
         """Owner 29.10 (17:52 PC): of the versions scalp_real_pick_days the one whose 48 h check held by the exit AI above
         the F threshold (variants[d]['exit_ai'], the row with above=True) gives more net % per trade after fees. Versions
-        without such trades do not compete; none left or a tie keeps the current pick. Returns (days, why)."""
+        with fewer than Settings.scalp_real_pick_min_trades such trades do not compete (owner 30.10: 4 trades are noise);
+        none left or a tie keeps the current pick. Returns (days, why)."""
         s = self.settings
         pool = [d for d in s.scalp_real_pick_days if d in have] or have
         checks = self.model['meta'].get('variants') or {}
-        means = {}
+        means, counts, need = {}, {}, s.scalp_real_pick_min_trades
         for d in pool:
             v = checks.get(str(d)) or checks.get(d) or {}
             row = next((x for x in v.get('exit_ai') or [] if x.get('above')), None)
-            if row and row.get('trades') and row.get('mean') is not None:
+            counts[d] = int((row or {}).get('trades') or 0)
+            if row and counts[d] >= need and row.get('mean') is not None:
                 means[d] = float(row['mean'])
         keep = current if current in pool else pool[0]
         names = ' / '.join(f'{d}' for d in pool)
         if not means:
-            return keep, f'у версий {names} дн. нет сделок на проверке с ИИ выхода: остаётся прежняя'
+            return keep, f'у версий {names} дн. меньше {need} сделок на проверке с ИИ выхода: остаётся прежняя'
         top = max(means.values())
         leaders = [d for d in pool if means.get(d) == top]
         pick = keep if keep in leaders else leaders[0]
-        text = ', '.join(f'{d} дн. {means[d]:+.2f} %' if d in means else f'{d} дн. нет сделок' for d in pool)
+        text = ', '.join(f'{d} дн. {means[d]:+.2f} % ({counts[d]} сд.)' if d in means
+                         else f'{d} дн. {counts[d]} сд. — мало, нужно от {need}' for d in pool)
         why = f'больше % на сделку после комиссий на проверке {s.scalp_test_hours} ч с ИИ выхода ({text})'
         return pick, why.replace('-', '−')
 
