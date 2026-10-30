@@ -73,7 +73,7 @@ def test_exit_cards_hold_minus_close_with_penalties(tmp_path):
     item = ('XUSDT', np.array([t[1990] + 60]), np.array([1.0]), np.array([1.0]), np.array([0.7]), np.array([0]))
     got = scalp.exit_coin(item, store, span, s, {'btc': None, 'eth': None})
     names, f, state, label, tid, minute, now, hold, stopped = got
-    assert len(minute) == scalp.EXIT_MAX_MIN - 1 and not stopped.any()
+    assert len(minute) == len(scalp.EXIT_STEPS) and not stopped.any()
     early = minute < 10                                  # before the jump: closing misses +2 % -> positive label
     assert (label[early] > 0).all() and np.allclose(label[minute >= 11], 0, atol=1e-4)
     assert np.allclose(state[:, scalp.EXIT_STATE.index('pos_entry_pred')], 0.7)
@@ -150,12 +150,12 @@ def test_test_held_by_the_exit_ai(tmp_path):
     row = int(np.flatnonzero((data.symbol == 'XUSDT') & np.isfinite(data.stop))[10])
     close = scalp.ExitHold(data, Const(-1.0), names, s).trade(row, 1.0, 0.3)
     keep = scalp.ExitHold(data, Const(1.0), names, s).trade(row, 1.0, 0.3)
-    assert close[1] == 5 and keep[1] in range(1, 61)          # closes at minute 5 (owner 29.10: not before) / 60 or stop
-    if keep[1] == 60:
+    assert close[1] == 5 and 1 <= keep[1] <= scalp.EXIT_MAX_MIN   # closes at minute 5 (owner 29.10: not before) / end or stop
+    if keep[1] == scalp.EXIT_MAX_MIN:
         sym_t, raw = store.load('XUSDT', *data.span)
         a = int(data.minute[row])
         entry = raw[a, C['close']]
-        assert np.isclose(keep[0], (raw[a + 60, C['close']] / entry - 1 - s.round_trip_cost()) * 100, atol=1e-3)
+        assert np.isclose(keep[0], (raw[a + scalp.EXIT_MAX_MIN, C['close']] / entry - 1 - s.round_trip_cost()) * 100, atol=1e-3)
     last = int(np.flatnonzero(data.symbol == 'XUSDT')[-5])
     assert scalp.ExitHold(data, Const(1.0), names, s).trade(last, 1.0, 0.3) is None   # its hour is past the test rows
     r = np.flatnonzero((data.symbol == 'XUSDT') & np.isfinite(data.stop))[:300]
@@ -235,7 +235,7 @@ def test_scalp_run_end_to_end(tmp_path, monkeypatch):
         assert all(x['trades'] == 0 or 1 <= x['minutes'] <= scalp.EXIT_MAX_MIN for x in rows)
     assert r['exit_penalty']['held_loss'] == 1.0
     # owner 30.10: the evaluator: the exit AI learns only its own trades, the wider candidates get evaluator cards
-    assert r['exit_cards']['candidates'] >= r['exit_cards']['trades'] and r['evaluator']['floor'] == -0.4
+    assert r['exit_cards']['candidates'] >= r['exit_cards']['trades'] and r['evaluator']['floor'] == -0.6
     # owner 29.10: the B versions (+ order book) on their own exam (last 12 h here), held by the same exit AI
     assert set(r['book_variants']) == {1, 2} and r['book_since'] >= int(t[-1]) - 2 * 86400
     for d in (1, 2):
@@ -527,17 +527,17 @@ def test_engine_scalp_round_and_exit(tmp_path):
     assert set(book) == {'AUSDT', 'BUSDT'} and book['AUSDT']['exit_ai_pct'] == 0.2 and 'exit_ai_pct' not in book['BUSDT']
     e.rings['BUSDT'] = None
     ex.value = -0.1
-    book['BUSDT']['decision']['t'] = t0 - 3600          # an hour old: closed whatever the AI says
+    book['BUSDT']['decision']['t'] = t0 - 3780          # owner 30.10: 65 minutes old closes by the exit AI only, no time limit
     asyncio.run(e.exits(t0 + 120))
     closed = {t['symbol']: t['reason'] for t in paper.store.trades('S7')}
     # owner 29.10: the exit AI may close from minute 5 only: A (minute 2, below 0) is kept, its prediction shown
-    assert set(book) == {'AUSDT'} and book['AUSDT']['exit_ai_pct'] == -0.1 and closed == {'BUSDT': 'TIME_60'}
+    assert set(book) == {'AUSDT'} and book['AUSDT']['exit_ai_pct'] == -0.1 and closed == {'BUSDT': 'AI_EXIT'}
     now[0] = t0 + 300
     for q in quotes.values():
         q['t'] = now[0]
     asyncio.run(e.exits(t0 + 300))
     closed = {t['symbol']: t['reason'] for t in paper.store.trades('S7')}
-    assert not book and closed == {'AUSDT': 'AI_EXIT', 'BUSDT': 'TIME_60'}
+    assert not book and closed == {'AUSDT': 'AI_EXIT', 'BUSDT': 'AI_EXIT'}
     assert not paper.positions['S14']
 
 
@@ -758,15 +758,69 @@ def test_evaluator_rows_are_signed_by_the_trade():
 
 
 def test_exit_outcome_first_close_from_minute_5_else_hold():
+    cards = dict(trade=np.array([1, 1, 1, 2, 2, 2, 3]), minute=np.array([6, 4, 5, 4, 5, 6, 7]),
+                 now=np.array([0.3, 0.1, 0.2, 1.0, 2.0, 3.0, 9.0], np.float32), hold=np.full(7, -1.5, np.float32))
+    got = scalp.exit_outcome(cards, np.array([-1, -1, 1, 1, 1, 1, np.nan], np.float32))
+    assert np.isclose(got[1], 0.3) and np.isclose(got[2], -1.5) and 3 not in got     # minute 4 does not count; no model
+
+
+def test_exit_oof_trades_learn_what_the_evaluator_passes():
+    class Eval:
+        def predict(self, x, num_threads=1):
+            return x[:, -1]                                                         # its score = the entry prediction
+
+    class Data:
+        names = scalp.EVAL_FEATURES
+        matrix = np.zeros((3, len(names)), np.float32)
+        stop = np.ones(3, np.float32)
+
+    s = Settings()
+    c = dict(row=np.arange(3), side=np.ones(3), pred=np.array([0.3, -0.2, -0.7]))
+    Data.time, Data.symbol = np.array([60.0, 120.0, 180.0]), np.array(['A', 'B', 'C'])
+    got = scalp.eval_trades(Data, {7: ({}, {}, c)}, Eval(), s)
+    assert list(got['row']) == [0]                                                   # -0.2 not passed, -0.7 below the floor
+
+
+def test_exit_gate_rows_and_champion():
+    names = ['x'] + scalp.EVAL_FEATURES
+    f = np.zeros((2, len(names)), np.float32)
+    f[:, names.index('m5_ret_3')] = 0.02
+    state = np.zeros((2, len(scalp.EXIT_STATE)), np.float32)
+    state[:, scalp.EXIT_STATE.index('pos_side')] = [1, -1]
+    x = scalp.exit_gate_rows(names, f, state, [-0.1, -0.2])
+    assert x.shape == (2, len(scalp.EXIT_GATE_NAMES)) and np.allclose(x[:, scalp.EXIT_GATE_NAMES.index('m5_ret_3')], [0.02, -0.02])
+    assert np.allclose(x[:, -1], [-0.1, -0.2]) and scalp.exit_gate_rows(['x'], f, state, [0, 0]) is None
+    s = Settings()
+    run = lambda n, ai, h: dict(trades=n, ai=ai, halves=h)
+    plain = run(30, 0.2, [0.2, 0.2])
+    assert scalp.exit_gate_champion(run(30, 0.4, [0.3, 0.3]), None, plain, s)[0] is False
+    assert scalp.exit_gate_champion(run(30, 0.29, [0.3, 0.3]), None, plain, s)[0] is True    # below +0.1
+    assert scalp.exit_gate_champion(run(30, 0.4, [0.1, 0.7]), None, plain, s)[0] is True     # one half worse
+    assert scalp.exit_gate_champion(run(9, 0.9, [1, 1]), None, plain, s)[0] is True          # below 5 trades a day
+    assert scalp.exit_gate_champion(run(30, 0.4, [0.3, 0.3]), run(30, 0.35, [0.3, 0.3]), plain, s)[0] is True
+
+
+def test_exit_check_gate_holds_a_close_on():
     class Exit:
         def predict(self, x, num_threads=1):
-            return x[:, -1]
+            return np.full(len(x), -1.0)
 
-    cards = dict(names=['f'], features=np.zeros((6, 1), np.float32), trade=np.array([1, 1, 1, 2, 2, 2]),
-                 minute=np.array([6, 4, 5, 4, 5, 6]), now=np.array([0.3, 0.1, 0.2, 1.0, 2.0, 3.0], np.float32),
-                 hold=np.full(6, -1.5, np.float32), state=np.array([-1, -1, 1, 1, 1, 1], np.float32)[:, None])
-    got = scalp.exit_outcome(cards, Exit(), ['f', 'p'])
-    assert np.isclose(got[1], 0.3) and np.isclose(got[2], -1.5)        # minute 4 does not count; never closed: held
+    class Gate:
+        def predict(self, x, num_threads=1):
+            return np.where(x[:, scalp.EXIT_GATE_NAMES.index('pos_minutes')] >= 8, -1.0, 1.0)   # holds on until minute 8
+
+    names = scalp.EVAL_FEATURES
+    n = len(scalp.EVAL_FEATURES)
+    minute = np.array([5, 6, 7, 8, 9])
+    state = np.zeros((5, len(scalp.EXIT_STATE)), np.float32)
+    state[:, scalp.EXIT_STATE.index('pos_minutes')] = minute
+    state[:, scalp.EXIT_STATE.index('pos_side')] = 1
+    cards = dict(names=names, features=np.zeros((5, n), np.float32), state=state, trade=np.zeros(5, int), minute=minute,
+                 now=np.array([0.5, 0.6, 0.7, 0.8, 0.9], np.float32), hold=np.full(5, -2.0, np.float32))
+    booster, model_names = Exit(), names + scalp.EXIT_STATE
+    assert np.isclose(scalp.exit_check(cards, booster, model_names)['ai'], 0.5)
+    got = scalp.exit_check(cards, booster, model_names, Gate())
+    assert np.isclose(got['ai'], 0.8) and got['minutes'] == 8
 
 
 def test_evaluator_champion_rule():
@@ -806,7 +860,7 @@ def test_enter_eval_takes_what_the_evaluator_expects_above_zero(tmp_path):
     names = scalp.EVAL_FEATURES
     m = np.ones((4, len(names)), np.float32)
     m[:, 0] = [0.01, 0.01, -0.01, 0.05]
-    pred = np.array([[-0.1, -0.3], [-0.3, -0.1], [-0.2, -0.3], [-0.5, -0.6]])        # D below the floor -0.4
+    pred = np.array([[-0.1, -0.3], [-0.3, -0.1], [-0.2, -0.3], [-0.7, -0.8]])        # D below the floor -0.6
     now = 1000.0
     e.feed = SimpleNamespace(quotes={c: dict(t=now, bid=10.0, ask=10.0) for c in coins})
     opened = []
