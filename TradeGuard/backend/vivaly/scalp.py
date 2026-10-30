@@ -274,7 +274,8 @@ class Data:
         rows = np.flatnonzero(mask & np.isfinite(self.stop))
         # owner 29.10 (memory): the same rows and numbers as before without the full copies (matrix[rows] of up to 1M
         # rows for train.select, then per side a full-width copy, hstack and vstack: ~15 GB peak). select draws its
-        # sample with the same rng call here, so it picks the same features.
+        # sample with the same rng call here, so it picks the same features. Owner 30.10 (memory): X is not copied at
+        # all (TrainRows); the copy was over half of the training's peak (~6 of ~11 GB on the 30 days).
         probe = rows
         if len(rows) > SELECT_SAMPLE:
             probe = rows[np.sort(rng.choice(len(rows), size=SELECT_SAMPLE, replace=False))]
@@ -286,20 +287,42 @@ class Data:
             ok = np.isfinite(y)
             sides.append((rows[ok], sign))
             ys.append(y[ok])
-        X = np.empty((sum(len(r) for r, _ in sides), len(cols) + len(ENTRY_EXTRA)), np.float32)
-        a = 0
-        for r, sign in sides:
-            for b in range(0, len(r), COPY_ROWS):
-                piece = r[b:b + COPY_ROWS]
-                X[a:a + len(piece), :len(cols)] = self.matrix[np.ix_(piece, cols)]
-                X[a:a + len(piece), len(cols)] = sign
-                X[a:a + len(piece), len(cols) + 1] = self.stop[piece]
-                a += len(piece)
+        X = TrainRows(self.matrix, self.stop, sides, cols)
         return X, np.clip(np.concatenate(ys), *LABEL_CLIP), use + ENTRY_EXTRA
+
+
+class TrainRows:
+    """The training rows of Data.training as LightGBM reads them, without a copy of them in memory: it takes its sample
+    row by row, then bins the rows in pieces of batch_size (a lightgbm.Sequence, fit registers it: this module loads in
+    the coin_map processes, which do not need lightgbm). rows[i]: the columns `cols` of matrix + ENTRY_EXTRA."""
+    batch_size = COPY_ROWS
+
+    def __init__(self, matrix, stop, sides, cols):
+        self.matrix, self.stop, self.cols = matrix, stop, cols
+        self.rows = np.concatenate([r for r, _ in sides])
+        self.sign = np.concatenate([np.full(len(r), sign, np.float32) for r, sign in sides])
+
+    def __len__(self):
+        return len(self.rows)
+
+    def __getitem__(self, i):
+        if isinstance(i, (int, np.integer)):
+            r, n = self.rows[i], len(self.cols)
+            row = np.empty(n + len(ENTRY_EXTRA), np.float64)         # its sample: doubles
+            row[:n] = self.matrix[r].take(self.cols)
+            row[n], row[n + 1] = self.sign[i], self.stop[r]
+            return row
+        r = self.rows[i]
+        out = np.empty((len(r), len(self.cols) + len(ENTRY_EXTRA)), np.float32)
+        out[:, :len(self.cols)] = self.matrix[np.ix_(r, self.cols)]
+        out[:, len(self.cols)] = self.sign[i]
+        out[:, len(self.cols) + 1] = self.stop[r]
+        return out
 
 
 def fit(X, y, names):
     import lightgbm as lgb
+    lgb.Sequence.register(TrainRows)
     ds = lgb.Dataset(X, y, feature_name=list(names), free_raw_data=True)
     return lgb.train({**PARAMS, 'num_threads': train.threads()}, ds, num_boost_round=ROUNDS)
 
@@ -324,7 +347,7 @@ def predict(booster, model_names, names, matrix, stop, rows=None):
             base = matrix[np.ix_(np.asarray(rows[a:a + PREDICT_ROWS]), np.asarray(cols))]
         st = stop[a:a + PREDICT_ROWS]
         out.append(np.column_stack([booster.predict(np.hstack([base, np.full_like(st, sign), st]),
-                                                    num_threads=train.threads()) for _, sign in SIDES]))
+                                                    num_threads=train.threads(len(st))) for _, sign in SIDES]))
         del base
     return np.vstack(out)
 
@@ -473,8 +496,15 @@ def exit_cards(data, trades, settings):
         return None
     names = parts[0][0]
     keys = ('features', 'state', 'label', 'trade', 'minute', 'now', 'hold', 'stopped')
-    out = {k: np.concatenate([p[j + 1] for p in parts]) if k != 'features' else np.vstack([p[1] for p in parts])
-           for j, k in enumerate(keys)}
+    out = {k: np.concatenate([p[j + 1] for p in parts]) for j, k in enumerate(keys) if k != 'features'}
+    # owner 30.10 (memory): each coin's features freed as they are copied (np.vstack held both, twice the cards)
+    out['features'] = np.empty((len(out['label']), parts[0][1].shape[1]), parts[0][1].dtype)
+    a = 0
+    while parts:
+        f = parts.pop(0)[1]
+        out['features'][a:a + len(f)] = f
+        a += len(f)
+        del f
     out['names'] = names
     return out
 
@@ -680,11 +710,11 @@ class ExitHold:
                                      np.full(len(k), pred), np.full(len(k), sign), np.full(len(k), stop),
                                      (clo[k - 1] + frac) * 100])
             p = self.booster.predict(np.hstack([d.matrix[rr[pos[:len(k)]]][:, self.cols], state]),
-                                     num_threads=train.threads())
+                                     num_threads=train.threads(len(k)))
             close = (p < 0) & (k >= EXIT_MIN_CLOSE_MIN)
             if self.gate is not None and close.any():
                 c = np.flatnonzero(close)
-                score = exit_gate_score(self.gate, d.names, d.matrix[rr[pos[:len(k)]][c]], state[c], p[c], train.threads())
+                score = exit_gate_score(self.gate, d.names, d.matrix[rr[pos[:len(k)]][c]], state[c], p[c], train.threads(len(c)))
                 if score is not None:
                     close[c] = score <= 0
             hit = np.flatnonzero(close)

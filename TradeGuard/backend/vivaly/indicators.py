@@ -1,6 +1,7 @@
 """Vectorized causal indicators on 1-D numpy arrays (value at i uses data up to i only)."""
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
+from scipy.ndimage import maximum_filter1d
 from scipy.signal import lfilter
 
 NAN = np.nan
@@ -66,11 +67,20 @@ def _window(x, n, fn):
 
 
 def rmax(x, n):
-    return _window(x, n, np.max)
+    """Highest of the last n values, NaN when one of them is NaN. In O(len): owner 30.10 (CPU), ~40 % of the feature
+    time was rmax / rmin over every minute of the ring, in the live round of every coin every minute."""
+    x = np.asarray(x, dtype=np.float64)
+    out = np.full_like(x, NAN)
+    if len(x) >= n:
+        bad = np.isnan(x)
+        m = maximum_filter1d(np.where(bad, -np.inf, x), n, origin=(n - 1) // 2)
+        m[rsum(bad, n) > 0] = NAN
+        out[n - 1:] = m[n - 1:]
+    return out
 
 
 def rmin(x, n):
-    return _window(x, n, np.min)
+    return -rmax(-np.asarray(x, dtype=np.float64), n)
 
 
 def rargmax_age(x, n):
