@@ -218,8 +218,12 @@ class Settings(BaseModel):
     # scalp_champion_entry_min_per_day trades a day on the test and a total % of deposit over all test trades at least
     # scalp_champion_deposit_step above the working model's (a working model below that many trades counts as none), and
     # above it in both halves of the test. K+ stays on the panels as information.
+    # Owner 30.10 (14:35 PC): with the evaluator on, these numbers come from the trades an O account would take on the test
+    # (scalp.eval_hold: the working evaluator's and exit AI's checking models, both models of the comparison by the same
+    # pair) and the minimum is scalp_champion_held_min_trades trades of the version. Without such a pair: the 15-minute test.
     scalp_champion_entry_rule: Literal['deposit', 'k_plus', 'full'] = 'deposit'
     scalp_champion_deposit_step: float = Field(0.1, ge=0)
+    scalp_champion_held_min_trades: int = Field(10, ge=1)
     scalp_champion_k_plus_step: float = Field(0.01, ge=0)
     # Owner 30.10: the models no longer learn the 1-minute candles (train.MINUTE_BARS). True = a working entry or exit
     # model that still uses them counts as none: the first new model with enough check trades (entry: the
