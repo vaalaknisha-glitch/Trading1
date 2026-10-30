@@ -356,6 +356,7 @@ def test_real_buttons_only_from_this_pc():
     assert c.post('/api/real/entry_days', json={'days': 7}, headers={'Origin': 'https://evil.example'}).status_code == 403
     assert c.post('/api/real/entry_days', json={'days': '7'}).status_code == 422
     assert c.post('/api/real/close_one', json={'symbol': 'AUSDT'}, headers={'Origin': 'https://evil.example'}).status_code == 403
+    assert c.post('/api/training/pause', json={'on': True}, headers={'Origin': 'https://evil.example'}).status_code == 403
     pre = c.options('/api/real/arm', headers={'Origin': 'http://127.0.0.1:8790', 'Access-Control-Request-Method': 'POST'})
     assert pre.status_code == 204 and pre.headers['access-control-allow-origin'] == 'http://127.0.0.1:8790'
 

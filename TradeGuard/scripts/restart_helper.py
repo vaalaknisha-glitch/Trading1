@@ -238,6 +238,8 @@ class Watchdog:
         done = now - max(finished)
         if (VIVALY_HOME / "pause.flag").exists():     # Pause-Vivaly.bat: no training on purpose
             self.note("training", "пауза (Pause-Vivaly.bat): обучение и новые сделки выключены")
+        elif (VIVALY_HOME / "train_pause.flag").exists():     # panel «Пауза обучения» (30.10): trading goes on
+            self.note("training", "пауза обучения (кнопка в пульте): сделки идут, обучение выключено")
         elif (VIVALY_HOME / "train.lock").exists():
             self.note("training", "ok")
         else:
