@@ -214,7 +214,12 @@ class Settings(BaseModel):
     # scalp_champion_entry_min_per_day trades a day on the test and a mean K+ at least scalp_champion_k_plus_step above
     # the working model's; the +scalp_champion_margin_pct % per trade and K- are no longer asked (they stay for the exit
     # AI). A working model below that many trades counts as none. 'full' = the rule before (bars, relative K, money).
-    scalp_champion_entry_rule: Literal['k_plus', 'full'] = 'k_plus'
+    # Owner 30.10 (14:07 PC): 'deposit' = a new entry model replaces the working one with at least
+    # scalp_champion_entry_min_per_day trades a day on the test and a total % of deposit over all test trades at least
+    # scalp_champion_deposit_step above the working model's (a working model below that many trades counts as none), and
+    # above it in both halves of the test. K+ stays on the panels as information.
+    scalp_champion_entry_rule: Literal['deposit', 'k_plus', 'full'] = 'deposit'
+    scalp_champion_deposit_step: float = Field(0.1, ge=0)
     scalp_champion_k_plus_step: float = Field(0.01, ge=0)
     # Owner 30.10: the models no longer learn the 1-minute candles (train.MINUTE_BARS). True = a working entry or exit
     # model that still uses them counts as none: the first new model with enough check trades (entry: the
@@ -238,14 +243,15 @@ class Settings(BaseModel):
     # real result under the exit AI, takes those it expects above scalp_eval_min_pct net. Accounts O7 / O14 / O30 replace
     # S and F (their trades are archived in vivaly.sqlite). Real keeps its own rule (scalp_real_*) until the owner moves it.
     # A new evaluator replaces the working one with at least scalp_eval_min_trades check trades (all versions together) and
-    # scalp_champion_margin_pct % per trade more; a working one below that many trades counts as none.
+    # scalp_champion_deposit_step % of deposit more in total and in both halves of the check; a working one below that many
+    # trades counts as none.
     scalp_eval: bool = True
     scalp_eval_floor_pct: float = -0.4
     scalp_eval_min_pct: float = 0.0
     scalp_eval_deposit: float = Field(500.0, gt=0)
     scalp_eval_min_trades: int = Field(20, ge=1)
     # Owner 30.10 (13:53 PC): safeguards of the champion rule, entry and exit AI. Halves: the new model must also be better
-    # in each 24 h half of the 48 h check (entry: mean K+, exit: mean net %; the full check keeps its own bars). Rollback:
+    # in each 24 h half of the 48 h check (entry: total % of deposit, exit: mean net %; the full check keeps its own bars). Rollback:
     # the model a new one replaced trades on in the background, paper accounts PE<d> (previous entry model) and PX<d>
     # (the same entries, previous exit AI), hidden on the panels. Once both sides have scalp_rollback_trades trades, the
     # next training compares them: the new one worse by scalp_rollback_margin_pct % per trade or more goes back, else the

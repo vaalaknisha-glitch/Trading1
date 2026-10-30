@@ -39,7 +39,7 @@ and F. Its cards are the candidates of the last EXIT_DAYS days, predicted by ent
 the label is the net % of the trade after fees, held like the bot holds it by an exit AI that did not see its half.
 It sees the entry prediction, side, stop and the formation (EVAL_*: where the price came from, its place in the range,
 volume, volatility, BTC, funding), signed in the trade's direction. Entry when it expects more than scalp_eval_min_pct.
-Its champion rule: Settings.scalp_eval_min_trades and scalp_champion_margin_pct on the 48 h check (eval_champion).
+Its champion rule: Settings.scalp_eval_min_trades and scalp_champion_deposit_step on the 48 h check (eval_champion).
 
 Safeguards of the champion rule (owner 30.10): halves_better (a new model must win each 24 h half of the check too) and
 rollback (prev_models, rollback_verdict: the replaced model trades on in the background, accounts PE / PX, and comes back
@@ -382,8 +382,7 @@ def entry_check(data, model, names, test, settings, threshold=None, hours=None):
                top100=summary(net[ok][np.argsort(-best[ok])[:100]], days, settings)['mean'])
     # owner 30.10: the check's two halves (scalp_champion_halves)
     late = data.time[rows][tk] >= (data.time[rows].min() + data.time[rows].max()) / 2 if len(rows) else np.empty(0, bool)
-    res['halves'] = [dict(trades=int(h.sum()), k_plus=k_coefs(best_pt[tk][h], worst_pt[tk][h], data.stop[rows][tk][h], settings)[1])
-                     for h in (~late, late)]
+    res['halves'] = [summary(net[tk][h], days / 2, settings)['deposit_pct'] if h.any() else None for h in (~late, late)]
     trades = dict(row=rows[tk], side=np.where(side[tk] == 'LONG', 1.0, -1.0), pred=best[tk])
     cand = dict(row=rows[ok], side=np.where(side[ok] == 'LONG', 1.0, -1.0), pred=best[ok])
     return res, trades, cand
@@ -639,6 +638,10 @@ def exit_hold_check(hold, data, cand, settings, threshold, above, hours=None, va
                       settings, threshold, above)
     res = summary([got[i][0] for i in taken], (hours or settings.scalp_test_hours) / 24, settings)
     if len(taken):
+        t = data.time[cand['row']]
+        late = t[taken] >= (t.min() + t.max()) / 2                  # owner 30.10: the two halves of the check
+        nets = np.array([got[i][0] for i in taken])
+        res['halves'] = [summary(nets[h], 1.0, settings)['deposit_pct'] if h.any() else 0.0 for h in (~late, late)]
         res.update(minutes=round(float(np.median([got[i][1] for i in taken])), 1),
                    ai_closed=int(sum(got[i][1] < EXIT_MAX_MIN for i in taken)))
     res.update(threshold=threshold, above=above, hold='exit_ai')
@@ -764,8 +767,9 @@ def eval_score(booster, names, matrix, rows, sign, stop, pred, threads=1):
 
 def eval_check(booster, data, checks, hold, settings):
     """The 48 h check of an evaluator (booster; None: all candidates from scalp_eval_floor_pct, no evaluator): every version
-    trades its candidates like the bot, held by the exit AI. dict(trades, mean, total, variants) or None (no features)."""
-    variants, total, trades = {}, 0.0, 0
+    trades its candidates like the bot, held by the exit AI. dict(trades, mean, total, deposit_pct, halves, variants) or None (no
+    features)."""
+    variants, total, trades, deposit, halves = {}, 0.0, 0, 0.0, [0.0, 0.0]
     for d, (_, _, cand) in checks.items():
         rows = np.flatnonzero(cand['pred'] >= settings.scalp_eval_floor_pct)
         value = np.full(len(cand['pred']), -np.inf)
@@ -784,13 +788,16 @@ def eval_check(booster, data, checks, hold, settings):
         variants[d] = res
         trades += res['trades']
         total += res['total']
-    return dict(trades=trades, mean=round(total / trades, 4) if trades else None, total=round(total, 3), variants=variants)
+        deposit += res['deposit_pct']
+        halves = [a + b for a, b in zip(halves, res.get('halves') or (0.0, 0.0))]
+    return dict(trades=trades, mean=round(total / trades, 4) if trades else None, total=round(total, 3),
+                deposit_pct=round(deposit, 3), halves=[round(h, 3) for h in halves], variants=variants)
 
 
 def eval_champion(new, old, settings):
     """Owner 30.10: does the fresh evaluator replace the working one? new / old: eval_check of their checking models on the
     same 48 h (old None: no working evaluator or it cannot count them). (keep_old, why)."""
-    need, margin = settings.scalp_eval_min_trades, settings.scalp_champion_margin_pct
+    need, step = settings.scalp_eval_min_trades, settings.scalp_champion_deposit_step
     if not (new or {}).get('trades'):
         return old is not None, 'у нового нет сделок на проверке' + (': остаётся действующий' if old else '')
     if old is None:
@@ -799,9 +806,12 @@ def eval_champion(new, old, settings):
         return True, f"у нового {new['trades']} сделок, нужно от {need}: остаётся действующий"
     if old['trades'] < need:
         return False, f"у действующего {old['trades']} сделок, нужно от {need}: новый"
-    if round(new['mean'] - old['mean'], 6) >= margin:
-        return False, f"новый лучше на {new['mean'] - old['mean']:.2f} % на сделку"
-    return True, f"новый не лучше на {margin:g} % ({new['mean'] - old['mean']:+.2f} %): остаётся действующий"
+    gain = new['deposit_pct'] - old['deposit_pct']
+    if round(gain, 6) < step:
+        return True, f"новый не лучше на {step:g} % депозита ({gain:+.2f} %): остаётся действующий"
+    if settings.scalp_champion_halves and not halves_better(new.get('halves'), old.get('halves')):
+        return True, f"новый не лучше в обеих половинах проверки ({new.get('halves')} против {old.get('halves')}): остаётся действующий"
+    return False, f"новый лучше на {gain:.2f} % депозита за проверку"
 
 
 def eval_step(data, tdata, trades, cards, checks, hold, champ, settings, rng, test_start):
@@ -1017,14 +1027,20 @@ def champion_pick(new, old, settings, hours, minute=False):
         return True, f'у новой {nt} сделок, нужно от {need:g}: остаётся прежняя'
     if minute:
         return False, 'прежняя модель на минутных свечах, у новой хватает сделок: новая'
+    if settings.scalp_champion_entry_rule == 'deposit':
+        nd, od, step = new.get('deposit_pct'), old.get('deposit_pct'), settings.scalp_champion_deposit_step
+        if (old.get('trades') or 0) < need or od is None:
+            return False, f"у прежней {old.get('trades') or 0} сделок, нужно от {need:g}: новая"
+        if nd is None or nd < od + step - 1e-9:
+            return True, f'у новой {nd} % депозита, у прежней {od} % (нужно выше на {step:g}): остаётся прежняя'
+        if settings.scalp_champion_halves and not halves_better(new.get('halves'), old.get('halves')):
+            return True, f"новая не лучше в обеих половинах проверки ({new.get('halves')} против {old.get('halves')}): остаётся прежняя"
+        return False, f'у новой {nd} % депозита, у прежней {od} % (нужно выше на {step:g}): новая'
     if settings.scalp_champion_entry_rule == 'k_plus':
         kp, okp, step = new.get('k_plus'), old.get('k_plus'), settings.scalp_champion_k_plus_step
         if (old.get('trades') or 0) < need or okp is None:
             return False, f"у прежней {old.get('trades') or 0} сделок, нужно от {need:g}: новая"
         if kp is not None and kp >= okp + step - 1e-9:
-            nh, oh = [[h.get('k_plus') for h in (r.get('halves') or [])] for r in (new, old)]
-            if settings.scalp_champion_halves and not halves_better(nh, oh):
-                return True, f'новая не лучше в обеих половинах проверки (K+ {nh} против {oh}): остаётся прежняя'
             return False, f'у новой K+ {kp}, у прежней {okp} (нужно выше на {step:g}): новая'
         return True, f'у новой K+ {kp if kp is not None else "—"}, у прежней {okp} (нужно выше на {step:g}): остаётся прежняя'
     km, kp = new.get('k_minus'), new.get('k_plus')

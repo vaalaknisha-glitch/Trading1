@@ -347,7 +347,7 @@ def test_champion_k_relative_owner_29_10_0022():
 def test_champion_k_plus_only_owner_30_10():
     """Owner 30.10 (02:05 PC, audit C-2): a new entry model replaces the working one with 20+ trades in 48 h and a mean
     K+ at least 0.01 above it; the money margin and K- are not asked any more; a working model below 20 trades is none."""
-    s = Settings()
+    s = Settings(scalp_champion_entry_rule='k_plus')
     assert s.scalp_champion_entry_rule == 'k_plus' and s.scalp_champion_k_plus_step == 0.01
     old = dict(trades=65, mean=0.12, k_minus=0.30, k_plus=0.20)
     pick = lambda **kw: scalp.champion_pick(dict(dict(trades=20, mean=-0.5, k_minus=0.9, k_plus=0.21), **kw), old, s, 48)[0]
@@ -371,7 +371,7 @@ def test_minute_candles_out_owner_30_10(monkeypatch):
     names = ['m1_ret_1', 'm1_atr_14', 'm5_ret_1', 'm15_atr_14', 'rv_1440', 'day_ret']
     use = train.select(names, np.ones((10, len(names)), np.float32), np.random.default_rng(0))
     assert use == ['m5_ret_1', 'm15_atr_14', 'day_ret']
-    s = Settings()
+    s = Settings(scalp_champion_entry_rule='k_plus')
     assert s.scalp_champion_replace_minute
     old = dict(trades=65, mean=0.12, k_plus=0.50)
     new = dict(trades=20, mean=-0.1, k_plus=0.21)
@@ -771,13 +771,15 @@ def test_exit_outcome_first_close_from_minute_5_else_hold():
 
 def test_evaluator_champion_rule():
     s = Settings()
-    new = lambda n, m: dict(trades=n, mean=m)
+    new = lambda n, dep, h=(9.0, 9.0): dict(trades=n, mean=0.1, deposit_pct=dep, halves=list(h))
+    old = dict(trades=30, mean=0.2, deposit_pct=1.0, halves=[0.5, 0.5])
     assert scalp.eval_champion(new(25, 0.1), None, s)[0] is False                # none in work: the new one
-    assert scalp.eval_champion(new(0, None), None, s)[0] is False                # nothing better to keep
-    assert scalp.eval_champion(new(19, 2.0), new(30, 0.1), s)[0] is True         # below 20 trades
-    assert scalp.eval_champion(new(20, 0.2), new(5, 1.0), s)[0] is False         # a working one below 20 counts as none
-    assert scalp.eval_champion(new(20, 0.3), new(30, 0.2), s)[0] is False        # +0.1 % per trade passes
-    assert scalp.eval_champion(new(20, 0.29), new(30, 0.2), s)[0] is True
+    assert scalp.eval_champion(dict(trades=0), None, s)[0] is False              # nothing better to keep
+    assert scalp.eval_champion(new(19, 9.0), old, s)[0] is True                  # below 20 trades
+    assert scalp.eval_champion(new(20, 0.2), dict(old, trades=5), s)[0] is False  # a working one below 20 counts as none
+    assert scalp.eval_champion(new(20, 1.1, (0.6, 0.5001)), old, s)[0] is False  # +0.1 % of deposit in both halves passes
+    assert scalp.eval_champion(new(20, 1.09), old, s)[0] is True
+    assert scalp.eval_champion(new(20, 2.0, (2.0, 0.0)), old, s)[0] is True      # one half is not better
 
 
 def test_accounts_o_replace_s_and_f(tmp_path):
@@ -816,15 +818,18 @@ def test_enter_eval_takes_what_the_evaluator_expects_above_zero(tmp_path):
     assert e.enter_eval(coins, names, m, np.full(4, 2.0), np.ones(4, bool), {7: pred}, dict(t=now - 1), now, [], {})['7']['candidates'] == 3
 
 
-def test_new_model_must_win_both_halves():
+def test_new_entry_model_by_deposit_and_both_halves():
     s = Settings()
-    old = dict(trades=30, mean=0.1, k_plus=0.2, halves=[dict(k_plus=0.2), dict(k_plus=0.2)])
-    new = lambda a, b: dict(trades=30, mean=0.1, k_plus=0.25, halves=[dict(k_plus=a), dict(k_plus=b)])
-    assert scalp.champion_pick(new(0.21, 0.29), old, s, 48)[0] is False
-    keep, why = scalp.champion_pick(new(0.19, 0.31), old, s, 48)
-    assert keep is True and 'половинах' in why
-    assert scalp.champion_pick(new(None, 0.5), old, s, 48)[0] is True                # no trades in a half loses
-    assert scalp.champion_pick(new(0.19, 0.31), old, Settings(scalp_champion_halves=False), 48)[0] is False
+    old = dict(trades=30, mean=0.1, k_plus=0.9, deposit_pct=2.0, halves=[1.0, 1.0])
+    new = lambda dep, a, b, n=30: dict(trades=n, mean=0.1, k_plus=0.1, deposit_pct=dep, halves=[a, b])
+    assert scalp.champion_pick(new(2.1, 1.05, 1.05), old, s, 48)[0] is False        # K+ does not count any more
+    assert scalp.champion_pick(new(2.09, 1.05, 1.04), old, s, 48)[0] is True         # below +0.1
+    keep, why = scalp.champion_pick(new(3.0, 0.9, 2.1), old, s, 48)
+    assert keep is True and 'половинах' in why                                       # worse in one half
+    assert scalp.champion_pick(new(3.0, None, 3.0), old, s, 48)[0] is True           # no trades in a half loses
+    assert scalp.champion_pick(new(3.0, 0.9, 2.1), old, Settings(scalp_champion_halves=False), 48)[0] is False
+    assert scalp.champion_pick(new(9.0, 4.0, 5.0, 19), old, s, 48)[0] is True        # below 20 trades
+    assert scalp.champion_pick(new(0.5, 0.2, 0.3), dict(old, trades=5), s, 48)[0] is False   # a thin champion counts as none
     assert scalp.halves_better([0.1, 0.2], [None, 0.1]) and scalp.halves_better(None, [1, 1])
     assert not scalp.halves_better([0.1, 0.1], [0.1, 0.0])
 
