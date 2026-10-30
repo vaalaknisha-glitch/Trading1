@@ -5,6 +5,8 @@ A row describes the market right after minute i closed (times[i] + 60 s).
 Groups: per timeframe 1m/5m/15m/1h/4h (trend, momentum, volatility, volume, taker flow, structure, candle),
 order book and resting limit volume, funding / premium / open interest / long-short / liquidations,
 volume profile, day levels, time, BTC/ETH and the coin against them, levels / round numbers / volume / sessions (lv_). Cross-coin ranks: cross_section().
+Owner 30.10: the 1m group (m1_) and the few features built from single 1-minute candles are still computed, but no model
+learns them any more (train.MINUTE_BARS, train.select).
 """
 import math
 import warnings
