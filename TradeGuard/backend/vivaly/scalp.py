@@ -859,19 +859,21 @@ def exit_gate_fit(cards, oof, mask, rng):
 
 
 def exit_gate_champion(new, ref, plain, settings):
-    """Owner 30.10: does the fresh exit evaluator replace ref (the working one on the check), or the plain exit AI (plain,
-    ref None)? The exit AI's rule. (keep_old, why)."""
-    base = ref or plain
-    what = 'действующий оценщик выхода' if ref else 'ИИ выхода без оценщика'
+    """Owner 30.10: does the fresh exit evaluator replace ref, the working one on the check? The exit AI's rule. Without
+    a working one the first goes in with enough trades, like the entry evaluator (plain: the exit AI alone, for the
+    report). (keep_old, why)."""
+    what = 'действующий оценщик выхода'
     need = int(np.ceil(settings.scalp_champion_min_per_day * settings.scalp_test_hours / 24))
     margin = settings.scalp_champion_margin_pct
     if (new or {}).get('trades', 0) < need:
         return True, f"мало сделок на проверке ({(new or {}).get('trades', 0)} < {need}): остаётся {what}"
-    gain = new['ai'] - base['ai']
+    if ref is None:
+        return False, f"действующего оценщика выхода нет: новый ({new['ai'] - plain['ai']:+.2f} % к ИИ выхода без оценщика)"
+    gain = new['ai'] - ref['ai']
     if round(gain, 6) < margin:
         return True, f'новый не лучше на {margin:g} % ({gain:+.2f} %): остаётся {what}'
-    if settings.scalp_champion_halves and not halves_better(new.get('halves'), base.get('halves')):
-        return True, f"новый не лучше в обеих половинах проверки ({new.get('halves')} против {base.get('halves')}): остаётся {what}"
+    if settings.scalp_champion_halves and not halves_better(new.get('halves'), ref.get('halves')):
+        return True, f"новый не лучше в обеих половинах проверки ({new.get('halves')} против {ref.get('halves')}): остаётся {what}"
     return False, f'новый лучше на {gain:.2f} % на сделку, чем {what}'
 
 
