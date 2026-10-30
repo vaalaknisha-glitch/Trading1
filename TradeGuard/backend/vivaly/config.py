@@ -173,6 +173,9 @@ class Settings(BaseModel):
     scalp_real_versions: Literal['all', 'best', 'fixed', 'mean'] = 'mean'
     scalp_real_days: int = 7
     scalp_real_pick_days: list[int] = [7, 14]
+    # Owner 30.10 (01:59 PC, audit C-1): a version takes part in that choice only with at least this many trades on the
+    # check (29.10 night: 14 days won on 4 trades +1.52 % against 7 days on 20 trades +0.41 %: noise)
+    scalp_real_pick_min_trades: int = Field(10, ge=1)
     scalp_real_min_pred_pct: float = 0.0
     scalp_positions: int = Field(10, ge=1, le=10)      # owner 28.10 14:03 UTC: 10 trades x 50 USDT margin, 5x (was 3 x 1/3 of 100)
     scalp_leverage: int = Field(5, ge=1, le=20)
