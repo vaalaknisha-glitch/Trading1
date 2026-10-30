@@ -218,7 +218,7 @@ def load_models(folder):
     meta = json.loads((folder / 'meta.json').read_text(encoding='utf8'))
     b = lambda name: lgb.Booster(model_file=str(folder / name)) if (folder / name).exists() else None
     entries = {int(d): (b(f'entry_d{d}.txt'), names) for d, names in (meta.get('entries') or {}).items()}
-    ev = b('eval.txt') if meta.get('eval_names') == scalp.EVAL_NAMES else None
+    ev = b('eval.txt') if meta.get('eval_names') in (scalp.EVAL_NAMES, scalp.EVAL_NAMES_V1) else None   # owner 30.10: + 'days'
     gate = b('exit_gate.txt') if meta.get('exit_gate_names') == scalp.EXIT_GATE_NAMES else None
     ex = b('exit.txt')
     champ = meta.get('champion') or {}
@@ -351,7 +351,7 @@ def trade_block(k, t0, blocks, models, store, settings, books, members, horizon=
         best = pred.max(1)
         keep = np.flatnonzero(best >= settings.scalp_eval_floor_pct)
         r, sign = rows[keep], np.where(pred[keep, 0] >= pred[keep, 1], 1.0, -1.0)
-        score = scalp.eval_score(w['eval'], data.names, data.matrix, r, sign, data.stop[r], best[keep], train.threads())
+        score = scalp.eval_score(w['eval'], data.names, data.matrix, r, sign, data.stop[r], best[keep], train.threads(), d)
         if score is None:
             continue
         ok = score > settings.scalp_eval_min_pct
