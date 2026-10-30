@@ -233,6 +233,8 @@ def below_normal_priority():
         if os.name == 'nt':
             import ctypes
             k32 = ctypes.windll.kernel32
+            k32.GetCurrentProcess.restype = ctypes.c_void_p      # 64-bit handle: the default int did not reach it
+            k32.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
             k32.SetPriorityClass(k32.GetCurrentProcess(), 0x4000)
         else:
             os.nice(10)
