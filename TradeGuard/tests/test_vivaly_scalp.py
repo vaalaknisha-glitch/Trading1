@@ -534,7 +534,7 @@ def test_real_takes_every_version_above_zero_once_per_coin(tmp_path):
         # owner 29.10 'fixed': only version scalp_real_days, from its own threshold (here 0.1: CUSDT 0.05 stays out)
         s = Settings(scalp_real_versions=mode, scalp_min_pred_pct=0.5, scalp_real_days=7,
                      scalp_real_min_pred_pct=0.1 if mode == 'fixed' else 0.0)
-        held = lambda mean: [dict(threshold=-0.2, above=False, trades=5, mean=1.0), dict(threshold=0.0, above=True, trades=4, mean=mean)]
+        held = lambda mean: [dict(threshold=-0.2, above=False, trades=5, mean=1.0), dict(threshold=0.0, above=True, trades=12, mean=mean)]
         (tmp_path / mode).mkdir()
         e = scalp_engine(tmp_path / mode, s, dict(id='m1', version='v1', entries={7: Entry(), 14: Entry(0.6)}, exit=None,
                                                   meta=dict(entries={7: entry_names, 14: entry_names},
@@ -576,6 +576,22 @@ def test_real_picks_7_or_14_by_mean_with_exit_ai(tmp_path):
     model['meta']['variants'] = {'7': dict(total=0.0), '14': dict(skipped='10 строк')}  # no exit AI check: keep
     assert e.real_version(t0 + 28800)['days'] == 14 and 'остаётся прежняя' in e.scalp_pick['why']
 
+
+def test_real_pick_needs_min_trades_owner_30_10(tmp_path):
+    """Owner 30.10 (audit C-1): a version competes for real only with Settings.scalp_real_pick_min_trades (10) trades on
+    the exit AI check above 0; 4 trades at +1.52 % no longer beat 20 trades at +0.41 %."""
+    names = ['f1', 'side', 'stop_pct']
+    row = lambda mean, trades: dict(total=0.0, exit_ai=[dict(threshold=0.0, above=True, trades=trades, mean=mean)])
+    model = dict(id='m1', version='v1', entries={7: Entry(), 14: Entry()}, exit=None,
+                 meta=dict(entries={7: names, 14: names}, variants={'7': row(0.41, 20), '14': row(1.52, 4)}))
+    e = scalp_engine(tmp_path, Settings(), model)
+    assert Settings().scalp_real_pick_min_trades == 10
+    t0 = 1_790_000_000
+    assert e.real_version(t0)['days'] == 7 and '14 дн. 4 сд.' in e.scalp_pick['why']
+    model['meta']['variants'] = {'7': row(0.41, 9), '14': row(1.52, 4)}             # nobody has 10: keep the current
+    assert e.real_version(t0 + 3600)['days'] == 7 and 'остаётся прежняя' in e.scalp_pick['why']
+    model['meta']['variants'] = {'7': row(0.41, 20), '14': row(0.6, 10)}            # exactly 10 competes
+    assert e.real_version(t0 + 7200)['days'] == 14
 
 def test_real_exit_checks_are_logged_every_minute(tmp_path):
     """Owner 29.10: the exit AI's checks of a real trade are kept with it (minute, value, quote, HOLD / AI_EXIT)."""
