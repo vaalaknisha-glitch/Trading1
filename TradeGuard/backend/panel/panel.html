@@ -128,7 +128,7 @@ pre{background:var(--card);border:1px solid var(--line);border-radius:8px;paddin
 .rc-kv>div{padding:14px 18px;border-right:1px solid var(--line);border-bottom:1px solid var(--line)}.rc-kv>div:nth-child(4n){border-right:0}
 .rc-kv>div>span{font-size:12px;margin-bottom:2px}.rc-kv b{font-size:19px}.rc-kv .wide{grid-column:span 2}.rc-kv>div:last-child{border-right:0}.rc-kv>div:nth-child(n+5){border-bottom:0}
 @media (max-width:820px){.rc-kv.card{grid-template-columns:1fr 1fr}.rc-kv>div:nth-child(2n){border-right:0}}
-.rc-kv{margin-bottom:4px}.rc-det{margin-top:16px}.rc-det summary{cursor:pointer;color:var(--muted);font-size:14px;margin-bottom:8px}
+.tt td.rc-act{position:sticky;right:0;background:var(--card);text-align:center}.rc-one{padding:3px 8px;font-size:12px}.rc-one:hover{border-color:var(--bad);color:var(--bad)}.rc-kv{margin-bottom:4px}.rc-det{margin-top:16px}.rc-det summary{cursor:pointer;color:var(--muted);font-size:14px;margin-bottom:8px}
 .rc-key{display:flex;flex-wrap:wrap;gap:10px;align-items:end}.rc-key label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}.rc-key input[type=password]{width:300px;max-width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--text);font:inherit}
 .rc-key label.ck{flex-direction:row;align-items:center;gap:6px;font-size:13px;color:var(--text);padding-bottom:8px}
 .tplus{border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:6px;padding:0 7px;margin-right:6px;font:600 13px/20px system-ui;cursor:pointer}.tplus:hover{border-color:var(--accent);color:var(--accent)}
@@ -209,6 +209,9 @@ dl.dd dt{color:var(--muted);font-size:13px;padding-right:0}dl.dd dd{font-size:14
               <select id="rcAfter" hidden><option value="0">продолжать</option><option value="1">остановить бота</option></select></div>
           </div>
           <div class="rc-lock wide3" id="rcLock" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span>Параметры меняются, когда торговля остановлена и открытых сделок нет.</span></div>
+          <div class="fld wide3"><span>Версия ИИ входа (какая модель открывает реальные сделки)</span><div class="seg" data-for="rcDays"><button data-v="0">Все версии (авто)</button><button data-v="7">7 дней</button><button data-v="14">14 дней</button><button data-v="30">30 дней</button></div>
+            <select id="rcDays" hidden><option value="0">все версии</option><option value="7">7 дней</option><option value="14">14 дней</option><option value="30">30 дней</option></select>
+            <div class="fn" id="rcDaysNote"></div></div>
         </div>
         <div class="rc-calc">
           <h4>Позиция на сделку</h4>
@@ -357,10 +360,10 @@ function renderSum(){
     tile(sndOn?!snd.play_error:null,'Звук',sndOn?(snd.play_error?'ошибка':'включён'):'выключен','Звук на компьютере при входе и выходе из сделки'),
   ].join('');
   // 2. paper accounts: one table, the size of the account in the grey line with fees and funding (owner 30.10)
-  const A=v&&v.accounts||{}, pk=v&&v.scalp&&v.scalp.pick||{}, rd=pk.days, mean=set.scalp_real_versions==='mean', evalReal=set.scalp_eval&&set.scalp_real_versions==='eval';
+  const A=v&&v.accounts||{}, pk=v&&v.scalp&&v.scalp.pick||{}, rd=pk.days, mean=set.scalp_real_versions==='mean', evalReal=set.scalp_eval&&set.scalp_real_versions==='eval', only=R&&R.entry_days||0;
   const accRow=n=>{const a=A[n];if(!a)return '';const s=a.settings,all=a.all,used=all.trades*s.margin,dd=+n.slice(1);
-    const real=evalReal?n[0]==='O':rd===dd&&(n[0]===(mean?'F':'S'));
-    return `<tr><td><b>${dayW(dd)}</b>${real?` <span class="tag real" title="${evalReal?'Реал входит по сигналам этой версии тоже: реал берёт сигналы всех версий':'Реал входит по сигналам этой версии'}">${evalReal?'и реал':'реал'}</span>`:''}<small>${s.max_positions} × ${num(s.margin,0)} USDT, ${num(s.leverage,0)}x · комиссии ${num(all.fees)} · фандинг ${num(all.funding,2)}</small></td>`+
+    const real=evalReal?n[0]==='O'&&(!only||dd===only):rd===dd&&(n[0]===(mean?'F':'S')), also=evalReal&&!only;
+    return `<tr><td><b>${dayW(dd)}</b>${real?` <span class="tag real" title="${also?'Реал входит по сигналам этой версии тоже: реал берёт сигналы всех версий':'Реал входит по сигналам этой версии'}">${also?'и реал':'реал'}</span>`:''}<small>${s.max_positions} × ${num(s.margin,0)} USDT, ${num(s.leverage,0)}x · комиссии ${num(all.fees)} · фандинг ${num(all.funding,2)}</small></td>`+
       `<td>${all.trades?sgn(all.pnl,''):'—'}</td><td>${used?sgp(all.pnl/used*100):'—'}</td><td>${all.trades||'—'}</td><td>${all.trades?Math.round(100*(all.wins||0)/all.trades)+' %':'—'}</td></tr>`;};
   const ds=(set.scalp_days||[]), grp=(t,k)=>ds.some(x=>A[k+x])?`<tr class="g"><td colspan="5">${t}</td></tr>`+ds.map(x=>accRow(k+x)).join(''):'';
   const p2=x=>(+x).toLocaleString('ru-RU',{maximumFractionDigits:2}), thr=x=>`${x>0?'+':''}${p2(x)} %`;
@@ -386,7 +389,7 @@ function renderSum(){
     '<dl class="dd">'+[
       ['ИИ входа',`«Скальп 15» · ${versText(ev)}`,`${ev.some(x=>x.since)?'в работе с '+dtm(Math.min(...ev.filter(x=>x.since).map(x=>x.since)))+' · ':''}ищет вход каждую минуту по ${sn.coins||set.universe_size||100} монетам`],
       ...(set.scalp_eval?[['Оценщик входа',`<b>${esc((rep&&rep.evaluator||{}).version||(rep&&rep.version)||'—')}</b> · выбирает сделки`,`ИИ входа предлагает сделки с прогнозом от ${thr(set.scalp_eval_floor_pct)}, оценщик берёт те, где ждёт больше ${p2(set.scalp_eval_min_pct??0)} % после комиссий`]]:[]),
-      evalReal?['Реал входит','по сигналам оценщика, все версии','на монету одна сделка, при нескольких сигналах вход по самой высокой оценке']:['Реал идёт за',rd?`версией ${dayW(rd)}`:'—',pk.why?esc(dec(pk.why)):''],
+      evalReal?['Реал входит',only?`по сигналам оценщика, только ${dayW(only)}`:'по сигналам оценщика, все версии',only?'ваш выбор в разделе «Реальная торговля»':'на монету одна сделка, при нескольких сигналах вход по самой высокой оценке']:['Реал идёт за',rd?`версией ${dayW(rd)}`:'—',pk.why?esc(dec(pk.why)):''],
       ((b,e)=>['Сейчас',b.best==null?'—':`лучший прогноз ИИ входа ${sgp(b.best)} · ${coin(b.symbol)} ${b.side==='LONG'?'лонг':'шорт'}`,sn.coins?(set.scalp_eval?`к оценщику прошло сигналов: ${e.reduce((a,x)=>a+(x.candidates||0),0)}, он взял бы ${e.reduce((a,x)=>a+(x.above||0),0)}`:`выше порога ${thr(set.scalp_min_pred_pct??0)}: ${sn.above||0} из ${sn.coins} монет`):''])(set.scalp_eval?Object.values(sn.versions||{}).filter(x=>x.best!=null).sort((a,b)=>b.best-a.best)[0]||{}:sn,Object.values(sn.evaluator||{})),
       ((g)=>['ИИ выхода',`<b>${esc(exitVer(m,rep))}</b>${g&&(g.kept?g.version:g.new)?` + оценщик выхода <b>${esc(g.kept?g.version:rep.version)}</b>`:''} · решают каждую минуту`,`ИИ выхода говорит «закрывать», когда его прогноз ниже 0 (не раньше ${(rep&&rep.exit_min_close_min)||5}-й минуты)${g&&(g.kept?g.version:g.new)?', последнее слово у оценщика выхода: закрыть или держать':''}; закрытия по времени нет; стоп стоит на бирже`])(rep&&rep.exit_gate),
       ['Обучение',`раз в ${every(evS)}, все версии сразу · следующее ${nextT}`,rep?`последнее ${dtm(rep.started)}: ${lastTrain(rep)}`:''],
@@ -517,7 +520,7 @@ load(); setInterval(()=>{if(!document.hidden&&(tabOn('sum')||tabOn('svc')))load(
 
 // ---- Реальная торговля (новый ИИ, порт 8800) ----
 const RAPI='http://127.0.0.1:8800/api/real';
-const RERR={ALREADY_CONNECTED:'Ключ уже подключён.',CONNECT_KEY_FIRST:'Сначала подключите ключ API (внизу страницы).',NO_SAVED_KEY:'Сохранённого ключа нет — введите ключ.',
+const RERR={POSITION_NOT_FOUND:'Этой сделки уже нет: она закрылась.',ALREADY_CONNECTED:'Ключ уже подключён.',CONNECT_KEY_FIRST:'Сначала подключите ключ API (внизу страницы).',NO_SAVED_KEY:'Сохранённого ключа нет — введите ключ.',
   STOP_AND_CLOSE_BEFORE_SETTINGS:'Параметры меняются, только когда торговля остановлена и открытых сделок нет.',TRADING_PERMISSION_REQUIRED:'У ключа нет права торговли фьючерсами.',
   SINGLE_ASSET_MODE_REQUIRED:'На Binance включён режим мультиактивной маржи (Multi-Assets) — выключите его.',UNRESOLVED_ORDER:'Есть ордер с неясным результатом, бот его проверяет. Попробуйте через минуту.',
   OTHER_ACCOUNT_POSITIONS:'На счёте есть позиции, открытые не ботом. Закройте их на Binance.',OTHER_ACCOUNT_ORDERS:'На счёте есть ордера не бота. Отмените их на Binance.',OTHER_ACCOUNT_ALGO_ORDERS:'На счёте есть стоп-ордера не бота. Отмените их на Binance.',
@@ -574,6 +577,14 @@ $$('.rc-set .st').forEach(b=>b.onclick=e=>{e.preventDefault();const i=b.parentNo
 $$('.rc-set .seg button').forEach(b=>b.onclick=e=>{e.preventDefault();const sel=$('#'+b.parentNode.dataset.for);if(sel.disabled||sel.value===b.dataset.v)return;
   if(b.dataset.v==='CROSSED'&&!confirm('Кросс-маржа: при сильном движении против сделки биржа может забрать весь свободный баланс счёта, а не только маржу этой сделки. Включить кросс?'))return;
   sel.value=b.dataset.v;sel.dispatchEvent(new Event('input'));});
+// owner 30.10: the version of the entry AI real takes; changes while trading, open trades stay (unlike the settings above)
+function rDays(){const d=rv.entry_days||0, e=((((viv||{}).scalp||{}).now||{}).evaluator||{})[d]||{};
+  $('#rcDays').value=String(d); rCalc();
+  $('#rcDaysNote').textContent=(e.blocked?`Сейчас версия не входит: на проверке оценщика ${e.check_trades||0} сделок, нужно от ${e.min_trades}. `:'')
+    +(d?`Новые входы только по сигналам этой версии, как на бумажном счёте O${d}.`:'Новые входы по сигналам всех версий, как на счетах O, на монету одна сделка.')+' Меняется и во время торговли: открытые сделки не закрываются.';}
+$('#rcDays').oninput=e=>{const d=+e.target.value;
+  if(confirm(`Реальные входы: ${d?'только версия '+d+' дней':'все версии'}?\n\nОткрытые сделки не закрываются.`)) rPost('/entry_days',{days:d},'Версия ИИ входа для реала изменена.');
+  else if(rv) rDays();};
 function renderReal(){
   const R=rv, card=$('#rcCard');
   if(!R){$('#rcState').textContent='Сканер не отвечает';$('#rcPill').textContent='нет связи';$('#rcNote').textContent='Запустите «Vivaly BOT» на рабочем столе.';
@@ -589,6 +600,7 @@ function renderReal(){
     $('#rcMode').value=S.margin_mode||'ISOLATED'; $('#rcAfter').value=S.stop_after_stop?'1':'0'; rFilled=true;}
   ['#rcMargin','#rcLev','#rcBots','#rcMode','#rcAfter'].forEach(i=>$(i).disabled=!!busy); $('#rcSave').disabled=!!busy||!rDirty(); rCalc();
   $('#rcLock').hidden=!busy;
+  rDays();
   // stats
   const A=(R.summary||{}).all||{}, T=(R.summary||{}).today||{}, tr=R.trades||[];
   const roe=tr.filter(t=>t.pnl_pct_margin!=null), avg=roe.length?roe.reduce((a,t)=>a+t.pnl_pct_margin,0)/roe.length:null;
@@ -601,8 +613,8 @@ function renderReal(){
     `<div style="grid-column:span 3"><span>Сделки</span><b>${dealsLine(A)}</b></div>`].join('');
   // open positions
   const TH=(t,h)=>`<th${h?` title="${h}"`:''}>${t}</th>`;
-  $('#rcPos').innerHTML=P.length?`<table class="tt" id="rcPosT"><thead><tr>${TH('Монета')}${TH('Сторона')}${TH('Цена входа')}${TH('Стоп, %')}${TH('Маржа')}${TH('Сейчас, USDT')}${TH('% от маржи')}${TH('Прогноз на входе, %',PH_IN)}${TH('Прогноз на остаток, %',PH_LEFT)}${TH('ИИ вход / выход',PH_AI)}${TH('Открыта')}</tr></thead><tbody>${P.map(p=>
-    `<tr data-k="${key(p)}"><td>${plus(p,false)}${coin(p.symbol)}</td><td>${sideTag(p.side)}</td><td>${px(p.entry)}</td><td>${num(p.stop_pct,1)}</td><td>${num(p.margin)} × ${p.leverage}x</td><td>${sgn(p.unrealized,'')}</td><td>${p.margin?sgp(p.unrealized/p.margin*100):'—'}</td><td>${p.decision&&p.decision.expected_pct!=null?sgp(p.decision.expected_pct):'—'}</td><td>${p.exit_ai_pct!=null?sgp(p.exit_ai_pct):'—'}${p.exit_ai_pct!=null&&p.exit_ai_pct<0&&(Date.now()/1000-((p.decision||{}).t||p.opened))>=300&&p.exit_eval_pct>0?`<small style="display:block;font-size:11px;color:var(--muted)" title="ИИ выхода за закрытие, но оценщик выхода ждёт от удержания ещё ${num(p.exit_eval_pct)} % после комиссий и держит сделку. Через минуту ИИ выхода спросит снова">держит оценщик · +${num(p.exit_eval_pct)} %</small>`:''}</td>${rAi(p,false)}<td>${dtm(p.opened)}</td></tr>`).join('')}</tbody></table>`
+  $('#rcPos').innerHTML=P.length?`<table class="tt" id="rcPosT"><thead><tr>${TH('Монета')}${TH('Сторона')}${TH('Цена входа')}${TH('Стоп, %')}${TH('Маржа')}${TH('Сейчас, USDT')}${TH('% от маржи')}${TH('Прогноз на входе, %',PH_IN)}${TH('Прогноз на остаток, %',PH_LEFT)}${TH('ИИ вход / выход',PH_AI)}${TH('Открыта')}${TH('')}</tr></thead><tbody>${P.map(p=>
+    `<tr data-k="${key(p)}"><td>${plus(p,false)}${coin(p.symbol)}</td><td>${sideTag(p.side)}</td><td>${px(p.entry)}</td><td>${num(p.stop_pct,1)}</td><td>${num(p.margin)} × ${p.leverage}x</td><td>${sgn(p.unrealized,'')}</td><td>${p.margin?sgp(p.unrealized/p.margin*100):'—'}</td><td>${p.decision&&p.decision.expected_pct!=null?sgp(p.decision.expected_pct):'—'}</td><td>${p.exit_ai_pct!=null?sgp(p.exit_ai_pct):'—'}${p.exit_ai_pct!=null&&p.exit_ai_pct<0&&(Date.now()/1000-((p.decision||{}).t||p.opened))>=300&&p.exit_eval_pct>0?`<small style="display:block;font-size:11px;color:var(--muted)" title="ИИ выхода за закрытие, но оценщик выхода ждёт от удержания ещё ${num(p.exit_eval_pct)} % после комиссий и держит сделку. Через минуту ИИ выхода спросит снова">держит оценщик · +${num(p.exit_eval_pct)} %</small>`:''}</td>${rAi(p,false)}<td>${dtm(p.opened)}</td><td class="rc-act">${p.closing?'<small>закрывается…</small>':`<button class="btn rc-one" data-close="${esc(p.symbol)}">Закрыть по рынку</button>`}</td></tr>`).join('')}</tbody></table>`
     :'<div class="note" style="margin:0">Открытых сделок нет.</div>';
   $('#rcTrades').innerHTML=tr.length?`<table class="tt" id="rcTradesT"><thead><tr>${TH('Монета')}${TH('Сторона')}${TH('Закрыта по')}${TH('Ход цены, %')}${TH('Маржа')}${TH('Итог, USDT')}${TH('% от маржи')}${TH('Комиссии / фандинг, USDT')}${TH('ИИ вход / выход',PH_AI)}${TH('Время')}</tr></thead><tbody>${tr.map(t=>
     `<tr data-k="${key(t)}"><td>${plus(t,true)}${coin(t.symbol)}</td><td>${sideTag(t.side)}</td><td>${RREASON[t.reason]||esc(t.reason)}</td><td>${t.move_pct!=null?sgp(t.move_pct):'—'}</td><td>${num(t.margin)} × ${t.leverage}x</td><td>${sgn(t.pnl,'')}</td><td>${sgp(t.pnl_pct_margin)}</td><td>${num(t.fees,3)} / ${num(t.funding,3)}</td>${rAi(t,true)}<td>${dtm(t.opened)} → ${dtm(t.closed).slice(0,5)===dtm(t.opened).slice(0,5)?hm(t.closed):dtm(t.closed)}</td></tr>`).join('')}</tbody></table>`
@@ -627,6 +639,11 @@ $('#rcArm').onclick=()=>{if(!rv)return;
   if(rv.armed) return rPost('/arm',{on:false},'Новые входы остановлены. Открытые сделки ведутся до закрытия, стопы стоят на бирже.');
   const S=rv.settings||{};
   if(confirm(`Запустить РЕАЛЬНУЮ торговлю на настоящие деньги?\n\nМаржа ${S.margin_usdt} USDT × плечо ${S.leverage}x (${S.margin_mode==='CROSSED'?'кросс':'изолированная'}), до ${S.active_bots} сделок одновременно.${S.stop_after_stop?'\nПосле стопа бот остановится.':''}`)) rPost('/arm',{on:true},'Реальная торговля включена.');};
+// owner 30.10: one trade at market; entries and the other trades go on
+$('#rcPos').addEventListener('click',e=>{const b=e.target.closest('[data-close]');if(!b)return;const p=((rv||{}).positions||[]).find(x=>x.symbol===b.dataset.close);if(!p)return;
+  if(confirm(`Закрыть ${coin(p.symbol)} ${p.side==='LONG'?'лонг':'шорт'} по рынку?
+
+Сейчас ${(p.unrealized>0?'+':'')+num(p.unrealized)} USDT. Остальные сделки и новые входы продолжат работать.`))rPost('/close_one',{symbol:p.symbol},`${coin(p.symbol)}: закрываю по рынку.`);});
 $('#rcClose').onclick=()=>{if(confirm('Закрыть ВСЕ сделки бота по рынку и остановить новые входы?'))rPost('/close_all',{},'Сделки закрыты, новые входы остановлены.');};
 $('#rcSave').onclick=()=>{const v={margin_usdt:+$('#rcMargin').value,leverage:Math.round(+$('#rcLev').value),active_bots:Math.round(+$('#rcBots').value),margin_mode:$('#rcMode').value,stop_after_stop:$('#rcAfter').value==='1'};
   if(!(v.margin_usdt>0&&v.leverage>=1&&v.leverage<=125&&v.active_bots>=1&&v.active_bots<=10))return rMsg('Проверьте значения: маржа больше 0, плечо 1–125, сделок 1–10.','bad');

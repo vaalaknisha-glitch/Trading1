@@ -353,6 +353,9 @@ def test_real_buttons_only_from_this_pc():
     c = TestClient(app, base_url='http://127.0.0.1:8800')
     assert c.post('/api/real/arm', json={'on': True}, headers={'Origin': 'https://evil.example'}).status_code == 403
     assert TestClient(app, base_url='http://evil.example:8800').post('/api/real/arm', json={'on': True}).status_code == 403
+    assert c.post('/api/real/entry_days', json={'days': 7}, headers={'Origin': 'https://evil.example'}).status_code == 403
+    assert c.post('/api/real/entry_days', json={'days': '7'}).status_code == 422
+    assert c.post('/api/real/close_one', json={'symbol': 'AUSDT'}, headers={'Origin': 'https://evil.example'}).status_code == 403
     pre = c.options('/api/real/arm', headers={'Origin': 'http://127.0.0.1:8790', 'Access-Control-Request-Method': 'POST'})
     assert pre.status_code == 204 and pre.headers['access-control-allow-origin'] == 'http://127.0.0.1:8790'
 
@@ -832,4 +835,44 @@ def test_exit_checks_are_kept_with_the_real_trade(setup):
         log = t['exit_log']
         assert len(log) == real_mod.EXIT_LOG_MAX and log[-1] == dict(log[-1], m=80, v=-0.2, a='AI_EXIT', bid=100.0)
         assert 'exit_log' not in r.status()['trades'][0]      # the panel's status stays small
+    run(go())
+
+
+def test_entry_version_choice_works_while_trading(setup, tmp_path):
+    """Owner 30.10: the version of the entry AI real takes is changed while trading, only next entries use it: open trades
+    stay, the choice survives a restart, the start value is 30 days, 0 = every version."""
+    r, fake = setup
+
+    async def go():
+        assert r.entry_days == 30 and r.status()['entry_days'] == 30
+        await r.connect('k', 's')
+        await r.arm(True)
+        r.state['positions']['AUSDT'] = dict(symbol='AUSDT', side='LONG')
+        await r.set_entry_days(7)
+        assert r.armed and list(r.state['positions']) == ['AUSDT'] and r.status()['entry_days'] == 7
+        assert real_mod.Real(Settings(), path=tmp_path / 'real.sqlite').entry_days == 7
+        await r.set_entry_days(0)
+        assert real_mod.Real(Settings(), path=tmp_path / 'real.sqlite').entry_days == 0
+        with pytest.raises(LiveError):
+            await r.set_entry_days(5)
+        assert r.entry_days == 0
+        del r.state['positions']['AUSDT']
+    run(go())
+
+
+def test_one_trade_closed_by_its_own_button(setup):
+    """Owner 30.10: one trade closes at market; entries stay on and the other trades are not touched."""
+    r, fake = setup
+
+    async def go():
+        await r.connect('k', 's')
+        await r.arm(True)
+        assert await r.enter('ABCUSDT', 'LONG', 2.0, {})
+        with pytest.raises(LiveError):
+            await r.close_one('XYZUSDT')
+        await r.close_one('ABCUSDT')
+        assert r.armed and r.state['positions'].get('ABCUSDT', {}).get('close_reason', 'MANUAL_CLOSE') == 'MANUAL_CLOSE'
+        assert [c for c in fake.calls if c[0] == 'POST' and c[1] == '/fapi/v1/order'][-1][2]['side'] == 'SELL'
+        kinds = [k for (k,) in r.store.db.execute('SELECT kind FROM events ORDER BY id')]
+        assert 'REAL_CLOSE_ONE' in kinds and 'REAL_CLOSE_ALL' not in kinds and 'REAL_DISARM' not in kinds
     run(go())

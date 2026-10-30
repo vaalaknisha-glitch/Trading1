@@ -464,7 +464,7 @@ def scalp_engine(tmp_path, s, model):
     paper = Paper(Store(tmp_path / 'p.sqlite'), s)
     e = Engine.__new__(Engine)
     e.paper, e.store, e.pool, e.settings = paper, paper.store, None, s
-    e.real = SimpleNamespace(armed=False, state=dict(positions={}), client=None)
+    e.real = SimpleNamespace(armed=False, state=dict(positions={}), client=None, entry_days=0)
     e.scalp_now, e.scalp_history, e.scalp_pick, e.errors = None, [], None, {}
     e.model = model
     e.load_model = lambda: None
@@ -594,7 +594,7 @@ def test_real_takes_every_version_above_zero_once_per_coin(tmp_path):
     from types import SimpleNamespace
 
     class Real:
-        armed, client = True, object()
+        armed, client, entry_days = True, object(), 0
 
         def __init__(self):
             self.state, self.got = dict(positions={}), []
@@ -629,6 +629,16 @@ def test_real_takes_every_version_above_zero_once_per_coin(tmp_path):
         e.feed = SimpleNamespace(now=lambda: t0, quotes={c: dict(bid=10.0, ask=10.01, t=t0) for c in coins})
         asyncio.run(e.enter_scalp(t0, t0, coins, names, matrix, {}, []))
         assert e.real.got == want, mode
+        # owner 30.10: the panel's button: real takes that version only, whatever the mode picked
+        e.real = Real()
+        e.real.entry_days = 14
+        asyncio.run(e.enter_scalp(t0, t0, coins, names, matrix, {}, []))
+        assert {g[2] for g in e.real.got} <= {14} and e.scalp_pick['days'] == 14 and e.scalp_pick['only'] == 14, mode
+        assert e.scalp_now['real_days'] == 14 and 'выбор владельца' in e.scalp_pick['why']
+        e.real = Real()
+        e.real.entry_days = 30                                 # a version the model does not have: no real entries
+        asyncio.run(e.enter_scalp(t0, t0, coins, names, matrix, {}, []))
+        assert e.real.got == [], mode
 
 
 def test_scalp_threshold_owner_29_10():
@@ -637,6 +647,7 @@ def test_scalp_threshold_owner_29_10():
     s = Settings()
     assert s.scalp_min_pred_pct == -0.2 and s.scalp_free_min_pred_pct == 0.0 and s.scalp_real_min_pred_pct == 0.0
     assert s.scalp_real_versions == 'eval' and s.scalp_real_pick_days == [7, 14]
+    assert s.scalp_real_entry_days == 30                  # owner 30.10: real starts on the 30 days version
 
 
 def test_real_picks_7_or_14_by_mean_with_exit_ai(tmp_path):
