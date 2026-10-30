@@ -135,7 +135,7 @@ class Const:
         return np.full(len(X), self.v)
 
 
-def test_test_held_by_the_exit_ai(tmp_path):
+def test_test_held_by_the_exit_ai(tmp_path, monkeypatch):
     # owner 29.10: the 48 h test also holds the trades like the bot: until the exit AI says close, the stop or minute 60
     s = Settings(history_days=1, scalp_every_min=1, scalp_positions=2)
     store = BarStore(tmp_path)
@@ -164,6 +164,18 @@ def test_test_held_by_the_exit_ai(tmp_path):
     assert res['trades'] > 0 and res['minutes'] == 5 and res['ai_closed'] == res['trades'] and res['above']
     # one coin: each trade waits for the previous one (5 minutes) plus the 15-minute coin pause, above 0 only
     assert res['trades'] <= len(r) // 2 // 20 + 1
+    # owner 30.10: the entry champion's check, like an O account: the evaluator picks the candidates, the exit AI closes
+    hold = scalp.ExitHold(data, Const(-1.0), names, s)
+    monkeypatch.setattr(scalp, 'eval_score', lambda *a, **k: None)
+    assert scalp.eval_hold(object(), data, cand, hold, s) is None                  # a feature is not computed
+    assert scalp.eval_hold(None, data, cand, hold, s)['trades'] > 0                # no evaluator: all candidates
+    monkeypatch.setattr(scalp, 'eval_score', lambda b, n, m, rows, *a, **k: np.full(len(rows), -1.0))
+    assert scalp.eval_hold(object(), data, cand, hold, s)['trades'] == 0           # it passes nothing
+    monkeypatch.setattr(scalp, 'eval_score', lambda b, n, m, rows, *a, **k: np.full(len(rows), 1.0))
+    got = scalp.eval_hold(object(), data, cand, hold, s)
+    assert got['trades'] > 0 and got['hold'] == 'exit_ai' and got['above']
+    judged = scalp.entry_held(dict(trades=99, mean=9.0, deposit_pct=9.0, k_plus=0.5), got)
+    assert judged['trades'] == got['trades'] and judged['deposit_pct'] == got['deposit_pct'] and judged['k_plus'] == 0.5
 
 
 def test_entry_predict_in_pieces(monkeypatch):
@@ -264,7 +276,7 @@ def test_scalp_run_end_to_end(tmp_path, monkeypatch):
     for d in (1, 2):
         c = r2['champion'][d]
         assert c['kept'] and c['model'] == m['id'] and c['version'] == 'v1' and c['old'] is not None
-        assert r2['variants'][d]['champion']['kept'] and r2['variants'][d]['trades'] == c['old']['trades']
+        assert r2['variants'][d]['champion']['kept']          # c['old'] counts the held trades, the row the 15-minute ones
         assert (scalp.FOLDER / m2['id'] / f'entry_d{d}.txt').read_text() == first[d]
         assert (scalp.FOLDER / m2['id'] / f'entry_check_d{d}.txt').exists()
     assert {d: c['version'] for d, c in scalp.champions().items()} == {1: 'v1', 2: 'v1'}
@@ -621,7 +633,7 @@ def test_scalp_threshold_owner_29_10():
     from -0.2 (owner 29.10 11:34 PC)."""
     s = Settings()
     assert s.scalp_min_pred_pct == -0.2 and s.scalp_free_min_pred_pct == 0.0 and s.scalp_real_min_pred_pct == 0.0
-    assert s.scalp_real_versions == 'mean' and s.scalp_real_pick_days == [7, 14]
+    assert s.scalp_real_versions == 'eval' and s.scalp_real_pick_days == [7, 14]
 
 
 def test_real_picks_7_or_14_by_mean_with_exit_ai(tmp_path):
@@ -633,7 +645,7 @@ def test_real_picks_7_or_14_by_mean_with_exit_ai(tmp_path):
     model = dict(id='m1', version='v1', entries={7: Entry(), 14: Entry(), 30: Entry()}, exit=None,
                  meta=dict(entries={7: names, 14: names, 30: names},
                            variants={'7': row(0.1, 0.2), '14': row(2.0, 0.35), '30': row(5.0, 9.0)}))
-    e = scalp_engine(tmp_path, Settings(), model)
+    e = scalp_engine(tmp_path, Settings(scalp_real_versions='mean'), model)
     t0 = 1_790_000_000
     assert e.real_version(t0)['days'] == 14 and '14 дн. +0.35 %' in e.scalp_pick['why']
     assert e.store.get('scalp_real_version')['days'] == 14
@@ -654,8 +666,8 @@ def test_real_pick_needs_min_trades_owner_30_10(tmp_path):
     row = lambda mean, trades: dict(total=0.0, exit_ai=[dict(threshold=0.0, above=True, trades=trades, mean=mean)])
     model = dict(id='m1', version='v1', entries={7: Entry(), 14: Entry()}, exit=None,
                  meta=dict(entries={7: names, 14: names}, variants={'7': row(0.41, 20), '14': row(1.52, 4)}))
-    e = scalp_engine(tmp_path, Settings(), model)
-    assert Settings().scalp_real_pick_min_trades == 10
+    e = scalp_engine(tmp_path, Settings(scalp_real_versions='mean'), model)
+    assert Settings(scalp_real_versions='mean').scalp_real_pick_min_trades == 10
     t0 = 1_790_000_000
     assert e.real_version(t0)['days'] == 7 and '14 дн. 4 сд.' in e.scalp_pick['why']
     model['meta']['variants'] = {'7': row(0.41, 9), '14': row(1.52, 4)}             # nobody has 10: keep the current
@@ -872,6 +884,48 @@ def test_enter_eval_takes_what_the_evaluator_expects_above_zero(tmp_path):
     assert e.enter_eval(coins, names, m, np.full(4, 2.0), np.ones(4, bool), {7: pred}, dict(t=now - 1), now, [], {})['7']['candidates'] == 3
 
 
+def test_real_takes_the_evaluator_signals_of_every_version(tmp_path):
+    """Owner 30.10 (14:38 PC): real enters on the evaluator's signals of all versions, like the O accounts; one coin once,
+    the highest score; the old threshold above 0 does not count."""
+    from types import SimpleNamespace
+    from backend.vivaly.engine import Engine
+
+    class Eval:
+        def predict(self, x, num_threads=1):
+            return x[:, 0] * x[:, 1] * 100                    # m5_ret_1 signed by the side x a per-row size
+
+    class Real:
+        armed = True
+
+        def __init__(self):
+            self.got = []
+
+        def free_slots(self):
+            return 2 - len(self.got)
+
+        async def enter(self, sym, side, stop_pct, decision):
+            self.got.append((sym, side, decision['days'], round(decision['eval_pct'], 2)))
+            return True
+
+    e = Engine.__new__(Engine)
+    e.settings = Settings(scalp_days=[7, 14, 30])
+    e.model = dict(eval=Eval())
+    coins = ['AUSDT', 'BUSDT', 'CUSDT', 'DUSDT']
+    names = scalp.EVAL_FEATURES
+    m = np.ones((4, len(names)), np.float32)
+    m[:, 0], m[:, 1] = [0.01, 0.02, -0.01, 0.03], 1.0
+    at = lambda *v: np.array([[x, -0.9] for x in v])                                 # long predictions, all below 0
+    preds = {7: at(-0.3, -0.9, -0.3, -0.9), 14: at(-0.3, -0.3, -0.9, -0.9), 30: at(-0.9, -0.9, -0.9, -0.9)}
+    preds[30][3] = [-0.3, -0.9]
+    now = 1000.0
+    e.feed = SimpleNamespace(quotes={c: dict(t=now, bid=10.0, ask=10.0) for c in coins[:3]})
+    out = e.eval_real(coins, names, m, np.full(4, 2.0), preds, dict(t=now - 1), now)
+    assert [(v, sym, side, dec['days']) for v, sym, side, _, dec in sorted(out, key=lambda r: -r[0])] == [
+        (2.0, 'BUSDT', 'LONG', 14), (1.0, 'AUSDT', 'LONG', 7), (1.0, 'AUSDT', 'LONG', 14)]    # C below 0, D no fresh quote
+    e.model = dict(eval=None)
+    assert e.eval_real(coins, names, m, np.full(4, 2.0), preds, dict(t=now - 1), now) == []  # no evaluator: no signals
+
+
 def test_new_entry_model_by_deposit_and_both_halves():
     s = Settings()
     old = dict(trades=30, mean=0.1, k_plus=0.9, deposit_pct=2.0, halves=[1.0, 1.0])
@@ -883,6 +937,11 @@ def test_new_entry_model_by_deposit_and_both_halves():
     assert scalp.champion_pick(new(3.0, None, 3.0), old, s, 48)[0] is True           # no trades in a half loses
     assert scalp.champion_pick(new(3.0, 0.9, 2.1), old, Settings(scalp_champion_halves=False), 48)[0] is False
     assert scalp.champion_pick(new(9.0, 4.0, 5.0, 19), old, s, 48)[0] is True        # below 20 trades
+    # owner 30.10: on the O-account check the minimum is scalp_champion_held_min_trades
+    assert s.scalp_champion_held_min_trades == 10
+    assert scalp.champion_pick(new(9.0, 4.0, 5.0, 19), old, s, 48, need=10)[0] is False
+    assert scalp.champion_pick(new(9.0, 4.0, 5.0, 9), old, s, 48, need=10)[0] is True
+    assert scalp.champion_pick(new(0.5, 0.2, 0.3, 10), dict(old, trades=9), s, 48, need=10)[0] is False
     assert scalp.champion_pick(new(0.5, 0.2, 0.3), dict(old, trades=5), s, 48)[0] is False   # a thin champion counts as none
     assert scalp.halves_better([0.1, 0.2], [None, 0.1]) and scalp.halves_better(None, [1, 1])
     assert not scalp.halves_better([0.1, 0.1], [0.1, 0.0])

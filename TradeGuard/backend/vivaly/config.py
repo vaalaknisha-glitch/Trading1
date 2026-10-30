@@ -170,7 +170,9 @@ class Settings(BaseModel):
     # Owner 29.10 (17:52 PC): 'mean' = real takes ONE of the versions scalp_real_pick_days (7 / 14), strictly above
     # scalp_real_min_pred_pct (0.0), the one whose 48 h check held by the exit AI above 0 (the grey row «выше 0 %, держит
     # ИИ выхода») gives more net % per trade after fees; re-picked after every training. No trades / a tie: keep the current.
-    scalp_real_versions: Literal['all', 'best', 'fixed', 'mean'] = 'mean'
+    # Owner 30.10 (14:38 PC): 'eval' = real takes the evaluator's signals of every version, like O7 / O14 / O30; one coin
+    # once, the higher evaluator score wins. Needs scalp_eval. Margin, leverage and places stay real's own settings.
+    scalp_real_versions: Literal['all', 'best', 'fixed', 'mean', 'eval'] = 'eval'
     scalp_real_days: int = 7
     scalp_real_pick_days: list[int] = [7, 14]
     # Owner 30.10 (01:59 PC, audit C-1): a version takes part in that choice only with at least this many trades on the
@@ -218,8 +220,12 @@ class Settings(BaseModel):
     # scalp_champion_entry_min_per_day trades a day on the test and a total % of deposit over all test trades at least
     # scalp_champion_deposit_step above the working model's (a working model below that many trades counts as none), and
     # above it in both halves of the test. K+ stays on the panels as information.
+    # Owner 30.10 (14:35 PC): with the evaluator on, these numbers come from the trades an O account would take on the test
+    # (scalp.eval_hold: the working evaluator's and exit AI's checking models, both models of the comparison by the same
+    # pair) and the minimum is scalp_champion_held_min_trades trades of the version. Without such a pair: the 15-minute test.
     scalp_champion_entry_rule: Literal['deposit', 'k_plus', 'full'] = 'deposit'
     scalp_champion_deposit_step: float = Field(0.1, ge=0)
+    scalp_champion_held_min_trades: int = Field(10, ge=1)
     scalp_champion_k_plus_step: float = Field(0.01, ge=0)
     # Owner 30.10: the models no longer learn the 1-minute candles (train.MINUTE_BARS). True = a working entry or exit
     # model that still uses them counts as none: the first new model with enough check trades (entry: the

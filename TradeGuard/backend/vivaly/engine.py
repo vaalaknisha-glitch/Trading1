@@ -715,6 +715,7 @@ class Engine:
         real_days = pick['days'] if pick['days'] in preds else min(preds)
         named = dict(model=m['id'], version=m.get('version'), recipe=scalp.TARGET, target=scalp.TARGET, t=boundary)
         opened, real_wanted, versions, table = [], [], {}, []
+        by_eval = s.scalp_eval and s.scalp_real_versions == 'eval'
         for d, pred in preds.items():
             best = pred.max(1)
             rows = []
@@ -730,7 +731,9 @@ class Engine:
                 q = self.feed.quotes.get(sym)
                 main = best[i] >= s.scalp_min_pred_pct
                 free = s.scalp_free_min_pred_pct is not None and best[i] > s.scalp_free_min_pred_pct
-                if s.scalp_real_versions == 'all':
+                if by_eval:                                     # owner 30.10: real's signals come from eval_real
+                    real = False
+                elif s.scalp_real_versions == 'all':
                     real = best[i] > s.scalp_real_min_pred_pct
                 elif s.scalp_real_versions == 'fixed':          # owner 29.10: one version, its own threshold
                     real = d == real_days and best[i] >= s.scalp_real_min_pred_pct
@@ -760,6 +763,8 @@ class Engine:
                                     shorts=int((pred[:, 1] >= s.scalp_min_pred_pct).sum()))
             if d == real_days:
                 table = rows
+        if by_eval and self.real.armed:
+            real_wanted += self.eval_real(coins, names, matrix, stop, preds, named, now)
         tried = set()            # owner 28.10: several versions may want one coin: the higher prediction goes first, once
         for value, sym, side, stop_pct, decision in sorted(real_wanted, key=lambda r: -r[0]):
             if not self.real.armed or self.real.free_slots() <= 0:
@@ -859,6 +864,30 @@ class Engine:
                 self.eval_round(f'PE{d}', ['PE'], d, full, wide, coins, names, matrix, stop, named, now, opened, timing, {})
         return out
 
+    def eval_real(self, coins, names, matrix, stop, preds, named, now):
+        """Owner 30.10: real's signals, the entries the evaluator passes for every version, like O7 / O14 / O30. A list of
+        (evaluator score, symbol, side, stop, decision); enter_scalp takes each coin once, the highest score first."""
+        s, m = self.settings, self.model
+        out = []
+        if m.get('eval') is None:
+            return out
+        for d, pred in sorted(preds.items()):
+            best = pred.max(1)
+            rows = np.flatnonzero(np.isfinite(best) & (best >= s.scalp_eval_floor_pct))
+            sign = np.where(pred[rows, 0] >= pred[rows, 1], 1.0, -1.0)
+            score = scalp.eval_score(m['eval'], names, matrix, rows, sign, stop[rows], best[rows])
+            if score is None:
+                continue
+            for j in np.flatnonzero(score > s.scalp_eval_min_pct):
+                i, q = rows[j], self.feed.quotes.get(coins[rows[j]])
+                if not q or now - q['t'] > 10:
+                    continue
+                st = round(float(stop[i]), 3)
+                out.append((float(score[j]), coins[i], 'LONG' if sign[j] > 0 else 'SHORT', st,
+                            dict(named, days=d, expected_pct=float(best[i]), eval_pct=float(score[j]), stop_pct=st,
+                                 long=round(float(pred[i, 0]), 3), short=round(float(pred[i, 1]), 3))))
+        return out
+
     def eval_round(self, name, tags, d, pred, rows, coins, names, matrix, stop, named, now, opened, timing, info):
         """One account's candidates through the evaluator; tags: the account families that take them (name's first
         letters + the version). False without an evaluator or an account."""
@@ -939,6 +968,8 @@ class Engine:
             why = f'выбор владельца: только эта версия, прогноз от {s.scalp_real_min_pred_pct:+g} %'.replace('-', '−')
         elif s.scalp_real_versions == 'mean':
             pick, why = self.real_by_mean(have, current)
+        elif s.scalp_real_versions == 'eval' and s.scalp_eval:  # owner 30.10: no choice, real takes every version
+            pick, why = current or have[0], 'реал входит по сигналам оценщика всех версий'
         pick = int(pick)
         if pick != old.get('days'):
             self.store.set('scalp_real_version', dict(days=pick, t=now, why=why))
