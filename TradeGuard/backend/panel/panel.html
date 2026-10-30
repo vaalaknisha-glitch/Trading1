@@ -338,7 +338,7 @@ function lastTrain(r){
 function renderSum(){
   const d=lastSum, h=d.health||{}, R=rv, v=viv, set=v&&v.settings||{};
   // 1. what works: six tiles in one row (owner 30.10)
-  const bf=v&&v.backfill||{}, m=v&&v.model, P=R&&R.positions||[];
+  const bf=v&&v.backfill||{}, m=v&&v.model, P=R&&R.positions||[], fh=v&&v.feed_health&&v.feed_health.coins?v.feed_health:null;
   const tile=(on,name,txt,tip)=>`<div${tip?` title="${esc(tip)}"`:''}><b><span class="dot ${on==null?'':on?'ok':'bad'}"></span>${name}</b><small>${txt}</small></div>`;
   const tg=d.telegram||{}, snd=d.sound||{}, sndOn=snd.enabled&&Object.values(snd.events||{}).some(e=>e.on);
   const checked=h.checked?new Date(h.checked):null, dogAge=checked?(Date.now()-checked)/1000:null;
@@ -347,7 +347,8 @@ function renderSum(){
     tile(!v?false:(v.training||{}).paused?null:true,'Сканер',!v?'не отвечает':(v.training||{}).paused?'на паузе':bf.state!=='READY'?`история ${bf.done||0} из ${bf.total||v.universe||'…'}`:!m?'ждёт обучения':`торгует · ${bf.done??v.ready} монет`,
       !v?'Запустите «Vivaly BOT.bat» на рабочем столе':(v.training||{}).paused?'Пауза владельца: нет обучения и новых сделок. Снять — Resume-Vivaly.bat':'ИИ ищет входы каждую минуту: бумажные счета и реал'),
     tile(R?(R.armed?true:null):false,'Реал',!R?'нет связи':(R.armed?'включён':'выключен')+(P.length?` · ${P.length} открыт${P.length===1?'а':'о'}`:R.armed?' · ждёт вход':R.connected?' · ключ есть':' · нет ключа')),
-    tile(h.flow==null?null:ok(h.flow)||h.flow==='started by watchdog','Запись данных',h.flow==null?'нет данных':ok(h.flow)?'пишет':'перезапущена','Стакан и сделки Bybit для обучения ИИ'),
+    // owner 30.10: the Bybit flow recorder is switched off (never used by the AI), so this tile shows the bot's own Binance feed
+    tile(!fh?null:fh.quotes_fresh>=0.8*fh.coins&&!(fh.down_s>30),'Связь с биржей',!fh?'нет данных':fh.drops_1h>=3?`${fh.quotes_fresh}/${fh.coins} · обрывов ${fh.drops_1h}`:`${fh.quotes_fresh} из ${fh.coins} монет`,'Binance: свежие цены монет и обрывы соединения за последний час; сканер переподключается сам'),
     tile(dogAge!=null&&dogAge<600,'Сторож',dogAge==null?'не запущен':dogAge<600?`в норме${bk?' · бекап '+bk:''}`:'давно молчит','Проверяет все службы каждые 2 минуты и поднимает упавшие, раз в сутки делает бекап'),
     tile(tg.enabled?!tg.last_error:null,'Telegram',tg.enabled?(tg.last_error?'ошибка отправки':'отправляет'):'выключен','Закрытые реальные сделки уходят в группу'),
     tile(sndOn?!snd.play_error:null,'Звук',sndOn?(snd.play_error?'ошибка':'включён'):'выключен','Звук на компьютере при входе и выходе из сделки'),
