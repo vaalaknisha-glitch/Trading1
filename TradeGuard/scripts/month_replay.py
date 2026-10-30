@@ -222,7 +222,11 @@ def load_models(folder):
     gate = b('exit_gate.txt') if meta.get('exit_gate_names') == scalp.EXIT_GATE_NAMES else None
     ex = b('exit.txt')
     champ = meta.get('champion') or {}
-    return dict(entries=entries, eval=ev, exit=(ex, meta.get('exit_names')) if ex is not None else None, gate=gate,
+    ev_info = meta.get('evaluator') or {}                 # owner 30.10 (2.6): each version's trades on the evaluator's check
+    ev_res = (ev_info.get('old') if ev_info.get('kept') else ev_info.get('new')) or {}
+    counts = {int(d): int(v['trades']) for d, v in (ev_res.get('variants') or {}).items()
+              if isinstance(v, dict) and v.get('trades') is not None}
+    return dict(entries=entries, eval=ev, eval_counts=counts, exit=(ex, meta.get('exit_names')) if ex is not None else None, gate=gate,
                 version=meta.get('version'), entry_versions={int(d): (champ.get(str(d)) or champ.get(d) or {}).get('version')
                                                              or meta.get('version') for d in entries},
                 exit_version=meta.get('exit_version') or meta.get('version'),
@@ -347,6 +351,9 @@ def trade_block(k, t0, blocks, models, store, settings, books, members, horizon=
     for d, (booster, names) in sorted(w['entries'].items()):
         pred = scalp.predict(booster, names, data.names, data.matrix, data.stop[rows], rows=rows)
         if pred is None or w['eval'] is None:             # live: no evaluator (or other features) = no entries
+            continue
+        need, counts = settings.scalp_eval_version_min_trades, w.get('eval_counts') or {}
+        if need and counts and counts.get(d, 0) < need:   # owner 30.10 (2.6): like engine.eval_version_ok
             continue
         best = pred.max(1)
         keep = np.flatnonzero(best >= settings.scalp_eval_floor_pct)

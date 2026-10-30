@@ -846,10 +846,16 @@ class Engine:
         out = {}
         if not s.scalp_eval:
             return out
+        counts = self.eval_version_trades()
         for d, pred in sorted(preds.items()):
             best = pred.max(1)
             rows = np.flatnonzero(np.isfinite(best) & (best >= s.scalp_eval_floor_pct))
-            info = out[str(d)] = dict(candidates=int(len(rows)), above=0, best=None, symbol=None, side=None)
+            info = out[str(d)] = dict(candidates=int(len(rows)), above=0, best=None, symbol=None, side=None,
+                                      check_trades=counts.get(int(d)), min_trades=s.scalp_eval_version_min_trades)
+            if not self.eval_version_ok(d, counts):        # owner 30.10 (2.6): too few check trades, no entries
+                info['note'] = f'мало сделок на проверке оценщика ({counts.get(int(d), 0)} < {s.scalp_eval_version_min_trades}): версия не входит'
+                info['blocked'] = True
+                continue
             prev = m.get('prev') or {}
             # owner 30.10 (rollback): PX trades O's entries under the replaced exit AI, PE the replaced entry model's own
             tags = ['O', 'PX'] if prev.get('exit') else ['O']
@@ -864,6 +870,24 @@ class Engine:
                 self.eval_round(f'PE{d}', ['PE'], d, full, wide, coins, names, matrix, stop, named, now, opened, timing, {})
         return out
 
+    def eval_version_trades(self):
+        """Owner 30.10 (point 2.6): {days: the version's trades on the working evaluator's 48 h check} from the last
+        training (meta['evaluator']: 'old' when the working one stayed, 'new' when it came in), {} without numbers."""
+        ev = (self.model.get('meta') or {}).get('evaluator') or {}
+        res = ev.get('old') if ev.get('kept') else ev.get('new')
+        out = {}
+        for d, v in ((res or {}).get('variants') or {}).items():
+            if isinstance(v, dict) and v.get('trades') is not None:
+                out[int(d)] = int(v['trades'])
+        return out
+
+    def eval_version_ok(self, d, counts=None):
+        """Owner 30.10 (point 2.6): may version d enter through the evaluator? At least
+        Settings.scalp_eval_version_min_trades check trades of its own; no numbers: yes. Paper and real alike."""
+        need = self.settings.scalp_eval_version_min_trades
+        counts = self.eval_version_trades() if counts is None else counts
+        return not need or not counts or counts.get(int(d), 0) >= need
+
     def entry_version(self, d):
         """The entry model that really trades in version d: the champion rule may keep an older one in a newer training."""
         m = self.model
@@ -876,7 +900,10 @@ class Engine:
         out = []
         if m.get('eval') is None:
             return out
+        counts = self.eval_version_trades()
         for d, pred in sorted(preds.items()):
+            if not self.eval_version_ok(d, counts):            # owner 30.10 (2.6): like O<d>
+                continue
             best = pred.max(1)
             rows = np.flatnonzero(np.isfinite(best) & (best >= s.scalp_eval_floor_pct))
             sign = np.where(pred[rows, 0] >= pred[rows, 1], 1.0, -1.0)

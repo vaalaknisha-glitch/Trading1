@@ -256,6 +256,11 @@ class Settings(BaseModel):
     scalp_eval_min_pct: float = 0.0
     scalp_eval_deposit: float = Field(500.0, gt=0)
     scalp_eval_min_trades: int = Field(20, ge=1)
+    # Owner 30.10 (16:20 PC, point 2.6): a version enters through the evaluator (O<d>, its background accounts and real
+    # alike) only with at least this many trades of its own on the evaluator's last 48 h check (the working evaluator's
+    # checking model under the working exit AI); fewer = no entries of that version until a training gives it more.
+    # No check numbers (a training without a check): no limit. 0 = off.
+    scalp_eval_version_min_trades: int = Field(10, ge=0)
     # Owner 30.10 (14:39 PC): the exit evaluator («оценщик выхода», scalp.py): when the exit AI says close, it decides close
     # or hold on (paper and real alike). Replaces its working one (the first goes in with enough trades) by the
     # exit AI's rule: scalp_champion_min_per_day trades, scalp_champion_margin_pct % per trade more, in both check halves.
