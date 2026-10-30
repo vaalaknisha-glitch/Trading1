@@ -210,6 +210,12 @@ class Settings(BaseModel):
     # Owner 29.10 (00:22 PC): K+ / K- against the working model, so the AI progresses step by step: the new entry model
     # needs a mean K+ above the working model's and a mean K- not above it (on the same test). False: no comparison.
     scalp_champion_k_relative: bool = True
+    # Owner 30.10 (02:05 PC, audit C-2): 'k_plus' = a new entry model replaces the working one when it has at least
+    # scalp_champion_entry_min_per_day trades a day on the test and a mean K+ at least scalp_champion_k_plus_step above
+    # the working model's; the +scalp_champion_margin_pct % per trade and K- are no longer asked (they stay for the exit
+    # AI). A working model below that many trades counts as none. 'full' = the rule before (bars, relative K, money).
+    scalp_champion_entry_rule: Literal['k_plus', 'full'] = 'k_plus'
+    scalp_champion_k_plus_step: float = Field(0.01, ge=0)
     scalp_train_retry_s: int = Field(1800, ge=600)
     # Owner 29.10 (18:08 PC): two more paper versions B7 / B14 (7 and 14 days, no 30) on the same features PLUS the live
     # order book, liquidations and premium, which the other versions drop below train.LIVE_MIN_FINITE (recorded live
