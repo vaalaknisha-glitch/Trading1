@@ -18,9 +18,9 @@ version that did not see those days (version_preds, owner 30.10). Minutes 1 ... 
 EXIT_STEP_MIN up to EXIT_MAX_MIN (240) are its cards: the coin's market features at that minute plus the trade's own state (net
 result now after fees, minutes in the trade, best and worst net result so far, the entry prediction, side, stop). The
 label = result of holding to the end (minute EXIT_MAX_MIN, 240, or the stop) minus result of closing now, after fees, with
-penalties: closing early would miss upside -> the missed part x2 (x3 above 2 %); holding loses -> the loss as it is (x1,
-owner 29.10: was x2, which cancelled the x2 of the missed side; now the AI leans to holding longer), x3 when the stop
-is hit. The bot asks it every minute and closes when the prediction is below 0 (owner 29.10: not before minute
+penalties: closing early would miss upside -> the missed part x2 (x3 above 2 %); holding loses -> the loss x2, x2.5 above 1 %,
+x3 above 2 %, x4 above 4 % of the price (owner 30.10, was x1: the AI held losing trades to the stop), at least x3 when the
+stop is hit. The bot asks it every minute and closes when the prediction is below 0 (owner 29.10: not before minute
 EXIT_MIN_CLOSE_MIN, until then only the stop); no closing by time (owner 30.10). No trailing, no break-even; the exchange stop stays as protection.
 
 Order book, liquidations, premium (owner 29.10 21:37 PC): the versions 7 / 14 / 30 and the exit AI take them when
@@ -87,11 +87,10 @@ EXIT_MIN_CLOSE_MIN = 5       # owner 29.10: the exit AI may close from minute 5;
 EXIT_STATE = ['pos_net', 'pos_minutes', 'pos_best', 'pos_worst', 'pos_entry_pred', 'pos_side', 'pos_stop_pct',
               'pos_to_stop']
 EXIT_MISSED_BIG = 2.0        # % of missed upside above which closing early counts EXIT_MISSED_BIG_MULT
-# owner 29.10: the label's penalties (hold to the end minus close now). Missed upside x2 / x3, held loss x1 (was x2: both
-# sides x2 cancelled at the 0 threshold, so the AI closed too early), held into the stop x3.
+# owner 29.10: the label's penalties (hold to the end minus close now). Missed upside x2 / x3, held into the stop x3.
+# Owner 30.10 (21:26 PC): the held loss grows with its size: Settings.scalp_exit_held_edges / _mults.
 EXIT_MISSED_MULT = 2.0
 EXIT_MISSED_BIG_MULT = 3.0
-EXIT_HELD_LOSS_MULT = 1.0
 EXIT_STOP_MULT = 3.0
 EXIT_MIN_TRADES = 1000       # fewer entries >= scalp_min_pred_pct in the window: the best predictions fill up to this many cards
 EXIT_MAX_TRADES = 4000       # at most this many trades (x 59 minutes) for the exit AI (memory / time)
@@ -127,6 +126,11 @@ EXIT_GATE_NAMES = EVAL_FEATURES + EXIT_STATE + ['exit_pred']
 EXIT_GATE_PARAMS = dict(EVAL_PARAMS, min_data_in_leaf=200)
 EXIT_GATE_ROWS = 225_000     # owner 30.10 (16:45 PC): at most this many "close" moments learned (was 60 000, x3.75 like the cards)
 EXIT_GATE_MIN_ROWS = 2000    # fewer: no new exit evaluator
+
+
+def held_mult(loss, settings):
+    """Penalty of a held loss (% of the price, > 0): scalp_exit_held_mults by scalp_exit_held_edges."""
+    return np.asarray(settings.scalp_exit_held_mults)[np.searchsorted(settings.scalp_exit_held_edges, loss)]
 
 
 def stop_pct(atr15, settings):
@@ -463,8 +467,9 @@ def exit_coin(item, store, span, settings, ref):
                 continue
             now = clo[j, k - 1] - cost
             diff = (hold[j] - now) * 100
+            held = held_mult(-diff, settings)
             mult = np.where(diff >= 0, np.where(diff > EXIT_MISSED_BIG, EXIT_MISSED_BIG_MULT, EXIT_MISSED_MULT),
-                            EXIT_STOP_MULT if s[j] < m else EXIT_HELD_LOSS_MULT)
+                            np.maximum(held, EXIT_STOP_MULT) if s[j] < m else held)
             rows.append(a[j] + k)
             state.append(np.column_stack([now * 100, k, (best[j, k - 1] - cost) * 100, (worst[j, k - 1] - cost) * 100,
                                           np.full(len(k), preds[sel[j]]), np.full(len(k), sign),
@@ -1463,10 +1468,11 @@ def finish(report):
 EXIT_DAYS = 14               # days of entries the exit AI's cards come from (one exit AI for all versions)
 
 
-def exit_penalty():
+def exit_penalty(settings):
     """The exit AI's label penalties (owner 29.10), for the report and the panel's texts."""
     return dict(missed=EXIT_MISSED_MULT, missed_big=EXIT_MISSED_BIG_MULT, missed_big_pct=EXIT_MISSED_BIG,
-                held_loss=EXIT_HELD_LOSS_MULT, stop=EXIT_STOP_MULT)
+                held_loss=settings.scalp_exit_held_mults[0], held_edges=list(settings.scalp_exit_held_edges),
+                held_mults=list(settings.scalp_exit_held_mults), stop=EXIT_STOP_MULT)
 
 
 def variant_score(res):
@@ -1520,7 +1526,7 @@ def run(settings=None, store=None, now=None, universe=None):
     # every 4 minutes the test saw ~2.5x fewer trades than the bot would take)
     tdata = Data(store, symbols, members, test_start, complete, settings.model_copy(update=dict(scalp_every_min=1)))
     report.update(rows=int(len(data.time)), features=len(data.names or []), test_rows=int(len(tdata.time)),
-                  exit_penalty=exit_penalty(), exit_min_close_min=EXIT_MIN_CLOSE_MIN)
+                  exit_penalty=exit_penalty(settings), exit_min_close_min=EXIT_MIN_CLOSE_MIN)
     timing = dict(data=round(time.time() - started))
     if not len(data.time) or not len(tdata.time):
         report['error'] = 'нет данных'
@@ -1820,7 +1826,7 @@ def run(settings=None, store=None, now=None, universe=None):
                 exit_max_min=EXIT_MAX_MIN, variants=report['variants'], test_exit=report.get('test_exit'),
                 check_entries={d: check_models[d][1] for d in entries if d in check_models},
                 champion={d: report['champion'][d] for d in entries if d in report['champion']},
-                exit_penalty=exit_penalty(), exit_min_close_min=EXIT_MIN_CLOSE_MIN, book_entries=book_names,
+                exit_penalty=exit_penalty(settings), exit_min_close_min=EXIT_MIN_CLOSE_MIN, book_entries=book_names,
                 book_variants=report['book_variants'], book_min_pred=bthr, book_test_hours=bhours, book_since=since,
                 exit_check_names=enames if ebooster is not None else None, exit_champion=decision,
                 eval_names=eval_names_of(eval_) if eval_ is not None else None, evaluator=eval_info, **eval_from,

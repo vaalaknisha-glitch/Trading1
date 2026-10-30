@@ -270,6 +270,11 @@ class Settings(BaseModel):
     # or hold on (paper and real alike). Replaces its working one (the first goes in with enough trades) by the
     # exit AI's rule: scalp_champion_min_per_day trades, scalp_champion_margin_pct % per trade more, in both check halves.
     scalp_exit_eval: bool = True
+    # Owner 30.10 (21:26 PC): the held loss in the exit AI's label grows with its size, in % of the price: up to edges[0]
+    # x mults[0], and so on (was x1 since 29.10: the exit AI held trades from +17 % of margin to the stop; a flat x2 before
+    # that closed too early). Settings, so that a replay can compare other values (paper and real use the same exit AI).
+    scalp_exit_held_edges: tuple[float, ...] = (1.0, 2.0, 4.0)
+    scalp_exit_held_mults: tuple[float, ...] = (2.0, 2.5, 3.0, 4.0)
     # Owner 30.10 (13:53 PC): safeguards of the champion rule, entry and exit AI. Halves: the new model must also be better
     # in each 24 h half of the 48 h check (entry: total % of deposit, exit: mean net %; the full check keeps its own bars). Rollback:
     # the model a new one replaced trades on in the background, paper accounts PE<d> (previous entry model) and PX<d>
