@@ -270,7 +270,9 @@ class Settings(BaseModel):
     # the model a new one replaced trades on in the background, paper accounts PE<d> (previous entry model) and PX<d>
     # (the same entries, previous exit AI), hidden on the panels. Once both sides have scalp_rollback_trades trades, the
     # next training compares them: the new one worse by scalp_rollback_margin_pct % per trade or more goes back, else the
-    # previous model is dropped. 0 trades = no rollback.
+    # previous model is dropped. 0 trades = no rollback. Owner 30.10 (16:20 PC, 2.7): the same for both evaluators,
+    # accounts PV<d> (the version's candidates through the previous entry evaluator) and PG<d> (O's entries held with the
+    # previous exit evaluator), compared with O7 + O14 + O30 together.
     scalp_champion_halves: bool = True
     scalp_rollback_trades: int = Field(25, ge=0)
     scalp_rollback_margin_pct: float = Field(0.3, ge=0)
@@ -291,7 +293,7 @@ class Settings(BaseModel):
                        leverage=self.scalp_leverage, max_positions=self.scalp_positions) for d in self.scalp_days]
         if self.scalp_eval and self.scalp_rollback_trades:    # owner 30.10: the replaced models trade on in the background
             out += [Account(name=f'{tag}{d}', margin=round(deposit * self.scalp_deposit_share, 4), leverage=self.scalp_leverage,
-                            max_positions=self.scalp_positions) for tag in ('PE', 'PX') for d in self.scalp_days]
+                            max_positions=self.scalp_positions) for tag in ('PE', 'PX', 'PV', 'PG') for d in self.scalp_days]
         if not self.scalp_eval and self.scalp_free_min_pred_pct is not None:   # owner 28.10: every version without the threshold too
             out += [Account(name=f'F{d}', margin=round(self.scalp_free_deposit * self.scalp_deposit_share, 4),
                             leverage=self.scalp_leverage, max_positions=self.scalp_positions) for d in self.scalp_days]

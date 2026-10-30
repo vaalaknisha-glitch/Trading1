@@ -858,9 +858,12 @@ class Engine:
                 continue
             prev = m.get('prev') or {}
             # owner 30.10 (rollback): PX trades O's entries under the replaced exit AI, PE the replaced entry model's own
-            tags = ['O', 'PX'] if prev.get('exit') else ['O']
+            tags = ['O'] + (['PX'] if prev.get('exit') else []) + (['PG'] if prev.get('exit_gate') else [])  # owner 30.10 (2.7): PG
             if not self.eval_round(f'O{d}', tags, d, pred, rows, coins, names, matrix, stop, named, now, opened, timing, info):
                 continue
+            if prev.get('eval'):                     # owner 30.10 (2.7): PV, the same candidates through the replaced evaluator
+                self.eval_round(f'PV{d}', ['PV'], d, pred, rows, coins, names, matrix, stop, named, now, opened, timing, {},
+                                evaluator=prev['eval']['model_'])
             r = (prev.get('entry') or {}).get(d)
             old = scalp.predict(r['entry'], r['names'], names, matrix[ok], stop[ok]) if r else None
             if old is not None:
@@ -920,15 +923,17 @@ class Engine:
                                  long=round(float(pred[i, 0]), 3), short=round(float(pred[i, 1]), 3))))
         return out
 
-    def eval_round(self, name, tags, d, pred, rows, coins, names, matrix, stop, named, now, opened, timing, info):
-        """One account's candidates through the evaluator; tags: the account families that take them (name's first
-        letters + the version). False without an evaluator or an account."""
+    def eval_round(self, name, tags, d, pred, rows, coins, names, matrix, stop, named, now, opened, timing, info,
+                   evaluator=None):
+        """One account's candidates through the evaluator (evaluator: another one, the rollback's PV); tags: the account
+        families that take them (name's first letters + the version). False without an evaluator or an account."""
         s, m = self.settings, self.model
         best = pred.max(1)
-        if not len(rows) or m.get('eval') is None or name not in self.paper.accounts:
+        ev = m.get('eval') if evaluator is None else evaluator
+        if not len(rows) or ev is None or name not in self.paper.accounts:
             return False
         sign = np.where(pred[rows, 0] >= pred[rows, 1], 1.0, -1.0)
-        score = scalp.eval_score(m['eval'], names, matrix, rows, sign, stop[rows], best[rows], days=d)
+        score = scalp.eval_score(ev, names, matrix, rows, sign, stop[rows], best[rows], days=d)
         if score is None:
             info['note'] = 'оценщик обучен на других признаках: ждём переобучения'
             return False
@@ -1247,8 +1252,10 @@ class Engine:
                         p['exit_ai_pct'] = round(hold, 3)
                         asked = age <= 60 or age % scalp.EXIT_STEP_MIN == 0      # the minutes it learned
                         reason = 'AI_EXIT' if hold < 0 and age >= scalp.EXIT_MIN_CLOSE_MIN and asked else None
-                        if reason and m.get('exit_gate') is not None:      # owner 30.10: paper and real alike
-                            score = scalp.exit_gate_score(m['exit_gate'], names, vec, state, [hold])
+                        pg = (m.get('prev') or {}).get('exit_gate') if account.startswith('PG') else None   # owner 30.10 (2.7)
+                        gate = pg['model_'] if pg else m.get('exit_gate')
+                        if reason and gate is not None:      # owner 30.10: paper and real alike
+                            score = scalp.exit_gate_score(gate, names, vec, state, [hold])
                             if score is not None:
                                 p['exit_eval_pct'] = round(float(score[0]), 3)
                                 reason = None if score[0] > 0 else reason
