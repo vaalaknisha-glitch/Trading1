@@ -1037,3 +1037,43 @@ def test_prev_models_are_saved_and_loaded(tmp_path, monkeypatch):
     got = scalp.prev_models()
     assert meta['rollback']['entry'][7]['version'] == 'v1' and got['entry'][7]['since'] == 2.0 and got['exit']['names'] == ['e']
     assert np.allclose(got['entry'][7]['entry'].predict(X), b.predict(X)) and got['exit']['exit'] is not None
+    assert got['eval'] is None and got['exit_gate'] is None
+    # owner 30.10 (2.7): the replaced evaluators are kept too
+    prev.update(eval=dict(model_=b, check_=b, model='m', version='v2', since=4.0),
+                exit_gate=dict(model_=b, check_=b, model='m', version='v3', since=5.0))
+    meta = scalp.save({}, None, dict(entries={}), prev=prev)
+    got = scalp.prev_models()
+    assert meta['rollback']['eval'] == dict(model='m', version='v2', since=4.0) and got['exit_gate']['version'] == 'v3'
+    assert np.allclose(got['eval']['model_'].predict(X), b.predict(X)) and got['exit_gate']['check_'] is not None
+
+
+def test_evaluator_rollback_accounts_pv_pg_owner_30_10(tmp_path):
+    """PV<d> takes the version's candidates through the replaced entry evaluator, PG<d> O's own entries."""
+    from types import SimpleNamespace
+    from backend.vivaly.engine import Engine
+    from backend.vivaly.paper import Paper, Store
+
+    class Eval:
+        def __init__(self, k):
+            self.k = k
+
+        def predict(self, x, num_threads=1):
+            return x[:, 0] * self.k                    # the new one takes A (+), the old one B (k < 0)
+
+    s = Settings()
+    e = Engine.__new__(Engine)
+    e.settings = s
+    e.paper = Paper(Store(tmp_path / 'v.sqlite'), s)
+    assert {'PV7', 'PG30'} <= set(e.paper.accounts)
+    e.model = dict(eval=Eval(1.0), version='v9', meta={}, prev=dict(eval=dict(model_=Eval(-1.0)), exit_gate=dict(model_=None)))
+    coins = ['AUSDT', 'BUSDT']
+    names = scalp.EVAL_FEATURES
+    m = np.ones((2, len(names)), np.float32)
+    m[:, 0] = [0.5, -0.5]
+    now = 1000.0
+    e.feed = SimpleNamespace(quotes={c: dict(t=now, bid=10.0, ask=10.0) for c in coins})
+    preds = {7: np.array([[-0.3, -0.9], [-0.3, -0.9]])}
+    opened = []
+    e.enter_eval(coins, names, m, np.full(2, 2.0), np.ones(2, bool), preds, dict(t=now - 1), now, opened, {})
+    got = sorted((o['account'], o['symbol']) for o in opened)
+    assert got == [('O7', 'AUSDT'), ('PG7', 'AUSDT'), ('PV7', 'BUSDT')]

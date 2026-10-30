@@ -971,13 +971,15 @@ def exit_gate_champion(new, ref, plain, settings):
     return False, f'новый лучше на {gain:.2f} % на сделку, чем {what}'
 
 
-def exit_gate_step(data, trades, cards, marks, tcards, hb, hn, champ, settings, rng, test_start):
+def exit_gate_step(data, trades, cards, marks, tcards, hb, hn, champ, settings, rng, test_start, back=None):
     """One training of the exit evaluator. Returns (working booster, checking booster, report): the working pair stays when
     the new one does not pass. tcards, hb, hn: the check trades and the exit AI's checking model. marks: exit_marks (the
     checking model learns the separate marking of the part before the check)."""
     work = (champ or {}).get('exit_gate'), (champ or {}).get('exit_gate_check')
     plain = exit_check(tcards, hb, hn)
     info = dict(kept=True, plain=plain, new=None, old=None)
+    if back:                                   # owner 30.10 (2.7): the replaced one came back, it stays this training
+        return work + (dict(info, reason=f'откат: {back}'),)
     t = data.time[trades['row']][cards['trade']]
     check = exit_gate_fit(cards, marks['check'][0], t < test_start - (EXIT_MAX_MIN + 1) * 60, rng)
     if check is None:
@@ -1085,13 +1087,15 @@ def eval_champion(new, old, settings):
     return False, f"новый лучше на {gain:.2f} % депозита за проверку"
 
 
-def eval_step(data, tdata, cands, cards, marks, checks, hold, champ, settings, test_start):
+def eval_step(data, tdata, cands, cards, marks, checks, hold, champ, settings, test_start, back=None):
     """One training of the evaluator. Returns (working booster, checking booster, report): the working pair stays when the
     new one does not pass. The checking model learns the candidates before the test, marked separately (marks['check'],
     owner 30.10: helpers that never saw the check); the working one all of them (marks['work'])."""
     work = (champ or {}).get('eval'), (champ or {}).get('eval_check')
     info = dict(kept=work[0] is not None, floor=settings.scalp_eval_floor_pct, days=EXIT_DAYS, cards=0, new=None, old=None,
                 base=eval_check(None, tdata, checks, hold, settings))
+    if back:                                   # owner 30.10 (2.7): the replaced one came back, it stays this training
+        return work + (dict(info, kept=True, reason=f'откат: {back}'),)
     pool = eval_cards(cands, cards, marks['work'][0], settings, marks['work'][1])
     info['cards'] = 0 if pool is None else int(len(pool['row']))
     info['gate_labels'] = marks['work'][1] is not None
@@ -1181,6 +1185,12 @@ def save_prev(folder, prev):
         prev['exit']['exit'].save_model(str(folder / 'prev_exit.txt'))
         prev['exit']['exit_check'].save_model(str(folder / 'prev_exit_check.txt'))
         out['exit'] = {k: v for k, v in prev['exit'].items() if k not in ('exit', 'exit_check')}
+    for tag in ('eval', 'exit_gate'):               # owner 30.10 (2.7): the replaced evaluators
+        r = prev.get(tag)
+        if r:
+            r['model_'].save_model(str(folder / f'prev_{tag}.txt'))
+            r['check_'].save_model(str(folder / f'prev_{tag}_check.txt'))
+            out[tag] = {k: v for k, v in r.items() if k not in ('model_', 'check_')}
     return out
 
 
@@ -1189,7 +1199,7 @@ def prev_models(info=None):
     model, version, champ_since, since)}, exit dict(exit, exit_check, names, check_names, model, version, trained, since)
     or None)."""
     import lightgbm as lgb
-    empty = dict(entry={}, exit=None)
+    empty = dict(entry={}, exit=None, eval=None, exit_gate=None)
     info = info or champion_info()
     if not info.get('id'):
         return empty
@@ -1203,7 +1213,13 @@ def prev_models(info=None):
         if ex:
             ex = dict(ex, exit=lgb.Booster(model_file=str(folder / 'prev_exit.txt')),
                       exit_check=lgb.Booster(model_file=str(folder / 'prev_exit_check.txt')))
-        return dict(entry=entry, exit=ex or None)
+        out = dict(entry=entry, exit=ex or None, eval=None, exit_gate=None)
+        for tag in ('eval', 'exit_gate'):           # owner 30.10 (2.7): the replaced evaluators, model_ / check_
+            r = rb.get(tag)
+            if r:
+                out[tag] = dict(r, model_=lgb.Booster(model_file=str(folder / f'prev_{tag}.txt')),
+                                check_=lgb.Booster(model_file=str(folder / f'prev_{tag}_check.txt')))
+        return out
     except (OSError, ValueError, lgb.basic.LightGBMError):   # a broken file: nothing to roll back to
         return empty
 
@@ -1452,7 +1468,8 @@ def run(settings=None, store=None, now=None, universe=None):
     champs = champions() if settings.scalp_champion else {}
     check_models, kept, report['champion'] = {}, {}, {}
     # owner 30.10: the rollback. prev: the replaced models; a working model clearly worse on paper goes back now
-    prev, back, report['rollback'] = dict(entry={}, exit=None), {}, dict(entry={}, exit=None)
+    prev, back = dict(entry={}, exit=None, eval=None, exit_gate=None), {}
+    report['rollback'] = dict(entry={}, exit=None, eval=None, exit_gate=None)
     if settings.scalp_champion and settings.scalp_rollback_trades and settings.scalp_eval:
         prev = prev_models()
     for d, r in list(prev['entry'].items()):
@@ -1483,6 +1500,24 @@ def run(settings=None, store=None, now=None, universe=None):
         champ.update(exit=exit_prev['exit'], exit_check=exit_prev['exit_check'], rolled_back=True)
         champ['meta'].update(exit_names=exit_prev['names'], exit_check_names=exit_prev['check_names'], exit_from=exit_prev['model'],
                              exit_version=exit_prev['version'], exit_trained=exit_prev.get('trained'))
+    # owner 30.10 (2.7): the evaluators' rollback. PV<d>: the version's candidates through the replaced entry evaluator,
+    # PG<d>: O's entries held with the replaced exit evaluator; the replaced one comes back when O is clearly worse
+    gauge = dict(eval='PV', exit_gate='PG')
+    eval_back = {}
+    for tag, acc in gauge.items():
+        r = prev.get(tag)
+        if not r:
+            continue
+        days_ = list(settings.scalp_days)
+        state, text = rollback_verdict(trade_net([f'O{d}' for d in days_], r['since']),
+                                       trade_net([f'{acc}{d}' for d in days_], r['since']), settings)
+        report['rollback'][tag] = dict(state=state, text=text, version=r.get('version'))
+        if state == 'back' and champ:
+            eval_back[tag] = text
+            champ.update({tag: r['model_'], f'{tag}_check': r['check_']})
+            champ['meta'].update({f'{tag}_from': r.get('model'), f'{tag}_version': r.get('version')})
+        if state != 'wait':
+            prev[tag] = None
     # owner 30.10: new and working entry model are judged on the trades the O accounts would take, by the same pair: the
     # working evaluator's and exit AI's checking models, which learned only trades before their own, earlier check
     held_eval = held_exit = None
@@ -1639,7 +1674,7 @@ def run(settings=None, store=None, now=None, universe=None):
             if settings.scalp_exit_eval and oof is not None:
                 train.progress('exit', 3, n_exit, 'оценщик выхода')
                 gate_, gate_check_, gate_info = exit_gate_step(data, trades, pool_cards, marks, tcards, hb, hn, champ, settings,
-                                                               rng, test_start)
+                                                               rng, test_start, eval_back.get('exit_gate'))
             hold = ExitHold(tdata, hb, hn, settings, gate=gate_check_)
             rules = [(settings.scalp_min_pred_pct, False)]
             if settings.scalp_free_min_pred_pct is not None:
@@ -1652,7 +1687,7 @@ def run(settings=None, store=None, now=None, universe=None):
             if settings.scalp_eval:                       # owner 30.10: the evaluator, held by the same exit AI
                 train.progress('exit', n_exit - 1, n_exit, 'оценщик входа')
                 eval_, eval_check_, eval_info = eval_step(data, tdata, cands, pool_cards, marks, checks, hold, champ, settings,
-                                                          test_start)
+                                                          test_start, eval_back.get('eval'))
             del hold
         else:
             report['test_exit'] = dict(trades=0, note='мало сделок для проверки')
@@ -1682,6 +1717,14 @@ def run(settings=None, store=None, now=None, universe=None):
                             check_names=champ['meta'].get('exit_check_names'), model=decision.get('from'),
                             version=decision.get('version'), trained=champ['meta'].get('exit_trained') or champ['meta'].get('trained'),
                             since=time.time())
+    # owner 30.10 (2.7): a replaced evaluator trades on in the background (PV / PG) for the rollback
+    if champ and settings.scalp_rollback_trades and settings.scalp_eval:
+        for tag, info_ in (('eval', eval_info), ('exit_gate', gate_info)):
+            if (info_ and info_.get('kept') is False and champ.get(tag) is not None and champ.get(f'{tag}_check') is not None
+                    and (eval_ if tag == 'eval' else gate_) is not champ.get(tag)):
+                prev[tag] = dict(model_=champ[tag], check_=champ[f'{tag}_check'],
+                                 model=champ['meta'].get(f'{tag}_from') or champ['id'],
+                                 version=champ['meta'].get(f'{tag}_version') or champ.get('version'), since=time.time())
     if settings.scalp_eval and eval_info is None:       # no check this time: the working evaluator stays
         eval_, eval_check_ = (champ or {}).get('eval'), (champ or {}).get('eval_check')
         eval_info = dict(kept=eval_ is not None, reason='нет проверки: остаётся действующий' if eval_ is not None else 'нет проверки')
