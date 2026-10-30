@@ -880,7 +880,7 @@ class Engine:
             best = pred.max(1)
             rows = np.flatnonzero(np.isfinite(best) & (best >= s.scalp_eval_floor_pct))
             sign = np.where(pred[rows, 0] >= pred[rows, 1], 1.0, -1.0)
-            score = scalp.eval_score(m['eval'], names, matrix, rows, sign, stop[rows], best[rows])
+            score = scalp.eval_score(m['eval'], names, matrix, rows, sign, stop[rows], best[rows], days=d)
             if score is None:
                 continue
             for j in np.flatnonzero(score > s.scalp_eval_min_pct):
@@ -901,7 +901,7 @@ class Engine:
         if not len(rows) or m.get('eval') is None or name not in self.paper.accounts:
             return False
         sign = np.where(pred[rows, 0] >= pred[rows, 1], 1.0, -1.0)
-        score = scalp.eval_score(m['eval'], names, matrix, rows, sign, stop[rows], best[rows])
+        score = scalp.eval_score(m['eval'], names, matrix, rows, sign, stop[rows], best[rows], days=d)
         if score is None:
             info['note'] = 'оценщик обучен на других признаках: ждём переобучения'
             return False
