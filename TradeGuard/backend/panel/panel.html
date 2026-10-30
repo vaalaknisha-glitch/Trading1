@@ -362,6 +362,7 @@ function renderSum(){
   const ds=(set.scalp_days||[]), grp=(t,k)=>ds.some(x=>A[k+x])?`<tr class="g"><td colspan="5">${t}</td></tr>`+ds.map(x=>accRow(k+x)).join(''):'';
   const p2=x=>(+x).toLocaleString('ru-RU',{maximumFractionDigits:2}), thr=x=>`${x>0?'+':''}${p2(x)} %`;
   $('#sumAcc').innerHTML=v?`<table class="sm"><thead><tr><th>Версия ИИ</th><th>Итог, USDT</th><th>В среднем на сделку, % маржи</th><th>Сделок</th><th>В плюс</th></tr></thead><tbody>`+
+      grp(`Вход решает ИИ-оценщик · бумага`,'O')+
       grp(`Вход при прогнозе от ${thr(set.scalp_min_pred_pct??0)}`,'S')+
       (set.scalp_free_min_pred_pct!=null?grp(`Вход при прогнозе выше ${p2(set.scalp_free_min_pred_pct)} %${mean?' · так же входит реал':''}`,'F'):'')+'</tbody></table>'
     :'<div class="sb-e">Сканер не отвечает — данных нет.</div>';
@@ -382,17 +383,17 @@ function renderSum(){
     '<dl class="dd">'+[
       ['ИИ входа',`«Скальп 15» · ${versText(ev)}`,`${ev.some(x=>x.since)?'в работе с '+dtm(Math.min(...ev.filter(x=>x.since).map(x=>x.since)))+' · ':''}ищет вход каждую минуту по ${sn.coins||set.universe_size||100} монетам`],
       ['Реал идёт за',rd?`версией ${dayW(rd)}`:'—',pk.why?esc(dec(pk.why)):''],
-      ['Сейчас',sn.best==null?'—':`лучший прогноз ${sgp(sn.best)} · ${coin(sn.symbol)} ${sn.side==='LONG'?'лонг':'шорт'}`,sn.coins?`выше порога ${thr(set.scalp_min_pred_pct??0)}: ${sn.above||0} из ${sn.coins} монет`:''],
+      ['Сейчас',sn.best==null?'—':`лучший прогноз ${sgp(sn.best)} · ${coin(sn.symbol)} ${sn.side==='LONG'?'лонг':'шорт'}`,sn.coins?(set.scalp_eval?(e=>`к оценщику прошло ${e.candidates||0} из ${sn.coins} монет, он взял бы ${e.above||0}`)((sn.evaluator||{})[sn.real_days]||{}):`выше порога ${thr(set.scalp_min_pred_pct??0)}: ${sn.above||0} из ${sn.coins} монет`):''],
       ['ИИ выхода',`<b>${esc(exitVer(m,rep))}</b> · решает каждую минуту`,`закрывает при прогнозе ниже 0, не раньше ${(rep&&rep.exit_min_close_min)||5}-й и не позже ${(v.scalp||{}).exit_max_min||60}-й минуты; стоп стоит на бирже`],
       ['Обучение',`раз в ${every(evS)}, все версии сразу · следующее ${nextT}`,rep?`последнее ${dtm(rep.started)}: ${lastTrain(rep)}`:''],
       ['Правило чемпиона','новая модель включается, только если она лучше текущей на той же проверке '+(set.scalp_test_hours||48)+' ч',
-        `вход: ${set.scalp_champion_entry_rule==='full'?`+${p2(set.scalp_champion_margin_pct??0.1)} % на сделку, K+ выше, K− не выше`:`K+ выше хотя бы на ${p2(set.scalp_champion_k_plus_step??0.01)}`}, от ${num(set.scalp_champion_entry_min_per_day??10,0)} сделок в сутки, не прошла — повтор через ${every(set.scalp_train_retry_s||1800)} · выход: +${p2(set.scalp_champion_margin_pct??0.1)} % на сделку, от ${num(set.scalp_champion_min_per_day??5,0)} сделок в сутки`],
+        `вход: ${set.scalp_champion_entry_rule==='deposit'?`сумма % к депозиту выше на ${p2(set.scalp_champion_deposit_step??0.1)} и выше в обеих половинах проверки`:set.scalp_champion_entry_rule==='full'?`+${p2(set.scalp_champion_margin_pct??0.1)} % на сделку, K+ выше, K− не выше`:`K+ выше хотя бы на ${p2(set.scalp_champion_k_plus_step??0.01)}`}, от ${num(set.scalp_champion_entry_min_per_day??10,0)} сделок в сутки, не прошла — повтор через ${every(set.scalp_train_retry_s||1800)} · выход: +${p2(set.scalp_champion_margin_pct??0.1)} % на сделку, от ${num(set.scalp_champion_min_per_day??5,0)} сделок в сутки`],
     ].map(c1).join('')+'</dl>';
   // 5. settings of the scanner: short values, two columns
-  const S=set, f=x=>num(x*100,3).replace(/0+$/,'').replace(/,$/,''), nAcc=Object.keys(A).filter(k=>/^[SF]\d+$/.test(k)).length;
+  const S=set, f=x=>num(x*100,3).replace(/0+$/,'').replace(/,$/,''), nAcc=Object.keys(A).filter(k=>/^[SFO]\d+$/.test(k)).length;
   const L=[['Монеты',`топ-${S.universe_size} по волатильности`,`оборот от ${num((S.min_turnover_usdt||0)/1e6,0)} млн USDT в сутки, в листинге от ${S.min_listing_days} дн.`],
       ['Цель ИИ входа',`итог через ${S.scalp_hold_min} мин после комиссий`,`в обучении убыток ×${num(S.scalp_loss_mult??2,0)}, стоп ×${num(S.scalp_stop_mult??3,0)}`],
-      ['Порог входа',`S от ${thr(S.scalp_min_pred_pct??0)}`+(S.scalp_free_min_pred_pct!=null?` · F выше ${p2(S.scalp_free_min_pred_pct)} %`:''),`реал — выше ${p2(S.scalp_real_min_pred_pct??0)} %`],
+      S.scalp_eval?['Вход на бумаге',`решает ИИ-оценщик`,`кандидаты от ${thr(S.scalp_eval_floor_pct)}, вход если ждёт больше ${p2(S.scalp_eval_min_pct)} %; реал — выше ${p2(S.scalp_real_min_pred_pct??0)} %`]:['Порог входа',`S от ${thr(S.scalp_min_pred_pct??0)}`+(S.scalp_free_min_pred_pct!=null?` · F выше ${p2(S.scalp_free_min_pred_pct)} %`:''),`реал — выше ${p2(S.scalp_real_min_pred_pct??0)} %`],
       ['Стоп',`${num(S.scalp_stop_atr15,0)} ATR(15м), ${num(S.scalp_stop_min_pct,1)}–${num(S.scalp_stop_max_pct,0)} %`,S.scalp_skip_stop_pct!=null?`шире ${num(S.scalp_skip_stop_pct,0)} % — монету не берём`:''],
       ['Бумага',`${nAcc} ${plural(nAcc,'счёт','счёта','счетов')} × ${S.scalp_positions} сделок`,`по ${num(S.scalp_paper_deposit*S.scalp_deposit_share,0)} USDT маржи, ${num(S.scalp_leverage,0)}x`],
       ['Пауза монеты',`${Math.round((S.pause_after_close_s||0)/60)} мин после сделки`],

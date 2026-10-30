@@ -214,7 +214,12 @@ class Settings(BaseModel):
     # scalp_champion_entry_min_per_day trades a day on the test and a mean K+ at least scalp_champion_k_plus_step above
     # the working model's; the +scalp_champion_margin_pct % per trade and K- are no longer asked (they stay for the exit
     # AI). A working model below that many trades counts as none. 'full' = the rule before (bars, relative K, money).
-    scalp_champion_entry_rule: Literal['k_plus', 'full'] = 'k_plus'
+    # Owner 30.10 (14:07 PC): 'deposit' = a new entry model replaces the working one with at least
+    # scalp_champion_entry_min_per_day trades a day on the test and a total % of deposit over all test trades at least
+    # scalp_champion_deposit_step above the working model's (a working model below that many trades counts as none), and
+    # above it in both halves of the test. K+ stays on the panels as information.
+    scalp_champion_entry_rule: Literal['deposit', 'k_plus', 'full'] = 'deposit'
+    scalp_champion_deposit_step: float = Field(0.1, ge=0)
     scalp_champion_k_plus_step: float = Field(0.01, ge=0)
     # Owner 30.10: the models no longer learn the 1-minute candles (train.MINUTE_BARS). True = a working entry or exit
     # model that still uses them counts as none: the first new model with enough check trades (entry: the
@@ -233,6 +238,27 @@ class Settings(BaseModel):
     scalp_book_days: list[int] = [7, 14]
     scalp_book_test_hours: int = Field(24, ge=6)
     scalp_book_deposit: float = Field(500.0, gt=0)
+    # Owner 30.10 (13:22 PC): the entry evaluator («ИИ-оценщик», scalp.py) decides the paper entries instead of a fixed
+    # threshold. The entry AI gives candidates from scalp_eval_floor_pct; one evaluator, learned on such trades and their
+    # real result under the exit AI, takes those it expects above scalp_eval_min_pct net. Accounts O7 / O14 / O30 replace
+    # S and F (their trades are archived in vivaly.sqlite). Real keeps its own rule (scalp_real_*) until the owner moves it.
+    # A new evaluator replaces the working one with at least scalp_eval_min_trades check trades (all versions together) and
+    # scalp_champion_deposit_step % of deposit more in total and in both halves of the check; a working one below that many
+    # trades counts as none.
+    scalp_eval: bool = True
+    scalp_eval_floor_pct: float = -0.4
+    scalp_eval_min_pct: float = 0.0
+    scalp_eval_deposit: float = Field(500.0, gt=0)
+    scalp_eval_min_trades: int = Field(20, ge=1)
+    # Owner 30.10 (13:53 PC): safeguards of the champion rule, entry and exit AI. Halves: the new model must also be better
+    # in each 24 h half of the 48 h check (entry: total % of deposit, exit: mean net %; the full check keeps its own bars). Rollback:
+    # the model a new one replaced trades on in the background, paper accounts PE<d> (previous entry model) and PX<d>
+    # (the same entries, previous exit AI), hidden on the panels. Once both sides have scalp_rollback_trades trades, the
+    # next training compares them: the new one worse by scalp_rollback_margin_pct % per trade or more goes back, else the
+    # previous model is dropped. 0 trades = no rollback.
+    scalp_champion_halves: bool = True
+    scalp_rollback_trades: int = Field(25, ge=0)
+    scalp_rollback_margin_pct: float = Field(0.3, ge=0)
     scalp_pick_window_h: float = Field(72, gt=0)
     scalp_pick_min_trades: int = Field(30, ge=1)
     scalp_pick_margin_pct: float = Field(1.0, ge=0)
@@ -242,11 +268,16 @@ class Settings(BaseModel):
         return self.entry_mode == 'scalp15'
 
     def scalp_accounts(self) -> list[Account]:
-        """Paper accounts of «Скальп 15», two per version: S7, S14, S30 from the threshold and F7, F14, F30 without it,
-        plus B7, B14 with the order book (accounts A, B and F keep their history, they no longer open trades)."""
-        out = [Account(name=f'S{d}', margin=round(self.scalp_paper_deposit * self.scalp_deposit_share, 4),
+        """Paper accounts of «Скальп 15»: O7, O14, O30 behind the evaluator (owner 30.10), with scalp_eval off two per
+        version, S7, S14, S30 from the threshold and F7, F14, F30 above the free one; plus B7, B14 with the order book
+        (accounts A, B and F keep their history, they no longer open trades)."""
+        name, deposit = ('O', self.scalp_eval_deposit) if self.scalp_eval else ('S', self.scalp_paper_deposit)
+        out = [Account(name=f'{name}{d}', margin=round(deposit * self.scalp_deposit_share, 4),
                        leverage=self.scalp_leverage, max_positions=self.scalp_positions) for d in self.scalp_days]
-        if self.scalp_free_min_pred_pct is not None:          # owner 28.10: every version without the threshold too
+        if self.scalp_eval and self.scalp_rollback_trades:    # owner 30.10: the replaced models trade on in the background
+            out += [Account(name=f'{tag}{d}', margin=round(deposit * self.scalp_deposit_share, 4), leverage=self.scalp_leverage,
+                            max_positions=self.scalp_positions) for tag in ('PE', 'PX') for d in self.scalp_days]
+        if not self.scalp_eval and self.scalp_free_min_pred_pct is not None:   # owner 28.10: every version without the threshold too
             out += [Account(name=f'F{d}', margin=round(self.scalp_free_deposit * self.scalp_deposit_share, 4),
                             leverage=self.scalp_leverage, max_positions=self.scalp_positions) for d in self.scalp_days]
         if self.scalp_book_min_pred_pct is not None:          # owner 29.10: + order book, liquidations, premium
