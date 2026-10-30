@@ -713,6 +713,7 @@ class Engine:
         now = self.feed.now()
         pick = self.real_version(now)
         real_days = pick['days'] if pick['days'] in preds else min(preds)
+        only = self.real.entry_days                             # owner 30.10: the version he chose for real, 0 = every version
         named = dict(model=m['id'], version=m.get('version'), recipe=scalp.TARGET, target=scalp.TARGET, t=boundary)
         opened, real_wanted, versions, table = [], [], {}, []
         by_eval = s.scalp_eval and s.scalp_real_versions == 'eval'
@@ -745,7 +746,7 @@ class Engine:
                     continue
                 decision = dict(named, days=d, expected_pct=float(best[i]), stop_pct=row['stop_pct'], long=row['long_best'],
                                 short=row['short_best'])
-                if real and self.real.armed:
+                if real and self.real.armed and (not only or d == only):
                     real_wanted.append((float(best[i]), sym, side, row['stop_pct'], dict(decision)))
                 # owner 28.10: S<d> from the threshold; F<d> (paper only) on any expected profit
                 for account in ([f'S{d}'] if main else []) + ([f'F{d}'] if free else []):
@@ -764,7 +765,8 @@ class Engine:
             if d == real_days:
                 table = rows
         if by_eval and self.real.armed:
-            real_wanted += self.eval_real(coins, names, matrix, stop, preds, named, now)
+            chosen = {d: p for d, p in preds.items() if not only or d == only}
+            real_wanted += self.eval_real(coins, names, matrix, stop, chosen, named, now)
         tried = set()            # owner 28.10: several versions may want one coin: the higher prediction goes first, once
         for value, sym, side, stop_pct, decision in sorted(real_wanted, key=lambda r: -r[0]):
             if not self.real.armed or self.real.free_slots() <= 0:
@@ -967,7 +969,8 @@ class Engine:
         check of the last scalp_test_hours; then the most % of deposit on paper since the launch (after
         scalp_pick_window_h: over the last scalp_pick_window_h hours). Once versions have scalp_pick_min_trades trades
         in that window only they compete, and the real version changes only when another leads it by at least
-        scalp_pick_margin_pct % of deposit. The choice is kept in the store (kv scalp_real_version)."""
+        scalp_pick_margin_pct % of deposit. The owner's button (real.entry_days, 30.10) goes before all that. The choice
+        is kept in the store (kv scalp_real_version)."""
         s, m = self.settings, self.model
         have = sorted(m['entries'])
         launch = self.store.get('scalp_launch')
@@ -1007,11 +1010,14 @@ class Engine:
             pick, why = self.real_by_mean(have, current)
         elif s.scalp_real_versions == 'eval' and s.scalp_eval:  # owner 30.10: no choice, real takes every version
             pick, why = current or have[0], 'реал входит по сигналам оценщика всех версий'
+        only = self.real.entry_days
+        if only in have:                                       # owner 30.10: his button in the panel goes before all of the above
+            pick, why = only, f'выбор владельца в пульте: только версия {only} дн.'
         pick = int(pick)
         if pick != old.get('days'):
             self.store.set('scalp_real_version', dict(days=pick, t=now, why=why))
             self.store.event('REAL_VERSION', dict(days=pick, why=why, stats=stats))
-        self.scalp_pick = dict(days=pick, why=why, since=since, stats={str(d): v for d, v in stats.items()},
+        self.scalp_pick = dict(days=pick, why=why, since=since, stats={str(d): v for d, v in stats.items()}, only=only,
                                min_trades=s.scalp_pick_min_trades, margin_pct=s.scalp_pick_margin_pct)
         return self.scalp_pick
 

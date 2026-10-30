@@ -174,6 +174,10 @@ class Settings(BaseModel):
     # Owner 30.10 (14:38 PC): 'eval' = real takes the evaluator's signals of every version, like O7 / O14 / O30; one coin
     # once, the higher evaluator score wins. Needs scalp_eval. Margin, leverage and places stay real's own settings.
     scalp_real_versions: Literal['all', 'best', 'fixed', 'mean', 'eval'] = 'eval'
+    # Owner 30.10 (21:30 PC): which version's entries real takes, a button in the panel (real.py keeps his choice), this is
+    # only the start value: 30 days (K- 0.13 there). 0 = every version. Same entry and exit logic as paper O<d>, the rule
+    # scalp_eval_version_min_trades stays; open trades are not touched when it changes.
+    scalp_real_entry_days: int = 30
     scalp_real_days: int = 7
     scalp_real_pick_days: list[int] = [7, 14]
     # Owner 30.10 (01:59 PC, audit C-1): a version takes part in that choice only with at least this many trades on the

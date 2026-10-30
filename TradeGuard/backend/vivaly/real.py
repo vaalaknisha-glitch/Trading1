@@ -83,6 +83,7 @@ class Real:
         self.settings = settings
         self.store = Store(path or HOME / 'real.sqlite')
         self.limits = RealSettings(**self.store.get('limits', {}))
+        self.entry_days = self.store.get('entry_days', settings.scalp_real_entry_days)  # owner 30.10: 0 = every version
         self.state = self.store.get('state', {})
         for k in ('positions', 'intents', 'pauses'):
             self.state.setdefault(k, {})
@@ -131,7 +132,7 @@ class Real:
         return dict(connected=self.client is not None, armed=self.armed, note=self.note, key_saved=keystore.saved(),
                     link_down=self.link_down,
                     position_mode='HEDGE' if self.hedge else 'ONE_WAY',
-                    settings=self.limits.model_dump(), available_usdt=self.available, last_sync=self.last_sync,
+                    settings=self.limits.model_dump(), entry_days=self.entry_days, available_usdt=self.available, last_sync=self.last_sync,
                     positions=list(self.state['positions'].values()), pending=len(self.state['intents']),
                     pauses={s: u for s, u in self.state['pauses'].items() if u > time.time()},
                     skipped=self.skipped[-20:],
@@ -241,6 +242,17 @@ class Real:
             self.prepared = {}
             if self.limits.model_dump() != before:
                 self.store.event('REAL_SETTINGS', dict(before=before, after=self.limits.model_dump()))
+
+    async def set_entry_days(self, days):
+        """Which version's entries real takes (owner 30.10, button in the panel): 0 = every version, like O7 / O14 / O30.
+        Unlike configure() it works while trading: only next entries use it, open trades stay as they are."""
+        if days and days not in self.settings.scalp_days:
+            raise LiveError('INVALID_SETTINGS', 'версия')
+        async with self.lock:
+            if days != self.entry_days:
+                self.store.event('REAL_ENTRY_DAYS', dict(before=self.entry_days, after=days, positions=len(self.state['positions'])))
+                self.entry_days = days
+                self.store.set('entry_days', days)
 
     async def close_all(self):
         async with self.lock:

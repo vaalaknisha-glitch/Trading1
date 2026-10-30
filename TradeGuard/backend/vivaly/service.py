@@ -97,6 +97,10 @@ class ArmBody(Body):
     on: bool
 
 
+class EntryDaysBody(Body):
+    days: int = Field(strict=True)
+
+
 class DisconnectBody(Body):
     forget: bool = False
 
@@ -163,6 +167,11 @@ async def real_settings(request: Request):
         except ValueError as exc:      # pydantic validation: wrong number
             raise LiveError('INVALID_SETTINGS', str(exc).splitlines()[0][:80]) from None
     return await act(request, apply)
+
+
+@app.post('/api/real/entry_days')
+async def real_entry_days(body: EntryDaysBody, request: Request):
+    return await act(request, lambda: engine.real.set_entry_days(body.days))
 
 
 @app.post('/api/real/close_all')
