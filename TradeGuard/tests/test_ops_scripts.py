@@ -120,3 +120,35 @@ def test_git_sync_runs_hourly_and_logs_only_changes(tmp_path, monkeypatch):
     dog.git()
     assert len(calls) == 2
     assert (tmp_path / "restart.log").read_text(encoding="utf-8").count("git_sync") == 1
+
+
+def test_watchdog_shows_pause_instead_of_late_training(tmp_path, monkeypatch):
+    import os, time
+    rh = _script("restart_helper")
+    monkeypatch.setattr(rh, "LOG", tmp_path / "restart.log")
+    monkeypatch.setattr(rh, "HEALTH", tmp_path / "health.json")
+    monkeypatch.setattr(rh, "BACKUPS", tmp_path)
+    monkeypatch.setattr(rh, "VIVALY_HOME", tmp_path)
+    monkeypatch.setattr(rh, "port_open", lambda port: True)
+    (tmp_path / "status.json").write_text("{}", encoding="utf-8")
+    old = time.time() - 6 * 3600
+    (tmp_path / "scalp_training.json").write_text("{}", encoding="utf-8")
+    os.utime(tmp_path / "scalp_training.json", (old, old))
+    (tmp_path / "pause.flag").write_text("paused", encoding="utf-8")    # Pause-Vivaly.bat: no training on purpose
+    dog = rh.Watchdog()
+    dog.vivaly_fresh()
+    assert dog.state["training"].startswith("пауза")
+    (tmp_path / "pause.flag").unlink()
+    dog.vivaly_fresh()
+    assert dog.state["training"].startswith("ВНИМАНИЕ")
+
+
+def test_backup_skips_claude_worktrees_to_delete_and_research_tmp(tmp_path, monkeypatch):
+    bp = _script("backup_project")
+    monkeypatch.setattr(bp, "ROOT", tmp_path)
+    for rel in (".claude/worktrees/x/a.py", "_to_delete_backtest_2026-10-29/b.csv", "_research/entry_target_tmp/c.npy",
+                "_research/feat25_2026-10-29/feat25.py", "TradeGuard/backend/d.py"):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text("1", encoding="utf-8")
+    got = sorted(r for _, r in bp.files())
+    assert got == ["TradeGuard/backend/d.py", "_research/feat25_2026-10-29/feat25.py"]

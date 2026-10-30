@@ -30,3 +30,9 @@ _to_delete_*/
 
 # Downloaded helper tools (Setup-Autologon.bat)
 TradeGuard/tools/
+
+# Claude Code working copies (Remote Control sessions) and local diagnostics / leftovers
+.claude/
+_diag/
+*.orig
+_research/flow5m2/
