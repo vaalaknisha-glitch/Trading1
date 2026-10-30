@@ -722,13 +722,22 @@ def champion_pick(new, old, settings, hours):
     scalp_champion_entry_min_per_day trades a day (owner 29.10 23:09 PC: 10), mean K- at most scalp_champion_k_minus_max
     and mean K+ at least scalp_champion_k_plus_min (k_coefs, hard bars, None = off), with scalp_champion_k_relative
     (owner 29.10 00:22 PC) a K+ above and a K- not above the champion's, and a mean net % per trade at least
-    scalp_champion_margin_pct above the champion's (a champion with fewer trades counts 0 %). (keep_old, why)."""
+    scalp_champion_margin_pct above the champion's (a champion with fewer trades counts 0 %). Owner 30.10 (02:05 PC):
+    with scalp_champion_entry_rule 'k_plus' only the trades and a mean K+ at least scalp_champion_k_plus_step above the
+    champion's count (a champion below the trades counts as none). (keep_old, why)."""
     if old is None:
         return False, 'чемпиона нет: новая модель'
     need = settings.scalp_champion_entry_min_per_day * hours / 24
     nt, nm = new.get('trades') or 0, new.get('mean')
     if nt < need or nm is None:
         return True, f'у новой {nt} сделок, нужно от {need:g}: остаётся прежняя'
+    if settings.scalp_champion_entry_rule == 'k_plus':
+        kp, okp, step = new.get('k_plus'), old.get('k_plus'), settings.scalp_champion_k_plus_step
+        if (old.get('trades') or 0) < need or okp is None:
+            return False, f"у прежней {old.get('trades') or 0} сделок, нужно от {need:g}: новая"
+        if kp is not None and kp >= okp + step - 1e-9:
+            return False, f'у новой K+ {kp}, у прежней {okp} (нужно выше на {step:g}): новая'
+        return True, f'у новой K+ {kp if kp is not None else "—"}, у прежней {okp} (нужно выше на {step:g}): остаётся прежняя'
     km, kp = new.get('k_minus'), new.get('k_plus')
     kmax, kmin = settings.scalp_champion_k_minus_max, settings.scalp_champion_k_plus_min
     if kmax is not None and (km is None or km > kmax + 1e-9):
@@ -868,7 +877,8 @@ def run(settings=None, store=None, now=None, universe=None):
         info = dict(kept=keep, why=why, new=brief(res), old=brief(old[0]) if old else None,
                     need=round(settings.scalp_champion_entry_min_per_day * settings.scalp_test_hours / 24, 2),
                     margin=settings.scalp_champion_margin_pct, k_minus_max=settings.scalp_champion_k_minus_max,
-                    k_plus_min=settings.scalp_champion_k_plus_min, k_relative=settings.scalp_champion_k_relative)
+                    k_plus_min=settings.scalp_champion_k_plus_min, k_relative=settings.scalp_champion_k_relative,
+                    rule=settings.scalp_champion_entry_rule, k_plus_step=settings.scalp_champion_k_plus_step)
         if keep:
             info.update(model=c['model'], version=c['version'], since=c['since'])
             checks[d] = old
