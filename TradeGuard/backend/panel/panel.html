@@ -383,7 +383,7 @@ function renderSum(){
     '<dl class="dd">'+[
       ['ИИ входа',`«Скальп 15» · ${versText(ev)}`,`${ev.some(x=>x.since)?'в работе с '+dtm(Math.min(...ev.filter(x=>x.since).map(x=>x.since)))+' · ':''}ищет вход каждую минуту по ${sn.coins||set.universe_size||100} монетам`],
       ['Реал идёт за',rd?`версией ${dayW(rd)}`:'—',pk.why?esc(dec(pk.why)):''],
-      ['Сейчас',sn.best==null?'—':`лучший прогноз ${sgp(sn.best)} · ${coin(sn.symbol)} ${sn.side==='LONG'?'лонг':'шорт'}`,sn.coins?`выше порога ${thr(set.scalp_min_pred_pct??0)}: ${sn.above||0} из ${sn.coins} монет`:''],
+      ['Сейчас',sn.best==null?'—':`лучший прогноз ${sgp(sn.best)} · ${coin(sn.symbol)} ${sn.side==='LONG'?'лонг':'шорт'}`,sn.coins?(set.scalp_eval?(e=>`к оценщику прошло ${e.candidates||0} из ${sn.coins} монет, он взял бы ${e.above||0}`)((sn.evaluator||{})[sn.real_days]||{}):`выше порога ${thr(set.scalp_min_pred_pct??0)}: ${sn.above||0} из ${sn.coins} монет`):''],
       ['ИИ выхода',`<b>${esc(exitVer(m,rep))}</b> · решает каждую минуту`,`закрывает при прогнозе ниже 0, не раньше ${(rep&&rep.exit_min_close_min)||5}-й и не позже ${(v.scalp||{}).exit_max_min||60}-й минуты; стоп стоит на бирже`],
       ['Обучение',`раз в ${every(evS)}, все версии сразу · следующее ${nextT}`,rep?`последнее ${dtm(rep.started)}: ${lastTrain(rep)}`:''],
       ['Правило чемпиона','новая модель включается, только если она лучше текущей на той же проверке '+(set.scalp_test_hours||48)+' ч',
