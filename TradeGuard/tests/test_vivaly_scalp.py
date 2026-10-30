@@ -806,8 +806,10 @@ def test_exit_gate_rows_and_champion():
     run = lambda n, ai, h: dict(trades=n, ai=ai, halves=h)
     plain = run(30, 0.2, [0.2, 0.2])
     assert scalp.exit_gate_champion(run(30, 0.4, [0.3, 0.3]), None, plain, s)[0] is False
-    assert scalp.exit_gate_champion(run(30, 0.29, [0.3, 0.3]), None, plain, s)[0] is True    # below +0.1
-    assert scalp.exit_gate_champion(run(30, 0.4, [0.1, 0.7]), None, plain, s)[0] is True     # one half worse
+    assert scalp.exit_gate_champion(run(30, 0.1, [0.1, 0.1]), None, plain, s)[0] is False    # the first one goes in
+    work = run(30, 0.2, [0.2, 0.2])
+    assert scalp.exit_gate_champion(run(30, 0.29, [0.3, 0.3]), work, plain, s)[0] is True    # below +0.1
+    assert scalp.exit_gate_champion(run(30, 0.4, [0.1, 0.7]), work, plain, s)[0] is True     # one half worse
     assert scalp.exit_gate_champion(run(9, 0.9, [1, 1]), None, plain, s)[0] is True          # below 5 trades a day
     assert scalp.exit_gate_champion(run(30, 0.4, [0.3, 0.3]), run(30, 0.35, [0.3, 0.3]), plain, s)[0] is True
 
