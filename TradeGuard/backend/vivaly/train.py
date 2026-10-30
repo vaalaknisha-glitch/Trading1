@@ -24,6 +24,7 @@ import pickle
 import shutil
 import sys
 import time
+import warnings
 import numpy as np
 from .bars import BarStore, fill, C
 from .config import HOME, STOP_GRID_PCT, Settings
@@ -165,9 +166,18 @@ _CALLS = [0]
 _SHARED = {}     # in a coin_map process: path of the last call's shared arguments -> those arguments
 
 
+def quiet_warnings():
+    """30.10: a coin with a few unknown minutes gave dozens of numpy "All-NaN slice" / "invalid value" warnings per
+    training (the feature is NaN there, as intended); train.log now shows only real errors. Called in the trainer and
+    in each of its coin_map processes (they do not inherit the filters)."""
+    warnings.filterwarnings('ignore', message='All-NaN slice encountered', category=RuntimeWarning)
+    warnings.filterwarnings('ignore', message='invalid value encountered', category=RuntimeWarning)
+
+
 def _in_pool():
     global _IN_POOL
     _IN_POOL = True
+    quiet_warnings()
     procs.die_with_parent()      # owner 29.10: a crashed or stopped trainer leaves no processes behind
 
 
@@ -1962,6 +1972,7 @@ def main():
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, 'reconfigure'):
             stream.reconfigure(encoding='utf-8', errors='replace')
+    quiet_warnings()
     HOME.mkdir(parents=True, exist_ok=True)
     try:
         fd = os.open(LOCK, os.O_CREAT | os.O_EXCL | os.O_WRONLY)

@@ -1280,8 +1280,11 @@ class Engine:
                     log = open(HOME / 'train.log', 'a', encoding='utf8')
                     flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0) | getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0)
                     args = [sys.executable, '-m', 'backend.vivaly.train'] + (['--long', str(ready)] if long_due else [])
-                    self.trainer = subprocess.Popen(args, cwd=str(ROOT), stdout=log, stderr=log, creationflags=flags,
-                                                    env=procs.without_blas_limit())
+                    try:
+                        self.trainer = subprocess.Popen(args, cwd=str(ROOT), stdout=log, stderr=log, creationflags=flags,
+                                                        env=procs.without_blas_limit())
+                    finally:
+                        log.close()     # 30.10: the trainer has its own copy; this one stayed open, one per training
                     self.training['long_last_start' if long_due else 'last_start'] = time.time()
                     self.training['kind'] = 'long' if long_due else 'scalp' if self.settings.scalp() else 'hourly'
                 if train.LONG_REPORT.exists():
