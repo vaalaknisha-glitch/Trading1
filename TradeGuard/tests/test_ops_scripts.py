@@ -152,3 +152,21 @@ def test_backup_skips_claude_worktrees_to_delete_and_research_tmp(tmp_path, monk
         (tmp_path / rel).write_text("1", encoding="utf-8")
     got = sorted(r for _, r in bp.files())
     assert got == ["TradeGuard/backend/d.py", "_research/feat25_2026-10-29/feat25.py"]
+
+
+def test_watchdog_no_longer_starts_flow_recorder(tmp_path, monkeypatch):
+    rh = _script("restart_helper")
+    monkeypatch.setattr(rh, "LOG", tmp_path / "restart.log")
+    monkeypatch.setattr(rh, "HEALTH", tmp_path / "health.json")
+    monkeypatch.setattr(rh, "BACKUPS", tmp_path)
+    monkeypatch.setattr(rh, "port_open", lambda port: True)
+    monkeypatch.setattr(rh.Watchdog, "vivaly_fresh", lambda self: None)
+    monkeypatch.setattr(rh.Watchdog, "backup", lambda self: None)
+    monkeypatch.setattr(rh.Watchdog, "git", lambda self: None)
+    monkeypatch.setattr(rh.Watchdog, "disk", lambda self: {})
+    started = []
+    monkeypatch.setattr(rh.subprocess, "run", lambda *a, **k: started.append(a))
+    monkeypatch.setattr(rh, "spawn", lambda args: started.append(args))
+    dog = rh.Watchdog()
+    dog.check()
+    assert started == [] and "flow" not in dog.state     # owner 30.10: Bybit recorder off, never started again

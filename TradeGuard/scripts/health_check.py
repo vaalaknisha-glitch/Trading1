@@ -4,8 +4,6 @@
 Пишет data\\control\\health_check.json (health.json — файл сторожа, его не трогаем) и печатает короткий отчёт:
   - новый ИИ (порт 8800) и его реальная торговля (/api/real), пульт (порт 8790);
   - пауза (Pause-Vivaly.bat) и сторож: обновлял ли он data\\control\\health.json последние 10 минут;
-  - запись потока: держит ли она свой файл блокировки (значит, процесс жив);
-  - свежесть данных: запись потока;
   - свободное место на диске;
   - дата последнего бекапа в _backups.
 """
@@ -76,14 +74,6 @@ def check() -> dict:
     h["watchdog_age_min"] = age_min(CTRL / "health.json")
     if h["watchdog_age_min"] is None or h["watchdog_age_min"] > 10:
         h["problems"].append("сторож не работает: запустите Install-Restart-Helper.bat")
-    for name, lock in (("flow", DATA / "flow" / "recorder.lock"),):
-        held = lock_held(lock)
-        h[name] = "ok" if held else ("не запущен" if held is False else "неизвестно")
-        if held is False:
-            h["problems"].append(f"{name}: не запущен")
-    h["flow_status_age_min"] = age_min(DATA / "flow" / "status.json")
-    if (h["flow_status_age_min"] or 0) > 10:
-        h["problems"].append(f"запись потока не обновлялась {h['flow_status_age_min']} мин")
     free = shutil.disk_usage(ROOT).free / 1e9
     h["disk_free_gb"] = round(free, 1)
     if free < DISK_MIN_GB:

@@ -12,7 +12,8 @@ Watchdog (owner's decision 15.10.2026), every 2 minutes; writes data/control/hea
   - new AI bot answers but its status.json is older than 10 min, or no training finished for 4 h while none runs
     -> log line only (nothing is restarted: the owner decides). While Pause-Vivaly.bat holds data/vivaly/pause.flag
     training is off on purpose: shown as «пауза», no warning (30.10.2026).
-  - flow recorder: its lock file is free (process gone) -> started via its Windows task (direct start as a fallback).
+  - Bybit flow recorder: switched off by the owner 30.10.2026 (the bot never used it), so the watchdog no longer starts it;
+    Install-Restart-Helper.bat disables its Windows task. Old recordings go away by themselves after FLOW_KEEP_DAYS.
   - at most 3 automatic starts per service per hour.
   - free disk space < 30 GB -> log line.
   - once a day after 04:00 -> scripts/backup_project.py (zip without large databases, last 5 kept)
@@ -112,9 +113,8 @@ VIVALY_HOME = ROOT / "data" / "vivaly"
 STATUS_STALE_S = 600         # vivaly rewrites status.json every few seconds
 TRAIN_STALE_S = 4 * 3600     # training every hour (owner 29.10): 4 h without a finished one (and none running) is worth a look
 GIT_EVERY_S = 3600
-SERVICES = {  # name: (lock file held by the running bot, Windows task, module)
-    "flow": (ROOT / "data" / "flow" / "recorder.lock", "TradeGuard-Flow-Recorder", "backend.flow_recorder"),
-}
+SERVICES: dict[str, tuple[Path, str, str]] = {}  # name: (lock file held by the running bot, Windows task, module)
+# The Bybit flow recorder ("flow") was here; owner 30.10.2026: switched off, it is not used by the bot.
 
 
 def lock_free(path: Path) -> bool:
@@ -288,7 +288,8 @@ class Watchdog:
     def check(self) -> None:
         extra = {}
         steps = [("panel", self.panel),
-                 ("vivaly", self.vivaly), ("vivaly_fresh", self.vivaly_fresh), ("flow", lambda: self.service("flow")),
+                 ("vivaly", self.vivaly), ("vivaly_fresh", self.vivaly_fresh),
+                 *[(name, lambda name=name: self.service(name)) for name in SERVICES],
                  ("backup", self.backup), ("git", self.git)]
         for name, step in steps:
             try:
