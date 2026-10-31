@@ -108,7 +108,7 @@ def engine_stub(rings, feed):
         def bar(self, *a):
             return []
     e.paper = P()
-    e.settings = Settings()
+    e.settings = Settings(entry_mode='scalp15')   # the AI round: «Контр-пробой» (1.11) has its own round
     e.real = SimpleNamespace(state=dict(positions={}), armed=False, client=None)
     return e
 

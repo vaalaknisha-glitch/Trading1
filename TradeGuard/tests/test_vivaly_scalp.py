@@ -1,10 +1,23 @@
 """«Скальп 15» (owner 28.10.2026): entry label, exit cards, the training run, paper and real rules."""
 import json
+import pytest
 import numpy as np
 from backend.vivaly.bars import BarStore, COLS, C
 from backend.vivaly.config import Settings
 from backend.vivaly import scalp, train
 from test_vivaly import walk
+
+
+@pytest.fixture(autouse=True)
+def scalp_mode():
+    """These tests cover «Скальп 15», conserved since «Контр-пробой» (owner 1.11): run them in 'scalp15' mode."""
+    field = Settings.model_fields['entry_mode']
+    was = field.default
+    field.default = 'scalp15'
+    Settings.model_rebuild(force=True)
+    yield
+    field.default = was
+    Settings.model_rebuild(force=True)
 
 
 def flat(n=200, price=100.0):

@@ -79,7 +79,14 @@ class Paper:
         if settings.scalp():
             for a in settings.scalp_accounts():               # owner 28.10: every «Скальп 15» version on its own account
                 self.accounts[a.name] = a
+        if settings.contra():                                  # owner 1.11: one paper account K of «Контр-пробой»
+            self.accounts = {'K': settings.contra_account()}
         self.positions = store.get('positions', {name: {} for name in self.accounts})
+        if settings.contra():
+            dropped = {k: sorted(v) for k, v in self.positions.items() if k != 'K' and v}
+            if dropped:                                        # the AI accounts' open trades are not booked (owner 1.11: old history off)
+                store.event('PAPER_DROPPED', dropped)
+            self.positions = {'K': self.positions.get('K', {})}
         for name, book in self.positions.items():         # owner 29.10: B7 / B14 switched off keep their open trades
             if book and name not in self.accounts and settings.scalp() and name[:1] == 'B' and name[1:].isdigit():
                 self.accounts[name] = Account(name=name, margin=round(settings.scalp_book_deposit * settings.scalp_deposit_share, 4),
