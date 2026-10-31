@@ -112,6 +112,7 @@ HEALTH = CTRL / "health.json"
 VIVALY_HOME = ROOT / "data" / "vivaly"
 STATUS_STALE_S = 600         # vivaly rewrites status.json every few seconds
 TRAIN_STALE_S = 4 * 3600     # training every hour (owner 29.10): 4 h without a finished one (and none running) is worth a look
+CONTRA_STALE_S = 26 * 3600   # «Контр-пробой» (1.11): the evaluator trains once a day
 GIT_EVERY_S = 3600
 SERVICES: dict[str, tuple[Path, str, str]] = {}  # name: (lock file held by the running bot, Windows task, module)
 # The Bybit flow recorder ("flow") was here; owner 30.10.2026: switched off, it is not used by the bot.
@@ -230,12 +231,15 @@ class Watchdog:
             age = None
         self.note("vivaly_status", "ok" if age is not None and age < STATUS_STALE_S else
                   f"ВНИМАНИЕ: сканер не обновлял свой статус {'?' if age is None else round(age / 60)} мин (завис?)")
-        # «Скальп 15» (28.10) writes scalp_training.json, the old goals training.json: the newest finished one counts
-        finished = [f.stat().st_mtime for f in (VIVALY_HOME / "training.json", VIVALY_HOME / "scalp_training.json")
-                    if f.exists()]
-        if not finished:
+        # «Скальп 15» (28.10) writes scalp_training.json, the old goals training.json: the newest finished one counts.
+        # «Контр-пробой» (1.11) trains its evaluator once a day → contra_training.json, stale only after 26 h
+        reports = {f.name: f.stat().st_mtime for f in (VIVALY_HOME / "training.json", VIVALY_HOME / "scalp_training.json",
+                                                      VIVALY_HOME / "contra_training.json") if f.exists()}
+        if not reports:
             return  # no training yet (fresh install)
-        done = now - max(finished)
+        newest = max(reports, key=reports.get)
+        done = now - reports[newest]
+        stale_s = CONTRA_STALE_S if newest == "contra_training.json" else TRAIN_STALE_S
         if (VIVALY_HOME / "pause.flag").exists():     # Pause-Vivaly.bat: no training on purpose
             self.note("training", "пауза (Pause-Vivaly.bat): обучение и новые сделки выключены")
         elif (VIVALY_HOME / "train_pause.flag").exists():     # panel «Пауза обучения» (30.10): trading goes on
@@ -243,7 +247,7 @@ class Watchdog:
         elif (VIVALY_HOME / "train.lock").exists():
             self.note("training", "ok")
         else:
-            self.note("training", "ok" if done < TRAIN_STALE_S else f"ВНИМАНИЕ: обучение ИИ не завершалось {done / 3600:.1f} ч")
+            self.note("training", "ok" if done < stale_s else f"ВНИМАНИЕ: обучение не завершалось {done / 3600:.1f} ч")
 
     def git(self) -> None:
         if time.time() < self.next_git:

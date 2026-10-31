@@ -11,10 +11,11 @@ from backend.vivaly.config import Settings
 def goals_mode():
     """These tests cover the entry / exit goals, switched off by «Скальп 15» (owner 28.10): run them in 'goals' mode."""
     field = Settings.model_fields['entry_mode']
+    was = field.default
     field.default = 'goals'
     Settings.model_rebuild(force=True)
     yield
-    field.default = 'scalp15'
+    field.default = was
     Settings.model_rebuild(force=True)
 
 

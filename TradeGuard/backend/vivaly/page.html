@@ -69,6 +69,11 @@ html{color-scheme:light dark;background:var(--bg);scrollbar-color:var(--line) va
 <main>
   <div class="card" id="problems" style="display:none;border-color:var(--down)"><h2 style="color:var(--down)">Есть проблемы</h2><div id="problemList"></div></div>
   <!-- owner 27.10: one page, three panel tabs: ?view=entry «ИИ вход», ?view=exit «ИИ выход», no view = «Сканер» -->
+  <!-- owner 1.11: «Контр-пробой» (contra.py) — the rule, its paper account K, the signals of the day; the AI blocks below stay for entry_mode scalp15 / goals -->
+  <div class="card hero" id="contraHero" data-v="scan" hidden></div>
+  <div class="card" id="contraSignals" data-v="scan" hidden><h2>Сигналы правила <span class="muted">· последние, новые сверху</span></h2><div class="scroll"><table id="signals"></table></div></div>
+  <div class="card hero" id="contraNote" data-v="entry" hidden></div>
+  <div class="card hero" id="contraNoteExit" data-v="exit" hidden></div>
   <div class="grid" id="accounts" data-v="scan"></div>
   <div class="card" data-v="scan"><h2 id="openTitle">Открытые сделки</h2><div class="scroll"><table id="open"></table></div></div>
   <div class="card" data-v="scan"><h2 id="tradesTitle">Закрытые сделки</h2><div class="scroll"><table id="trades"></table></div><div class="pager" data-for="trades"></div></div>
@@ -153,7 +158,7 @@ function problems(s){
 let VER=null;
 const realDays=s=>((s.scalp||{}).pick||{}).days||(((s.scalp||{}).days)||[7])[0];
 // owner 30.10: real trades like the F column since 29.10 (scalp_real_versions 'mean'): open the account real follows
-const ACC=s=>s.scalp?(VER||((s.settings||{}).scalp_eval?'O':((s.settings||{}).scalp_real_versions)==='mean'?'F':'S')+realDays(s)):'A';
+const ACC=s=>s.contra?'K':s.scalp?(VER||((s.settings||{}).scalp_eval?'O':((s.settings||{}).scalp_real_versions)==='mean'?'F':'S')+realDays(s)):'A';
 // owner 29.10: B7 / B14 = 7 / 14 days + order book, liquidations, premium (paper only, own exam on the last 24 h)
 // owner 30.10: O7 / O14 / O30 = the entries decided by the evaluator (scalp.py), they replaced S and F on paper
 const isS=k=>/^S\d+$/.test(k),isSF=k=>/^[SFBO]\d+$/.test(k);
@@ -239,6 +244,9 @@ const exitHorizon=()=>({whole:'до конца сделки',h60:'за ближ�
 function openTable(s){
   const A=ACC(s),rows=((s.accounts||{})[A]||{positions:[]}).positions.map(p=>({...p,name:A}));  // owner: tables show one strategy (A, «Скальп 15»: S)
   const min=p=>Math.max(0,Math.round((s.now-((p.decision||{}).t||p.opened))/60));
+  if(s.contra){const hold=(s.settings||{}).contra_hold_min||60;$('openTitle').innerHTML='Открытые сделки <span class="muted">· бумага K</span>';$('tradesTitle').innerHTML='Закрытые сделки <span class="muted">· бумага K</span>';
+    $('open').innerHTML=`<tr><th>Монета</th><th>Сторона</th><th>Цена входа</th><th>Стоп, %</th><th title="Минут в сделке; на ${hold}-й минуте закрытие по рынку">Минута</th><th>Сейчас, USDT</th><th>% от маржи</th><th title="Оценка ИИ-оценщика в момент входа: ожидаемый итог сделки, % от цены после комиссий">Оценщик, %</th><th title="Уровень фильтра-лесенки в момент входа">Фильтр</th><th>Открыта</th></tr>`+
+    (rows.length?rows.map(p=>`<tr data-k="${key(p)}"><td>${plus(p,false)}${coin(p.symbol)}</td><td>${side(p.side)}</td><td>${px(p.entry)}</td><td>${n(p.stop_pct,1)}</td><td>${min(p)} из ${hold}</td><td>${sgn(p.unrealized)}</td><td>${p.margin?pc(p.unrealized/p.margin*100):'—'}</td><td>${pc((p.decision||{}).expected_pct)}</td><td>${LEVEL_T[(p.decision||{}).level]||'—'}</td><td>${time(p.opened)}</td></tr>`).join(''):'<tr><td colspan="10" class="muted">открытых сделок нет</td></tr>');return;}
   if(s.scalp){const hint=' <span class="muted">· другой счёт — нажмите его окошко выше</span>';$('openTitle').innerHTML=`Открытые сделки · ${accW(A)}${hint}`;$('tradesTitle').innerHTML=`Закрытые сделки · ${accW(A)}${hint}`;$('open').innerHTML='<tr><th>Монета</th><th>Сторона</th><th>Цена входа</th><th>Стоп, %</th><th title="Минут в сделке. Закрытия по времени нет: сделку заканчивает ИИ выхода (не раньше 5-й минуты) или стоп">Минута</th><th>Сейчас, USDT</th><th title="Прогноз ИИ входа в момент входа: чистый итог сделки через 15 минут, % от цены после комиссий (убытки в прогнозе считаются вдвое, стоп втрое)">Прогноз на входе, %</th><th title="Прогноз ИИ выхода сейчас, каждую минуту: насколько лучше держать сделку дальше (до 4 часов или стопа), чем закрыть сейчас. Ниже 0 — ИИ выхода за закрытие (не раньше 5-й минуты), но последнее слово у оценщика выхода: если он ждёт от удержания больше 0, сделка остаётся">ИИ выхода: держать, %</th><th>ИИ вход / выход</th><th>Открыта</th></tr>'+
     (rows.length?rows.map(p=>`<tr data-k="${key(p)}"><td>${plus(p,false)}${coin(p.symbol)}</td><td>${side(p.side)}</td><td>${px(p.entry)}</td><td>${n(p.stop_pct,2)}</td><td>${min(p)}</td><td>${sgn(p.unrealized)}</td><td>${sgn(p.decision&&p.decision.expected_pct,2)}</td><td>${sgn(p.exit_ai_pct,2)}${gateHold(p,min(p))}</td>${aiCell(p,false)}<td>${time(p.opened)}</td></tr>`).join(''):'<tr><td colspan="10" class="muted">открытых сделок нет</td></tr>');return;}
   $('open').innerHTML='<tr><th>Монета</th><th>Сторона</th><th>Цена входа</th><th>Стоп, %</th><th>Безубыток</th><th>Сейчас, USDT</th><th title="Прогноз ИИ входа в момент входа: сколько заработает вся сделка, % от цены после комиссий, если держать до стопа или безубытка (горизонт до 6 ч)">Прогноз на входе, %</th><th title="Прогноз ИИ выхода сейчас, раз в 5 минут: сколько ещё даст сделка от текущей цены '+exitHorizon()+', % от цены. Если ниже минус порога, который подбирает обучение (виден во вкладке «ИИ выход»), ИИ закрывает сделку">Прогноз на остаток, %</th><th title="Сверху — версия ИИ входа, которая открыла сделку, и её цель. Снизу — цель ИИ выхода, которая ведёт сделку (у закрытой — которая вела её до закрытия). Наведите — подробнее">ИИ вход / выход</th><th>Открыта</th></tr>'+
@@ -246,6 +254,8 @@ function openTable(s){
 }
 function tradesTable(s){
   const tA=TA||(s.trades||[]).filter(t=>t.account===ACC(s));  // all of strategy A from /api/trades; the status keeps only the last 100
+  if(s.contra){$('trades').innerHTML='<tr><th>Монета</th><th>Сторона</th><th>Закрыта по</th><th>Ход цены, %</th><th>Итог, USDT</th><th>% от маржи</th><th>Комиссии, USDT</th><th title="Оценка ИИ-оценщика в момент входа, % от цены после комиссий">Оценщик, %</th><th>Фильтр</th><th>Время</th></tr>'+
+    (tA.length?tA.map(t=>`<tr data-k="${key(t)}"><td>${plus(t,true)}${coin(t.symbol)}</td><td>${side(t.side)}</td><td>${REASON[t.reason]||t.reason}</td><td>${sgn(t.move_pct)}</td><td>${sgn(t.pnl,3)}</td><td>${sgn(t.pnl_pct_margin,1)}</td><td>${n(t.fees,3)}</td><td>${pc((t.decision||{}).expected_pct)}</td><td>${LEVEL_T[(t.decision||{}).level]||'—'}</td><td>${time(t.opened)} → ${time(t.closed)}</td></tr>`).join(''):'<tr><td colspan="10" class="muted">пока нет</td></tr>');return;}
   $('trades').innerHTML='<tr><th>Монета</th><th>Сторона</th><th>Закрыта по</th><th>Ход цены, %</th><th>Итог, USDT</th><th>% от маржи</th><th>Фандинг, USDT</th><th title="Сверху — версия ИИ входа, которая открыла сделку, и её цель. Снизу — цель ИИ выхода, которая ведёт сделку (у закрытой — которая вела её до закрытия). Наведите — подробнее">ИИ вход / выход</th><th>Время</th></tr>'+
     (tA.length?tA.map(t=>`<tr data-k="${key(t)}"><td>${plus(t,true)}${coin(t.symbol)}</td><td>${side(t.side)}</td><td>${REASON[t.reason]||t.reason}</td><td>${sgn(t.move_pct)}</td><td>${sgn(t.pnl,3)}</td><td>${sgn(t.pnl_pct_margin,1)}</td><td>${n(t.funding,4)}</td>${aiCell(t,true)}<td>${time(t.opened)} → ${time(t.closed)}</td></tr>`).join(''):'<tr><td colspan="9" class="muted">пока нет</td></tr>');
 }
@@ -871,15 +881,53 @@ function scalpExit(s){
   const tr=(TA||[]).filter(x=>(x.decision||{}).target==='scalp15'),by={};tr.forEach(x=>{const k=REASON[x.reason]||x.reason;(by[k]=by[k]||[]).push(x);});
   $('exitPaper').innerHTML=tr.length?`<table class="narrow"><tr><th class="nm">Закрыта по</th><th>Сделок</th><th>Итог, USDT</th><th>В среднем, USDT</th></tr>${Object.entries(by).map(([k,v])=>{const p=v.reduce((a,x)=>a+x.pnl,0);return `<tr><td class="nm">${k}</td><td>${v.length}</td><td>${sgn(p,3)}</td><td>${sgn(p/v.length,3)}</td></tr>`;}).join('')}</table>`:'<div class="muted">Сделок «Скальп 15» пока нет.</div>';
 }
+// ---- owner 1.11: «Контр-пробой» (contra.py): the rule, its paper account K, the filter ladder, the evaluator, the signals
+const LEVEL_T={none:'без фильтра',atr15:'размах 15 минут',move4h:'ход за 4 часа',volume:'объём дня'};
+const I_RULE='<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 17l5-6 4 4 5-8 4 5"/><path d="M3 21h18"/></svg>';
+function contraNote(id){$(id).innerHTML=hero(false,I_RULE,'ИИ-модели законсервированы','',
+  'С 1.11.2026 бот торгует по правилу «Контр-пробой» без ИИ входа, оценщика входа, ИИ выхода и оценщика выхода. Их код и модели сохранены (настройка entry_mode «scalp15» возвращает их). Всё о работе бота — на вкладке «Сканер».','','');}
+function contraView(s){
+  const c=s.contra,set=s.settings||{},A=(s.accounts||{}).K||{settings:{},all:{},today:{},positions:[]},all=A.all||{},td=A.today||{},st=A.settings||{};
+  const bf=s.backfill||{},ready=bf.state==='READY',tr=s.training||{},rep=tr.last_report||{},ev=c.evaluator,lad=c.ladder||{};
+  const used=all.trades*st.margin, avgM=used?all.pnl/used*100:null, avgP=avgM!=null&&st.leverage?avgM/st.leverage:null;
+  const lastRound=s.last_round||{},every=set.contra_train_every_s||86400;
+  const nextT=tr.train_paused?'на паузе':tr.running?'идёт сейчас':tr.last_start?hm(tr.last_start+every):ready?'в течение минуты':'после загрузки истории';
+  const filt=`${LEVEL_T[c.level]||c.level}${lad.changed?` <span class="muted">· с ${hm(lad.changed)}</span>`:''}`;
+  const fl=k=>({none:'все сигналы',atr15:`ATR 15 мин ≥ ${NUM(set.contra_filter_atr15_pct)} % цены`,move4h:`|ход за 4 ч| ≥ ${NUM(set.contra_filter_move4h_pct)} %`,volume:`оборот дня ≥ ${NUM(set.contra_filter_volume)}× среднего за неделю`})[k];
+  const stepsTxt=(lad.steps||[]).slice(-3).reverse().map(x=>`${hm(x.t)}: ${LEVEL_T[x.before]} → ${LEVEL_T[x.after]} (${x.entries} ${plural(x.entries,'вход','входа','входов')} за ${NUM(set.contra_ladder_window_h)} ч)`).join(' · ');
+  const title=ready?(lastRound.note?'Правило ждёт':'Правило торгует'):'Загружается история';
+  const sub=ready?`${lastRound.coins||s.ready||0} монет каждую минуту · ${s.today?'':''}сегодня сигналов ${c.today.signals||0}, взято ${c.today.taken||0}${lastRound.note?' · '+lastRound.note:''}`:`история ${bf.done||0} из ${bf.total||s.universe||'…'} монет`;
+  $('contraHero').className='card hero'+(ready?' on':'');
+  $('contraHero').innerHTML=hero(ready,I_RULE,`«${c.title}»`,ready?'в работе':'ждёт',sub,'Фильтр сейчас',filt)+
+    tiles([['Бумага K: итог',`<span class="${cls(all.pnl)}">${all.trades?(all.pnl>0?'+':'')+n(all.pnl)+' USDT':'0 USDT'}</span>`,`${st.max_positions} × ${n(st.margin,0)} USDT, ${n(st.leverage,0)}x · комиссии ${n(all.fees)} · фандинг ${n(all.funding,3)} USDT`],
+      ['Сегодня',`${sgn(td.pnl)} USDT · ${deals(td.trades||0)}`,'с 00:00 по времени компьютера'],
+      ['В среднем на сделку',avgM==null?'—':`${pc(avgP)} цены · ${pc(avgM)} маржи`,'после комиссий; на истории +0,47 % цены'],
+      ['Сделки',dealsLine(all),''],
+      ['Открыто',`${A.positions.length} из ${st.max_positions}${A.positions.length?' · '+sgn(A.unrealized)+' USDT':''}`,''],
+      ['Оценщик',ev?`${ev.version} <span class="muted">· с ${time(ev.since)}</span>`:'<span class="muted">ещё нет: входят все сигналы фильтра</span>',ev?`обучен на ${ev.rows} сигналах за ${set.contra_eval_days} дн.; вход, если ждёт больше ${NUM(set.contra_eval_min_pct)} %`:`появится после первого ночного обучения (нужно ${200} сигналов с итогом)`],
+      ['Обучение оценщика',`раз в сутки · следующее ${nextT}`,rep.started?`последнее ${time(rep.started)}: ${rep.error?'<span class="down">ошибка</span>':rep.result==='new'?'<span class="up">новый '+(rep.version||'')+'</span>':'прежний остаётся'}${rep.step&&rep.step.reason?' — '+rep.step.reason:''}`:'ещё не было'],
+      ['Лесенка фильтра',`${LEVEL_T.none} → ${LEVEL_T.atr15} → ${LEVEL_T.move4h} → ${LEVEL_T.volume}`,`раз в час: ≥ ${set.contra_ladder_up_trades} входов за ${NUM(set.contra_ladder_window_h)} ч — на шаг строже, ни одного — на шаг мягче${stepsTxt?' · '+stepsTxt:''}`],
+      ['Реал',s.real&&s.real.armed?`<span class="up">включён</span> · ${s.real.positions} откр.`:'выключен','те же сигналы, стоп и выход; маржу, плечо и число сделок задаёте во вкладке «Реальная торговля»']])+
+    how('Как входит и выходит',[`Каждую минуту по каждой монете списка: размах последних ${set.contra_atr_min} минут (ATR) к цене попал в верхние ${NUM((1-set.contra_quantile)*100)} % минут этой монеты за ${set.contra_lookback_days} дней — минута «взрывная». Не чаще раза в ${set.contra_dedupe_min} мин на монету.`,
+      `Взрывная минута закрылась выше максимума прошлых суток → <b>шорт</b>, ниже минимума → <b>лонг</b>. Уровни берутся за ${Math.round(set.contra_level_lag_min/60)} ч до сигнала, чтобы сам взрыв их не сдвигал.`,
+      `Сигнал проходит фильтр-лесенку (сейчас: ${fl(c.level)}) и оценщик (если он есть). Вход по рынку на закрытии минуты, стоп ${NUM(set.contra_stop_pct)} % от цены входа (бумага — по ценам и теням свечей, реал — стоп-ордер на бирже).`,
+      `Через ${set.contra_hold_min} минут сделка закрывается по рынку. Тейка, подтягивания стопа и безубытка нет: на истории всё это только ухудшало результат.`]);
+  const rec=[...(c.recent||[])].reverse().slice(0,40);
+  $('signals').innerHTML='<tr><th>Время</th><th>Монета</th><th>Сторона</th><th title="Размах 28 минут к цене в минуту сигнала">ATR28, %</th><th>Ход 4 ч, %</th><th title="Оборот дня к среднему дневному за неделю">Объём, ×</th><th>Оценщик, %</th><th>Фильтр</th><th>Итог</th></tr>'+
+    (rec.length?rec.map(r=>`<tr><td>${time(r.t)}</td><td>${coin(r.symbol)}</td><td>${side(r.side)}</td><td>${n(r.atr28_pct,2)}</td><td>${sgn(r.move4h_pct,1)}</td><td>${n(r.volume_x,1)}</td><td>${pc(r.eval_pct)}</td><td>${LEVEL_T[r.level]||r.level}</td><td>${r.taken?'<span class="up">вход</span>':'<span class="muted">'+(r.why||'пропуск')+'</span>'}</td></tr>`).join(''):'<tr><td colspan="9" class="muted">сигналов ещё не было</td></tr>');
+}
 async function tick(){
   try{const s=await (await fetch('/api/status')).json();chips(s);problems(s);
     const m=s.model,es=((s.training||{}).last_report||{}).exit_scores||{};EXIT_SC=es;
     NOW_EXIT=m?(m.exit_goal?{goal:m.exit_goal,version:m.version}:m.exit_mode==='AI'?{goal:(es.pick||{}).goal||es.objective,version:m.version}:{goal:'RULE'}):null;
-    SCALP=!!s.scalp;SET=s.settings||{};
-    document.querySelectorAll('[data-old]').forEach(e=>e.hidden=SCALP||e.dataset.v!==VIEW);
-    if(VIEW==='scan'){await loadTA(s);accounts(s);openTable(s);tradesTable(s);restoreCharts();}
-    else if(VIEW==='entry')SCALP?scalpEntry(s):training(s);
-    else{await loadTA(s);SCALP?scalpExit(s):exitView(s);}
+    SCALP=!!s.scalp;SET=s.settings||{};const CONTRA=!!s.contra;
+    document.querySelectorAll('[data-old]').forEach(e=>e.hidden=SCALP||CONTRA||e.dataset.v!==VIEW);
+    ['contraHero','contraSignals'].forEach(id=>$(id).hidden=!CONTRA||VIEW!=='scan');$('accounts').hidden=CONTRA||VIEW!=='scan';
+    $('contraNote').hidden=!CONTRA||VIEW!=='entry';$('contraNoteExit').hidden=!CONTRA||VIEW!=='exit';
+    ['training','goals','exitNow','exitOpen','exitPaper'].forEach(id=>{const e=$(id);if(e&&CONTRA)e.hidden=true;});
+    if(VIEW==='scan'){await loadTA(s);if(CONTRA)contraView(s);else accounts(s);openTable(s);tradesTable(s);restoreCharts();}
+    else if(VIEW==='entry')CONTRA?contraNote('contraNote'):SCALP?scalpEntry(s):training(s);
+    else{await loadTA(s);CONTRA?contraNote('contraNoteExit'):SCALP?scalpExit(s):exitView(s);}
   }catch(e){$('chips').innerHTML='<span class="chip down">Нет связи со сканером</span>'}
 }
 tick();setInterval(tick,5000);

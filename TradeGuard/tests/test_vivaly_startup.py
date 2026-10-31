@@ -16,7 +16,7 @@ class Done(Exception):
 def engine(tmp_path, monkeypatch, symbols, held=()):
     monkeypatch.setattr(engine_mod, 'HOME', tmp_path)
     store = BarStore(tmp_path / 'bars')
-    s = Settings(history_days=2, train_days=1, history_parallel=4)
+    s = Settings(entry_mode='scalp15', history_days=2, train_days=1, history_parallel=4)
     days = s.train_days + s.history_days + 2
     t = np.arange(NOW - days * 86400, NOW - 600, 60)        # the scanner was off for the last 10 minutes
     x = np.full((len(t), len(COLS)), np.nan)

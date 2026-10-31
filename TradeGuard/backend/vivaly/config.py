@@ -29,7 +29,9 @@ class Account(BaseModel):
 class Settings(BaseModel):
     # Owner 26.10: the coins are chosen by volatility (mean daily range over vol_days), among coins with a median
     # daily turnover of at least min_turnover_usdt (honest slippage); the same rule for every past day (universe.py).
-    universe_size: int = Field(100, ge=10, le=150)
+    # Owner 1.11 («Контр-пробой») asked for every coin with the turnover; on the history that gave +0.07 % per trade against
+    # +0.47 % on the top 100 by range (contra_check 1.11), so the list stays the top 100 by range
+    universe_size: int = Field(100, ge=10, le=600)
     min_turnover_usdt: float = 10e6
     vol_days: int = 14
     min_listing_days: int = Field(30, ge=0)          # owner 28.10: coins younger than about a month are not traded
@@ -142,7 +144,7 @@ class Settings(BaseModel):
     # owner's own real settings (margin, leverage, «активные боты»). No break-even, no trailing (owner 28.10).
     # The exit AI (scalp.py, one for all versions) may hold a trade up to scalp.EXIT_MAX_MIN (60) minutes. Decision rows
     # every scalp_every_min minutes (4: every phase of the 5 and 15 minute candles).
-    entry_mode: Literal['scalp15', 'goals'] = 'scalp15'
+    entry_mode: Literal['contra', 'scalp15', 'goals'] = 'contra'
     scalp_hold_min: int = Field(15, ge=2, le=240)
     scalp_stop_atr15: float = Field(2.0, gt=0)
     scalp_stop_min_pct: float = Field(0.4, gt=0)
@@ -309,6 +311,56 @@ class Settings(BaseModel):
     # one. Paper and real alike. The exit AI still runs every minute.
     scalp_decision_every_s: int = Field(300, ge=60)
 
+    # Owner 1.11.2026 («Контр-пробой», contra.py, thread «Найти прибыльную стратегию скальпинга»): the AI models (entry, entry
+    # evaluator, exit AI, exit evaluator) are conserved: entry_mode 'scalp15' brings them back, their code and models stay.
+    # One rule, paper and real alike: an explosive minute (ATR of contra_atr_min minutes / price in the coin's top
+    # contra_quantile over contra_lookback_days, one signal per contra_dedupe_min) that closed above the previous day's high
+    # -> SHORT, below its low -> LONG (levels contra_level_lag_min earlier); market entry, stop contra_stop_pct of the price on
+    # the exchange, closed at market after contra_hold_min minutes. Paper account K: contra_positions x contra_margin USDT at
+    # contra_leverage. The filter ladder (contra.LEVELS) is automatic: every hour one step stricter with at least
+    # contra_ladder_up_trades entries of K in the last contra_ladder_window_h hours, one step looser with none. The evaluator
+    # (contra_eval): a signal enters only when the evaluator expects more than contra_eval_min_pct % net; trained once a day
+    # (contra_train_every_s) on the signals of the last contra_eval_days, a new one replaces the working one by the honest
+    # rule (contra.champion_step: at least contra_eval_min_fresh signals since the working one went to work, the candidate
+    # sorts them better by contra_eval_step_pct). The bot keeps contra_history_days of minutes per coin in memory.
+    contra_atr_min: int = Field(28, ge=5)
+    contra_quantile: float = Field(0.995, gt=0.9, lt=1)
+    contra_lookback_days: int = Field(14, ge=3)
+    contra_min_minutes: int = Field(2000, ge=100)
+    contra_dedupe_min: int = Field(60, ge=1)
+    contra_level_lag_min: int = Field(240, ge=0)
+    contra_stop_pct: float = Field(5.0, gt=0)
+    contra_hold_min: int = Field(60, ge=5)
+    contra_margin: float = Field(50.0, gt=0)
+    contra_leverage: int = Field(5, ge=1, le=20)
+    contra_positions: int = Field(10, ge=1, le=10)
+    contra_filter_atr15_pct: float = Field(1.0, gt=0)
+    contra_filter_move4h_pct: float = Field(10.0, gt=0)
+    contra_filter_volume: float = Field(2.0, gt=0)
+    contra_ladder_window_h: float = Field(6.0, gt=0)
+    contra_ladder_up_trades: int = Field(3, ge=1)
+    contra_eval: bool = True
+    contra_eval_min_pct: float = 0.0
+    contra_eval_days: int = Field(45, ge=7)
+    contra_eval_min_fresh: int = Field(60, ge=10)
+    contra_eval_step_pct: float = Field(0.0, ge=0)
+    contra_train_every_s: int = Field(86400, ge=3600)
+    contra_history_days: int = Field(16, ge=9)
+
+    def contra(self) -> bool:
+        return self.entry_mode == 'contra'
+
+    def contra_account(self) -> Account:
+        return Account(name='K', margin=self.contra_margin, leverage=self.contra_leverage, max_positions=self.contra_positions)
+
+    def ring_days(self) -> int:
+        """Minutes per coin kept in memory (days)."""
+        return self.contra_history_days if self.contra() else self.history_days
+
+    def disk_days(self) -> int:
+        """Days of minutes loaded per coin after a start (the rule needs its lookback, the AI its training window)."""
+        return self.contra_lookback_days + 2 if self.contra() else self.train_days + self.history_days + 2
+
     def scalp(self) -> bool:
         return self.entry_mode == 'scalp15'
 
@@ -332,7 +384,7 @@ class Settings(BaseModel):
 
     def be_r(self) -> float:
         """Break-even trigger in R; «Скальп 15» has none (far away = never reached)."""
-        return 1000.0 if self.scalp() else self.be_at_r
+        return 1000.0 if self.scalp() or self.contra() else self.be_at_r
 
     def round_trip_cost(self) -> float:
         return 2 * (self.taker_fee + self.slippage)

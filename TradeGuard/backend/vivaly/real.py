@@ -105,6 +105,12 @@ class Real:
         self.prepared = {}           # symbol -> (margin mode, leverage, maxNotionalValue, time) the exchange confirmed
         self.stop_hint = None        # engine: symbol -> stop % by the «Скальп 15» rule (2 x ATR15, 0.4..10 %) or None
         self.on_adopt = None         # engine: a position was taken over (its coin must be in the feed for the exit AI)
+        self.adopt_target = ADOPT_TARGET   # engine sets contra.TARGET with «Контр-пробой» (owner 1.11)
+        # owner 1.11: the old AI trades leave the pages; the tab counts from the first start with «Контр-пробой»
+        self.since = self.store.get('contra_since') if settings.contra() else None
+        if settings.contra() and self.since is None:
+            self.since = time.time()
+            self.store.set('contra_since', self.since)
 
     def pside(self, side):
         return side if self.hedge else 'BOTH'
@@ -124,8 +130,8 @@ class Real:
 
     def managed_note(self):
         n = len(self.state['positions'])
-        return '; открытая сделка ведётся до закрытия (стоп на бирже, ИИ выхода)' if n == 1 else \
-            f'; открытые сделки ({n}) ведутся до закрытия (стоп на бирже, ИИ выхода)' if n else ''
+        return '; открытая сделка ведётся до закрытия (стоп на бирже, закрытие по времени)' if n == 1 else \
+            f'; открытые сделки ({n}) ведутся до закрытия (стоп на бирже, закрытие по времени)' if n else ''
 
     # ------------------------------------------------------------------ owner's controls
     def status(self):
@@ -136,8 +142,10 @@ class Real:
                     positions=list(self.state['positions'].values()), pending=len(self.state['intents']),
                     pauses={s: u for s, u in self.state['pauses'].items() if u > time.time()},
                     skipped=self.skipped[-20:],
-                    trades=[{k: v for k, v in t.items() if k != 'exit_log'} for t in self.store.trades(limit=200)],
-                    summary=dict(all=self.store.summary('REAL'), today=self.store.summary('REAL', int(time.time()) // 86400 * 86400)))
+                    trades=[{k: v for k, v in t.items() if k != 'exit_log'} for t in self.store.trades(limit=200, since=self.since)],
+                    since=self.since,
+                    summary=dict(all=self.store.summary('REAL', self.since or 0),
+                                 today=self.store.summary('REAL', max(self.since or 0, int(time.time()) // 86400 * 86400))))
 
     async def connect(self, key=None, secret=None, remember=False):
         async with self.lock:
@@ -821,7 +829,7 @@ class Real:
         stop_pct = self.adopt_stop_pct(symbol, entry, row)
         s, d = self.settings, 1 if side == 'LONG' else -1
         stop = entry * (1 - d * stop_pct / 100)
-        decision = dict(target=ADOPT_TARGET, recipe=ADOPT_TARGET, version=ADOPT_VERSION, adopted=True,
+        decision = dict(target=self.adopt_target, recipe=self.adopt_target, version=ADOPT_VERSION, adopted=True,
                         t=opened or now - ADOPT_LOOKBACK_S, expected_pct=None, stop_pct=stop_pct)
         p = dict(account='REAL', symbol=symbol, side=side, qty=quantize(abs(amount), lot['stepSize']), entry=entry,
                  opened=decision['t'], entry_order_id=order_id, margin=margin, leverage=leverage,
@@ -833,7 +841,7 @@ class Real:
         self.state['positions'][symbol] = p
         self.save()
         self.store.event('REAL_ADOPTED', p)
-        self.note = f'Позиция {symbol.removesuffix("USDT")} без записи бота подхвачена: стоп на бирже, закрывает ИИ выхода' + \
+        self.note = f'Позиция {symbol.removesuffix("USDT")} без записи бота подхвачена: стоп на бирже, закроет бот' + \
             ('' if opened is not None else ' (время открытия не найдено: закроется как после 60 минут)')
         if self.on_adopt:
             self.on_adopt(symbol)

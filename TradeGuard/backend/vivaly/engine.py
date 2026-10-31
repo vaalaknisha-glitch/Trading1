@@ -13,7 +13,7 @@ from .config import HOME, ROOT, STOP_GRID_PCT, Settings, liquidation_distance
 from .feed import Feed
 from .paper import Paper, Store
 from .real import Real
-from . import features, labels, procs, rowpool, scalp, train, universe
+from . import contra, features, labels, procs, rowpool, scalp, train, universe
 
 # owner 29.10: while this file exists the bot starts no training and opens no new trades (saves the PC while the entry /
 # exit AI are reworked); exits of open positions and data recording go on. Resume-Vivaly.bat deletes it.
@@ -82,6 +82,11 @@ class Ring:
         a = max(0, self.n - self.size)
         return self.t[a:self.n].copy(), self.x[a:self.n].copy()
 
+    def peek(self):
+        """The same minutes without a copy (read only, for the per-minute rule check of «Контр-пробой»)."""
+        a = max(0, self.n - self.size)
+        return self.t[a:self.n], self.x[a:self.n]
+
     def spec(self):
         """Where a feature process finds the minutes (rowpool.copy); None without shared memory."""
         if self.shared is None:
@@ -136,6 +141,10 @@ class Engine:
         # coin into the feed so the exit AI sees it
         self.real.stop_hint = self.adopt_stop_pct
         self.real.on_adopt = lambda sym: asyncio.get_running_loop().create_task(self.follow_held())
+        # owner 1.11: «Контр-пробой» (contra.py) instead of the AI models; its state (bars, filter ladder, evaluator)
+        self.contra = contra.Live(self.store, self.settings) if self.settings.contra() else None
+        if self.contra is not None:
+            self.real.adopt_target = contra.TARGET
 
     # ------------------------------------------------------------------ callbacks from the feed
     def on_quote(self, s, bid, ask, now):
@@ -222,6 +231,8 @@ class Engine:
     def adopt_stop_pct(self, sym):
         """«Скальп 15» stop % of a coin now (scalp_stop_atr15 x ATR15 within scalp_stop_min_pct..scalp_stop_max_pct;
         without scalp_skip_stop_pct: a position already open needs a stop anyway), None while its history is missing."""
+        if self.settings.contra():
+            return float(self.settings.contra_stop_pct)      # owner 1.11: the rule's fixed stop
         if sym not in self.rings:
             return None
         row = self.market_row(sym)
@@ -238,7 +249,7 @@ class Engine:
 
     async def fill_history(self):
         s = self.settings
-        days = s.train_days + s.history_days + 2
+        days = s.disk_days()
         gate = asyncio.Semaphore(max(1, s.history_parallel))
         loading = []
 
@@ -274,7 +285,7 @@ class Engine:
             live.sort(key=lambda x: (x not in ('BTCUSDT', 'ETHUSDT'), x not in held))
             # then coins of the past lists in the training window (no live minutes, no memory ring)
             past = [x for x in self.training_coins(s.train_days + 2) if x not in self.ready and x not in held
-                    and time.time() - self.past_failed.get(x, 0) > 3600]
+                    and time.time() - self.past_failed.get(x, 0) > 3600] if not s.contra() else []
             self.backfill.update(total=len(self.universe), done=len(self.ready & set(self.universe)),
                                  past=len(past))
             if not live and not past:
@@ -297,6 +308,12 @@ class Engine:
             return {}
 
     async def deepen(self):
+        if self.settings.contra():            # owner 1.11: the rule needs no long history
+            self.deep['state'] = 'OFF'
+            return False
+        return await self.deepen_ai()
+
+    async def deepen_ai(self):
         """30 more days back for the coin with the shortest history, so all coins grow together month by month
         (owner 26.10: a year in 30-day steps, each step joins the training). Coins of past lists only go back to
         their first day in a list (plus warm-up); today's coins a whole year. False when all done."""
@@ -389,19 +406,21 @@ class Engine:
         start = now - days * 86400
         t, x = await asyncio.to_thread(self.bars.load, sym, start, now)
         await self.fill_candle_gaps(sym, start, now, (t, x))
-        await self.backfill_funding(sym, start)
-        today = now // 86400
-        for day in range(start // 86400, today):      # candles written above do not touch these columns
-            a, b = (day * 86400 - start) // MINUTE, ((day + 1) * 86400 - start) // MINUTE
-            if a >= 0 and np.isfinite(x[a:b, C['oi_value']]).sum() < 100:
-                await self.feed.backfill_metrics(sym, day)
+        if not self.settings.contra():        # owner 1.11: the rule uses candles only (no funding / open interest history)
+            await self.backfill_funding(sym, start)
+            today = now // 86400
+            for day in range(start // 86400, today):      # candles written above do not touch these columns
+                a, b = (day * 86400 - start) // MINUTE, ((day + 1) * 86400 - start) // MINUTE
+                if a >= 0 and np.isfinite(x[a:b, C['oi_value']]).sum() < 100:
+                    await self.feed.backfill_metrics(sym, day)
         rows = self.buffer.pop(sym, [])
         if rows:
             await asyncio.to_thread(self.bars.write, sym, np.array([r[0] for r in rows]), np.vstack([r[1] for r in rows]))
         if not ring:
             return
-        t, x = await asyncio.to_thread(self.bars.load, sym, now - self.settings.history_days * 86400, now + MINUTE)
-        self.rings[sym] = Ring(self.settings.history_days * 1440, t, x)
+        ring_days = self.settings.ring_days()
+        t, x = await asyncio.to_thread(self.bars.load, sym, now - ring_days * 86400, now + MINUTE)
+        self.rings[sym] = Ring(ring_days * 1440, t, x)
         for bt, row in self.buffer.get(sym, [])[-30:]:
             self.rings[sym].append(bt, row)
 
@@ -462,6 +481,8 @@ class Engine:
 
     # ------------------------------------------------------------------ AI
     def load_model(self):
+        if self.settings.contra():
+            return self.contra.load_model()
         if self.settings.scalp():
             return self.load_scalp()
         p = train.MODELS / 'champion.json'
@@ -561,6 +582,8 @@ class Engine:
         if PAUSE.exists():
             self.last_round = dict(t=boundary, candidates=[], opened=[], note='пауза владельца (pause.flag): новых сделок нет')
             return
+        if self.settings.contra():
+            return await self.enter_contra(boundary)
         self.load_model()
         if not self.model:
             self.last_round = dict(t=boundary, candidates=[], opened=[], note='ИИ ещё не обучен: копим историю')
@@ -1240,6 +1263,137 @@ class Engine:
         return bool(d * (mid - before) / base * 100 >= s.scalp_spike_stop * p['stop_pct']
                     and d * (mid / base - 1) - s.round_trip_cost() > 0)
 
+    # ------------------------------------------------------------------ «Контр-пробой» (owner 1.11, contra.py)
+    async def enter_contra(self, boundary):
+        """Entry round every minute: the last closed minute of every coin of the list is checked by the rule (contra.Live.signal);
+        a signal passes the filter ladder and the evaluator, then enters paper account K and, with real entries on, real
+        (the owner's real settings), best evaluator score first. Stop contra_stop_pct, exit at minute contra_hold_min
+        (exits_contra). One signal per coin per hour; the ladder moves once an hour by the entries of K."""
+        s, live, started = self.settings, self.contra, time.time()
+        live.load_model()
+        lap = lambda: round(time.time() - boundary, 1)
+        coins = [c for c in self.universe if c in self.ready and c in self.rings]
+        if len(coins) < 0.9 * len(self.universe):
+            self.last_round = dict(t=boundary, candidates=[], opened=[], coins=len(coins), signals=0,
+                                   note=f'история монет ещё загружается ({len(coins)} из {len(self.universe)}): раунд пропущен')
+            return
+        late = [c for c in coins if self.rings[c].last != boundary - MINUTE]
+        for _ in range(6):
+            if not late:
+                break
+            await asyncio.sleep(1)
+            late = [c for c in late if self.rings[c].last != boundary - MINUTE]
+        late_n = len(late)
+        if late:
+            await self.repair(late, boundary - 10 * MINUTE, boundary)
+        coins = [c for c in coins if self.rings[c].last == boundary - MINUTE]
+        now = self.feed.now()
+        signals = []
+        for sym in coins:
+            t, x = self.rings[sym].peek()
+            try:
+                sig = live.signal(sym, t, x, now, btc=lambda t=t: self.ref('BTCUSDT', t))
+            except Exception as exc:
+                self.errors['decide'] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
+                continue
+            if sig:
+                signals.append(sig)
+        timing = dict(signals_s=lap())
+        stale = [g['symbol'] for g in signals if not (q := self.feed.quotes.get(g['symbol'])) or now - q['t'] > 10]
+        if stale:
+            try:
+                await self.feed.rest_quotes(stale)
+                self.errors.pop('quotes', None)
+            except Exception as exc:
+                self.errors['quotes'] = type(exc).__name__ + ': ' + str(exc)[:160]
+        now = self.feed.now()
+        opened, real_wanted, table = [], [], []
+        model = live.model
+        named = dict(model=model['id'] if model else None, version=model['version'] if model else 'правило', recipe=contra.TARGET,
+                     target=contra.TARGET, t=boundary, stop_pct=s.contra_stop_pct)
+        for sig in signals:
+            sym, side = sig['symbol'], sig['side']
+            pred = float(contra.predict(model['booster'], sig['feats'][None])[0]) if model else None
+            why = None
+            if not live.passes(sig['feats']):
+                why = 'фильтр: ' + contra.LEVEL_TITLE[sig['level']]
+            elif s.contra_eval and pred is not None and not pred > s.contra_eval_min_pct:
+                why = 'оценщик: ждёт ' + f'{pred:+.2f} %'
+            q = self.feed.quotes.get(sym)
+            if why is None and (not q or now - q['t'] > 10):
+                why = 'нет свежей цены'
+            taken = False
+            decision = dict(named, expected_pct=pred, level=sig['level'], filters=sig['filters'],
+                            atr28_pct=round(sig['atr28_pct'] * 100, 3))
+            if why is None:
+                p = self.paper.open('K', sym, side, q['bid'], q['ask'], s.contra_stop_pct, now, dict(decision))
+                if p:
+                    taken = True
+                    opened.append(dict(account='K', symbol=sym, side=side, stop_pct=p['stop_pct'], expected_pct=pred))
+                else:
+                    why = {'already open': 'сделка по монете уже открыта', 'max positions': 'нет свободного места',
+                           'coin pause after a close': 'пауза монеты после сделки'}.get(
+                        self.paper.can_open('K', sym, s.contra_stop_pct, now) or '', 'бумага не открыла')
+                if self.real.armed:
+                    real_wanted.append((pred if pred is not None else 0.0, sym, side, s.contra_stop_pct, dict(decision)))
+            live.note(sig, taken, why, pred)
+            table.append(dict(symbol=sym, side=side, stop_pct=s.contra_stop_pct, expected_pct=None if pred is None else round(pred, 3),
+                              taken=taken, why=why, **sig['filters']))
+        for value, sym, side, stop_pct, decision in sorted(real_wanted, key=lambda r: -r[0]):
+            if not self.real.armed or self.real.free_slots() <= 0:
+                break
+            try:
+                if await self.real.enter(sym, side, stop_pct, decision):
+                    opened.append(dict(account='REAL', symbol=sym, side=side, stop_pct=stop_pct, expected_pct=value))
+            except Exception as exc:
+                self.real.error(exc)
+                break
+        # the filter ladder, once an hour, by the entries of K in the window (open and closed)
+        window = now - s.contra_ladder_window_h * 3600
+        entries = sum(1 for t in self.store.trades('K', limit=500) if t['opened'] >= window) + \
+            sum(1 for p in self.paper.positions.get('K', {}).values() if p['opened'] >= window)
+        live.ladder_tick(now, entries)
+        timing['end_s'] = lap()
+        self.last_round = dict(t=boundary, candidates=table, opened=opened, coins=len(coins), signals=len(signals),
+                               late_candles=late_n, note=None, level=live.level_name())
+        if signals or boundary % 300 == 0:
+            self.round_log(dict(boundary=boundary, coins=len(coins), signals=len(signals), opened=len(opened),
+                                real=sum(1 for o in opened if o['account'] == 'REAL'), level=live.level_name(),
+                                late_candles=late_n, seconds=round(time.time() - started, 1), timing=timing))
+
+    async def exits_contra(self, boundary=None):
+        """Every minute: a trade of the rule is closed at market at minute Settings.contra_hold_min (reason TIME_60), paper
+        and real alike; before that only the hard stop (paper: quotes and candle wicks, real: the exchange stop)."""
+        s, now = self.settings, self.feed.now()
+        limit = s.contra_hold_min
+        books = list(self.paper.positions.items()) + [('REAL', self.real.state['positions'])]
+        age_of = lambda p: round(((boundary or now) - ((p.get('decision') or {}).get('t') or p['opened'])) / 60)
+        due = [(a, sym, p) for a, book in books for sym, p in list(book.items()) if not p.get('closing') and age_of(p) >= limit]
+        stale = sorted({sym for _, sym, _ in due if not (q := self.feed.quotes.get(sym)) or now - q['t'] > 10})
+        if stale:
+            try:
+                await self.feed.rest_quotes(stale)
+                self.errors.pop('quotes', None)
+            except Exception as exc:
+                self.errors['quotes'] = type(exc).__name__ + ': ' + str(exc)[:160]
+        now = self.feed.now()
+        decisions = []
+        for account, sym, p in due:
+            q = self.feed.quotes.get(sym)
+            if not q or now - q['t'] > 10:
+                continue
+            reason = f'TIME_{limit}'
+            decisions.append(dict(account=account, symbol=sym, minute=age_of(p), action='CLOSE', reason=reason))
+            if account == 'REAL':
+                try:
+                    await self.real.ai_close(sym, reason)
+                except Exception as exc:
+                    self.real.error(exc)
+            elif sym in self.paper.positions.get(account, {}):
+                trade = self.paper.close(account, sym, q['bid'] if p['side'] == 'LONG' else q['ask'], reason, now)
+                self.store.event('CLOSE', trade)
+        self.last_exit = dict(t=now, decisions=decisions, note=None)
+
     async def exits_scalp(self, boundary=None):
         """«Скальп 15» exit (owner 28.10): every minute the exit AI's prediction of holding to the end minus closing now
         (after fees, with its penalties); below 0 -> closed at market, owner 29.10: not before minute
@@ -1315,6 +1469,8 @@ class Engine:
 
     async def exits(self, boundary=None):
         self.load_model()
+        if self.settings.contra():
+            return await self.exits_contra(boundary)
         if self.settings.scalp() and self.model:
             return await self.exits_scalp(boundary)
         if not self.model or self.model['exit'] is None:
@@ -1403,7 +1559,8 @@ class Engine:
                 self.errors.pop('exit', None)      # 28.10: a passing round clears an old error (it hung on after a restart)
             except Exception as exc:
                 self.errors['exit'] = type(exc).__name__ + ': ' + str(exc)[:160]
-            every = self.settings.scalp_decision_every_s if self.settings.scalp() else self.settings.decision_every_s
+            every = MINUTE if self.settings.contra() else \
+                self.settings.scalp_decision_every_s if self.settings.scalp() else self.settings.decision_every_s
             if boundary % every == 0:
                 try:
                     await self.decide(boundary)
@@ -1416,7 +1573,7 @@ class Engine:
         last_start, so a restart no longer starts a training at once (00:04 and 00:19 PC each added one beside the
         schedule); without a report (never trained) the first one starts as before."""
         try:
-            report = scalp.last_report() if self.settings.scalp() else (
+            report = contra.last_report() if self.settings.contra() else scalp.last_report() if self.settings.scalp() else (
                 json.loads(train.REPORT.read_text(encoding='utf8')) if train.REPORT.exists() else None)
         except (OSError, ValueError):
             report = None
@@ -1432,28 +1589,28 @@ class Engine:
                 # try again in 10 minutes instead of the next hour / 6 h (27.10)
                 if self.trainer is not None and self.trainer.poll() == train.BUSY:
                     long = self.training.get('kind') == 'long'
-                    wait = 6 * 3600 if long else (self.settings.scalp_train_every_s if self.settings.scalp() else self.settings.train_every_s)
+                    wait = 6 * 3600 if long else self.train_every()
                     self.training['long_last_start' if long else 'last_start'] = time.time() - wait + 600
                     self.trainer = None
                 # owner 27.10: a training started by hand (or left from before a restart) holds train.lock too: show it as
                 # running and do not start another one beside it
                 outside = not running and train.lock_holder_alive()
                 if outside and not self.training.get('outside'):
-                    self.training['kind'] = 'scalp' if self.settings.scalp() else 'hourly'
+                    self.training['kind'] = self.train_kind()
                 self.training['outside'] = outside
                 running = running or outside
                 self.training['running'] = running
                 # owner 28.10: «Скальп 15» trains every scalp_train_every_s (owner 29.10 21:37 PC: 1 h), not more often when nothing
                 # traded; owner 30.10 22:01 PC: also after a training where a version kept its model (no 30-minute retry,
                 # an older report's next_every_s 1800 is ignored)
-                every = self.settings.scalp_train_every_s if self.settings.scalp() else self.settings.train_every_s
+                every = self.train_every()
                 due = not self.training['last_start'] or time.time() - self.training['last_start'] >= every
                 # long variants (60 ... 360 days): every settings.long_every_s (12 h), and as soon as another 30 days of history are loaded
                 # for 90 % of the coins (one attempt per 6 h at most)
                 last_long = train.long_report()
                 ready = self.deep.get('days_ready', 0)
                 self.training['long_off'] = not self.settings.long_training
-                long_due = (self.settings.long_training and not self.settings.scalp() and ready >= 60 and time.time() - self.training.get('long_last_start', 0) >= 6 * 3600
+                long_due = (self.settings.long_training and not self.settings.scalp() and not self.settings.contra() and ready >= 60 and time.time() - self.training.get('long_last_start', 0) >= 6 * 3600
                             and (time.time() - last_long.get('started', 0) >= self.settings.long_every_s
                                  or ready // 30 > last_long.get('depth', 0) // 30))
                 self.training['paused'] = PAUSE.exists()
@@ -1466,23 +1623,33 @@ class Engine:
                     self.flush()
                     log = open(HOME / 'train.log', 'a', encoding='utf8')
                     flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0) | getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0)
-                    args = [sys.executable, '-m', 'backend.vivaly.train'] + (['--long', str(ready)] if long_due else [])
+                    args = [sys.executable, '-m', 'backend.vivaly.contra'] if self.settings.contra() else \
+                        [sys.executable, '-m', 'backend.vivaly.train'] + (['--long', str(ready)] if long_due else [])
                     try:
                         self.trainer = subprocess.Popen(args, cwd=str(ROOT), stdout=log, stderr=log, creationflags=flags,
                                                         env=procs.without_blas_limit())
                     finally:
                         log.close()     # 30.10: the trainer has its own copy; this one stayed open, one per training
                     self.training['long_last_start' if long_due else 'last_start'] = time.time()
-                    self.training['kind'] = 'long' if long_due else 'scalp' if self.settings.scalp() else 'hourly'
+                    self.training['kind'] = 'long' if long_due else self.train_kind()
                 if train.LONG_REPORT.exists():
                     self.training['long_report'] = json.loads(train.LONG_REPORT.read_text(encoding='utf8'))
-                if self.settings.scalp():
+                if self.settings.contra():
+                    self.training['last_report'] = contra.last_report()
+                elif self.settings.scalp():
                     self.training['last_report'] = scalp.last_report()
                 elif train.REPORT.exists():
                     self.training['last_report'] = json.loads(train.REPORT.read_text(encoding='utf8'))
             except Exception as exc:
                 self.errors['train'] = type(exc).__name__ + ': ' + str(exc)[:160]
             await asyncio.sleep(30)
+
+    def train_every(self):
+        s = self.settings
+        return s.contra_train_every_s if s.contra() else s.scalp_train_every_s if s.scalp() else s.train_every_s
+
+    def train_kind(self):
+        return 'contra' if self.settings.contra() else 'scalp' if self.settings.scalp() else 'hourly'
 
     def pause_training(self, on):
         """Owner 30.10: «Пауза обучения» in the panel. On: no new training starts and the one the bot started is stopped
@@ -1540,7 +1707,7 @@ class Engine:
             await asyncio.sleep(30)
 
     async def run(self):
-        if self.settings.feature_processes:
+        if self.settings.feature_processes and not self.settings.contra():    # owner 1.11: the rule needs no feature processes
             try:
                 self.start_feature_processes()
             except Exception as exc:                  # the entry round falls back to threads (market_rows)
@@ -1578,6 +1745,7 @@ class Engine:
                     scalp=dict(now=self.scalp_now, history=self.scalp_history, exit_max_min=scalp.EXIT_MAX_MIN,
                                title=scalp.TITLE, pick=self.scalp_pick, days=list(self.settings.scalp_days),
                                launch=self.store.get('scalp_launch')) if self.settings.scalp() else None,
+                    contra=self.contra.status() if self.contra is not None else None,
                     accounts=accounts,
                     real=dict(connected=self.real.client is not None, armed=self.real.armed, note=self.real.note,
                               positions=len(self.real.state['positions']), settings=self.real.limits.model_dump()), last_round=self.last_round, last_exit=self.last_exit,
