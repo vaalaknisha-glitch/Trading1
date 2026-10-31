@@ -1221,8 +1221,8 @@ class Engine:
     async def exits_scalp(self, boundary=None):
         """«Скальп 15» exit (owner 28.10): every minute the exit AI's prediction of holding to the end minus closing now
         (after fees, with its penalties); below 0 -> closed at market, owner 29.10: not before minute
-        scalp.EXIT_MIN_CLOSE_MIN (the prediction is still shown from minute 1). Owner 30.10: no closing by time while the exit AI works. Was: after scalp.EXIT_MAX_MIN minutes the trade is
-        closed anyway. No trailing, no break-even; the hard stop (paper / exchange) stays as protection."""
+        scalp.EXIT_MIN_CLOSE_MIN (the prediction is still shown from minute 1). Owner 31.10: closed at market at minute Settings.scalp_time_limit_min
+        (240) at the latest, reason TIME_240. No trailing, no break-even; the hard stop (paper / exchange) stays as protection."""
         m, now = self.model, self.feed.now()
         self.mark_exit(dict(goal='scalp' if m['exit'] is not None else 'TIME', version=m.get('version')))
         books = list(self.paper.positions.items()) + [('REAL', self.real.state['positions'])]
@@ -1246,7 +1246,10 @@ class Engine:
                 base = (p.get('fair_entry') or p['entry']) if account != 'REAL' else p['entry']
                 mid = (q['bid'] + q['ask']) / 2
                 hold, reason = None, None
-                if m['exit'] is None and age >= 60:      # owner 30.10: no time limit while the exit AI leads the trade
+                limit = self.settings.scalp_time_limit_min
+                if limit and age >= limit:               # owner 31.10: whatever the exit AI says, paper and real alike
+                    reason = f'TIME_{limit}'
+                elif m['exit'] is None and age >= 60:    # no exit AI yet
                     reason = 'TIME_60'
                 elif m['exit'] is not None and age >= 1 and rows.get(sym) is not None:
                     names, vec, _, _ = rows[sym]

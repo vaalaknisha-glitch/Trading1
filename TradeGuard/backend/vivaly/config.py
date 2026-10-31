@@ -271,6 +271,9 @@ class Settings(BaseModel):
     # or hold on (paper and real alike). Replaces its working one (the first goes in with enough trades) by the
     # exit AI's rule: scalp_champion_min_per_day trades, scalp_champion_margin_pct % per trade more, in both check halves.
     scalp_exit_eval: bool = True
+    # Owner 31.10 (03:29 PC): every trade of «Скальп 15» is closed at market at this minute at the latest, paper and real
+    # alike, whatever the exit AI says (like the check, which ends at scalp.EXIT_MAX_MIN). None = no closing by time.
+    scalp_time_limit_min: int | None = Field(240, ge=1)
     # Owner 31.10 (01:45 PC): the held loss in the exit AI's label grows with its size, in % of the price: below 1 % x1, from
     # 1 % x2, from 3 % x3, from 4 % x4 (was a flat x1 since 29.10: the exit AI held trades from +17 % of margin to the stop; a
     # flat x2 before that closed too early). Settings, so that a replay can try other values (paper and real: one exit AI).
