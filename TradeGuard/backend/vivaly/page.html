@@ -68,7 +68,7 @@ html{color-scheme:light dark;background:var(--bg);scrollbar-color:var(--line) va
 <header><h1 id="title">Сканер</h1><span id="chips"></span></header>
 <main>
   <div class="card" id="problems" style="display:none;border-color:var(--down)"><h2 style="color:var(--down)">Есть проблемы</h2><div id="problemList"></div></div>
-  <!-- owner 27.10: one page, three panel tabs: ?view=entry «ИИ вход», ?view=exit «ИИ выход», no view = «Сканер» -->
+  <!-- owner 27.10: one page, three panel tabs: ?view=entry «Вход» (was «ИИ вход»), ?view=exit «Выход», no view = «Сканер» -->
   <!-- owner 1.11: «Контр-пробой» (contra.py) — the rule, its paper account K, the signals of the day; the AI blocks below stay for entry_mode scalp15 / goals -->
   <div class="card hero" id="contraHero" data-v="scan" hidden></div>
   <div class="card" id="contraSignals" data-v="scan" hidden><h2>Сигналы правила <span class="muted">· последние, новые сверху</span></h2><div class="scroll"><table id="signals"></table></div></div>
@@ -884,8 +884,56 @@ function scalpExit(s){
 // ---- owner 1.11: «Контр-пробой» (contra.py): the rule, its paper account K, the filter ladder, the evaluator, the signals
 const LEVEL_T={none:'без фильтра',atr15:'размах 15 минут',move4h:'ход за 4 часа',volume:'объём дня'};
 const I_RULE='<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 17l5-6 4 4 5-8 4 5"/><path d="M3 21h18"/></svg>';
-function contraNote(id){$(id).innerHTML=hero(false,I_RULE,'ИИ-модели законсервированы','',
-  'С 1.11.2026 бот торгует по правилу «Контр-пробой» без ИИ входа, оценщика входа, ИИ выхода и оценщика выхода. Их код и модели сохранены (настройка entry_mode «scalp15» возвращает их). Всё о работе бота — на вкладке «Сканер».','','');}
+// owner 1.11 01:00 PC: «Вход» and «Выход» tabs describe the rule in full — every step, parameter and the code behind it
+const P_T=(rows)=>`<div class="scroll"><table>${rows.map(([k,v,w])=>`<tr><td class="l" style="text-align:left;white-space:normal">${k}</td><td style="text-align:left"><b>${v}</b></td><td class="l muted" style="text-align:left;white-space:normal">${w||''}</td></tr>`).join('')}</table></div>`;
+const CODE=x=>`<span class="muted" style="font-size:12px">в коде: ${x}</span>`;
+function contraEntry(s){
+  const c=s.contra,set=s.settings||{},lad=c.ladder||{},ev=c.evaluator,A=(s.accounts||{}).K||{settings:{},positions:[]},st=A.settings||{},R=s.real||{},rs=R.settings||{};
+  const ready=(s.backfill||{}).state==='READY',lr=s.last_round||{},fl=k=>({none:'все сигналы',atr15:`ATR15 ≥ ${NUM(set.contra_filter_atr15_pct)} % цены`,move4h:`|ход за 4 ч| ≥ ${NUM(set.contra_filter_move4h_pct)} %`,volume:`оборот дня ≥ ${NUM(set.contra_filter_volume)}× недельного`})[k];
+  const steps=(lad.steps||[]).slice(-5).reverse().map(x=>`${time(x.t)}: ${LEVEL_T[x.before]} → ${LEVEL_T[x.after]} (${x.entries} ${plural(x.entries,'вход','входа','входов')} за ${NUM(set.contra_ladder_window_h)} ч)`).join('<br>');
+  $('contraNote').innerHTML=hero(ready,I_RULE,`Вход: правило «${c.title}»`,ready?(lr.note?'ждёт':'в работе'):'ждёт',
+      ready?`${lr.coins||s.ready||0} монет, проверка каждую минуту · сегодня сигналов ${c.today.signals||0}, входов ${c.today.taken||0}${lr.note?' · '+lr.note:''}`:'история монет ещё грузится','Фильтр сейчас',LEVEL_T[c.level]||c.level)+
+    how('Как рождается сигнал',[
+      `<b>Монеты.</b> Список топ-${set.universe_size} Binance USDT-M по среднему дневному размаху за 14 дней, оборот от ${NUM((set.min_turnover_usdt||0)/1e6)} млн USDT в сутки, в листинге от ${set.min_listing_days} дней; список пересчитывается раз в сутки. На всех монетах с оборотом правило на истории не работало (+0,07 % против +0,47 % на списке), поэтому только список. ${CODE('universe.lists')}`,
+      `<b>Взрывная минута.</b> По закрытой минутной свече считается ATR${set.contra_atr_min} — средний истинный размах последних ${set.contra_atr_min} минут, в % от цены. Порог — верхние ${NUM((1-set.contra_quantile)*100)} % минут этой же монеты за последние ${set.contra_lookback_days} дней (порог обновляется раз в час, нужно не меньше ${set.contra_min_minutes} минут истории). Минута с ATR выше порога — взрывная. ${CODE('contra.atr_pct, contra.threshold')}`,
+      `<b>Уровни.</b> Максимум и минимум предыдущих 24 часов, взятые за ${set.contra_level_lag_min} минут (${Math.round(set.contra_level_lag_min/60)} ч) до сигнальной минуты, чтобы сам взрыв их не сдвигал. ${CODE('contra.levels')}`,
+      `<b>Сторона.</b> Взрывная минута закрылась <b>выше</b> максимума → <b>шорт</b> (ждём откат вниз); <b>ниже</b> минимума → <b>лонг</b>. Между уровнями — сигнала нет. Не чаще одного сигнала в ${set.contra_dedupe_min} минут на монету. ${CODE('contra.sides, contra.dedupe')}`,
+      `<b>Фильтр-лесенка.</b> Четыре ступени: ${LEVEL_T.none} → ${fl('atr15')} → ${fl('move4h')} → ${fl('volume')}. Раз в час: было ${set.contra_ladder_up_trades} и больше входов счёта K за ${NUM(set.contra_ladder_window_h)} ч — на ступень строже; ни одного — на ступень мягче. Сейчас: <b>${fl(c.level)}</b>${lad.changed?' (с '+time(lad.changed)+')':''}. ${CODE('contra.filter_ok, Live.ladder_tick')}${steps?'<br><span class="muted">Последние переключения:</span><br>'+steps:''}`,
+      `<b>Оценщик.</b> ${ev?`Версия <b>${ev.version}</b> (с ${time(ev.since)}, обучена на ${ev.rows} сигналах)`:'Пока нет (входят все сигналы фильтра)'}. Небольшая модель LightGBM на 33 признаках обстановки в минуту сигнала: ход за 4 ч / день / 3 дня / неделю, место цены в дневном и недельном диапазоне, пробои уровней недели, доля растущих минут, наклоны, сжатие диапазона, объём дня к неделе, ATR15/ATR28, доля покупателей, объём минуты, спред, ход BTC, сторона. Прогноз — итог сделки в % цены после комиссий; вход, если прогноз больше ${NUM(set.contra_eval_min_pct)} %. Обучается раз в сутки на сигналах последних ${set.contra_eval_days} дней; новая версия заменяет рабочую, только если на свежих сигналах (после включения рабочей, от ${set.contra_eval_min_fresh}) её разрыв «лучшие 20 % − худшие 20 %» больше. Честный тест 8–9 → 10.2026: лучшие 20 % +0,52 %, худшие −0,08 %. ${CODE('contra.FEATURES, contra.fit, contra.champion_step, contra.run')}`,
+      `<b>Вход.</b> По рынку сразу после закрытия сигнальной минуты (раунд бота 1–15 с). Бумага K: цена ask для лонга / bid для шорта плюс проскальзывание ${NUM(set.slippage*100)} %, комиссия ${NUM(set.taker_fee*100)} %; маржа ${n(st.margin,0)} USDT × ${n(st.leverage,0)}x, не больше ${st.max_positions} сделок, одна на монету, пауза монеты ${Math.round((set.pause_after_close_s||0)/60)} мин после закрытия. ${CODE('engine.enter_contra, paper.open')}`,
+      `<b>Реал.</b> Те же сигналы в ту же минуту, при нескольких — сначала с лучшей оценкой; рыночный ордер Binance USDT-M со стоп-ордером на бирже; маржа ${rs.margin_usdt!=null?n(rs.margin_usdt,0)+' USDT × '+rs.leverage+'x, до '+rs.active_bots+' сделок':'по настройкам владельца'} — задаётся во вкладке «Реальная торговля», бот их не меняет. Сейчас реал ${R.armed?'<b class="up">включён</b>':'<b>выключен</b>'}. ${CODE('real.enter')}`,
+      `<b>Чего нет.</b> Никакого ИИ входа и версий 7/14/30 дней, никаких лимитных ордеров, усреднений и доборов.`])+
+    how('Параметры входа (настройки бота)',[])+P_T([
+      ['Список монет',`топ-${set.universe_size}`,'по дневному размаху, оборот ≥ '+NUM((set.min_turnover_usdt||0)/1e6)+' млн, листинг ≥ '+set.min_listing_days+' дн.'],
+      ['ATR, минут',set.contra_atr_min,'contra_atr_min'],['Порог взрывной минуты',`верхние ${NUM((1-set.contra_quantile)*100)} %`,'contra_quantile '+set.contra_quantile],
+      ['Окно порога',`${set.contra_lookback_days} дн.`,'contra_lookback_days; минимум минут '+set.contra_min_minutes],
+      ['Один сигнал на монету',`раз в ${set.contra_dedupe_min} мин`,'contra_dedupe_min'],['Уровни прошлых суток',`за ${set.contra_level_lag_min} мин до сигнала`,'contra_level_lag_min'],
+      ['Фильтры',`ATR15 ≥ ${NUM(set.contra_filter_atr15_pct)} % · ход 4 ч ≥ ${NUM(set.contra_filter_move4h_pct)} % · объём ≥ ${NUM(set.contra_filter_volume)}×`,'contra_filter_*'],
+      ['Лесенка',`окно ${NUM(set.contra_ladder_window_h)} ч, строже от ${set.contra_ladder_up_trades} входов`,'contra_ladder_window_h, contra_ladder_up_trades'],
+      ['Оценщик',set.contra_eval?`включён, порог ${NUM(set.contra_eval_min_pct)} %`:'выключен','contra_eval, contra_eval_min_pct'],
+      ['Обучение оценщика',`раз в ${Math.round(set.contra_train_every_s/3600)} ч, история ${set.contra_eval_days} дн., свежих от ${set.contra_eval_min_fresh}`,'contra_train_every_s, contra_eval_days, contra_eval_min_fresh'],
+      ['Бумага K',`${set.contra_positions} × ${NUM(set.contra_margin)} USDT, ${set.contra_leverage}x`,'contra_positions, contra_margin, contra_leverage'],
+      ['Комиссия и проскальзывание',`${NUM(set.taker_fee*100)} % + ${NUM(set.slippage*100)} % на сторону`,'taker_fee, slippage']]);
+}
+function contraExit(s){
+  const c=s.contra,set=s.settings||{},A=(s.accounts||{}).K||{settings:{},positions:[]},st=A.settings||{},R=s.real||{},now=s.now||Date.now()/1000,lim=set.contra_hold_min;
+  const P=(A.positions||[]).map(p=>Object.assign({acc:'K'},p));
+  const lx=s.last_exit||{};
+  $('contraNoteExit').innerHTML=hero(true,I_RULE,`Выход: стоп ${NUM(set.contra_stop_pct)} % или ${lim} минут`,'в работе',
+      `проверка каждую минуту · открыто на бумаге ${P.length} из ${st.max_positions||set.contra_positions}${R.positions?' · реал '+R.positions:''}${lx.decisions&&lx.decisions.length?' · последнее закрытие по времени '+time(lx.t):''}`,'Стоп',`${NUM(set.contra_stop_pct)} %`)+
+    how('Как закрывается сделка',[
+      `<b>Стоп ${NUM(set.contra_stop_pct)} % от цены входа</b> ставится сразу при входе и не двигается. Бумага: стоп срабатывает по котировке (bid для лонга, ask для шорта) и по теням закрытых минутных свечей, как на бирже; исполнение по цене стопа (если минута открылась уже за стопом — по открытию) минус проскальзывание ${NUM(set.slippage*100)} %. Реал: стоп-ордер STOP_MARKET на Binance, биржа закрывает сама, даже если бот выключен. Причина «стоп». ${CODE('paper.tick, paper.bar, real.enter (стоп-ордер)')}`,
+      `<b>Время: ${lim} минут.</b> Каждую минуту бот смотрит возраст сделок; на ${lim}-й минуте от сигнала сделка закрывается по рынку (бумага — по текущей котировке с проскальзыванием, реал — рыночный ордер, стоп-ордер снимается). Причина «${lim} минут». Если котировки монеты нет больше 10 с, бот запрашивает её у биржи и закрывает следующей минутой. ${CODE('engine.exits_contra, real.ai_close')}`,
+      `<b>Ликвидация (бумага).</b> При ${n(st.leverage||set.contra_leverage,0)}x ликвидация дальше стопа ${NUM(set.contra_stop_pct)} %, поэтому стоп всегда срабатывает первым; на реале за это отвечает биржа.`,
+      `<b>Итог сделки</b> = ход цены × объём − комиссии (${NUM(set.taker_fee*100)} % на вход и на выход) ± фандинг (списывается в 00:00, 08:00 и 16:00 UTC, если сделка открыта). Показывается в USDT, в % цены и в % маржи. ${CODE('paper.close')}`,
+      `<b>Подхваченные позиции (реал).</b> Если на счёте есть позиция без записи бота (ручная или потерянный ответ биржи), бот берёт её под правило: стоп ${NUM(set.contra_stop_pct)} % от цены входа ставится на бирже, ${lim} минут считаются от времени её открытия. ${CODE('real.adopt')}`,
+      `<b>После перезапуска</b> открытые сделки бумаги и реала восстанавливаются из базы и ведутся дальше по тем же правилам; стоп-ордера на бирже остаются.`,
+      `<b>Чего нет.</b> Тейк-профита, безубытка, подтягивания стопа, закрытия по рывку и ИИ выхода: на истории всё это только ухудшало результат (ценность правила — откат за час).`])+
+    how('Параметры выхода',[])+P_T([['Стоп',`${NUM(set.contra_stop_pct)} % от цены входа`,'contra_stop_pct'],['Выход по времени',`${lim} мин`,'contra_hold_min'],
+      ['Комиссия',`${NUM(set.taker_fee*100)} % на сторону`,'taker_fee'],['Проскальзывание',`${NUM(set.slippage*100)} % на сторону`,'slippage'],
+      ['Пауза монеты после закрытия',`${Math.round((set.pause_after_close_s||0)/60)} мин`,'pause_after_close_s'],['Безубыток / трейлинг','нет','be_r = выключен'],['Поддерживающая маржа',`${NUM(set.maintenance_margin*100)} %`,'maintenance_margin']])+
+    `<div class="how"><h4>Открытые сделки бумаги K сейчас</h4>${P.length?'<div class="scroll"><table><tr><th>Монета</th><th>Сторона</th><th>Цена входа</th><th>Стоп</th><th>Минута</th><th>Сейчас, USDT</th><th>% маржи</th></tr>'+P.map(p=>{const m=Math.floor((now-p.opened)/60);return `<tr><td>${coin(p.symbol)}</td><td>${side(p.side)}</td><td>${n(p.entry,6)}</td><td>${n(p.stop,6)}</td><td>${m} из ${lim}</td><td>${sgn(p.unrealized)}</td><td>${pc(p.margin?p.unrealized/p.margin*100:null)}</td></tr>`}).join('')+'</table></div>':'<span class="muted">открытых сделок нет</span>'}</div>`;
+}
 function contraView(s){
   const c=s.contra,set=s.settings||{},A=(s.accounts||{}).K||{settings:{},all:{},today:{},positions:[]},all=A.all||{},td=A.today||{},st=A.settings||{};
   const bf=s.backfill||{},ready=bf.state==='READY',tr=s.training||{},rep=tr.last_report||{},ev=c.evaluator,lad=c.ladder||{};
@@ -924,10 +972,11 @@ async function tick(){
     document.querySelectorAll('[data-old]').forEach(e=>e.hidden=SCALP||CONTRA||e.dataset.v!==VIEW);
     ['contraHero','contraSignals'].forEach(id=>$(id).hidden=!CONTRA||VIEW!=='scan');$('accounts').hidden=CONTRA||VIEW!=='scan';
     $('contraNote').hidden=!CONTRA||VIEW!=='entry';$('contraNoteExit').hidden=!CONTRA||VIEW!=='exit';
-    ['training','goals','exitNow','exitOpen','exitPaper'].forEach(id=>{const e=$(id);if(e&&CONTRA)e.hidden=true;});
+    if(CONTRA){document.querySelectorAll('[data-v=entry],[data-v=exit]').forEach(e=>{if(!/^contra/.test(e.id))e.hidden=true;});
+      const t=({scan:'Сканер',entry:'Вход',exit:'Выход'})[VIEW];$('title').textContent=t;document.title='Vivaly T-Bot — '+t.toLowerCase();}
     if(VIEW==='scan'){await loadTA(s);if(CONTRA)contraView(s);else accounts(s);openTable(s);tradesTable(s);restoreCharts();}
-    else if(VIEW==='entry')CONTRA?contraNote('contraNote'):SCALP?scalpEntry(s):training(s);
-    else{await loadTA(s);CONTRA?contraNote('contraNoteExit'):SCALP?scalpExit(s):exitView(s);}
+    else if(VIEW==='entry')CONTRA?contraEntry(s):SCALP?scalpEntry(s):training(s);
+    else{await loadTA(s);CONTRA?contraExit(s):SCALP?scalpExit(s):exitView(s);}
   }catch(e){$('chips').innerHTML='<span class="chip down">Нет связи со сканером</span>'}
 }
 tick();setInterval(tick,5000);

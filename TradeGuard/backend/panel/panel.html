@@ -177,8 +177,8 @@ dl.dd dt{color:var(--muted);font-size:13px;padding-right:0}dl.dd dd{font-size:14
   <button data-tab="sum" class="on">Сводка</button>
   <button data-tab="ai">Сканер</button>
   <button data-tab="real" style="color:#f59e0b">Реальная торговля</button>
-  <button data-tab="aiin" data-ai hidden>ИИ вход</button>
-  <button data-tab="aiout" data-ai hidden>ИИ выход</button>
+  <button data-tab="aiin" id="tabIn">Вход</button>
+  <button data-tab="aiout" id="tabOut">Выход</button>
   <button data-tab="svc">Служебное</button>
   <span class="sub" id="upd"></span>
   <button id="sndNav" class="bell" title="Звук при входе и выходе из сделки — настройки во вкладке «Служебное»"></button>
@@ -189,7 +189,7 @@ dl.dd dt{color:var(--muted);font-size:13px;padding-right:0}dl.dd dd{font-size:14
     <div class="sh"><h3>Виртуальные счета · бумага</h3><a data-go="ai">сделки и графики →</a></div><div class="sb" id="sumAcc"></div>
     <div class="sh"><h3>Реальная торговля · Binance</h3><a data-go="real">открыть →</a></div><div class="sb" id="sumReal"></div>
     <div class="sh"><h3 id="sumAiH">ИИ и обучение</h3><span class="tp-ctl"><button class="btn" id="trPause" hidden></button><a data-go="aiin" id="sumAiGo">подробнее →</a></span></div><div class="sb" id="sumAi"></div>
-    <div class="sh"><h3>Настройки сканера</h3></div><div class="sb" id="sumSet"></div></div></section>
+    <div class="sh"><h3 id="sumSetH">Настройки сканера</h3></div><div class="sb" id="sumSet"></div></div></section>
   <section id="ai" class="frame"><iframe data-src="http://127.0.0.1:8800/"></iframe></section>
   <section id="aiin" class="frame"><iframe data-src="http://127.0.0.1:8800/?view=entry"></iframe></section>
   <section id="aiout" class="frame"><iframe data-src="http://127.0.0.1:8800/?view=exit"></iframe></section>
@@ -210,7 +210,7 @@ dl.dd dt{color:var(--muted);font-size:13px;padding-right:0}dl.dd dd{font-size:14
               <select id="rcAfter" hidden><option value="0">продолжать</option><option value="1">остановить бота</option></select></div>
           </div>
           <div class="rc-lock wide3" id="rcLock" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span>Параметры меняются, когда торговля остановлена и открытых сделок нет.</span></div>
-          <div class="fld wide3"><span>Версия ИИ входа (какая модель открывает реальные сделки)</span><div class="seg" data-for="rcDays"><button data-v="0">Все версии (авто)</button><button data-v="7">7 дней</button><button data-v="14">14 дней</button><button data-v="30">30 дней</button></div>
+          <div class="fld wide3" id="rcDaysFld" style="display:none"><span>Версия ИИ входа (какая модель открывает реальные сделки)</span><div class="seg" data-for="rcDays"><button data-v="0">Все версии (авто)</button><button data-v="7">7 дней</button><button data-v="14">14 дней</button><button data-v="30">30 дней</button></div>
             <select id="rcDays" hidden><option value="0">все версии</option><option value="7">7 дней</option><option value="14">14 дней</option><option value="30">30 дней</option></select>
             <div class="fn" id="rcDaysNote"></div></div>
         </div>
@@ -314,8 +314,8 @@ let lastSum=null, viv=null;
 async function load(){
   const [a,b]=await Promise.allSettled([fetch('/api/summary').then(r=>r.json()),fetch('http://127.0.0.1:8800/api/status',{cache:'no-store'}).then(r=>r.json())]);
   viv=b.status==='fulfilled'?b.value:null;
-  // owner 1.11: the AI tabs are conserved while «Контр-пробой» trades (entry_mode=contra); back with the setting
-  $$('nav [data-ai]').forEach(x=>x.hidden=!viv||!!viv.contra);
+  // owner 1.11 01:00 PC: «Вход» / «Выход» tabs describe the rule in full; with the AI (entry_mode scalp15) they are the AI tabs
+  const ai=!!(viv&&!viv.contra); $('#tabIn').textContent=ai?'ИИ вход':'Вход'; $('#tabOut').textContent=ai?'ИИ выход':'Выход';
   if(a.status!=='fulfilled'){$('#upd').textContent='пульт не отвечает'; return;}
   lastSum=a.value; $('#upd').textContent='';
   try{renderSum();}catch(e){console.error(e);}
@@ -369,7 +369,7 @@ function renderSumContra(v,R,set,C){
   const lastT=rep?(rep.error?`<span class="neg">ошибка: ${esc(rep.error)}</span>`:rep.result==='new'?`<span class="pos">новый оценщик ${esc(rep.version||'')}</span>`:'прежний оценщик остаётся'+(rep.step&&rep.step.reason?' — '+esc(rep.step.reason):'')):'ещё не было';
   $('#sumAi').innerHTML='<dl class="dd">'+[
     ['Вход',`правило «${esc(C.title)}» · без ИИ`,`взрывная минута (ATR${set.contra_atr_min} в верхних ${p2((1-set.contra_quantile)*100)} % за ${set.contra_lookback_days} дн.) закрылась выше максимума прошлых суток → шорт, ниже минимума → лонг; уровни за ${Math.round(set.contra_level_lag_min/60)} ч до сигнала`],
-    ['Выход',`стоп ${p2(set.contra_stop_pct)} % или ${set.contra_hold_min} минут`,'тейка, подтягивания стопа и безубытка нет; стоп на бирже'],
+    ['Выход',`стоп ${p2(set.contra_stop_pct)} % или ${set.contra_hold_min} минут`,'тейка, подтягивания стопа и безубытка нет; стоп на бирже; подробно — вкладка «Выход»'],
     ['Фильтр сейчас',`<b>${C.level_title||C_LT[C.level]||C.level}</b>${lad.changed?' · с '+dtm(lad.changed):''}`,`лесенка раз в час: от ${set.contra_ladder_up_trades} входов за ${p2(set.contra_ladder_window_h)} ч — строже, ни одного — мягче${steps?' · '+steps:''}`],
     ['Оценщик',ev?`<b>${esc(ev.version)}</b> · с ${dtm(ev.since)}`:'ещё нет — входят все сигналы фильтра',ev?`обучен на ${ev.rows} сигналах; вход, если ждёт больше ${p2(set.contra_eval_min_pct)} % после комиссий; бумага и реал одинаково`:`появится после первого ночного обучения, нужно от 200 сигналов с итогом${C.evaluator_error?' · '+esc(C.evaluator_error):''}`],
     tr.train_paused?['Обучение оценщика','<b style="color:var(--warn)">на паузе</b>','кнопка «Продолжить обучение» вверху блока']:['Обучение оценщика',`раз в сутки · следующее ${nextT}`,`последнее: ${lastT}`],
@@ -406,7 +406,7 @@ function renderSum(){
     tile(tg.enabled?!tg.last_error:null,'Telegram',tg.enabled?(tg.last_error?'ошибка отправки':'отправляет'):'выключен','Закрытые реальные сделки уходят в группу'),
     tile(sndOn?!snd.play_error:null,'Звук',sndOn?(snd.play_error?'ошибка':'включён'):'выключен','Звук на компьютере при входе и выходе из сделки'),
   ].join('');
-  $('#sumAiGo').dataset.go=C?'ai':'aiin'; $('#sumAiH').textContent=C?'Стратегия и оценщик':'ИИ и обучение';
+  $('#sumAiGo').dataset.go='aiin'; $('#sumAiH').textContent=C?'Стратегия «Контр-пробой»':'ИИ и обучение'; $('#sumSetH').textContent=C?'Параметры правила':'Настройки сканера';
   if(C){renderSumContra(v,R,set,C);renderSumReal(R);trPauseBtn(v.training||{});return;}
   // 2. paper accounts: one table, the size of the account in the grey line with fees and funding (owner 30.10)
   const A=v&&v.accounts||{}, pk=v&&v.scalp&&v.scalp.pick||{}, rd=pk.days, mean=set.scalp_real_versions==='mean', evalReal=set.scalp_eval&&set.scalp_real_versions==='eval', only=R&&R.entry_days||0;
@@ -665,7 +665,7 @@ function renderReal(){
     $('#rcMode').value=S.margin_mode||'ISOLATED'; $('#rcAfter').value=S.stop_after_stop?'1':'0'; rFilled=true;}
   ['#rcMargin','#rcLev','#rcBots','#rcMode','#rcAfter'].forEach(i=>$(i).disabled=!!busy); $('#rcSave').disabled=!!busy||!rDirty(); rCalc();
   $('#rcLock').hidden=!busy;
-  const C=!!(viv&&viv.contra), HM=(viv&&viv.settings||{}).contra_hold_min||60; $('#rcDays').closest('.fld').hidden=C;
+  const C=!!(viv&&viv.contra), HM=(viv&&viv.settings||{}).contra_hold_min||60; $('#rcDaysFld').style.display=(C||!viv)?'none':'';
   if(!C)rDays();
   // stats
   const A=(R.summary||{}).all||{}, T=(R.summary||{}).today||{}, tr=R.trades||[];
