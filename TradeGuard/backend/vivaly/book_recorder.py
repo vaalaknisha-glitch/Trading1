@@ -29,7 +29,7 @@ DTYPE = np.dtype([('t', '<f8'), ('mid', '<f8'), ('bid_bps', '<f4', LEVELS), ('bi
                   ('ask_bps', '<f4', LEVELS), ('ask_usdt', '<f4', LEVELS), ('buy_usdt', '<f4'), ('sell_usdt', '<f4'),
                   ('trades', '<f4'), ('last', '<f8'), ('book_age_ms', '<f4')])
 FIELDS = list(DTYPE.names)
-STREAMS_PER_CONNECTION = 100     # Binance allows 200 per connection; half keeps the subscribe bursts short
+STREAMS_PER_CONNECTION = 100     # Binance allows 200 per connection; half keeps the URL short
 BOOK_STALE_S = 5.0               # a book older than this is not written (connection gap)
 UNIVERSE_EVERY_S = 600
 FLUSH_EVERY_S = 10
@@ -224,7 +224,8 @@ class Recorder:
         return [s.lower() + suffix for s in chunk]
 
     async def stream(self, kind, part):
-        """One websocket connection: subscribes to its streams, re-subscribes when the list changes, reconnects on errors."""
+        """One websocket connection with its streams in the URL (`/stream?streams=a/b/c`); reconnects when the coin list
+        changes or on errors. (1.11: SUBSCRIBE messages left the trade stream silent on the owner's PC, the URL form is the documented default.)"""
         import websockets
         name = f'{kind}{part}'
         self.changed[name] = asyncio.Event()
@@ -236,39 +237,28 @@ class Recorder:
                 await self.changed[name].wait()
                 self.changed[name].clear()
                 continue
-            url = WS_URLS[(failures // 2) % len(WS_URLS)]
+            url = WS_URLS[(failures // 2) % len(WS_URLS)] + '?streams=' + '/'.join(want)
             try:
                 self.ws_state[name] = 'CONNECTING'
+                self.changed[name].clear()
                 async with websockets.connect(url, ping_interval=20, ping_timeout=20, max_queue=8192, max_size=2 ** 20) as ws:
                     self.ws_state[name] = 'LIVE'
-                    subscribed, ident = set(), 0
-
-                    async def sync():
-                        nonlocal subscribed, ident
-                        want = set(self.streams(kind, part))
-                        for method, items in (('UNSUBSCRIBE', subscribed - want), ('SUBSCRIBE', want - subscribed)):
-                            items = sorted(items)
-                            for i in range(0, len(items), 50):
-                                ident += 1
-                                await ws.send(json.dumps(dict(method=method, params=items[i:i + 50], id=ident)))
-                                await asyncio.sleep(0.3)
-                        subscribed = want
-
-                    await sync()
-                    self.changed[name].clear()
-                    while True:
-                        if self.changed[name].is_set():
-                            self.changed[name].clear()
-                            await sync()
+                    self.log(f'{name}: {url[:60]}… {len(want)} streams')
+                    replies = 0
+                    while not self.changed[name].is_set():
                         raw = await asyncio.wait_for(ws.recv(), timeout=30)
                         payload = json.loads(raw)
                         data = payload.get('data')
                         if not data:
+                            replies += 1                                   # errors and other replies: the first few go to the log
                             if 'error' in payload:
-                                self.errors[name] = str(payload)[:200]
+                                self.errors[name + '.reply'] = str(payload)[:200]
+                            if replies <= 4 or 'error' in payload:
+                                self.log(f'{name}: reply {raw[:200]}')
                             continue
                         failures = 0
                         self.handle(data)
+                self.log(f'{name}: coin list changed, reconnecting')
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
