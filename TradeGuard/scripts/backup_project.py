@@ -25,7 +25,8 @@ SKIP_NAMES = {'.venv', 'node_modules', '__pycache__', '.pytest_cache', '.git', '
 SKIP_DIRS = {
     '_research/data', '_research/csv', '_research/binance_flow', '_research/flow5m', '_research/flow5m2',
     '_research/binance_all', '_research/bybit_funding',
-    'TradeGuard/data/flow',
+    'TradeGuard/data/flow', 'TradeGuard/data/flow_keep',
+    'TradeGuard/data/vivaly/book',          # per-second order book (owner 1.11): raw research data, ~0.5 GB a day
 }
 SKIP_FILES = {'_research/bybit_funding_pack.tgz'}
 BARS = 'TradeGuard/data/vivaly/bars/'
