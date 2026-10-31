@@ -555,6 +555,8 @@ def test_engine_scalp_round_and_exit(tmp_path):
     assert e.scalp_pick['days'] == 14 and e.scalp_now['real_days'] == 14
     assert np.isclose(e.scalp_now['best'], 0.54) and e.scalp_now['above'] == 1 and np.isclose(e.scalp_now['best_any'], 0.9)
     assert e.scalp_now['versions']['7']['above'] == 2 and e.last_round['candidates'][0]['symbol'] == 'AUSDT'
+    # owner 31.10: the chart row keeps the round's entries, one per coin on the deciding S accounts, and real's
+    assert sorted(e.scalp_history[-1][3]) == [['AUSDT', 'L'], ['BUSDT', 'S']] and e.scalp_history[-1][4] == []
     paper.positions['A']['ZUSDT'] = dict(book['AUSDT'], symbol='ZUSDT', account='A', decision=dict(target='goal'))
     assert e.from_old_model(paper.positions['A']['ZUSDT']) and not e.from_old_model(book['AUSDT'])
     del paper.positions['A']['ZUSDT']

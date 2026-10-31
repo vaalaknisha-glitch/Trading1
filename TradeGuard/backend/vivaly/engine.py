@@ -795,7 +795,13 @@ class Engine:
                               longs=versions[str(real_days)]['longs'], shorts=versions[str(real_days)]['shorts'],
                               coins=len(coins), real_days=real_days, best_any=overall, versions=versions, book=book,
                               evaluator=evaluator)
-        self.scalp_history = (self.scalp_history + [[boundary, self.scalp_now['best'], overall]])[-240:]
+        # owner 31.10: the round's entries for the chart — the deciding paper accounts (O with the evaluator, S without),
+        # one per coin, and real; [symbol, 'L'/'S']
+        dec = 'O' if s.scalp_eval else 'S'
+        paper = list({o['symbol']: [o['symbol'], o['side'][0]] for o in opened
+                      if o['account'][:1] == dec and o['account'][1:].isdigit()}.values())
+        real_in = [[o['symbol'], o['side'][0]] for o in opened if o['account'] == 'REAL']
+        self.scalp_history = (self.scalp_history + [[boundary, self.scalp_now['best'], overall, paper, real_in]])[-240:]
         self.last_round = dict(t=boundary, candidates=table[:30], opened=opened, coins=len(coins), retired=retired,
                                above_edge=above, note=None, real_days=real_days, **info)
         self.round_log(dict(boundary=boundary, coins=len(coins), opened=len(opened), best=self.scalp_now['best'],
