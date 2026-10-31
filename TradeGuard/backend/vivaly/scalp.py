@@ -294,6 +294,13 @@ class Data:
         X = TrainRows(self.matrix, self.stop, sides, cols)
         return X, np.clip(np.concatenate(ys), *LABEL_CLIP), use + ENTRY_EXTRA
 
+    def keep_eval_features(self):
+        """Owner 30.10 (memory): once the entry models are trained only the evaluator reads these rows, its few columns:
+        the rest goes before the exit cards (~4 GB; the peak of the training was entry rows + cards)."""
+        cols = train.columns(self.names, EVAL_FEATURES)
+        if cols is not None:
+            self.names, self.matrix = list(EVAL_FEATURES), self.matrix[:, cols]
+
 
 class TrainRows:
     """The training rows of Data.training as LightGBM reads them, without a copy of them in memory: it takes its sample
@@ -324,9 +331,31 @@ class TrainRows:
         return out
 
 
+class CardRows:
+    """Rows `rows` of the exit cards as LightGBM reads them (see TrainRows): the columns `cols` of the features + state."""
+    batch_size = COPY_ROWS
+
+    def __init__(self, cards, rows, cols):
+        self.features, self.state, self.rows, self.cols = cards['features'], cards['state'], rows, np.asarray(cols)
+
+    def __len__(self):
+        return len(self.rows)
+
+    def __getitem__(self, i):
+        if isinstance(i, (int, np.integer)):
+            r = self.rows[i]
+            return np.r_[self.features[r].take(self.cols), self.state[r]].astype(np.float64)
+        r = self.rows[i]
+        out = np.empty((len(r), len(self.cols) + self.state.shape[1]), np.float32)
+        out[:, :len(self.cols)] = self.features[np.ix_(r, self.cols)]
+        out[:, len(self.cols):] = self.state[r]
+        return out
+
+
 def fit(X, y, names):
     import lightgbm as lgb
     lgb.Sequence.register(TrainRows)
+    lgb.Sequence.register(CardRows)
     ds = lgb.Dataset(X, y, feature_name=list(names), free_raw_data=True)
     return lgb.train({**PARAMS, 'num_threads': train.threads()}, ds, num_boost_round=ROUNDS)
 
@@ -514,11 +543,16 @@ def exit_cards(data, trades, settings):
     return out
 
 
-def exit_fit(cards, rng, live_min=train.LIVE_MIN_FINITE):
-    use = [n for n in train.select(cards['names'], cards['features'], rng, live_min=live_min)]
+def exit_fit(cards, rng, live_min=train.LIVE_MIN_FINITE, rows=None):
+    """Exit AI on the card rows `rows` (default all). Owner 30.10 (memory): no copy of them; select draws its sample with
+    the same rng call here, like Data.training."""
+    rows = np.arange(len(cards['label'])) if rows is None else rows
+    probe = rows
+    if len(rows) > SELECT_SAMPLE:
+        probe = rows[np.sort(rng.choice(len(rows), size=SELECT_SAMPLE, replace=False))]
+    use = [n for n in train.select(cards['names'], cards['features'][probe], rng, sample=SELECT_SAMPLE, live_min=live_min)]
     cols = train.columns(cards['names'], use)
-    X = np.hstack([cards['features'][:, cols], cards['state']])
-    return fit(X, np.clip(cards['label'], *LABEL_CLIP), use + EXIT_STATE), use + EXIT_STATE
+    return fit(CardRows(cards, rows, cols), np.clip(cards['label'][rows], *LABEL_CLIP), use + EXIT_STATE), use + EXIT_STATE
 
 
 def exit_predict(booster, model_names, names, features_, state):
@@ -911,8 +945,11 @@ def exit_oof(data, trades, cards, settings, rng, before=None, gate=False):
     for target, learn in pairs:
         if learn.sum() < 2000 or not target.any():
             continue
-        booster, names = exit_fit(card_subset(cards, learn), rng, settings.scalp_live_min_finite)
-        out[target] = exit_predict(booster, names, cards['names'], cards['features'][target], cards['state'][target])
+        booster, names = exit_fit(cards, rng, settings.scalp_live_min_finite, rows=np.flatnonzero(learn))
+        r = np.flatnonzero(target)
+        for a in range(0, len(r), PREDICT_ROWS):              # owner 30.10 (memory): in pieces, like predict
+            part = r[a:a + PREDICT_ROWS]
+            out[part] = exit_predict(booster, names, cards['names'], cards['features'][part], cards['state'][part])
         del booster
     if not gate:
         return out, None
@@ -1718,8 +1755,13 @@ def run(settings=None, store=None, now=None, universe=None):
         return finish(report)
     # 4. exit AI: cards, a checking model on the cards before the test, the working one on all of them
     train.progress('exit', 0, n_exit, 'карточки ИИ выхода (минуты 1–59)')
+    data.keep_eval_features()
     pool_cards = exit_cards(data, trades, settings)
-    cards = pool_cards if pool_cards is None else card_subset(pool_cards, trades['exit'][pool_cards['trade']])
+    # owner 30.10 (memory): `cards` without their features: exit_fit reads them from pool_cards by rows (exit_rows)
+    cards = exit_rows = None
+    if pool_cards is not None:
+        exit_rows = np.flatnonzero(trades['exit'][pool_cards['trade']])
+        cards = card_subset({k: v for k, v in pool_cards.items() if k != 'features'}, trades['exit'][pool_cards['trade']])
     exit_ = exit_names = ebooster = enames = None
     eval_ = eval_check_ = eval_info = gate_ = gate_check_ = gate_info = None
     decision = None
@@ -1737,8 +1779,7 @@ def run(settings=None, store=None, now=None, universe=None):
             tcards['late'] = tdata.time[tt['row']] >= (test_start + complete) / 2
             tcards['t'] = tdata.time[tt['row']]       # owner 30.10 (2.5): entry time per trade
         if before.sum() >= 2000 and tcards is not None:
-            sub = {k: (v[before] if isinstance(v, np.ndarray) else v) for k, v in cards.items()}
-            ebooster, enames = exit_fit(sub, rng, settings.scalp_live_min_finite)
+            ebooster, enames = exit_fit(pool_cards, rng, settings.scalp_live_min_finite, rows=exit_rows[before])
             new = exit_check(tcards, ebooster, enames)
             decision = exit_champion(tcards, new, champ, settings)
             report['test_exit'] = decision['old'] if decision['kept'] else new
@@ -1772,7 +1813,7 @@ def run(settings=None, store=None, now=None, universe=None):
             ebooster = enames = None
         else:
             train.progress('exit', 2, n_exit, 'рабочая модель выхода')
-            exit_, exit_names = exit_fit(cards, rng, settings.scalp_live_min_finite)
+            exit_, exit_names = exit_fit(pool_cards, rng, settings.scalp_live_min_finite, rows=exit_rows)
     else:
         report['exit_cards'].update(rows=int(len(cards['label'])) if cards is not None else 0)
         decision = exit_champion(None, None, champ, settings)

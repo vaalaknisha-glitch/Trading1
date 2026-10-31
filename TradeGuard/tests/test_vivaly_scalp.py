@@ -220,6 +220,40 @@ def test_training_rows_without_a_copy_give_the_same_model(monkeypatch):
     assert tree(scalp.fit(rows, y, names)) == tree(scalp.fit(X, y, names))
 
 
+def test_exit_cards_without_a_copy_give_the_same_model(monkeypatch):
+    # owner 30.10 (memory): exit_fit by rows of the cards = the same model as from the old copy of those rows
+    rng = np.random.default_rng(2)
+    f = rng.normal(size=(5000, 6)).astype(np.float32)
+    f[rng.random(f.shape) < 0.05] = np.nan
+    state = rng.normal(size=(5000, len(scalp.EXIT_STATE))).astype(np.float32)
+    label = np.nan_to_num(f[:, 0]) * state[:, 0] + rng.normal(size=5000)
+    cards = dict(features=f, state=state, label=label, names=[f'f{i}' for i in range(6)])
+    rows = np.sort(rng.choice(5000, 3000, replace=False))
+    monkeypatch.setattr(scalp, 'ROUNDS', 15)
+    monkeypatch.setattr(scalp, 'PARAMS', dict(scalp.PARAMS, min_data_in_leaf=20))
+    b1, n1 = scalp.exit_fit(cards, np.random.default_rng(9), rows=rows)
+    use = [n for n in train.select(cards['names'], f[rows], np.random.default_rng(9))]
+    cols = train.columns(cards['names'], use)
+    b2 = scalp.fit(np.hstack([f[rows][:, cols], state[rows]]), np.clip(label[rows], *scalp.LABEL_CLIP), use + scalp.EXIT_STATE)
+    assert n1 == use + scalp.EXIT_STATE
+    tree = lambda b: b.model_to_string().split('feature_importances')[0]
+    assert tree(b1) == tree(b2)
+
+
+def test_data_keeps_the_evaluator_features_only():
+    class D:
+        keep_eval_features = scalp.Data.keep_eval_features
+    d = D()
+    d.names = ['other'] + scalp.EVAL_FEATURES
+    d.matrix = np.arange(2.0 * len(d.names)).reshape(2, -1).astype(np.float32)
+    full = d.matrix.copy()
+    rows, sign = [1, 0], np.array([1.0, -1.0])
+    want = scalp.eval_rows(d.names, d.matrix, rows, sign, [1, 2], [0.1, 0.2])
+    d.keep_eval_features()
+    assert d.matrix.shape[1] == len(scalp.EVAL_FEATURES) and np.array_equal(d.matrix, full[:, 1:])
+    assert np.array_equal(scalp.eval_rows(d.names, d.matrix, rows, sign, [1, 2], [0.1, 0.2]), want, equal_nan=True)
+
+
 def test_small_predictions_run_on_one_thread():
     assert train.threads(10) == 1 and train.threads(train.SMALL_PREDICT) == 1
     assert train.threads(train.SMALL_PREDICT + 1) == train.threads()
