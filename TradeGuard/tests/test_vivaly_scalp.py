@@ -758,6 +758,83 @@ def test_real_pick_needs_min_trades_owner_30_10(tmp_path):
     model['meta']['variants'] = {'7': row(0.41, 20), '14': row(0.6, 10)}            # exactly 10 competes
     assert e.real_version(t0 + 7200)['days'] == 14
 
+def test_spike_close_owner_31_10(tmp_path):
+    """Owner 31.10: +0.5 of the stop within 5 minutes and above 0 after costs closes the trade, LONG and SHORT."""
+    from types import SimpleNamespace
+    from backend.vivaly.engine import Engine
+    s = Settings()
+    assert (s.scalp_spike_stop, s.scalp_spike_min) == (0.5, 5)
+    e = SimpleNamespace(settings=s)
+    close = lambda p, age, mid, d=1: Engine.spike_close(e, p, age, mid, 100.0, d)
+    p = dict(stop_pct=2.0)                                    # 0.5 of the stop = 1 % of the price
+    assert [close(p, a, 100.0) for a in range(1, 7)] == [False] * 6
+    assert close(p, 7, 100.99) is False and close(p, 8, 101.0) is True    # 0.99 %, then 1 % in 5 minutes
+    assert len(p['mids']) <= 7
+    p = dict(stop_pct=2.0)                                    # the jump is there, the trade is below 0 after 0.21 % costs
+    close(p, 1, 99.1)
+    assert close(p, 6, 100.1) is False
+    p = dict(stop_pct=2.0)                                    # SHORT: the price falls; next minute no move: no close
+    close(p, 1, 100.0, d=-1)
+    assert close(p, 6, 99.0, d=-1) is True and close(p, 7, 99.0, d=-1) is False
+    p = dict(stop_pct=2.0)                                    # the move against us is no spike
+    close(p, 1, 100.0)
+    assert close(p, 6, 98.0) is False
+    p = dict(stop_pct=2.0)                                    # no mid exactly 5 minutes ago (a round was skipped)
+    close(p, 2, 100.0)
+    assert close(p, 6, 102.0) is False
+    p = dict(stop_pct=2.0)                                    # the same minute twice keeps one mid
+    close(p, 1, 100.0), close(p, 1, 100.5)
+    assert p['mids'] == [[1, 100.5]]
+    close(p, 2, 100.0)
+    e.settings = Settings(scalp_spike_stop=None)              # switched off
+    assert close(p, 6, 105.0) is False
+
+
+def test_spike_closes_paper_and_real_owner_31_10(tmp_path):
+    """The exit round: the exit AI says hold, the spike closes the paper trade and asks real to close, reason SPIKE."""
+    import asyncio
+    from types import SimpleNamespace
+
+    class Exit:
+        def predict(self, x, num_threads=1):
+            return np.full(len(x), 0.3)
+
+    t0 = 1_790_000_040
+    e = scalp_engine(tmp_path, Settings(), dict(id='m1', version='v1', entries={7: Entry()}, exit=Exit(),
+                                                meta=dict(entries={7: ['f1', 'side', 'stop_pct']}, variants={},
+                                                          exit_names=['f1'] + scalp.EXIT_STATE)))
+    name = list(e.paper.accounts)[0]
+    now = [t0 + 60]
+    quotes = {'AUSDT': dict(bid=10.0, ask=10.0, t=now[0])}
+    e.feed = SimpleNamespace(now=lambda: now[0], quotes=quotes)
+    e.market_row = lambda sym: (['f1', 'm15_atr_14'], np.array([0.5, 0.005], np.float32), 10.0, now[0])
+    e.rings = {'AUSDT': None}
+    from backend.vivaly.real import Real
+    e.real = Real(Settings(), path=tmp_path / 'r.sqlite')
+    closed = []
+
+    async def ai_close(sym, reason='AI_EXIT'):
+        closed.append((sym, reason))
+
+    e.real.ai_close = ai_close
+    decision = dict(target=scalp.TARGET, t=t0, expected_pct=0.2)
+    assert e.paper.open(name, 'AUSDT', 'LONG', 10.0, 10.0, 2.0, t0, dict(decision))
+    e.real.state['positions']['AUSDT'] = dict(account='REAL', symbol='AUSDT', side='LONG', entry=10.0, opened=t0,
+                                              best=10.0, worst=10.0, stop_pct=2.0, stop=9.8, decision=dict(decision))
+    for minute, price in ((1, 10.0), (2, 10.0), (3, 10.0), (4, 10.0), (5, 10.0)):
+        now[0] = t0 + 60 * minute
+        quotes['AUSDT'].update(bid=price, ask=price, t=now[0])
+        asyncio.run(e.exits(now[0]))
+    assert 'AUSDT' in e.paper.positions[name] and not closed
+    now[0] = t0 + 360
+    quotes['AUSDT'].update(bid=10.11, ask=10.11, t=now[0])    # +1.1 % in 5 minutes
+    asyncio.run(e.exits(now[0]))
+    assert closed == [('AUSDT', 'SPIKE')]
+    assert 'AUSDT' not in e.paper.positions[name]
+    assert [t['reason'] for t in e.paper.store.trades(name)] == ['SPIKE']
+    assert e.real.state['positions']['AUSDT']['exit_log'][-1]['a'] == 'SPIKE'
+
+
 def test_real_exit_checks_are_logged_every_minute(tmp_path):
     """Owner 29.10: the exit AI's checks of a real trade are kept with it (minute, value, quote, HOLD / AI_EXIT)."""
     import asyncio

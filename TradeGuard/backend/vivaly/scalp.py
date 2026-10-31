@@ -21,7 +21,8 @@ label = result of holding to the end (minute EXIT_MAX_MIN, 240, or the stop) min
 penalties: closing early would miss upside -> the missed part x2 (x3 above 2 %); holding loses -> the loss x1, from 1 % x2,
 from 3 % x3, from 4 % of the price x4 (owner 31.10, was a flat x1: the AI held losing trades to the stop), at least x3 when the
 stop is hit. The bot asks it every minute and closes when the prediction is below 0 (owner 29.10: not before minute
-EXIT_MIN_CLOSE_MIN, until then only the stop); no closing by time (owner 30.10). No trailing, no break-even; the exchange stop stays as protection.
+EXIT_MIN_CLOSE_MIN, until then only the stop). The bot also closes at minute Settings.scalp_time_limit_min (240, owner 31.10) and on a spike
+in our favour (Settings.scalp_spike_stop, engine.spike_close, owner 31.10); neither is in the labels or the checks. No trailing, no break-even; the exchange stop stays as protection.
 
 Order book, liquidations, premium (owner 29.10 21:37 PC): the versions 7 / 14 / 30 and the exit AI take them when
 known on Settings.scalp_live_min_finite (2 %) of their rows, so they learn them on the recorded days (since 26.10).
