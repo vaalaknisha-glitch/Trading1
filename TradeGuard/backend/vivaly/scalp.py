@@ -601,8 +601,13 @@ def exit_check(cards, booster, names, gate=None, since=None):
         late, got = cards['late'][np.unique(cards['trade'])], np.asarray(res)
         out['halves'] = [mean(got[h]) if h.any() else None for h in (~late, late)]
     if since is not None and cards.get('t') is not None:     # owner 30.10 (2.5): the trades entered after `since`
-        got = np.asarray(res)[cards['t'][np.unique(cards['trade'])] >= since]
+        tt = cards['t'][np.unique(cards['trade'])]
+        f = tt >= since
+        got = np.asarray(res)[f]
         out['fresh'] = dict(since=since, trades=int(len(got)), ai=mean(got) if len(got) else None)
+        if len(got):                           # owner 31.10: halves of the honest hours, the same split for every model
+            late = tt[f] >= fresh_mid(tt, since)
+            out['fresh']['halves'] = [mean(got[h]) if h.any() else None for h in (~late, late)]
     return out
 
 
@@ -660,6 +665,13 @@ def eval_trades(data, checks, evaluator, settings, hold=None):
     return {k: np.concatenate([p[k] for p in parts])[first] for k in parts[0]}
 
 
+def exit_since(champ):
+    """Owner 31.10: when the working exit AI went to work (its honest check hours start here), None without one."""
+    if not champ or champ.get('exit') is None:
+        return None
+    return champ['meta'].get('exit_trained') or model_time(champ['meta'].get('exit_from') or champ['id'])
+
+
 def exit_champion(tcards, new, champ, settings):
     """owner 29.10: does the fresh exit AI replace the working one? tcards: the check trades (exit_cards of eval_trades:
     what the bot takes on the check, every version together); new: exit_check of the fresh checking exit AI on them; champ: the working models (load()) or
@@ -676,7 +688,7 @@ def exit_champion(tcards, new, champ, settings):
                 'version': champ['meta'].get('exit_version') or champ.get('version')})
     if champ.get('exit_check') is None:
         return dict(out, reason='у действующего ИИ выхода нет проверочной модели (обучен до правила чемпиона)')
-    since = champ['meta'].get('exit_trained') or model_time(champ['meta'].get('exit_from') or champ['id'])
+    since = exit_since(champ)
     old = (exit_check(tcards, champ['exit_check'], champ['meta']['exit_check_names'], since=since) if tcards is not None
            else dict(trades=0))
     out['old'] = old
@@ -691,6 +703,25 @@ def exit_champion(tcards, new, champ, settings):
         return dict(out, reason='действующий ИИ выхода на минутных свечах, у нового хватает сделок: новый')
     if champ.get('rolled_back'):
         return dict(out, kept=True, reason='откат: новый был хуже прежнего на сделках бота')
+    if settings.scalp_champion_fresh and since is not None:
+        # owner 31.10 («честная проверка»): only the check trades entered after the working one went to work
+        of, nf = old.get('fresh') or dict(trades=0), (new or {}).get('fresh')
+        out['honest'] = dict(since=since, new=nf, old=of)
+        if old['trades'] < need:
+            return dict(out, reason=f"у действующего {old['trades']} сделок на всей проверке, нужно от {need}: новый")
+        if (of.get('trades') or 0) < need or nf is None:
+            return dict(out, kept=True, reason=f"рано судить: у действующего {of.get('trades') or 0} сделок после "
+                                               f"его принятия, нужно от {need}: остаётся действующий")
+        if (nf.get('trades') or 0) < need or nf.get('ai') is None:
+            return dict(out, kept=True, reason=f"у нового {nf.get('trades') or 0} сделок на честных часах, нужно от {need}: "
+                                               f"остаётся действующий")
+        gain = nf['ai'] - of['ai']
+        if round(gain, 6) < margin:
+            return dict(out, kept=True, reason=f"на честных часах новый не лучше на {margin:g} % ({gain:+.2f} %): остаётся действующий")
+        if settings.scalp_champion_halves and not halves_better(nf.get('halves'), of.get('halves')):
+            return dict(out, kept=True, reason=f"на честных часах новый не лучше в обеих половинах ({nf.get('halves')} против "
+                                               f"{of.get('halves')}): остаётся действующий")
+        return dict(out, reason=f"на честных часах новый лучше на {gain:.2f} % на сделку")
     if round(new['ai'] - old['ai'], 6) >= margin:          # rounded: 0.30 - 0.20 is 0.0999... in floats
         if settings.scalp_champion_halves and not halves_better(new.get('halves'), old.get('halves')):
             return dict(out, kept=True, reason=f"новый не лучше в обеих половинах проверки ({new.get('halves')} против "
@@ -789,7 +820,11 @@ def exit_hold_check(hold, data, cand, settings, threshold, above, hours=None, va
         res.update(minutes=round(float(np.median([got[i][1] for i in taken])), 1),
                    ai_closed=int(sum(got[i][1] < EXIT_MAX_MIN for i in taken)))
         if since is not None:                  # owner 30.10 (2.5): only the trades entered after `since`
-            res['fresh'] = fresh_summary(nets[t[taken] >= since], settings, since)
+            f = t[taken] >= since
+            mid = fresh_mid(data.time, since)      # owner 31.10: the same split for every model on this check
+            res['fresh'] = fresh_summary(nets[f], settings, since, t[taken][f] >= mid)
+    elif since is not None:
+        res['fresh'] = fresh_summary([], settings, since, [])
     res.update(threshold=threshold, above=above, hold='exit_ai')
     return res
 
@@ -1047,6 +1082,16 @@ def exit_gate_champion(new, ref, plain, settings):
         return True, f"мало сделок на проверке ({(new or {}).get('trades', 0)} < {need}): остаётся {what}"
     if ref is None:
         return False, f"действующего оценщика выхода нет: новый ({new['ai'] - plain['ai']:+.2f} % к ИИ выхода без оценщика)"
+    if settings.scalp_champion_fresh and ref.get('fresh') is not None:
+        # owner 31.10 («честная проверка»): both only on the check trades after the working one went to work
+        rf, nf = ref['fresh'], new.get('fresh') or dict(trades=0)
+        if (ref.get('trades') or 0) < need:
+            return False, f"у действующего оценщика выхода {ref.get('trades') or 0} сделок на всей проверке, нужно от {need}: новый"
+        if (rf.get('trades') or 0) < need:
+            return True, f"рано судить: у действующего {rf.get('trades') or 0} сделок после его принятия, нужно от {need}: остаётся {what}"
+        if (nf.get('trades') or 0) < need or nf.get('ai') is None:
+            return True, f"у нового {nf.get('trades') or 0} сделок на честных часах, нужно от {need}: остаётся {what}"
+        new, ref = dict(new, ai=nf['ai'], halves=nf.get('halves')), dict(ref, ai=rf['ai'], halves=rf.get('halves'))
     gain = new['ai'] - ref['ai']
     if round(gain, 6) < margin:
         return True, f'новый не лучше на {margin:g} % ({gain:+.2f} %): остаётся {what}'
@@ -1068,8 +1113,8 @@ def exit_gate_step(data, trades, cards, marks, tcards, hb, hn, champ, settings, 
     check = exit_gate_fit(cards, marks['check'][0], t < test_start - (EXIT_MAX_MIN + 1) * 60, rng)
     if check is None:
         return work + (dict(info, reason='мало моментов закрытия'),)
-    new = exit_check(tcards, hb, hn, check)
     since = model_time((champ or {}).get('meta', {}).get('exit_gate_from') or (champ or {}).get('id'))
+    new = exit_check(tcards, hb, hn, check, since if work[1] is not None else None)
     old = exit_check(tcards, hb, hn, work[1], since) if work[1] is not None else None
     keep, why = exit_gate_champion(new, old if (old or {}).get('trades') else None, plain, settings)
     info.update(new=new, old=old, kept=keep, reason=why)
@@ -1115,11 +1160,100 @@ def eval_score(booster, names, matrix, rows, sign, stop, pred, threads=1, days=N
     return None if x is None else booster.predict(x, num_threads=threads)
 
 
-def fresh_summary(net, settings, since):
+RANK_MIN = 200          # owner 31.10: fewer honest candidates than this: «мало данных» for the quality gauge
+RANK_GAP_PCT = 0.1      # top 20 % must beat the bottom 20 % by this much (% of the price per trade after fees)
+
+
+def rank_corr(a, b):
+    """Spearman rank correlation of two arrays (no scipy on the PC)."""
+    a, b = np.asarray(a, np.float64), np.asarray(b, np.float64)
+    if len(a) < 3:
+        return None
+    ra, rb = np.argsort(np.argsort(a)), np.argsort(np.argsort(b))
+    c = np.corrcoef(ra, rb)[0, 1]
+    return None if not np.isfinite(c) else round(float(c), 3)
+
+
+def rank_split(value, net):
+    """Mean net of the top and the bottom 20 % by value, and their rank correlation."""
+    lo, hi = np.quantile(value, [0.2, 0.8])
+    top, bottom = net[value >= hi], net[value <= lo]
+    return dict(top=round(float(top.mean()), 4), bottom=round(float(bottom.mean()), 4),
+                gap=round(float(top.mean() - bottom.mean()), 4), rho=rank_corr(value, net))
+
+
+def entry_ranking(tdata, champs, evaluator, settings, eval_since=None):
+    """Owner 31.10 (the quality gauge): do the working entry models and the working entry evaluator tell good entries from
+    bad ones on the honest check hours (after both went to work)? Every candidate from scalp_eval_floor_pct with its
+    15-minute result after fees (the entry label): mean of the top 20 % against the bottom 20 % by the evaluator's score
+    and by the entry prediction. dict(versions {days: ...}, ok, text). Never raises."""
+    out = dict(versions={}, gap_needed=RANK_GAP_PCT, min_candidates=RANK_MIN)
+    try:
+        for d, c in sorted(champs.items()):
+            since = max(x for x in (c.get('since'), eval_since, float(tdata.time.min())) if x is not None)
+            rows = np.flatnonzero(np.isfinite(tdata.stop) & (tdata.time >= since))
+            info = dict(since=since, candidates=0)
+            out['versions'][d] = info
+            if not len(rows):
+                continue
+            pred = predict(c['entry'], c['names'], tdata.names, tdata.matrix, tdata.stop[rows], rows=rows)
+            if pred is None:
+                info['note'] = 'нет признаков модели'
+                continue
+            best, sign = pred.max(1), np.where(pred[:, 0] >= pred[:, 1], 1.0, -1.0)
+            net = np.where(sign > 0, tdata.net['LONG'][rows], tdata.net['SHORT'][rows]).astype(np.float64)
+            k = np.flatnonzero((best >= settings.scalp_eval_floor_pct) & np.isfinite(net))
+            info['candidates'] = int(len(k))
+            if len(k) < RANK_MIN:
+                continue
+            info['entry'] = rank_split(best[k], net[k])
+            info['mean'] = round(float(net[k].mean()), 4)
+            if evaluator is not None:
+                r = rows[k]
+                score = eval_score(evaluator, tdata.names, tdata.matrix, r, sign[k], tdata.stop[r], best[k], train.threads(), d)
+                if score is not None:
+                    info['eval'] = rank_split(score, net[k])
+                    taken = score > settings.scalp_eval_min_pct
+                    info['eval_taken'] = dict(trades=int(taken.sum()),
+                                              mean=round(float(net[k][taken].mean()), 4) if taken.any() else None)
+        judged = [v.get('eval') or v.get('entry') for v in out['versions'].values() if v.get('eval') or v.get('entry')]
+        if not judged:
+            out.update(ok=None, text='мало данных на честных часах')
+        else:
+            good = [j['gap'] >= RANK_GAP_PCT for j in judged]
+            out['ok'] = all(good)
+            out['text'] = ('отбор входа работает: лучшие 20 % заметно лучше худших' if all(good) else
+                           'вход не отличает хорошие сделки от плохих' if not any(good) else
+                           'отбор входа работает не во всех версиях')
+    except Exception as e:                     # the gauge is information only: training goes on
+        out.update(ok=None, text='датчик не посчитался', error=repr(e))
+    return out
+
+
+def fresh_summary(net, settings, since, late=None):
     """Owner 30.10 (2.5): the numbers of a working model on the check hours after it went to work (since), which it was
-    not chosen on. dict(since, trades, mean, deposit_pct)."""
+    not chosen on. dict(since, trades, mean, total, deposit_pct, halves). late (owner 31.10): per trade, in the second
+    half of those hours (fresh_mid), gives `halves` (% of deposit in each half) for the honest champion rule."""
+    net = np.asarray(net, np.float64)
     r = summary(net, 1.0, settings)
-    return dict(since=since, trades=r['trades'], mean=r['mean'], deposit_pct=r['deposit_pct'])
+    out = dict(since=since, trades=r['trades'], mean=r['mean'], total=r['total'], deposit_pct=r['deposit_pct'])
+    if late is not None:
+        late = np.asarray(late, bool)
+        out['halves'] = [summary(net[h], 1.0, settings)['deposit_pct'] if h.any() else 0.0 for h in (~late, late)]
+    return out
+
+
+def fresh_mid(times, since):
+    """Owner 31.10: the middle of the honest hours [since, last time] (both models are split at the same moment)."""
+    times = np.asarray(times, np.float64)
+    if not len(times):
+        return float(since)
+    return (max(float(since), float(times.min())) + float(times.max())) / 2
+
+
+def honest_since(c):
+    """Owner 31.10: from when a working model's check hours are honest: the time it went to work (None: unknown)."""
+    return None if not c else c.get('since')
 
 
 def model_time(stamp):
@@ -1170,8 +1304,9 @@ def eval_check(booster, data, checks, hold, settings, since=None):
         fr = [v['fresh'] for v in variants.values() if v.get('fresh')]
         n = sum(f['trades'] for f in fr)
         tot = sum((f['mean'] or 0.0) * f['trades'] for f in fr)
-        out['fresh'] = dict(since=since, trades=n, mean=round(tot / n, 4) if n else None,
-                            deposit_pct=round(sum(f['deposit_pct'] for f in fr), 3))
+        out['fresh'] = dict(since=since, trades=n, mean=round(tot / n, 4) if n else None, total=round(tot, 3),
+                            deposit_pct=round(sum(f['deposit_pct'] for f in fr), 3),
+                            halves=[round(sum((f.get('halves') or (0.0, 0.0))[i] for f in fr), 3) for i in (0, 1)])
     return out
 
 
@@ -1187,6 +1322,14 @@ def eval_champion(new, old, settings):
         return True, f"у нового {new['trades']} сделок, нужно от {need}: остаётся действующий"
     if old['trades'] < need:
         return False, f"у действующего {old['trades']} сделок, нужно от {need}: новый"
+    if settings.scalp_champion_fresh and old.get('fresh') is not None:
+        # owner 31.10 («честная проверка»): both only on the check hours after the working one went to work
+        of, nf = old['fresh'], new.get('fresh') or dict(trades=0)
+        if (of.get('trades') or 0) < need:
+            return True, f"рано судить: у действующего {of.get('trades') or 0} сделок после его принятия, нужно от {need}: остаётся действующий"
+        if (nf.get('trades') or 0) < need:
+            return True, f"у нового {nf.get('trades') or 0} сделок на честных часах, нужно от {need}: остаётся действующий"
+        new, old = nf, of
     gain = new['deposit_pct'] - old['deposit_pct']
     if round(gain, 6) < step:
         return True, f"новый не лучше на {step:g} % депозита ({gain:+.2f} %): остаётся действующий"
@@ -1217,8 +1360,8 @@ def eval_step(data, tdata, cands, cards, marks, checks, hold, champ, settings, t
     if before.sum() < EVAL_MIN_CARDS // 2:
         return work + (dict(info, reason=f'мало карточек до проверки ({int(before.sum())})'),)
     check = eval_fit(data, early, before)
-    new = eval_check(check, tdata, checks, hold, settings)
     since = model_time((champ or {}).get('meta', {}).get('eval_from') or (champ or {}).get('id'))
+    new = eval_check(check, tdata, checks, hold, settings, since if work[1] is not None else None)
     old = eval_check(work[1], tdata, checks, hold, settings, since) if work[1] is not None else None
     keep, why = eval_champion(new, old, settings)
     if old and old.get('fresh'):               # owner 30.10 (2.5): the working one on the hours after it went to work
@@ -1659,20 +1802,35 @@ def run(settings=None, store=None, now=None, universe=None):
                 old = None
         minute = bool(c) and settings.scalp_champion_replace_minute and train.uses_minute_bars(c['check_names'])
         judged, judged_old, need, held = res, old[0] if old else None, None, False
+        # owner 31.10 («честная проверка»): both models also on the check hours after the working one went to work
+        since = honest_since(c) if settings.scalp_champion_fresh and old else None
+        hn = ho = None
         if held_exit is not None:
-            hn = eval_hold(held_eval, tdata, cand_d, held_exit, settings, d)
+            hn = eval_hold(held_eval, tdata, cand_d, held_exit, settings, d, since)
             ho = eval_hold(held_eval, tdata, old[2], held_exit, settings, d, c.get('since')) if old else None
             if hn is not None and (ho is not None or not old):
                 judged, judged_old = entry_held(res, hn), entry_held(old[0], ho) if old else None
                 need, held = settings.scalp_champion_held_min_trades, True
-        keep, why = champion_pick(judged, judged_old, settings, settings.scalp_test_hours, minute, need)
+        brief = lambda r: dict(trades=r.get('trades'), mean=r.get('mean'), deposit_pct=r.get('deposit_pct'),
+                               k_minus=r.get('k_minus'), k_plus=r.get('k_plus'), halves=r.get('halves'))
+        honest = None
+        if (held and since is not None and not minute and (ho or {}).get('fresh') and (hn or {}).get('fresh')
+                and (judged_old.get('trades') or 0) >= need):
+            hj, hjo = entry_held(res, hn['fresh']), entry_held(old[0], ho['fresh'])
+            honest = dict(since=since, new=brief(hj), old=brief(hjo))
+            if (hjo.get('trades') or 0) < need:
+                keep, why = True, (f"рано судить: у прежней {hjo.get('trades') or 0} сделок после её принятия, "
+                                   f"нужно от {need:g}: остаётся прежняя")
+            else:
+                keep, why = champion_pick(hj, hjo, settings, settings.scalp_test_hours, minute, need)
+                why = f'на честных часах: {why}'
+        else:
+            keep, why = champion_pick(judged, judged_old, settings, settings.scalp_test_hours, minute, need)
         if d in back and old:                 # owner 30.10: this training the rolled back model stays
             keep, why = True, f'откат: {back[d]}'
-        brief = lambda r: dict(trades=r.get('trades'), mean=r.get('mean'), deposit_pct=r.get('deposit_pct'),
-                               k_minus=r.get('k_minus'), k_plus=r.get('k_plus'))
         fresh_old = (ho or {}).get('fresh') if held else None     # owner 30.10 (2.5): the hours after it went to work
         info = dict(kept=keep, why=why, new=brief(judged), old=brief(judged_old) if judged_old else None, held=held,
-                    old_fresh=fresh_old,
+                    old_fresh=fresh_old, honest=honest,
                     need=need if held else round(settings.scalp_champion_entry_min_per_day * settings.scalp_test_hours / 24, 2),
                     margin=settings.scalp_champion_margin_pct, k_minus_max=settings.scalp_champion_k_minus_max,
                     k_plus_min=settings.scalp_champion_k_plus_min, k_relative=settings.scalp_champion_k_relative,
@@ -1725,6 +1883,11 @@ def run(settings=None, store=None, now=None, universe=None):
         worker = ExitHold(tdata, champ['exit_check'], champ['meta']['exit_check_names'], settings, gate=champ.get('exit_gate_check'))
     test_trades = eval_trades(tdata, checks, (champ or {}).get('eval_check') if settings.scalp_eval else None, settings, worker)
     del worker
+    # owner 31.10 (the quality gauge): the models that traded these hours, on the hours after they went to work
+    if champs:
+        eval_since = model_time((champ or {}).get('meta', {}).get('eval_from') or (champ or {}).get('id')) if champ else None
+        report['ranking'] = entry_ranking(tdata, champs, (champ or {}).get('eval') if settings.scalp_eval else None,
+                                          settings, eval_since)
     # 2. entries for the exit AI's cards, predicted by models that did not see their days
     train.progress('entry', len(days_list) + len(bdays) + 1, n_entry, f'входы для карточек ИИ выхода и оценщика (прогнозы каждой версии, {2 * len(days_list)} модели)')
     trades, cands, report['exit_cards'] = oof_trades(data, settings, rng, exit_lo, test_start, end_exit, check_models,
@@ -1781,7 +1944,7 @@ def run(settings=None, store=None, now=None, universe=None):
             tcards['t'] = tdata.time[tt['row']]       # owner 30.10 (2.5): entry time per trade
         if before.sum() >= 2000 and tcards is not None:
             ebooster, enames = exit_fit(pool_cards, rng, settings.scalp_live_min_finite, rows=exit_rows[before])
-            new = exit_check(tcards, ebooster, enames)
+            new = exit_check(tcards, ebooster, enames, since=exit_since(champ))   # owner 31.10: also on the honest hours
             decision = exit_champion(tcards, new, champ, settings)
             report['test_exit'] = decision['old'] if decision['kept'] else new
             hb, hn = ((champ['exit_check'], champ['meta']['exit_check_names']) if decision['kept'] else (ebooster, enames))

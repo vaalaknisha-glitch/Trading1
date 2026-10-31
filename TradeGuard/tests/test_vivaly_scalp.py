@@ -1253,3 +1253,45 @@ def test_evaluator_rollback_accounts_pv_pg_owner_30_10(tmp_path):
     e.enter_eval(coins, names, m, np.full(2, 2.0), np.ones(2, bool), preds, dict(t=now - 1), now, opened, {})
     got = sorted((o['account'], o['symbol']) for o in opened)
     assert got == [('O7', 'AUSDT'), ('PG7', 'AUSDT'), ('PV7', 'BUSDT')]
+
+
+def test_honest_champion_owner_31_10(monkeypatch):
+    """31.10 («честная проверка»): the rule compares only the check hours after the working model went to work."""
+    s = Settings(scalp_test_hours=48)
+    # exit AI: the full window says «keep», the honest hours say «new»; too few honest trades: the working one stays
+    champ = dict(id='20261030-120000', version='v7', exit=Const(0.0), exit_check=Const(0.0), meta=dict(exit_check_names=['a']))
+    old = dict(trades=30, ai=0.9, halves=[1.5, 0.3], fresh=dict(trades=12, ai=0.1, halves=[0.1, 0.1]))
+    monkeypatch.setattr(scalp, 'exit_check', lambda cards, booster, names, **kw: dict(old))
+    new = lambda ai, fai, fn=12: dict(trades=30, ai=ai, halves=[ai, ai], fresh=dict(trades=fn, ai=fai, halves=[fai, fai]))
+    got = scalp.exit_champion({}, new(0.5, 0.3), champ, s)
+    assert not got['kept'] and got['honest']['old']['trades'] == 12            # +0.2 on honest hours, worse on all 48 h
+    assert scalp.exit_champion({}, new(0.5, 0.15), champ, s)['kept']           # +0.05 < 0.1
+    old['fresh'] = dict(trades=5, ai=-1.0, halves=[-1.0, -1.0])
+    got = scalp.exit_champion({}, new(2.0, 2.0), champ, s)
+    assert got['kept'] and got['reason'].startswith('рано судить')
+    assert not scalp.exit_champion({}, new(2.0, 2.0), champ, Settings(scalp_test_hours=48, scalp_champion_fresh=False))['kept']
+    # entry evaluator
+    o = dict(trades=40, deposit_pct=50.0, halves=[45.0, 5.0], fresh=dict(trades=25, deposit_pct=2.0, halves=[1.0, 1.0]))
+    n = lambda dep, fdep, h=(2.0, 2.0), fn=25: dict(trades=40, deposit_pct=dep, halves=[1, 1], fresh=dict(trades=fn, deposit_pct=fdep, halves=list(h)))
+    assert scalp.eval_champion(n(10.0, 3.0), o, s)[0] is False
+    assert scalp.eval_champion(n(10.0, 3.0, (3.0, 0.5)), o, s)[0] is True      # one honest half worse
+    assert scalp.eval_champion(n(10.0, 3.0), dict(o, fresh=dict(trades=5, deposit_pct=-9.0, halves=[0, 0])), s)[1].startswith('рано')
+    assert scalp.eval_champion(n(10.0, 3.0), dict(o, trades=5), s)[0] is False  # weak on all 48 h too: counts as none
+    # exit evaluator
+    run = lambda nn, ai, fai, fn=30: dict(trades=nn, ai=ai, halves=[ai, ai], fresh=dict(trades=fn, ai=fai, halves=[fai, fai]))
+    plain = dict(trades=30, ai=0.0)
+    assert scalp.exit_gate_champion(run(30, 0.1, 0.5), run(30, 0.6, 0.2), plain, s)[0] is False
+    assert scalp.exit_gate_champion(run(30, 0.9, 0.25), run(30, 0.1, 0.2), plain, s)[0] is True
+    assert scalp.exit_gate_champion(run(30, 0.9, 0.9), run(30, 0.1, 0.2, 3), plain, s)[1].startswith('рано')
+
+
+def test_fresh_halves_and_ranking_owner_31_10():
+    f = scalp.fresh_summary([1.0, -0.5, 0.2], Settings(), 10.0, [False, True, True])
+    assert f['trades'] == 3 and np.allclose(f['halves'], [0.5, -0.15]) and np.isclose(f['total'], 0.7)
+    assert scalp.fresh_mid([0.0, 100.0], 40.0) == 70.0 and scalp.fresh_mid([], 5.0) == 5.0
+    assert scalp.rank_corr([1, 2, 3, 4], [10, 20, 30, 40]) == 1.0 and scalp.rank_corr([1, 2], [1, 2]) is None
+    v = np.arange(100.0)
+    got = scalp.rank_split(v, v / 100)
+    assert got['top'] > got['bottom'] and got['gap'] > 0.7 and got['rho'] == 1.0
+    out = scalp.entry_ranking(None, {7: dict(since=1.0)}, None, Settings())   # broken input: never raises
+    assert out['ok'] is None and 'error' in out
