@@ -1224,11 +1224,28 @@ class Engine:
             for p in book.values():
                 p['exit_by'] = by
 
+    def spike_close(self, p, age, mid, base, d):
+        """Owner 31.10: did the mid move our way by Settings.scalp_spike_stop of the trade's stop within scalp_spike_min
+        minutes, with the trade above 0 after costs? Remembers the mid of each minute in the position (p['mids'])."""
+        s, n = self.settings, self.settings.scalp_spike_min
+        mids = p.setdefault('mids', [])
+        if mids and mids[-1][0] == age:
+            mids[-1][1] = mid
+        else:
+            mids.append([age, mid])
+        del mids[:-(n + 2)]
+        before = next((v for a, v in mids if a == age - n), None)
+        if s.scalp_spike_stop is None or before is None:
+            return False
+        return bool(d * (mid - before) / base * 100 >= s.scalp_spike_stop * p['stop_pct']
+                    and d * (mid / base - 1) - s.round_trip_cost() > 0)
+
     async def exits_scalp(self, boundary=None):
         """«Скальп 15» exit (owner 28.10): every minute the exit AI's prediction of holding to the end minus closing now
         (after fees, with its penalties); below 0 -> closed at market, owner 29.10: not before minute
         scalp.EXIT_MIN_CLOSE_MIN (the prediction is still shown from minute 1). Owner 31.10: closed at market at minute Settings.scalp_time_limit_min
-        (240) at the latest, reason TIME_240. No trailing, no break-even; the hard stop (paper / exchange) stays as protection."""
+        (240) at the latest, reason TIME_240. Owner 31.10: a spike in our favour closes it too (spike_close, reason SPIKE). No
+        trailing, no break-even; the hard stop (paper / exchange) stays as protection."""
         m, now = self.model, self.feed.now()
         self.mark_exit(dict(goal='scalp' if m['exit'] is not None else 'TIME', version=m.get('version')))
         books = list(self.paper.positions.items()) + [('REAL', self.real.state['positions'])]
@@ -1252,6 +1269,7 @@ class Engine:
                 base = (p.get('fair_entry') or p['entry']) if account != 'REAL' else p['entry']
                 mid = (q['bid'] + q['ask']) / 2
                 hold, reason = None, None
+                spike = self.spike_close(p, age, mid, base, d)
                 limit = self.settings.scalp_time_limit_min
                 if limit and age >= limit:               # owner 31.10: whatever the exit AI says, paper and real alike
                     reason = f'TIME_{limit}'
@@ -1277,6 +1295,7 @@ class Engine:
                             if score is not None:
                                 p['exit_eval_pct'] = round(float(score[0]), 3)
                                 reason = None if score[0] > 0 else reason
+                reason = reason or ('SPIKE' if spike else None)
                 decisions.append(dict(account=account, symbol=sym, minute=age, hold_value_pct=None if hold is None else round(hold, 3),
                                       action='CLOSE' if reason else 'HOLD', reason=reason))
                 if account == 'REAL':       # owner 29.10: every check of a real trade is kept with the trade

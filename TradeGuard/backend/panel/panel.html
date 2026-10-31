@@ -404,7 +404,7 @@ function renderSum(){
   const L=[['Монеты',`топ-${S.universe_size} по волатильности`,`оборот от ${num((S.min_turnover_usdt||0)/1e6,0)} млн USDT в сутки, в листинге от ${S.min_listing_days} дн.`],
       ['Цель ИИ входа',`итог через ${S.scalp_hold_min} мин после комиссий`,`в обучении убыток ×${num(S.scalp_loss_mult??2,0)}, стоп ×${num(S.scalp_stop_mult??3,0)}`],
       ...(S.scalp_eval?[['Вход',`решает ИИ-оценщик${S.scalp_real_versions==='eval'?', бумага и реал одинаково':''}`,`кандидаты от ${thr(S.scalp_eval_floor_pct)}, вход если оценщик ждёт больше ${p2(S.scalp_eval_min_pct)} %${S.scalp_real_versions==='eval'?'':`; реал — выше ${p2(S.scalp_real_min_pred_pct??0)} %`}`],
-      ['Выход','ИИ выхода + оценщик выхода',`с ${(rep&&rep.exit_min_close_min)||5}-й минуты, таймер 240 минут; стоп на бирже`]]:[['Порог входа',`S от ${thr(S.scalp_min_pred_pct??0)}`+(S.scalp_free_min_pred_pct!=null?` · F выше ${p2(S.scalp_free_min_pred_pct)} %`:''),`реал — выше ${p2(S.scalp_real_min_pred_pct??0)} %`]]),
+      ['Выход','ИИ выхода + оценщик выхода',`с ${(rep&&rep.exit_min_close_min)||5}-й минуты, рывок, таймер 240 минут; стоп на бирже`]]:[['Порог входа',`S от ${thr(S.scalp_min_pred_pct??0)}`+(S.scalp_free_min_pred_pct!=null?` · F выше ${p2(S.scalp_free_min_pred_pct)} %`:''),`реал — выше ${p2(S.scalp_real_min_pred_pct??0)} %`]]),
       ['Стоп',`${num(S.scalp_stop_atr15,0)} ATR(15м), ${num(S.scalp_stop_min_pct,1)}–${num(S.scalp_stop_max_pct,0)} %`,S.scalp_skip_stop_pct!=null?`шире ${num(S.scalp_skip_stop_pct,0)} % — монету не берём`:''],
       ['Бумага',`${nAcc} ${plural(nAcc,'счёт','счёта','счетов')} × ${S.scalp_positions} сделок`,`по ${num((S.scalp_eval?S.scalp_eval_deposit:S.scalp_paper_deposit)*S.scalp_deposit_share,0)} USDT маржи, ${num(S.scalp_leverage,0)}x`],
       ['Пауза монеты',`${Math.round((S.pause_after_close_s||0)/60)} мин после сделки`],
@@ -565,7 +565,7 @@ function rAi(t,closed){const d=t.decision||{},k=d.target||((String(d.recipe||'')
     out=`<span title="${esc(full)}${by.version?' · модель '+by.version:''}">${m?'цель '+m[1]+' · ':''}${R_EXIT[by.goal]||(/^trail/.test(by.goal)?'трейлинг':esc(m?m[2]:full))}</span>`;}
   return `<td class="ai">${inn}<small>выход: ${out}</small></td>`;}
 const PH_AI='Сверху — версия ИИ входа, которая открыла сделку, и её цель. Снизу — цель ИИ выхода, которая ведёт сделку (у закрытой — которая вела её до закрытия). Наведите — подробнее';
-const RREASON={TIME_240:'240 минут',STOP:'стоп',EXCHANGE_CLOSE:'закрыта не ботом',BREAKEVEN:'безубыток',TRAIL:'стоп ИИ-трейлинга',AI_EXIT:'ИИ выхода',TAKE:'тейк',TIME:'лимит времени',MANUAL_CLOSE:'вашей кнопкой',MODEL_CHANGE:'смена модели',TIME_60:'60 минут',PROTECTION_FAILURE:'биржа не подтвердила стоп'};
+const RREASON={SPIKE:'рывок',TIME_240:'240 минут',STOP:'стоп',EXCHANGE_CLOSE:'закрыта не ботом',BREAKEVEN:'безубыток',TRAIL:'стоп ИИ-трейлинга',AI_EXIT:'ИИ выхода',TAKE:'тейк',TIME:'лимит времени',MANUAL_CLOSE:'вашей кнопкой',MODEL_CHANGE:'смена модели',TIME_60:'60 минут',PROTECTION_FAILURE:'биржа не подтвердила стоп'};
 const coin=s=>esc(String(s||'').replace(/USDT$/,''));
 const sideTag=s=>`<span class="tag ${s==='LONG'?'long':'short'}">${s==='LONG'?'лонг':'шорт'}</span>`;
 const px=v=>v==null?'—':(+v).toLocaleString('ru-RU',{maximumSignificantDigits:6});
@@ -670,7 +670,7 @@ $('#rcSave').onclick=()=>{const v={margin_usdt:+$('#rcMargin').value,leverage:Ma
   rPost('/settings',v,'Параметры сохранены.').then(ok=>{if(ok){rFilled=false;renderReal();}});};
 loadReal(); setInterval(()=>{if(!document.hidden&&(tabOn('real')||tabOn('sum')))loadReal();},5000);
 booted=true;
-const NOW_REASONS=['STOP','AI_EXIT','TIME_240','MANUAL_CLOSE','EXCHANGE_CLOSE','LIQUIDATION','PROTECTION_FAILURE'];  // what «Скальп 15» closes by since 30.10
+const NOW_REASONS=['STOP','AI_EXIT','SPIKE','TIME_240','MANUAL_CLOSE','EXCHANGE_CLOSE','LIQUIDATION','PROTECTION_FAILURE'];  // what «Скальп 15» closes by since 30.10
 const CHART_COLORS={up:'ok',down:'bad',acc:'accent'},CHART_REASON=RREASON;
 // + : chart of a trade under its row (Binance USDT-M candles, loaded by this window directly from Binance).
 // Works like the Binance chart (owner 27.10): wheel = zoom at the cursor, drag = move (up/down too once prices were stretched), drag the price scale = stretch prices,

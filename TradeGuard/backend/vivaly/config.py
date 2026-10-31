@@ -274,6 +274,12 @@ class Settings(BaseModel):
     # Owner 31.10 (03:29 PC): every trade of «Скальп 15» is closed at market at this minute at the latest, paper and real
     # alike, whatever the exit AI says (like the check, which ends at scalp.EXIT_MAX_MIN). None = no closing by time.
     scalp_time_limit_min: int | None = Field(240, ge=1)
+    # Owner 31.10 (13:55 PC): close on a spike. The mid price moved our way by at least scalp_spike_stop of the trade's stop
+    # within scalp_spike_min minutes and the trade is above 0 after costs: closed at market (reason SPIKE), paper and real
+    # alike, the exit evaluator is not asked. Best of 29 rules on the month replay with the timer: better on O7, O14, O30 and
+    # real, in both halves. None = off.
+    scalp_spike_stop: float | None = Field(0.5, gt=0)
+    scalp_spike_min: int = Field(5, ge=1)
     # Owner 31.10 (01:45 PC): the held loss in the exit AI's label grows with its size, in % of the price: below 1 % x1, from
     # 1 % x2, from 3 % x3, from 4 % x4 (was a flat x1 since 29.10: the exit AI held trades from +17 % of margin to the stop; a
     # flat x2 before that closed too early). Settings, so that a replay can try other values (paper and real: one exit AI).

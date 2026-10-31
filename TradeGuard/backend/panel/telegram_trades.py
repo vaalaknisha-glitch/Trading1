@@ -40,7 +40,7 @@ DAILY_AFTER_S = 900  # daily summary 15 min after midnight MSK: trades closed at
 MSK = timezone(timedelta(hours=3))
 MAX_ATTEMPTS = 8   # retries 20 s, 40 s, 80 s ... (~1.5 h in all), then the trade is skipped (logged) so it can not block the next ones
 REASONS = {"STOP": "Стоп", "TRAIL_STOP": "Подтянутый стоп", "TARGET": "Цель", "LEARNED_EXIT": "Выход ИИ",
-           "TIME_60": "60 минут", "TIME_240": "240 минут", "EXCHANGE_EXIT": "Стоп на бирже", "MANUAL_CLOSE": "Закрыта кнопкой", "MODEL_CHANGE": "Смена модели", "EXCHANGE_CLOSE": "Закрыта не ботом",
+           "TIME_60": "60 минут", "TIME_240": "240 минут", "SPIKE": "Рывок", "EXCHANGE_EXIT": "Стоп на бирже", "MANUAL_CLOSE": "Закрыта кнопкой", "MODEL_CHANGE": "Смена модели", "EXCHANGE_CLOSE": "Закрыта не ботом",
            "PROTECTION_FAILURE": "Стоп не подтверждён", "AI_EXIT": "Выход ИИ", "BREAKEVEN": "Безубыток", "TRAIL": "Стоп ИИ-трейлинга",
            "TAKE": "Тейк", "TIME": "Лимит времени"}
 _lock = threading.RLock()
