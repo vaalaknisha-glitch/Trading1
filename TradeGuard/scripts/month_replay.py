@@ -249,7 +249,7 @@ def brief(report):
              for d, c in (report.get('champion') or {}).items()}
     pick = lambda k: {x: (report.get(k) or {}).get(x) for x in ('kept', 'reason', 'version')}
     return dict(version=report.get('version'), model=report.get('model'), error=report.get('error'), entry=champ,
-                evaluator=pick('evaluator'), exit=pick('exit_champion'), exit_gate=pick('exit_gate'),
+                evaluator=pick('evaluator'), exit=pick('exit_champion'), exit_gate=pick('exit_gate'), trail_check=report.get('trail_check'),
                 seconds=report.get('seconds'))
 
 
