@@ -173,4 +173,7 @@ def test_watchdog_no_longer_starts_flow_recorder(tmp_path, monkeypatch):
     monkeypatch.setattr(rh, "spawn", lambda args: started.append(args))
     dog = rh.Watchdog()
     dog.check()
-    assert started == [] and "flow" not in dog.state     # owner 30.10: Bybit recorder off, never started again
+    # owner 30.10: Bybit recorder off, never started again; owner 1.11: the book recorder is the only service it starts
+    assert "flow" not in dog.state
+    assert [a[0][3] for a in started if a and a[0][:1] == ["schtasks"]] == ["TradeGuard-Book-Recorder"]
+    assert not any("flow_recorder" in " ".join(map(str, a[0])) for a in started)
