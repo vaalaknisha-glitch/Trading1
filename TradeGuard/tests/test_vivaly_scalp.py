@@ -575,6 +575,7 @@ def test_engine_scalp_round_and_exit(tmp_path):
     asyncio.run(e.exits(t0 + 120))
     assert {t['symbol']: t['reason'] for t in paper.store.trades('F7')} == {'CUSDT': 'TIME_240'}
     assert Settings().scalp_time_limit_min == 240
+    assert Settings().scalp_decision_every_s == 300      # owner 31.10: the entry round on closed 5-minute candles
     ex.value = -0.1
     book['BUSDT']['decision']['t'] = t0 - 3780          # owner 30.10: 65 minutes old closes by the exit AI only, no time limit
     asyncio.run(e.exits(t0 + 120))

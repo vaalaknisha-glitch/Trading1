@@ -293,7 +293,10 @@ class Settings(BaseModel):
     scalp_pick_window_h: float = Field(72, gt=0)
     scalp_pick_min_trades: int = Field(30, ge=1)
     scalp_pick_margin_pct: float = Field(1.0, ge=0)
-    scalp_decision_every_s: int = Field(60, ge=60)
+    # Owner 31.10 (12:15 PC): the entry round every 5 minutes, on closed 5-minute candles (was every minute): the evaluator
+    # looks at all coins at once and takes the best first, so a weak signal no longer fills a place a minute before a stronger
+    # one. Paper and real alike. The exit AI still runs every minute.
+    scalp_decision_every_s: int = Field(300, ge=60)
 
     def scalp(self) -> bool:
         return self.entry_mode == 'scalp15'
