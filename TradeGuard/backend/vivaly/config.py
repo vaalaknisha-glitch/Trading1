@@ -294,6 +294,11 @@ class Settings(BaseModel):
     # accounts PV<d> (the version's candidates through the previous entry evaluator) and PG<d> (O's entries held with the
     # previous exit evaluator), compared with O7 + O14 + O30 together.
     scalp_champion_halves: bool = True
+    # Owner 31.10 (15:00 PC, «честная проверка»): the champion rule compares the new and the working model only on the
+    # check hours after the working one went to work (it was chosen on the earlier ones, so there it always looked best),
+    # both on the same hours, halves = the two halves of those hours. Entry, entry evaluator, exit AI and exit evaluator.
+    # While the working one has fewer than the needed trades on those hours it stays («рано судить»). False = as before.
+    scalp_champion_fresh: bool = True
     scalp_rollback_trades: int = Field(25, ge=0)
     scalp_rollback_margin_pct: float = Field(0.3, ge=0)
     scalp_pick_window_h: float = Field(72, gt=0)
