@@ -114,7 +114,10 @@ STATUS_STALE_S = 600         # vivaly rewrites status.json every few seconds
 TRAIN_STALE_S = 4 * 3600     # training every hour (owner 29.10): 4 h without a finished one (and none running) is worth a look
 CONTRA_STALE_S = 26 * 3600   # «Контр-пробой» (1.11): the evaluator trains once a day
 GIT_EVERY_S = 3600
-SERVICES: dict[str, tuple[Path, str, str]] = {}  # name: (lock file held by the running bot, Windows task, module)
+SERVICES: dict[str, tuple[Path, str, str]] = {  # name: (lock file held by the running bot, Windows task, module)
+    # per-second order book of the bot's coins (owner 1.11.2026, research only): backend/vivaly/book_recorder.py
+    "book": (ROOT / "data" / "vivaly" / "book" / "recorder.lock", "TradeGuard-Book-Recorder", "backend.vivaly.book_recorder"),
+}
 # The Bybit flow recorder ("flow") was here; owner 30.10.2026: switched off, it is not used by the bot.
 
 

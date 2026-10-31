@@ -148,7 +148,7 @@ nav .bell{display:inline-flex;align-items:center;justify-content:center;width:32
 nav .bell:hover{border-color:var(--accent);color:var(--accent)}nav .bell.off{color:var(--muted)}nav .bell svg{width:16px;height:16px}
 nav .bell{position:relative}
 /* owner 30.10: Сводка = a short summary in one style: 6 status tiles in a row, then one compact block per topic */
-.st6{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));border:1px solid var(--line);border-radius:12px;background:var(--card);overflow:hidden}
+.st6{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));border:1px solid var(--line);border-radius:12px;background:var(--card);overflow:hidden}
 .st6>div{padding:10px 14px;border-right:1px solid var(--line);min-width:0}.st6>div:last-child{border-right:0}
 .st6 b{display:flex;align-items:center;font-size:13px;font-weight:600;white-space:nowrap}.st6 small{display:block;color:var(--muted);font-size:12px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tp-ctl{display:inline-flex;align-items:center;gap:14px}#trPause{padding:4px 12px;font-size:13px}#trPause.paused{background:var(--accent);border-color:var(--accent);color:#fff}
@@ -405,6 +405,8 @@ function renderSum(){
     tile(dogAge!=null&&dogAge<600,'Сторож',dogAge==null?'не запущен':dogAge<600?`в норме${bk?' · бекап '+bk:''}`:'давно молчит','Проверяет все службы каждые 2 минуты и поднимает упавшие, раз в сутки делает бекап'),
     tile(tg.enabled?!tg.last_error:null,'Telegram',tg.enabled?(tg.last_error?'ошибка отправки':'отправляет'):'выключен','Закрытые реальные сделки уходят в группу'),
     tile(sndOn?!snd.play_error:null,'Звук',sndOn?(snd.play_error?'ошибка':'включён'):'выключен','Звук на компьютере при входе и выходе из сделки'),
+    // owner 1.11: per-second order book recorder (research), reported by the watchdog as health.book
+    ...(h.book!=null?[tile(h.book==='ok'||/started/.test(h.book),'Запись стакана',h.book==='ok'?'пишет':/started/.test(h.book)?'запущена':'не идёт','Стакан 100 монет раз в секунду в data\\vivaly\\book, только для исследования; сторож поднимает запись, если она упала')]:[]),
   ].join('');
   $('#sumAiGo').dataset.go='aiin'; $('#sumAiH').textContent=C?'Стратегия «Контр-пробой»':'ИИ и обучение'; $('#sumSetH').textContent=C?'Параметры правила':'Настройки сканера';
   if(C){renderSumContra(v,R,set,C);renderSumReal(R);trPauseBtn(v.training||{});return;}

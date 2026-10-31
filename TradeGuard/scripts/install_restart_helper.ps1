@@ -12,6 +12,12 @@ Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'python*' -and $_.C
 Start-Sleep 2
 # Owner 30.10.2026: the Bybit flow recorder is switched off (the bot never used it): its task off, its process stopped.
 if (Get-ScheduledTask -TaskName "TradeGuard-Flow-Recorder" -ErrorAction SilentlyContinue) { Disable-ScheduledTask -TaskName "TradeGuard-Flow-Recorder" | Out-Null }
+# Per-second order book recorder of the bot's coins (owner 1.11.2026): own task at logon, the watchdog keeps it alive.
+$bookAction = New-ScheduledTaskAction -Execute $py -Argument "-m backend.vivaly.book_recorder run" -WorkingDirectory $root
+Register-ScheduledTask -TaskName "TradeGuard-Book-Recorder" -Action $bookAction -Trigger $trigger -Settings $settings `
+    -Description "Per-second Binance order book of the bot coins, research only" -Force | Out-Null
+Start-ScheduledTask -TaskName "TradeGuard-Book-Recorder"
+Write-Host "Запись стакана раз в секунду (data\vivaly\book): задача установлена и запущена."
 Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'python*' -and $_.CommandLine -like '*backend.flow_recorder run*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 Write-Host "Запись данных Bybit выключена (включить вручную: Restart-Flow-Recorder.bat)."
 Start-ScheduledTask -TaskName "TradeGuard Restart Helper"
