@@ -109,27 +109,6 @@ def test_exit_held_loss_grows_with_size_owner_31_10(tmp_path):
     assert list(scalp.held_mult(np.array([0.5, 1.0, 2.9, 3.0, 3.9, 4.0, 9.0]), Settings())) == [1, 2, 2, 3, 3, 4, 4]
 
 
-def test_trail_values_and_hold_owner_31_10():
-    # owner 31.10, the AI trailing check: a trade goes to +3 %, falls to -2 % and ends at -2 %; stop 4 %, costs 0.2 %
-    clo = np.r_[np.linspace(0.005, 0.03, 6), np.linspace(0.02, -0.02, 6)]
-    best, adv, opn = np.maximum.accumulate(clo), clo - 0.001, clo
-    k = np.array([1, 5, 8])
-    v = scalp.trail_values(adv, opn, clo, best, 0.04, np.array([0.015, 0.1]), k, 0.002)
-    assert np.isclose(v[0, 0], (0.012 - 0.002) * 100, atol=1e-3) and np.isclose(v[1, 0], v[0, 0], atol=1e-3)   # stop 1.5 %, gap: open 1.2 %
-    assert np.allclose(v[:, 1], (-0.02 - 0.002) * 100, atol=1e-3)               # never arms: the last close
-    path = (adv, opn, clo, best, 0.04)
-    inf = np.inf
-    net, minute, how = scalp.trail_hold(path, k, np.array([0.015, 0.015, 0.015]), np.zeros(3, bool), 0.002)
-    assert how == 'TRAIL' and np.isclose(net, v[0, 0], atol=1e-3)
-    net, minute, how = scalp.trail_hold(path, k, np.full(3, inf), np.zeros(3, bool), 0.002)
-    assert how == 'TIME' and minute == 12
-    net, minute, how = scalp.trail_hold(path, k, np.full(3, inf), np.array([False, True, False]), 0.002)
-    assert how == 'AI' and minute == 5
-    assert how != 'STOP' and scalp.trail_hold((adv - 0.1, opn, clo, best, 0.04), k, np.full(3, inf), np.zeros(3, bool), 0.002)[2] == 'STOP'
-    assert (scalp.trail_dists(Settings(), 0.01) == Settings().trail_floor()).all()   # never closer than the floor
-    assert Settings().scalp_trail_check is False                                     # it does not run on the bot
-
-
 def test_live_only_features_need_80_pct_of_rows():
     # owner 29.10: book / liquidation / premium features only when known on >= 80 % of the rows, the rest from 50 %
     n = 1000

@@ -126,8 +126,6 @@ EXIT_GATE_NAMES = EVAL_FEATURES + EXIT_STATE + ['exit_pred']
 EXIT_GATE_PARAMS = dict(EVAL_PARAMS, min_data_in_leaf=200)
 EXIT_GATE_ROWS = 225_000     # owner 30.10 (16:45 PC): at most this many "close" moments learned (was 60 000, x3.75 like the cards)
 EXIT_GATE_MIN_ROWS = 2000    # fewer: no new exit evaluator
-TRAIL_CARDS = 150_000        # owner 31.10, AI trailing check: at most this many cards learned (memory)
-TRAIL_PER_CARD = 2           # ... each with this many distances of the menu
 
 
 def held_mult(loss, settings):
@@ -455,14 +453,13 @@ def exit_coin(item, store, span, settings, ref):
     x = fill(raw)
     m, cost = EXIT_MAX_MIN, settings.round_trip_cost()
     rows, state, lab, tid, mins, now_l, hold_l, stop_l = [], [], [], [], [], [], [], []
-    trailing, tpaths = [], {}
     for sign in (1.0, -1.0):
         sel = np.flatnonzero(ok & (np.asarray(sides) == sign))
         if not len(sel):
             continue
         a = at[sel]
         frac = np.asarray(stops)[sel] / 100
-        entry, clo, best, worst, s, fill_, bad = paths(x, raw, a, sign, frac, m)
+        _, clo, best, worst, s, fill_, bad = paths(x, raw, a, sign, frac, m)
         hold = np.where(s < m, fill_, clo[:, -1]) - cost                 # holding to the end, after fees
         for j in np.flatnonzero(~bad):
             k = EXIT_STEPS[EXIT_STEPS <= min(int(s[j]), m - 1)]           # still open after minute k (stop not hit)
@@ -483,20 +480,14 @@ def exit_coin(item, store, span, settings, ref):
             now_l.append(now * 100)
             hold_l.append(np.full(len(k), hold[j] * 100))
             stop_l.append(np.full(len(k), s[j] < m))
-            if settings.scalp_trail_check:
-                adv, opn = trail_path(x, int(a[j]), sign, float(entry[j]), m)
-                dists = trail_dists(settings, frac[j])
-                trailing.append(trail_values(adv, opn, clo[j], best[j], float(frac[j]), dists, k, cost))
-                tpaths[int(tids[sel[j]])] = (adv, opn, clo[j].astype(np.float32), best[j].astype(np.float32), float(frac[j]))
     if not rows:
         return None
     r = np.concatenate(rows)
     uniq, inv = np.unique(r, return_inverse=True)
     names, f = features.compute(t, raw, uniq, ref['btc'], ref['eth'])
     cat = lambda v: np.concatenate(v)
-    out = (names, f[inv], np.vstack(state).astype(np.float32), cat(lab).astype(np.float32), cat(tid), cat(mins),
-           cat(now_l).astype(np.float32), cat(hold_l).astype(np.float32), cat(stop_l))
-    return out + (np.vstack(trailing), tpaths) if settings.scalp_trail_check else out
+    return (names, f[inv], np.vstack(state).astype(np.float32), cat(lab).astype(np.float32), cat(tid), cat(mins),
+            cat(now_l).astype(np.float32), cat(hold_l).astype(np.float32), cat(stop_l))
 
 
 def exit_cards(data, trades, settings):
@@ -511,7 +502,6 @@ def exit_cards(data, trades, settings):
     names = parts[0][0]
     keys = ('features', 'state', 'label', 'trade', 'minute', 'now', 'hold', 'stopped')
     out = {k: np.concatenate([p[j + 1] for p in parts]) for j, k in enumerate(keys) if k != 'features'}
-    extra = [p[9:] for p in parts] if settings.scalp_trail_check else []
     # owner 30.10 (memory): each coin's features freed as they are copied (np.vstack held both, twice the cards)
     out['features'] = np.empty((len(out['label']), parts[0][1].shape[1]), parts[0][1].dtype)
     a = 0
@@ -521,9 +511,6 @@ def exit_cards(data, trades, settings):
         a += len(f)
         del f
     out['names'] = names
-    if settings.scalp_trail_check:
-        out['trail'] = np.concatenate([p[0] for p in extra])
-        out['paths'] = {n: v for p in extra for n, v in p[1].items()}
     return out
 
 
@@ -532,129 +519,6 @@ def exit_fit(cards, rng, live_min=train.LIVE_MIN_FINITE):
     cols = train.columns(cards['names'], use)
     X = np.hstack([cards['features'][:, cols], cards['state']])
     return fit(X, np.clip(cards['label'], *LABEL_CLIP), use + EXIT_STATE), use + EXIT_STATE
-
-
-# ------------------------------------------------------------------ AI trailing check (owner 31.10, does not trade)
-def trail_path(x, at, sign, entry, minutes):
-    """Worst price and open of each minute after the entry, fractions of the entry in the trade's direction."""
-    i = np.arange(at + 1, at + minutes + 1)
-    side = C['low'] if sign > 0 else C['high']
-    return (sign * (x[i, side] / entry - 1)).astype(np.float32), (sign * (x[i, C['open']] / entry - 1)).astype(np.float32)
-
-
-def trail_dists(settings, frac):
-    """The menu's distances of a trade with stop `frac`, fractions of the price, never below Settings.trail_floor."""
-    return np.maximum(np.asarray(settings.scalp_trail_mults) * frac, settings.trail_floor())
-
-
-def trail_values(adv, opn, clo, best, frac, dists, k, cost):
-    """Net % of a trade that from minute k on keeps a stop `dist` behind its best price, per k and distance: the stop
-    moves once it locks in the costs, its minute's worst price is checked first, a gap fills at the open, without a hit the
-    trade ends at the last close. dists: fractions; k: minutes passed."""
-    m = len(adv)
-    prev = np.maximum(np.r_[0.0, best[:-1]], 0.0)
-    out = np.empty((len(k), len(dists)), np.float32)
-    for j, dist in enumerate(dists):
-        level = np.where(prev - dist >= cost, prev - dist, -frac)
-        hit = adv <= level
-        nxt = np.minimum.accumulate(np.where(hit, np.arange(m), m)[::-1])[::-1][k]
-        fills = np.where(nxt < m, np.minimum(level, opn)[np.minimum(nxt, m - 1)], clo[-1])
-        out[:, j] = (fills - cost) * 100
-    return out
-
-
-def trail_hold(path, k, dist, close, cost):
-    """One trade like the bot would hold it: at the card minutes k the distance dist (inf: no new level) and close (market
-    close), the stop only tightens, a stop past the minute's close closes at that close. (net %, minutes, how)."""
-    adv, opn, clo, best, frac = path
-    level, d, c = -frac, np.inf, 0
-    for i in range(len(adv)):
-        if adv[i] <= level:
-            return float(min(level, opn[i]) - cost) * 100, i + 1, 'TRAIL' if level > -frac else 'STOP'
-        if c < len(k) and k[c] == i + 1:
-            if close[c]:
-                return float(clo[i] - cost) * 100, i + 1, 'AI'
-            d, c = dist[c], c + 1
-        new = float(best[i]) - d
-        if new >= cost and new > level:
-            if new >= clo[i]:
-                return float(clo[i] - cost) * 100, i + 1, 'TRAIL'
-            level = new
-    return float(clo[-1] - cost) * 100, len(adv), 'TIME'
-
-
-def trail_fit(cards, mask, rng, settings):
-    """The AI trailing's checking model: on the cards of `mask`, what a distance of the menu gives over plain holding."""
-    use = [n for n in train.select(cards['names'], cards['features'], rng, live_min=settings.scalp_live_min_finite)]
-    cols = train.columns(cards['names'], use)
-    rows = np.flatnonzero(mask)
-    rows = rng.permutation(rows)[:TRAIL_CARDS]
-    mults = np.asarray(settings.scalp_trail_mults, np.float32)
-    pick = np.argsort(rng.random((len(rows), len(mults))), axis=1)[:, :TRAIL_PER_CARD]
-    base = np.hstack([cards['features'][rows][:, cols], cards['state'][rows]])
-    X = np.vstack([np.column_stack([base, mults[pick[:, j]]]) for j in range(TRAIL_PER_CARD)])
-    gain = cards['trail'][rows[:, None], pick] - cards['hold'][rows, None]
-    names = use + EXIT_STATE + ['trail_mult']
-    return fit(X, np.clip(gain.T.ravel(), *EVAL_CLIP), names), names
-
-
-def trail_predict(booster, names, cards, mults):
-    """Predicted gain over holding, per card row and distance."""
-    cols = train.columns(cards['names'], list(names[:-len(EXIT_STATE) - 1]))
-    base = np.hstack([cards['features'][:, cols], cards['state']])
-    n = len(base)
-    return np.column_stack([booster.predict(np.column_stack([base, np.full(n, m, np.float32)]), num_threads=train.threads(n))
-                            for m in mults])
-
-
-def trail_row(nets, how, minutes, late):
-    """One line of the comparison, % of the price per trade after fees (x5 = % of margin)."""
-    v = np.sort(np.asarray(nets, np.float64))
-    mean = lambda a: round(float(np.mean(a)), 4) if len(a) else None
-    got = np.asarray(nets, np.float64)
-    return dict(trades=len(v), mean=mean(v), median=round(float(np.median(v)), 4), win=round(float((v > 0).mean()), 3),
-                no_top5=mean(v[:-5]), stops=sum(h == 'STOP' for h in how), trail=sum(h == 'TRAIL' for h in how),
-                ai=sum(h == 'AI' for h in how), time=sum(h == 'TIME' for h in how),
-                minutes=round(float(np.median(minutes)), 1), halves=[mean(got[~late]), mean(got[late])], sum=round(float(v.sum()), 2))
-
-
-def trail_check(cards, before, tcards, hb, hn, gate, rng, settings):
-    """Owner 31.10: the same check trades held by each set: the exit AI + evaluator (the bot), only the exit AI, plain holding
-    to minute EXIT_MAX_MIN, the AI trailing, the exit AI + AI trailing, and every fixed distance of the menu."""
-    booster, names = trail_fit(cards, before, rng, settings)
-    mults = settings.scalp_trail_mults
-    gains = trail_predict(booster, names, tcards, mults)
-    pred = exit_predict(hb, hn, tcards['names'], tcards['features'], tcards['state'])
-    ai = (pred < 0) & (tcards['minute'] >= EXIT_MIN_CLOSE_MIN)
-    both = ai.copy()
-    if gate is not None:
-        r = np.flatnonzero(ai)
-        score = exit_gate_score(gate, tcards['names'], tcards['features'][r], tcards['state'][r], pred[r], train.threads())
-        if score is not None:
-            both[r] = score <= 0
-    cost, none = settings.round_trip_cost(), np.zeros(len(pred), bool)
-    sets = dict(bot=(None, both), exit_ai=(None, ai), hold=(None, none), trail=('ai', none), exit_trail=('ai', ai))
-    sets.update({f'fixed_{m:g}': (j, none) for j, m in enumerate(mults)})
-    ids = np.unique(tcards['trade'])
-    late = tcards['late'][ids]
-    groups = {n: np.flatnonzero(tcards['trade'] == n) for n in ids}
-    groups = {n: r[np.argsort(tcards['minute'][r])] for n, r in groups.items()}
-    out = dict(mults=list(mults), rows=int(before.sum()))
-    for name, (how, close) in sets.items():
-        nets, hows, mins = [], [], []
-        for n in ids:
-            r, path = groups[n], tcards['paths'][int(n)]
-            dist = np.full(len(r), np.inf)
-            menu = trail_dists(settings, path[4])
-            if how == 'ai':
-                best = gains[r].argmax(1)
-                dist = np.where(gains[r, best] > 0, menu[best], np.inf)
-            elif how is not None:
-                dist = np.full(len(r), menu[how])
-            got = trail_hold(path, tcards['minute'][r], dist, close[r], cost)
-            nets.append(got[0]), mins.append(got[1]), hows.append(got[2])
-        out[name] = trail_row(nets, hows, mins, late)
-    return out
 
 
 def exit_predict(booster, model_names, names, features_, state):
@@ -1887,12 +1751,6 @@ def run(settings=None, store=None, now=None, universe=None):
                 train.progress('exit', 3, n_exit, 'оценщик выхода')
                 gate_, gate_check_, gate_info = exit_gate_step(data, trades, pool_cards, marks, tcards, hb, hn, champ, settings,
                                                                rng, test_start, eval_back.get('exit_gate'))
-            if settings.scalp_trail_check:
-                train.progress('exit', n_exit - 1, n_exit, 'сравнение с ИИ-трейлингом')
-                try:
-                    report['trail_check'] = trail_check(cards, before, tcards, hb, hn, gate_check_, rng, settings)
-                except Exception as exc:      # only a comparison: it never stops a training
-                    report['trail_check'] = dict(error=type(exc).__name__ + ': ' + str(exc)[:200])
             hold = ExitHold(tdata, hb, hn, settings, gate=gate_check_)
             rules = [(settings.scalp_min_pred_pct, False)]
             if settings.scalp_free_min_pred_pct is not None:
