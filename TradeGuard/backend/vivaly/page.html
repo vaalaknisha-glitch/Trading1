@@ -21,6 +21,10 @@ main{display:grid;gap:12px;padding-top:12px;padding-bottom:24px}
 .kv{display:grid;grid-template-columns:1fr auto;color:var(--muted)}.kv>*{padding:3px 0;border-bottom:1px dashed var(--line)}.kv b{color:var(--text);text-align:right;font-weight:500}
 table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}th,td{padding:5px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
 th{color:var(--muted);font-weight:500;white-space:normal;vertical-align:bottom}td.ai{text-align:left}.train-kv{margin-bottom:8px}.train-kv>span{white-space:nowrap;padding-right:24px}h3.sub{font-size:15px;font-weight:600;margin:14px 0 6px;color:var(--text)}tr.best td{font-weight:600}.goal{border-top:1px solid var(--line);margin-top:14px;padding-top:2px}.goal.on h3.sub{color:var(--acc)}.goal .tag{font-size:12px;font-weight:600;color:var(--up);border:1px solid var(--up);border-radius:6px;padding:0 6px;margin-left:6px;vertical-align:2px}.stack{display:grid;gap:12px}.goal.card{border-top:1px solid var(--line);margin:0;padding-top:14px}.goal.card h3.sub{margin-top:0}.goal.card.on{border-color:var(--acc)}[hidden]{display:none!important}.about{margin:2px 0 10px;font-size:14px;line-height:1.55}.about.rule{color:var(--muted)}.about.rule b{color:var(--text);font-weight:600}th.srt{cursor:pointer;user-select:none}th.srt:hover{color:var(--text)}th[data-dir=desc]::after{content:" ▼";font-size:10px}th[data-dir=asc]::after{content:" ▲";font-size:10px}#chips:empty{display:none}td:first-child,th:first-child{text-align:left}.scroll{overflow-x:auto}
+.spk{display:grid;grid-template-columns:52px 1fr 64px;height:120px;margin-top:4px}.spk-y,.spk-r,.spk-p{position:relative}.spk-y span{position:absolute;right:8px;transform:translateY(-50%);font-size:11px;color:var(--muted);white-space:nowrap}.spk-p svg{position:absolute;inset:0;width:100%;height:100%;display:block}.spk-p{cursor:crosshair}
+.spk-d{position:absolute;width:7px;height:7px;margin:-4.5px 0 0 -4.5px;border-radius:50%;background:var(--card);border:1.5px solid var(--acc);pointer-events:none}.spk-d.real{width:9px;height:9px;margin:-6px 0 0 -6px;background:var(--up);border:1.5px solid var(--card)}.spk-k .spk-d{position:static;display:inline-block;margin:0 2px 0 4px;vertical-align:0}
+.spk-now{position:absolute;left:6px;transform:translateY(-50%);font-size:12px;font-weight:600;border:1px solid var(--line);background:var(--card);border-radius:6px;padding:0 5px;white-space:nowrap}.spk-k{font-size:13px;margin-top:6px;line-height:1.6}
+.spk-h{position:absolute;inset:0;pointer-events:none}.spk-v{position:absolute;top:0;bottom:0;border-left:1px dashed var(--muted)}.spk-c{position:absolute;width:9px;height:9px;margin:-5.5px 0 0 -5.5px;border-radius:50%;background:var(--acc);border:1.5px solid var(--card)}.spk-t{position:absolute;margin:0 8px;font-size:12px;line-height:1.45;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:4px 8px;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,.18);z-index:2}
 .up{color:var(--up)}.down{color:var(--down)}.muted{color:var(--muted)}details summary{cursor:pointer;color:var(--muted)}
 .tplus{border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:6px;padding:0 7px;margin-right:6px;font:600 13px/20px system-ui;cursor:pointer}.tplus:hover{border-color:var(--acc);color:var(--acc)}
 tr.tx td{white-space:normal;text-align:left;background:var(--bg)}.tx .mini{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 10px 6px}.tx .cv{position:relative;height:380px;touch-action:none;user-select:none}.tx canvas{display:block;width:100%;height:380px}.tx canvas.drag{cursor:grabbing!important}.tx .msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:var(--card);color:var(--muted);font-size:13px;text-align:center;padding:0 20px}.tx .msg[hidden]{display:none}
@@ -656,15 +660,51 @@ let SCALP=false;
 const pc=v=>v==null?'—':`<span class="${cls(v)}">${v>0?'+':''}${n(v,2)} %</span>`;
 const dayW=d=>`${d} ${plural(d,'день','дня','дней')}`;
 // owner 29.10 (audit): a second, grey line at the threshold of the F accounts (thrF, any expected profit)
-function spark(hist,thr,thrF,label){  // best prediction of each entry round (last 4 h) against the entry threshold
-  const pts=(hist||[]).filter(h=>h[1]!=null);if(pts.length<2)return '<div class="muted" style="font-size:13px">График появится после нескольких раундов входа.</div>';
+// owner 31.10: a % axis, the current value, the rounds where the bot entered (dots) and a hover tip with time and value;
+// hist rows [t, value, paper entries, real entries], entries [[symbol, 'L'/'S'], ...] (older rows have none)
+let SPK=null,SPK_H=null;
+const spkY=(v,lo,hi)=>(1-(v-lo)/(hi-lo))*100;          // % from the top of the plot
+const spkPc=v=>`${v>0?'+':''}${n(v,2)} %`;
+const spkIn=e=>(e||[]).map(x=>`${coin(x[0])} ${x[1]==='L'?'лонг':'шорт'}`).join(', ');
+function spkTip(i){
+  const S=SPK,p=S&&S.pts[i];if(!p)return '';
+  const x=(p[0]-S.t0)/Math.max(1,S.t1-S.t0)*100,y=spkY(p[1],S.lo,S.hi),pe=p[2]||[],re=p[3]||[];
+  return `<i class="spk-v" style="left:${x}%"></i><i class="spk-c" style="left:${x}%;top:${y}%"></i>`+
+    `<div class="spk-t" style="${x>60?'right:'+(100-x)+'%':'left:'+x+'%'};${y>50?'bottom:'+(100-y+6)+'%':'top:'+(y+6)+'%'}"><b>${hm(p[0])}</b> · лучший прогноз <b class="${cls(p[1])}">${spkPc(p[1])}</b>`+
+    (re.length?`<br><span class="up">реал: ${spkIn(re)}</span>`:'')+(pe.length?`<br>бумага ${S.dec}: ${spkIn(pe)}`:'')+(re.length||pe.length?'':'<br><span class="muted">входа не было</span>')+`</div>`;}
+function spkHover(e){
+  const P=e.target.closest&&e.target.closest('.spk-p');
+  if(!P||!SPK){if(SPK_H!=null){SPK_H=null;document.querySelectorAll('.spk-h').forEach(h=>h.innerHTML='');}return;}
+  const r=P.getBoundingClientRect(),t=SPK.t0+Math.min(1,Math.max(0,(e.clientX-r.left)/r.width))*(SPK.t1-SPK.t0);
+  let i=0;SPK.pts.forEach((p,k)=>{if(Math.abs(p[0]-t)<Math.abs(SPK.pts[i][0]-t))i=k;});
+  if(i!==SPK_H){SPK_H=i;P.querySelector('.spk-h').innerHTML=spkTip(i);}}
+document.addEventListener('mousemove',spkHover);
+function spark(hist,thr,thrF,label,dec){  // best prediction of each entry round (last 4 h) against the entry threshold
+  const pts=(hist||[]).filter(h=>h[1]!=null);if(pts.length<2){SPK=null;return '<div class="muted" style="font-size:13px">График появится после нескольких раундов входа.</div>';}
   const F=thrF!=null&&thrF!==thr;
-  const W=600,H=90,t0=pts[0][0],t1=pts[pts.length-1][0]||t0+1,vs=pts.map(p=>p[1]).concat(F?[thr,thrF]:[thr]);let lo=Math.min(...vs),hi=Math.max(...vs);if(hi-lo<0.2){hi+=0.1;lo-=0.1;}
-  const X=t=>((t-t0)/Math.max(1,t1-t0)*W).toFixed(1),Y=v=>(H-4-(v-lo)/(hi-lo)*(H-8)).toFixed(1);
-  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:90px;display:block"><line x1="0" x2="${W}" y1="${Y(thr)}" y2="${Y(thr)}" stroke="var(--up)" stroke-dasharray="4 4" stroke-width="1"/>`+
-    (F?`<line x1="0" x2="${W}" y1="${Y(thrF)}" y2="${Y(thrF)}" stroke="var(--muted)" stroke-dasharray="1 4" stroke-width="1"/>`:'')+
+  const W=600,H=100,t0=pts[0][0],t1=pts[pts.length-1][0]||t0+1,vs=pts.map(p=>p[1]).concat(F?[thr,thrF]:[thr]);let lo=Math.min(...vs),hi=Math.max(...vs);if(hi-lo<0.2){hi+=0.1;lo-=0.1;}
+  const pad=(hi-lo)*0.08;lo-=pad;hi+=pad;
+  const step=[0.05,0.1,0.2,0.25,0.5,1,2,2.5,5,10,20,50].find(x=>(hi-lo)/x<=4)||100,ticks=[];
+  for(let v=Math.ceil(lo/step)*step;v<=hi+1e-9;v+=step)ticks.push(Math.round(v*1000)/1000);
+  SPK={pts,t0,t1,lo,hi,dec:dec||'O'};if(SPK_H!=null&&SPK_H>=pts.length)SPK_H=null;
+  const X=t=>((t-t0)/Math.max(1,t1-t0)*W).toFixed(1),Y=v=>(spkY(v,lo,hi)*H/100).toFixed(2),L=(t,v)=>(t-t0)/Math.max(1,t1-t0)*100;
+  const last=pts[pts.length-1],nP=pts.reduce((a,p)=>a+(p[2]||[]).length,0),nR=pts.reduce((a,p)=>a+(p[3]||[]).length,0),
+    rP=pts.filter(p=>(p[2]||[]).length).length,rR=pts.filter(p=>(p[3]||[]).length).length,known=pts.some(p=>p.length>2),
+    hiV=Math.max(...pts.map(p=>p[1])),hiP=pts.find(p=>p[1]===hiV);
+  const dots=pts.map(p=>{const pe=(p[2]||[]).length,re=(p[3]||[]).length;if(!pe&&!re)return '';
+    return `<i class="spk-d${re?' real':''}" style="left:${L(p[0])}%;top:${spkY(p[1],lo,hi)}%"></i>`;}).join('');
+  return `<div class="spk"><div class="spk-y">${ticks.filter(v=>Math.abs(spkY(v,lo,hi)-spkY(thr,lo,hi))>12).map(v=>`<span style="top:${spkY(v,lo,hi)}%">${v>0?'+':''}${NUM(v)}</span>`).join('')}<span class="up" style="top:${spkY(thr,lo,hi)}%" title="Пунктир">${thr>0?'+':''}${NUM(thr)}</span></div>`+
+    `<div class="spk-p"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">`+
+    ticks.map(v=>`<line x1="0" x2="${W}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)" stroke-width="1" vector-effect="non-scaling-stroke"${v===0?'':' stroke-dasharray="2 3"'}/>`).join('')+
+    `<line x1="0" x2="${W}" y1="${Y(thr)}" y2="${Y(thr)}" stroke="var(--up)" stroke-dasharray="4 4" stroke-width="1" vector-effect="non-scaling-stroke"/>`+
+    (F?`<line x1="0" x2="${W}" y1="${Y(thrF)}" y2="${Y(thrF)}" stroke="var(--muted)" stroke-dasharray="1 4" stroke-width="1" vector-effect="non-scaling-stroke"/>`:'')+
     `<polyline fill="none" stroke="var(--acc)" stroke-width="1.6" vector-effect="non-scaling-stroke" points="${pts.map(p=>X(p[0])+','+Y(p[1])).join(' ')}"/></svg>`+
-    `<div class="muted" style="font-size:12px;display:flex;justify-content:space-between"><span>${hm(t0)}</span><span>пунктир — ${label||'порог входа'} ${thr>0?'+':''}${NUM(thr)} %${F?` · точки — F, выше ${NUM(thrF)} %`:''}</span><span>${hm(t1)}</span></div>`;}
+    `${dots}<div class="spk-h">${SPK_H!=null?spkTip(SPK_H):''}</div></div>`+
+    `<div class="spk-r"><span class="spk-now ${cls(last[1])}" style="top:${spkY(last[1],lo,hi)}%" title="Последний раунд, ${hm(last[0])}">${spkPc(last[1])}</span></div></div>`+
+    `<div class="muted" style="font-size:12px;display:flex;justify-content:space-between;margin-left:52px;margin-right:64px"><span>${hm(t0)}</span><span>пунктир — ${label||'порог входа'} ${thr>0?'+':''}${NUM(thr)} %${F?` · точки — F, выше ${NUM(thrF)} %`:''}</span><span>${hm(t1)}</span></div>`+
+    `<div class="spk-k">Сейчас <b class="${cls(last[1])}">${spkPc(last[1])}</b> · максимум за окно <b class="${cls(hiV)}">${spkPc(hiV)}</b> в ${hm(hiP[0])}`+
+    (known?` · входы за окно: <span class="spk-d real"></span> реал <b>${nR}</b>${nR?` (${rR} ${plural(rR,'раунд','раунда','раундов')})`:''} · <span class="spk-d"></span> бумага ${SPK.dec} <b>${nP}</b>${nP?` (${rP} ${plural(rP,'раунд','раунда','раундов')})`:''}`:' · входы отмечаются после обновления бота')+
+    `<br><span class="muted">Синяя линия — самый высокий прогноз ИИ входа в каждом раунде (раунд каждую минуту): сколько % чистыми через 15 минут он ждёт от лучшей монеты. Точка — в этом раунде бот открыл сделку. Наведите мышь на график — покажет время, значение и монеты.${t1-t0<3.5*3600?` Линия начинается с ${hm(t0)}: после перезапуска бота история собирается заново.`:''}</span></div>`;}
 // owner 30.10: with the evaluator the versions show only what it takes on the check, held by the exit AI
 const evalCheck=r=>{const e=r.evaluator||{};return (e.kept?e.old:e.new)||null;};
 function evalCells(r,d){
@@ -691,7 +731,7 @@ function scalpEntry(s){
       ez?[`Проверка оценщика на ${th} ч`,ck&&ck.trades?`${ck.trades} ${plural(ck.trades,'сделка','сделки','сделок')} · ${pc(ck.deposit_pct)} депозита`:'—',`Сделки, которые взял бы оценщик в работе на часах, которых не видел, все версии вместе. Закрывает ИИ выхода. % от депозита счёта, после комиссий`]:[`Проверка ${dayW(rd)} на ${th} ч`,te.trades?`${te.trades} ${plural(te.trades,'сделка','сделки','сделок')} · ${pc(te.deposit_pct)} депозита`:(te.top100!=null?`сделок не было · лучшие 100: ${pc(te.top100)}`:'—'),`Модель, которая не видела этих часов, торгует их как бот: ${set.scalp_positions||10} мест, вход от порога, закрытие через 15 минут. % от депозита счёта (${NUM(100*(set.scalp_deposit_share||0.1))} % депозита на сделку, плечо ${set.scalp_leverage||5}x), после комиссий, без штрафов`],
       ['Обучение',`раз в ${everyText(set.scalp_train_every_s||3600)} <span class="muted">· и когда новая модель не прошла проверку</span>`,'Все версии учатся сразу; торговля во время обучения не останавливается'],
     ])+
-    `<div class="how"><h4>Лучший прогноз каждого раунда, последние 4 часа · ${ez?'все версии':`версия ${dayW(rd)}`}</h4>${ez?spark((sc.history||[]).map(h=>[h[0],h[2]]),set.scalp_eval_floor_pct,null,'от этой линии сигнал идёт к оценщику, вход решает он:'):spark(sc.history,thr,set.scalp_free_min_pred_pct)}</div>`+
+    `<div class="how"><h4>Лучший прогноз каждого раунда, последние 4 часа · ${ez?'все версии':`версия ${dayW(rd)}`}</h4>${ez?spark((sc.history||[]).map(h=>[h[0],h[2],h[3],h[4]]),set.scalp_eval_floor_pct,null,'от этой линии сигнал идёт к оценщику, вход решает он:','O'):spark((sc.history||[]).map(h=>[h[0],h[1],h[3],h[4]]),thr,set.scalp_free_min_pred_pct,null,'S')}</div>`+
     how('Как работает ИИ входа',[
       'Каждую минуту ИИ смотрит на 100 самых волатильных монет (в листинге не меньше 30 дней) и для каждой оценивает лонг и шорт.',
       `Оценка — чистый итог сделки через ${set.scalp_hold_min||15} минут после комиссий и проскальзывания. Стоп ${NUM(set.scalp_stop_atr15||2)} ATR(15м), от ${NUM(set.scalp_stop_min_pct||0.4)} до ${NUM(set.scalp_stop_max_pct||10)} % от цены${set.scalp_skip_stop_pct!=null?`; если стоп шире ${NUM(set.scalp_skip_stop_pct)} %, монету не берём`:''}.`,
