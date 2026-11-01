@@ -1537,3 +1537,51 @@ def test_rule_path_follows_the_live_rules_owner_1_11():
     t, x = flat(400)
     rp = scalp.rule_path(x, x, np.array([10]), 1.0, np.array([0.4]), old)
     assert rp['reason'][0] == 0 and rp['end'][0] == scalp.EXIT_MAX_MIN and rp['horizon'] == scalp.EXIT_MAX_MIN
+
+
+def test_fit_continues_the_working_model_owner_1_11(monkeypatch):
+    # owner 1.11 («год плюс дообучение»): the challenger = the working booster + scalp_fine_rounds trees on the new rows,
+    # so nothing learned before is forgotten; other feature names are refused; rows above max_rows are sampled
+    rng = np.random.default_rng(3)
+    m = rng.normal(size=(4000, 5)).astype(np.float32)
+    stop = rng.uniform(0.5, 3, 4000).astype(np.float32)
+    sides = [(np.arange(4000), 1.0), (np.arange(4000), -1.0)]
+    cols = np.array([0, 1, 3])
+    rows = scalp.TrainRows(m, stop, sides, cols)
+    y = m[np.r_[np.arange(4000), np.arange(4000)], 0] * rows.sign + rng.normal(size=8000)
+    names = ['a', 'b', 'd'] + scalp.ENTRY_EXTRA
+    monkeypatch.setattr(scalp, 'ROUNDS', 12)
+    monkeypatch.setattr(scalp, 'PARAMS', dict(scalp.PARAMS, min_data_in_leaf=20))
+    base = scalp.fit(rows, y, names)
+    assert base.num_trees() == 12
+    tuned = scalp.fit(rows, y, names, init_model=base, rounds=7, max_rows=3000, rng=rng)
+    assert tuned.num_trees() == 19 and list(tuned.feature_name()) == names
+    # the first 12 trees are the working model's own
+    assert tuned.model_to_string().split('Tree=12')[0].split('feature_importances')[0].count('Tree=') == 12
+    with pytest.raises(ValueError):
+        scalp.fit(rows, y, ['a', 'b', 'c'] + scalp.ENTRY_EXTRA, init_model=base, rounds=3)
+    s = Settings(scalp_fine_rounds=7, scalp_fine_rows=20_000)
+    kw = scalp.fine_tune(s, base, names)
+    assert kw == dict(init_model=base, rounds=7, max_rows=20_000)
+    assert scalp.fine_tune(s, None, names) is None
+    assert scalp.fine_tune(Settings(scalp_fine_tune=False), base, names) is None
+    assert scalp.fine_tune(s, base, ['m1_ret_1', 'b'] + scalp.ENTRY_EXTRA) is None   # a 1-minute-candle model counts as none
+    info = scalp.tuned_info(tuned, base, 'v3')
+    assert info == {'from': 'v3', 'trees': 19, 'base_trees': 12}
+
+
+def test_exit_fit_continues_the_working_exit_model_owner_1_11(monkeypatch):
+    rng = np.random.default_rng(4)
+    f = rng.normal(size=(3000, 6)).astype(np.float32)
+    state = rng.normal(size=(3000, len(scalp.EXIT_STATE))).astype(np.float32)
+    label = f[:, 0] * state[:, 0] + rng.normal(size=3000)
+    cards = dict(features=f, state=state, label=label, names=[f'f{i}' for i in range(6)])
+    monkeypatch.setattr(scalp, 'ROUNDS', 10)
+    monkeypatch.setattr(scalp, 'PARAMS', dict(scalp.PARAMS, min_data_in_leaf=20))
+    base, names = scalp.exit_fit(cards, np.random.default_rng(1))
+    tune = dict(init_model=base, rounds=5, max_rows=2000)
+    tuned, n2 = scalp.exit_fit(cards, np.random.default_rng(2), tune=tune, use=names)
+    assert n2 == names and tuned.num_trees() == 15
+    # a working model with a feature that is not computed any more: a new model from scratch
+    fresh, n3 = scalp.exit_fit(cards, np.random.default_rng(2), tune=tune, use=['gone', 'f1'] + scalp.EXIT_STATE)
+    assert fresh.num_trees() == 10 and 'gone' not in n3
