@@ -420,7 +420,7 @@ function renderSum(){
   const A=v&&v.accounts||{}, pk=v&&v.scalp&&v.scalp.pick||{}, rd=pk.days, mean=set.scalp_real_versions==='mean', evalReal=set.scalp_eval&&set.scalp_real_versions==='eval', only=R&&R.entry_days||0;
   const accRow=n=>{const a=A[n];if(!a)return '';const s=a.settings,all=a.all,used=all.trades*s.margin,dd=+n.slice(1);
     const real=evalReal?n[0]==='O'&&(!only||dd===only):rd===dd&&(n[0]===(mean?'F':'S')), also=evalReal&&!only;
-    return `<tr><td><b>${dayW(dd)}</b>${real?` <span class="tag real" title="${also?'Реал входит по сигналам этой версии тоже: реал берёт сигналы всех версий':'Реал входит по сигналам этой версии'}">${also?'и реал':'реал'}</span>`:''}<small>${s.max_positions} × ${num(s.margin,0)} USDT, ${num(s.leverage,0)}x · комиссии ${num(all.fees)} · фандинг ${num(all.funding,2)}</small></td>`+
+    return `<tr><td><b>${dayW(dd)}</b>${real?` <span class="tag real" title="${also?'Реал входит по сигналам этой версии тоже: реал берёт сигналы всех версий':'Реал входит по сигналам этой версии'}">${also?'и реал':'реал'}</span>`:''}<small>${a.since?`депозит ${num(a.start,0)} → <b>${num(a.deposit)}</b> USDT (${sgp((a.deposit/a.start-1)*100)}) с ${dtm(a.since)}, реинвест · `:`${s.max_positions} × ${num(s.margin,0)} USDT, `}${num(s.leverage,0)}x · комиссии ${num(all.fees)} · фандинг ${num(all.funding,2)}</small></td>`+
       `<td>${all.trades?sgn(all.pnl,''):'—'}</td><td>${used?sgp(all.pnl/used*100):'—'}</td><td>${all.trades||'—'}</td><td>${all.trades?Math.round(100*(all.wins||0)/all.trades)+' %':'—'}</td></tr>`;};
   const ds=(set.scalp_days||[]), grp=(t,k)=>ds.some(x=>A[k+x])?`<tr class="g"><td colspan="5">${t}</td></tr>`+ds.map(x=>accRow(k+x)).join(''):'';
   const p2=x=>(+x).toLocaleString('ru-RU',{maximumFractionDigits:2}), thr=x=>`${x>0?'+':''}${p2(x)} %`;
@@ -621,7 +621,7 @@ function rAi(t,closed){const d=t.decision||{};
   return `<td class="ai">${inn}<small>выход: ${out}</small></td>`;}
 const PH_RULE='Сверху — что открыло сделку: правило «Контр-пробой» (и оценка оценщика, если он есть). Снизу — как закрывается: стоп или время';
 const PH_AI='Сверху — версия ИИ входа, которая открыла сделку, и её цель. Снизу — цель ИИ выхода, которая ведёт сделку (у закрытой — которая вела её до закрытия). Наведите — подробнее';
-const RREASON={TAKE_BE:'тейк в безубыток (5-я минута)',MIN5:'5-я минута: глубоко против',LOCK:'стоп +0,07 %',SPIKE:'рывок',TIME_240:'240 минут',STOP:'стоп',EXCHANGE_CLOSE:'закрыта не ботом',BREAKEVEN:'безубыток',TRAIL:'трейлинг',AI_EXIT:'ИИ выхода',TAKE:'тейк',TIME:'лимит времени',MANUAL_CLOSE:'вашей кнопкой',MODEL_CHANGE:'смена модели',TIME_60:'60 минут',PROTECTION_FAILURE:'биржа не подтвердила стоп'};
+const RREASON={PLAN_RESET:'старт плана: старая сделка закрыта',TAKE_BE:'тейк в безубыток (5-я минута)',MIN5:'5-я минута: глубоко против',LOCK:'стоп +0,07 %',SPIKE:'рывок',TIME_240:'240 минут',STOP:'стоп',EXCHANGE_CLOSE:'закрыта не ботом',BREAKEVEN:'безубыток',TRAIL:'трейлинг',AI_EXIT:'ИИ выхода',TAKE:'тейк',TIME:'лимит времени',MANUAL_CLOSE:'вашей кнопкой',MODEL_CHANGE:'смена модели',TIME_60:'60 минут',PROTECTION_FAILURE:'биржа не подтвердила стоп'};
 const coin=s=>esc(String(s||'').replace(/USDT$/,''));
 const sideTag=s=>`<span class="tag ${s==='LONG'?'long':'short'}">${s==='LONG'?'лонг':'шорт'}</span>`;
 const px=v=>v==null?'—':(+v).toLocaleString('ru-RU',{maximumSignificantDigits:6});
