@@ -153,8 +153,9 @@ class Real:
 
     def managed_note(self):
         n = len(self.state['positions'])
-        return '; открытая сделка ведётся до закрытия (стоп на бирже, закрытие по времени)' if n == 1 else \
-            f'; открытые сделки ({n}) ведутся до закрытия (стоп на бирже, закрытие по времени)' if n else ''
+        how = '(стоп на бирже, лесенка защиты, ИИ выхода, предел времени)'
+        return f'; открытая сделка ведётся до закрытия {how}' if n == 1 else \
+            f'; открытые сделки ({n}) ведутся до закрытия {how}' if n else ''
 
     # ------------------------------------------------------------------ owner's controls
     def status(self):
@@ -1189,7 +1190,7 @@ class Real:
         if reason in ('STOP', 'TRAIL', 'AI_EXIT', 'EXCHANGE_CLOSE') and pnl < 0 and self.limits.stop_after_stop \
                 and (self.armed or self.store.get('entries_on')):
             self.disarm(protective=True)
-            how = {'STOP': 'стоп на бирже', 'TRAIL': 'стоп ИИ-трейлинга', 'AI_EXIT': 'выход ИИ'}.get(reason, 'закрыта не ботом')
+            how = {'STOP': 'стоп на бирже', 'TRAIL': 'трейлинг-стоп', 'AI_EXIT': 'выход ИИ'}.get(reason, 'закрыта не ботом')
             self.note = f'Остановлено после стопа: убыточная сделка {p["symbol"].removesuffix("USDT")} ({how}, {pnl:+.2f} USDT), ' \
                         'ваша настройка. Нажмите «Запустить», чтобы продолжить'
             self.store.event('REAL_STOPPED_AFTER_STOP', dict(symbol=p['symbol'], pnl=pnl, reason=reason))
