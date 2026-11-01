@@ -1792,6 +1792,8 @@ def run(settings=None, store=None, now=None, universe=None, fresh=None):
             and champ.get('eval_check') is not None and champ.get('exit_check') is not None):
         held_eval, held_exit = champ['eval_check'], ExitHold(tdata, champ['exit_check'], champ['meta']['exit_check_names'], settings,
                                                                   gate=champ.get('exit_gate_check'))
+    no_eval_thr = (settings.scalp_eval_floor_pct if settings.scalp_eval and (fresh or (champ or {}).get('eval_check') is None)
+                   else None)
     for i, d in enumerate(days_list):
         if fresh:
             train.progress('entry', 1 + i, n_entry, f'проверка годовой модели на последних {settings.scalp_test_hours} ч')
@@ -1804,7 +1806,10 @@ def run(settings=None, store=None, now=None, universe=None, fresh=None):
                 continue
             booster = fit(X, y, names)
             del X, y
-        res, trades_d, cand_d = entry_check(tdata, booster, names, test, settings)
+        # owner 1.11 (21:10 PC): with no working evaluator (the year model's start) the check trades are the candidates
+        # from scalp_eval_floor_pct (what the bot passes to the evaluator), not the old S threshold: the year model's
+        # predictions rarely reach -0.2 and with no check trades the evaluator was never trained
+        res, trades_d, cand_d = entry_check(tdata, booster, names, test, settings, threshold=no_eval_thr)
         checks[d] = (res, trades_d, cand_d)
         check_models[d] = (booster, names)
         report['variants'][d] = res
@@ -1818,7 +1823,7 @@ def run(settings=None, store=None, now=None, universe=None, fresh=None):
         c, old = champs.get(d), None
         if c is not None:
             try:
-                old = entry_check(tdata, c['check'], c['check_names'], test, settings)
+                old = entry_check(tdata, c['check'], c['check_names'], test, settings, threshold=no_eval_thr)
             except Exception:                 # a feature the champion needs is not computed any more: no champion
                 old = None
         minute = bool(c) and settings.scalp_champion_replace_minute and train.uses_minute_bars(c['check_names'])

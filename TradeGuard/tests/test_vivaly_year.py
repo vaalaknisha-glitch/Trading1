@@ -108,7 +108,11 @@ def test_year_model_goes_live_all_new(tmp_path, monkeypatch):
         assert r0b['version'] == 'v2' and r0b.get('year_entry') is None
         yr = scalp_year.run(s, store, now=now, universe=syms)
         (tmp_path / 'year_live_request').write_text('x')
-        r = scalp_year.go_live(s, store, now=now, universe=syms)
+        # owner 1.11 21:10 PC: the S threshold out of reach (like the year model at -0.2): the evaluator still learns,
+        # its check trades are the candidates from scalp_eval_floor_pct
+        r = scalp_year.go_live(s.model_copy(update=dict(scalp_min_pred_pct=50.0, scalp_eval_floor_pct=-1.0)), store, now=now,
+                               universe=syms)
+        assert r['test_exit'].get('trades') and r['evaluator'].get('new') is not None
         assert not (tmp_path / 'year_live_request').exists()               # asked once
         assert r.get('error') is None and r['version'] == 'v1' and r['year_entry'] == yr['model']
         assert r['champion'][1]['kept'] is False and r['exit_champion']['kept'] is False
