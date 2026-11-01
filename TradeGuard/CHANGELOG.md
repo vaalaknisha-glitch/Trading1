@@ -3,6 +3,12 @@
 Короткий список того, что менялось в TradeGuard и зачем. Новое сверху.
 Подробные выводы по стратегиям и решения лежат в `../PROJECT_CONTEXT.md`.
 
+## 2026-11-01 — Запись Bybit удалена: код и старые записи (PR #261)
+- Решение владельца 1.11 23:37 по ПК: «зачем мне Bybit записывается? Мы на Binance торгуем». Запись потока Bybit выключена ещё 30.10, бот её никогда не использовал.
+- Удалён код: `backend/flow_recorder`, `backend/market`, `backend/orderflow`, `backend/derivatives`, `Restart-Flow-Recorder.bat`, `scripts/install_flow_task.ps1`, `docs/FLOW_RECORDER.md`, тесты `test_flow_recorder.py`, `test_market.py`, `test_rest.py`; `Analyze-Book-Seconds.bat` (читал записи Bybit); исследования Bybit `_research/fetch_bybit_funding.py`, `rotation_funding_bybit.py`, `limit_fill_study.py`.
+- Сторож больше не чистит `data/flow`; `Install-Restart-Helper.bat` удаляет старую задачу Windows «TradeGuard-Flow-Recorder»; бекап без строк про Bybit. Тексты README, AGENTS, VIVALY, PROJECT_CONTEXT, `Vivaly BOT.bat`.
+- На ПК уже удалены (1.11 по просьбе владельца): `data/flow_keep` (6,7 ГБ), `data/flow`, `_research/bybit_funding`, `bybit_funding_pack.tgz`. Запись стакана Binance (`book_recorder`) и минутки бота не тронуты.
+
 ## 2026-11-01 — ИИ выхода учится на честно отобранных сделках (PR #258)
 - Найдено 1.11 проверкой обучения на подглядывание (О2): сделки, на которых учится ИИ выхода (и часть пула оценщика), отбирал действующий оценщик входа, обученный на этих же днях. Наверх попадали сделки, которые он «помнит» выигрышными, и ИИ выхода учился на слишком хороших сделках.
 - Теперь оценщик задаёт только количество сделок для ИИ выхода (сколько он пропускает, не меньше 1000), а какие именно — случайная выборка кандидатов от порога. Проверка 48 ч и правило чемпиона не меняются. Бумага и реал одинаково, торговая логика не меняется.
