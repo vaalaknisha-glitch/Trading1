@@ -44,7 +44,7 @@ RATE = 22050
 SOUNDS = {"bell": "Колокольчик", "chime": "Дзинь-дзинь", "coin": "Монетка", "up": "Три ноты вверх",
           "down": "Три ноты вниз", "beeps": "Три писка", "alarm": "Тревога (громко)", "gong": "Гонг"}
 EVENTS = {"real_entry": "Реальная сделка открыта", "real_exit": "Реальная сделка закрыта",
-          "paper_entry": "Виртуальная сделка прежнего сканера открыта", "paper_exit": "Виртуальная сделка прежнего сканера закрыта",
+          "paper_entry": "Бумажная сделка открыта", "paper_exit": "Бумажная сделка закрыта",
           "forward_bad": "ИИ в минусе на новых часах (проверка вперёд)"}
 DEFAULTS = {"enabled": True, "volume": 70, "repeat": 2,
             "events": {"real_entry": {"on": True, "sound": "bell"}, "real_exit": {"on": True, "sound": "coin"},
