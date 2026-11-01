@@ -1037,11 +1037,20 @@ def test_exit_oof_trades_learn_what_the_evaluator_passes():
         matrix = np.zeros((3, len(names)), np.float32)
         stop = np.ones(3, np.float32)
 
-    s = Settings()
+    s = Settings(scalp_eval_min_per_day=None)
     c = dict(row=np.arange(3), side=np.ones(3), pred=np.array([0.3, -0.2, -0.7]))
     Data.time, Data.symbol = np.array([60.0, 120.0, 180.0]), np.array(['A', 'B', 'C'])
     got = scalp.eval_trades(Data, {7: ({}, {}, c)}, Eval(), s)
     assert list(got['row']) == [0]                                                   # -0.2 not passed, -0.7 below the floor
+    # owner 2.11 (01:51 PC): with «30 trades a day» the check trades come from the picked threshold, so the exit AI and
+    # the evaluator get a check even when nothing passes the fixed one
+    c['pred'] = np.array([-0.3, -0.2, -0.7])
+    Data.time = np.array([60.0, 3600.0, 7200.0])                                     # one slot: an hour apart
+    s, picked = Settings(scalp_eval_min_per_day=1.0, scalp_test_hours=48), {}
+    got = scalp.eval_trades(Data, {7: ({}, {}, c)}, Eval(), s, picked=picked)
+    assert sorted(got['row'].tolist()) == [0, 1] and picked['need'] == 2 and picked['value'] < -0.3
+    assert picked['source'] == 'check_trades'
+    assert len(scalp.eval_trades(Data, {7: ({}, {}, c)}, Eval(), Settings(scalp_eval_min_per_day=None))['row']) == 0
 
 
 def test_exit_gate_rows_and_champion():
