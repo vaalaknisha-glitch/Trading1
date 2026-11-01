@@ -3,7 +3,7 @@
 Короткий список того, что менялось в TradeGuard и зачем. Новое сверху.
 Подробные выводы по стратегиям и решения лежат в `../PROJECT_CONTEXT.md`.
 
-## 2026-11-01 — Запись Bybit удалена: код и старые записи (PR #NNN)
+## 2026-11-01 — Запись Bybit удалена: код и старые записи (PR #261)
 - Решение владельца 1.11 23:37 по ПК: «зачем мне Bybit записывается? Мы на Binance торгуем». Запись потока Bybit выключена ещё 30.10, бот её никогда не использовал.
 - Удалён код: `backend/flow_recorder`, `backend/market`, `backend/orderflow`, `backend/derivatives`, `Restart-Flow-Recorder.bat`, `scripts/install_flow_task.ps1`, `docs/FLOW_RECORDER.md`, тесты `test_flow_recorder.py`, `test_market.py`, `test_rest.py`; `Analyze-Book-Seconds.bat` (читал записи Bybit); исследования Bybit `_research/fetch_bybit_funding.py`, `rotation_funding_bybit.py`, `limit_fill_study.py`.
 - Сторож больше не чистит `data/flow`; `Install-Restart-Helper.bat` удаляет старую задачу Windows «TradeGuard-Flow-Recorder»; бекап без строк про Bybit. Тексты README, AGENTS, VIVALY, PROJECT_CONTEXT, `Vivaly BOT.bat`.
