@@ -73,6 +73,9 @@ class RealSettings(BaseModel):
     active_bots: int = Field(1, ge=1, le=10, strict=True)
     margin_mode: Literal['ISOLATED', 'CROSSED'] = 'ISOLATED'
     stop_after_stop: bool = Field(False, strict=True)
+    # owner 1.11: which «Контр-пробой» variant real follows: 'base' = every signal (like paper K), 'spike' = only signals
+    # with the run before the entry (like paper K2, Settings.contra_min_spike_pct)
+    entry_variant: Literal['base', 'spike'] = 'base'
 
 
 class Real:

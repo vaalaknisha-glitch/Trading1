@@ -139,6 +139,29 @@ def sides(x, atr28, thr, settings: Settings):
     return side
 
 
+def title2(settings: Settings):
+    """The name of the filtered variant (paper K2, real «с фильтром»): «Контр-пробой +1,8»."""
+    return f'{TITLE} +{settings.contra_min_spike_pct:g}'.replace('.', ',')
+
+
+def spike_pct(x, at, side, minutes):
+    """How far the price ran in the breakout's direction (against the trade) over the last `minutes` minutes up to the close
+    of minute `at`, in % (NaN when unknown): -side * (close[at] / close[at - minutes] - 1)."""
+    at, side = np.asarray(at, np.int64), np.asarray(side, np.float64)
+    c = x[:, C['close']]
+    prev = np.where(at - minutes >= 0, c[np.maximum(at - minutes, 0)], np.nan)
+    with np.errstate(invalid='ignore', divide='ignore'):
+        return 100 * -side * (c[at] / prev - 1)
+
+
+def spike_ok(x, at, side, settings: Settings):
+    """The spike filter (owner 1.11): the run of contra_spike_min minutes must be >= contra_min_spike_pct % (0 = off)."""
+    if settings.contra_min_spike_pct <= 0:
+        return np.ones(len(at), bool)
+    sp = spike_pct(x, at, side, settings.contra_spike_min)
+    return np.isfinite(sp) & (sp >= settings.contra_min_spike_pct)
+
+
 def dedupe(idx, side, every):
     """One signal per `every` minutes: the first of a run (a coin's explosion lasts several minutes)."""
     keep, last = [], -10 ** 9
@@ -267,7 +290,8 @@ def scan(t, x, settings: Settings, btc=None, thr=None, mask=None):
         side = np.where(mask, side, 0)
     idx = np.flatnonzero(side)
     at = dedupe(idx, side[idx], settings.contra_dedupe_min)
-    return dict(at=at, side=side[at], feats=context(x, at, side[at], atr28, thr, btc), thr=thr)
+    return dict(at=at, side=side[at], feats=context(x, at, side[at], atr28, thr, btc), thr=thr,
+                spike=spike_pct(x, at, side[at], settings.contra_spike_min))   # K2 / real «с фильтром»: spike_ok()
 
 
 def btc_on_grid(store: BarStore, t, start, end):
@@ -550,8 +574,10 @@ class Live:
             btc = btc()
         feats = context(x, [i], [side], atr28, thr, btc)[0]
         self.last_signal[sym] = last
+        spike = float(spike_pct(x, [i], [side], s.contra_spike_min)[0])   # the run before the entry (K2 / real «с фильтром»)
         return dict(symbol=sym, t=last, side='LONG' if side > 0 else 'SHORT', feats=feats, thr=thr, atr28_pct=atr,
-                    filters=filter_values(feats), level=self.level_name())
+                    spike_pct=spike, spike_ok=bool(spike_ok(x, [i], [side], s)[0]), filters=filter_values(feats),
+                    level=self.level_name())
 
     # -- the filter ladder
     def level_name(self):
@@ -583,20 +609,26 @@ class Live:
         self.store.set('contra_ladder', self.ladder)
 
     # -- bookkeeping for the page
-    def note(self, sig, taken, why, pred):
+    def note(self, sig, taken, why, pred, taken2=False, why2=None):
         day = time.strftime('%Y-%m-%d', time.localtime(sig['t']))
         if self.today.get('day') != day:
-            self.today = dict(signals=0, taken=0, day=day)
+            self.today = dict(signals=0, taken=0, taken2=0, day=day)
         self.today['signals'] += 1
         self.today['taken'] += bool(taken)
+        self.today['taken2'] = self.today.get('taken2', 0) + bool(taken2)
+        sp = sig.get('spike_pct')
         self.recent = (self.recent + [dict(t=sig['t'], symbol=sig['symbol'], side=sig['side'], taken=bool(taken), why=why,
+                                           taken2=bool(taken2), why2=why2,
+                                           spike_pct=None if sp is None or not np.isfinite(sp) else round(float(sp), 3),
                                            eval_pct=None if pred is None or not np.isfinite(pred) else round(float(pred), 3),
                                            level=sig['level'], atr28_pct=round(sig['atr28_pct'] * 100, 3), **sig['filters'])])[-300:]
         self.store.set('contra_recent', self.recent)
 
     def status(self):
         m = self.model
-        return dict(title=TITLE, target=TARGET, level=self.level_name(), level_title=LEVEL_TITLE[self.level_name()],
+        return dict(title=TITLE, title2=title2(self.settings), spike_min_pct=self.settings.contra_min_spike_pct,
+                    spike_min=self.settings.contra_spike_min,
+                    target=TARGET, level=self.level_name(), level_title=LEVEL_TITLE[self.level_name()],
                     levels=[dict(key=k, title=LEVEL_TITLE[k]) for k in LEVELS], ladder=self.ladder, today=self.today,
                     recent=self.recent[-120:], evaluator=None if not m else dict(version=m['version'], since=m['since'],
                                                                               trained=m['trained'], rows=m['rows']),
