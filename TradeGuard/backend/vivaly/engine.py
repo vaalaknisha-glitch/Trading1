@@ -21,6 +21,7 @@ PAUSE = HOME / 'pause.flag'
 # owner 30.10 22:34 PC: the panel button «Пауза обучения» pauses ONLY the training; paper and real keep trading on the
 # working models. The flag survives a restart; «Продолжить обучение» deletes it.
 TRAIN_PAUSE = HOME / 'train_pause.flag'
+TRAIN_NOW = HOME / 'train_now.flag'         # owner 2.11 01:18 PC: «Обучить сейчас» on the panel: the next hourly training at once
 
 MINUTE = 60
 
@@ -1709,6 +1710,8 @@ class Engine:
                 # an older report's next_every_s 1800 is ignored)
                 every = self.train_every()
                 due = not self.training['last_start'] or time.time() - self.training['last_start'] >= every
+                self.training['requested'] = TRAIN_NOW.exists()     # owner 2.11: «Обучить сейчас» asked, not started yet
+                due = due or self.training['requested']
                 # long variants (60 ... 360 days): every settings.long_every_s (12 h), and as soon as another 30 days of history are loaded
                 # for 90 % of the coins (one attempt per 6 h at most)
                 last_long = train.long_report()
@@ -1746,6 +1749,9 @@ class Engine:
                         log.close()     # 30.10: the trainer has its own copy; this one stayed open, one per training
                     if not year_due:      # the year model's start is a training too: the next hourly one an hour later
                         self.training['long_last_start' if long_due else 'last_start'] = time.time()
+                    if not (year_due or live_due or long_due):
+                        TRAIN_NOW.unlink(missing_ok=True)       # owner 2.11: the asked training is this one
+                        self.training['requested'] = False
                     self.training['kind'] = 'year' if year_due else 'long' if long_due else self.train_kind()
                 if train.LONG_REPORT.exists():
                     self.training['long_report'] = json.loads(train.LONG_REPORT.read_text(encoding='utf8'))
@@ -1795,6 +1801,19 @@ class Engine:
         self.training['train_paused'] = on
         self.training['train_paused_since'] = time.time() if on else None
         return dict(train_paused=on, stopped=stopped, outside=bool(self.training.get('outside')))
+
+    def train_now(self):
+        """Owner 2.11 (01:18 PC): «Обучить сейчас» in the panel: the hourly training starts within half a minute (the flag
+        TRAIN_NOW, read by trainer_loop) instead of waiting for its hour; one already running or the training pause is
+        left as it is. Returns what the page shows."""
+        if self.training.get('running'):
+            return dict(requested=False, running=True, note='обучение уже идёт')
+        if self.training.get('train_paused') or self.training.get('paused'):
+            return dict(requested=False, paused=True, note='обучение на паузе: сначала снимите паузу')
+        TRAIN_NOW.write_text(time.strftime('%Y-%m-%d %H:%M:%S'), encoding='utf8')
+        self.training['requested'] = True
+        self.store.event('TRAIN_REQUESTED', dict(at=time.time()))
+        return dict(requested=True, running=False, note='обучение начнётся в течение минуты')
 
     async def universe_loop(self):
         reuse = True

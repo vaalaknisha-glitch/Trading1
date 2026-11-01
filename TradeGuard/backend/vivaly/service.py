@@ -209,6 +209,15 @@ async def training_pause(body: TrainPauseBody, request: Request):
     return JSONResponse(safe(dict(ok=True, **result)))
 
 
+@app.post('/api/training/now')
+async def training_now(request: Request):
+    # owner 2.11 01:18 PC: «Обучить сейчас» — the hourly training starts at once (engine.train_now)
+    if not request.headers.get('content-type', '').startswith('application/json'):
+        return JSONResponse(dict(ok=False, error='JSON_REQUIRED'), status_code=409)
+    result = await asyncio.to_thread(engine.train_now)
+    return JSONResponse(safe(dict(ok=True, **result)))
+
+
 @app.get('/', response_class=HTMLResponse)
 async def page():
     return (Path(__file__).parent / 'page.html').read_text(encoding='utf8')
