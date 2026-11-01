@@ -416,7 +416,7 @@ function renderSum(){
     tile(tg.enabled?!tg.last_error:null,'Telegram',tg.enabled?(tg.last_error?'ошибка отправки':'отправляет'):'выключен','Закрытые реальные сделки уходят в группу'),
     tile(sndOn?!snd.play_error:null,'Звук',sndOn?(snd.play_error?'ошибка':'включён'):'выключен','Звук на компьютере при входе и выходе из сделки'),
     // owner 1.11: per-second order book recorder (research), reported by the watchdog as health.book
-    ...(h.book!=null?[tile(h.book==='ok'||/started/.test(h.book),'Запись стакана',h.book==='ok'?'пишет':/started/.test(h.book)?'запущена':'не идёт','Стакан 100 монет раз в секунду в data\\vivaly\\book, только для исследования; сторож поднимает запись, если она упала')]:[]),
+    ...(h.book!=null?[tile(h.book==='ok'||/started/.test(h.book),'Запись стакана',h.book==='ok'?'пишет':/started/.test(h.book)?'запущена':/ВНИМАНИЕ/.test(h.book)?'есть сбой':'не идёт',(/ВНИМАНИЕ/.test(h.book)?h.book.replace('ВНИМАНИЕ: ','')+'. ':'')+'Стакан 100 монет раз в секунду в data\\vivaly\\book, только для исследования; сторож поднимает запись, если она упала или зависла')]:[]),
   ].join('');
   $('#sumAiGo').dataset.go='aiin'; $('#sumAiH').textContent=C?'Стратегия «Контр-пробой»':'ИИ и обучение'; $('#sumSetH').textContent=C?'Параметры правила':'Настройки сканера';
   if(C){renderSumContra(v,R,set,C);renderSumReal(R);trPauseBtn(v.training||{});return;}

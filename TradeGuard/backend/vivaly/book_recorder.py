@@ -10,6 +10,12 @@ trade count of that second, the last trade price and the age of the book. The re
 The coin list is the bot's `universe.json` (re-read every 10 minutes). The watchdog (scripts/restart_helper.py) keeps the
 process alive through `recorder.lock`; `status.json` next to the data shows what is going on. Nothing here is used by
 the trading bot; the owner's research reads the files later. Recording stops by itself under DISK_MIN_GB free.
+
+Safeguards (1.11 evening check): a file cut in the middle of a row (power cut, process killed while writing) is cut back
+to whole rows before the next append, so later rows of that day stay readable; days left uncompressed because the recorder
+was not running at midnight are gzipped at the next start; an existing .gz is never overwritten (a second part gets its
+own name); the process ends itself when nothing was written for STALL_EXIT_S (hung connections), and the watchdog starts
+it again.
 """
 import asyncio
 import gzip
@@ -35,6 +41,7 @@ UNIVERSE_EVERY_S = 600
 FLUSH_EVERY_S = 10
 STATUS_EVERY_S = 10
 DISK_MIN_GB = 20
+STALL_EXIT_S = 600               # no row written this long (coins known, disk ok): exit, the watchdog starts a new process
 WS_URLS = ['wss://fstream.binance.com/stream', 'wss://fstream.binance.com/market/stream']
 
 
@@ -61,11 +68,21 @@ def read(path):
     return np.frombuffer(raw[:len(raw) - len(raw) % DTYPE.itemsize], dtype=DTYPE)
 
 
+def free_gz(f):
+    """The .gz name for `f` that does not overwrite an earlier one: <day>.f32.gz, else <day>.2.f32.gz, ..."""
+    gz = f.with_suffix('.f32.gz')
+    k = 2
+    while gz.exists():
+        gz = f.with_name(f'{f.stem}.{k}.f32.gz')
+        k += 1
+    return gz
+
+
 def compress_day(day, log=None):
     """Gzips every coin file of `day` (yesterday's at day change); a file is replaced only after its .gz is complete."""
     n = 0
     for f in sorted(OUT.glob(f'*/{day}.f32')):
-        gz = f.with_suffix('.f32.gz')
+        gz = free_gz(f)
         try:
             with f.open('rb') as src, gzip.open(gz.with_suffix('.tmp'), 'wb', compresslevel=6) as dst:
                 shutil.copyfileobj(src, dst)
@@ -76,6 +93,28 @@ def compress_day(day, log=None):
             if log:
                 log(f'compress {f.name}: {exc}')
     return n
+
+
+def compress_old(today, log=None):
+    """Gzips the plain files of every day before `today` (the recorder was not running at that midnight)."""
+    days = sorted({f.stem for f in OUT.glob('*/*.f32') if f.stem < today})
+    return {d: compress_day(d, log) for d in days}
+
+
+def whole_rows(path, log=None):
+    """Cuts a file back to whole rows (a crash in the middle of a write left a part of a row): without it every row
+    appended after it would be read shifted. Returns the bytes cut."""
+    try:
+        size = path.stat().st_size
+    except OSError:
+        return 0
+    extra = size % DTYPE.itemsize
+    if extra:
+        with path.open('r+b') as f:
+            f.truncate(size - extra)
+        if log:
+            log(f'{path.parent.name}/{path.name}: cut {extra} bytes of a half-written row')
+    return extra
 
 
 class Lock:
@@ -165,8 +204,9 @@ class Sampler:
 
 class Writer:
     """Buffers rows per coin and appends them to the day files every FLUSH_EVERY_S seconds."""
-    def __init__(self, out=OUT):
+    def __init__(self, out=OUT, log=None):
         self.out, self.buffer, self.last_flush, self.written = out, {}, time.time(), 0
+        self.log, self.checked = log, set()
 
     def add(self, symbol, row):
         self.buffer.setdefault((symbol, day_of(row['t'])), []).append(row)
@@ -178,6 +218,9 @@ class Writer:
         for (symbol, day), rows in list(self.buffer.items()):
             path = self.out / symbol / f'{day}.f32'
             path.parent.mkdir(parents=True, exist_ok=True)
+            if path not in self.checked:          # first append of this process to the file
+                whole_rows(path, self.log)
+                self.checked.add(path)
             with path.open('ab') as f:
                 f.write(np.array(rows, DTYPE).tobytes())
             n += len(rows)
@@ -189,8 +232,9 @@ class Writer:
 
 class Recorder:
     def __init__(self):
-        self.sampler, self.writer = Sampler(), Writer()
-        self.symbols, self.symbols_at = [], 0.0
+        self.sampler, self.writer = Sampler(), Writer(log=self.log)
+        self.symbols, self.symbols_at, self.last_t = [], 0.0, 0.0
+        self.progress_at = time.time()     # last time rows were written (or nothing was expected)
         self.ws_state, self.errors, self.changed = {}, {}, {}
         self.started, self.paused = time.time(), None
         self.day = day_of(time.time())
@@ -283,6 +327,9 @@ class Recorder:
             now = time.time()
             await asyncio.sleep(1 - (now % 1))
             t = float(int(time.time()))
+            if t <= self.last_t:            # woke a hair early: this second is done already
+                continue
+            self.last_t = t
             self.refresh_symbols()
             if self.disk_low():
                 self.sampler.flow.clear()
@@ -291,13 +338,27 @@ class Recorder:
                 r = self.sampler.row(s, t)
                 if r is not None:
                     self.writer.add(s, r)
-            self.writer.flush()
+            if self.writer.flush() or not self.symbols:
+                self.progress_at = time.time()
             day = day_of(t)
             if day != self.day:
                 old, self.day = self.day, day
                 self.writer.flush(force=True)
                 threading.Thread(target=lambda: self.log(f'compressed {old}: {compress_day(old, self.log)} files'),
                                  daemon=True).start()
+
+    def stall_guard(self):
+        """A thread (it works even when the event loop hangs): nothing written for STALL_EXIT_S while coins are known and
+        the disk is fine -> the process ends; the watchdog sees the free lock and starts a new one within 2 minutes."""
+        while True:
+            time.sleep(30)
+            if self.paused:
+                self.progress_at = time.time()
+                continue
+            idle = time.time() - self.progress_at
+            if idle > STALL_EXIT_S:
+                self.log(f'stalled: nothing written for {idle:.0f} s (ws {self.ws_state}), exiting for a fresh start')
+                os._exit(3)
 
     def disk_low(self):
         free = shutil.disk_usage(OUT).free / 1e9
@@ -318,7 +379,8 @@ class Recorder:
             rate = {k: round((c[k] - last[k]) / STATUS_EVERY_S, 1) for k in c}
             last = c
             fresh = sum(1 for s in self.symbols if (b := self.sampler.book.get(s)) and time.time() - b[0] <= BOOK_STALE_S)
-            status = dict(t=time.time(), started=self.started, coins=len(self.symbols), fresh_books=fresh,
+            status = dict(t=time.time(), started=self.started, pid=os.getpid(), coins=len(self.symbols), fresh_books=fresh,
+                          last_write=self.progress_at,
                           per_second=rate, totals=c, written=self.writer.written, ws=dict(self.ws_state),
                           errors=dict(self.errors), paused=self.paused, day=self.day,
                           disk_free_gb=round(shutil.disk_usage(OUT).free / 1e9, 1))
@@ -334,6 +396,10 @@ class Recorder:
         parts = max(1, -(-max(len(self.symbols), 1) // STREAMS_PER_CONNECTION) + 1)   # one spare for list growth
         tasks = [self.stream(kind, part) for kind in ('depth', 'trades') for part in range(parts)]
         self.log(f'start: {len(self.symbols)} coins, {len(tasks)} connections')
+        today = self.day
+        threading.Thread(target=lambda: [self.log(f'compressed {d} (left from before the start): {n} files')
+                                         for d, n in compress_old(today, self.log).items()], daemon=True).start()
+        threading.Thread(target=self.stall_guard, daemon=True).start()
         await asyncio.gather(*tasks, self.sample_loop(), self.status_loop())
 
 
