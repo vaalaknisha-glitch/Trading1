@@ -316,6 +316,14 @@ class Settings(BaseModel):
     scalp_funding_skip_s: int | None = Field(180, ge=1)
     scalp_anomaly_atr: float | None = Field(1.5, gt=0)
     scalp_anomaly_min: int = Field(5, ge=1)
+    # Owner 1.11 plan stage 1c: limit orders, paper and real alike (maker fee, no slippage on a limit fill). Entry: a limit at
+    # the best price of our side (bid of a long, ask of a short) living scalp_limit_entry_s; not filled -> missed (counted,
+    # and followed for scalp_miss_follow_min minutes: «a good miss» reached the take a market entry would have had).
+    # Take: a resting limit at the take (paper: filled once the price trades past it). False = at market as in stage 1b.
+    scalp_limit_entry: bool = True
+    scalp_limit_entry_s: int = Field(60, ge=5)
+    scalp_miss_follow_min: int = Field(15, ge=1)
+    scalp_limit_take: bool = True
     # Owner 31.10 (01:45 PC): the held loss in the exit AI's label grows with its size, in % of the price: below 1 % x1, from
     # 1 % x2, from 3 % x3, from 4 % x4 (was a flat x1 since 29.10: the exit AI held trades from +17 % of margin to the stop; a
     # flat x2 before that closed too early). Settings, so that a replay can try other values (paper and real: one exit AI).

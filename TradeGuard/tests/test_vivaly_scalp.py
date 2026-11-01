@@ -1347,7 +1347,7 @@ def test_ladder_take_and_protection_owner_1_11():
     p['stop'] = level
     assert ladder.update(p, 99.8, s, 1) == (None, None)                                             # never looser
     p['best'] = 99.0          # +1 % = take before the 2nd step (0.28 + 1 = 1.28 %)
-    assert ladder.update(p, 99.0, s, 2) == ('TAKE', None)
+    assert ladder.update(p, 98.99, s, 2) == ('TAKE', None)      # a limit take fills once the price trades past it
     wide = Settings(scalp_take_steps=1.5, scalp_trail_steps=1.0)                                     # take 3 %, trail 2 %
     q = ladder.setup(dict(side='LONG', entry=100.0, stop_pct=4.0, stop=96.0, best=100.0), wide)
     q['best'] = 101.281                                                                              # 0.28 + 0.5 step
@@ -1363,14 +1363,14 @@ def test_ladder_take_and_protection_owner_1_11():
     q['stop'], q['best'] = level, 102.6
     assert ladder.update(q, 102.6, s, 105) == (None, None)                                           # trailing: every 15 s
     r = ladder.setup(dict(side='LONG', entry=100.0, stop_pct=4.0, stop=96.0, best=100.0, take_be=True), s)
-    assert ladder.update(r, 100.1, s, 0) == (None, None)
+    assert ladder.update(r, 100.05, s, 0) == (None, None)
     assert ladder.update(r, ladder.net_price(r, 0.02, s) + 1e-6, s, 0)[0] == 'TAKE_BE'
 
 
 @pytest.mark.new_defaults
 def test_paper_take_ladder_and_minute_5_owner_1_11(tmp_path):
     from backend.vivaly.paper import Paper, Store
-    s = Settings()
+    s = Settings(scalp_limit_entry=False, scalp_limit_take=False)     # stage 1b: at market
     paper = Paper(Store(tmp_path / 'p.sqlite'), s)
     import time
     T = time.time() + 10
@@ -1419,3 +1419,35 @@ def test_minute_5_rule_and_entry_filters_owner_1_11(tmp_path):
     keep = e.scalp_filters(coins, names, matrix, atr, info)
     assert list(keep) == [True, False, False, False, False]
     assert info['filtered'] == dict(leverage=1, volume=1, funding=1, anomaly=1)
+
+
+@pytest.mark.new_defaults
+def test_paper_limit_entry_and_take_owner_1_11(tmp_path):
+    """Owner 1.11 plan stage 1c: paper's limit entry at the bid (long) waits 60 s and fills once the price trades at it (maker
+    fee, no slippage); the take is a limit too: filled at its price once the price trades past it. A miss is followed as a
+    market entry: a good miss reached that entry's take."""
+    import time
+    from backend.vivaly import limits
+    from backend.vivaly.paper import Paper, Store
+    s = Settings()
+    store = Store(tmp_path / 'p.sqlite')
+    paper = Paper(store, s)
+    paper.misses = limits.Misses(store, s)
+    T = time.time() + 10
+    dec = dict(target='scalp15', t=T)
+    p = paper.open('O7', 'XUSDT', 'LONG', 99.99, 100.0, 4.0, T, dec)
+    assert p['pending'] and p['entry'] == 99.99 and p['fee_in'] == s.maker_fee
+    assert paper.tick('XUSDT', 99.99, 100.0, T + 1) == [] and p['pending']             # nobody sold to us yet
+    assert paper.tick('XUSDT', 99.98, 99.99, T + 2) == [] and not p['pending']         # the ask came down to our bid
+    take = 99.99 * 1.01
+    assert paper.tick('XUSDT', take, take + 0.01, T + 3) == []                         # at the take: not yet past it
+    (t,) = paper.tick('XUSDT', take + 0.01, take + 0.02, T + 4)
+    assert t['reason'] == 'TAKE' and t['exit'] == pytest.approx(take)
+    assert t['fees'] == pytest.approx((99.99 + take) * t['qty'] * s.maker_fee)
+    assert paper.misses.stats['O7']['filled'] == 1
+    p = paper.open('O7', 'XUSDT', 'LONG', 99.99, 100.0, 4.0, T + 5, dec)                # missed: the price ran away
+    assert paper.tick('XUSDT', 101.5, 101.51, T + 20) == [] and p['pending']
+    paper.misses.quote('XUSDT', 101.5, 101.51, T + 20)                                  # the engine passes every quote
+    assert paper.tick('XUSDT', 101.5, 101.51, T + 66) == [] and 'XUSDT' not in paper.positions['O7']
+    st = paper.misses.stats['O7']
+    assert st['missed'] == 1 and st['good'] == 1 and st['good_pct'] > 0               # a market entry would have taken 1 %

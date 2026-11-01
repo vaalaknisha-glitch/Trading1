@@ -10,7 +10,7 @@ OLD = dict(pause_after_close_s=900, scalp_real_entry_days=30, scalp_positions=10
            scalp_exit_eval=True, scalp_time_limit_min=240,
            # stage 1b (ladder.py, engine.scalp_filters, engine.min5_rule): off for the old rules
            scalp_take_min_pct=None, scalp_min5_min=None, scalp_need_leverage=None, scalp_min_volume_x=None,
-           scalp_funding_skip_s=None, scalp_anomaly_atr=None)
+           scalp_funding_skip_s=None, scalp_anomaly_atr=None, scalp_limit_entry=False, scalp_limit_take=False)
 
 
 @contextmanager
