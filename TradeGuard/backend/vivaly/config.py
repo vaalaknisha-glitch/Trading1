@@ -271,7 +271,7 @@ class Settings(BaseModel):
     # scalp_champion_deposit_step % of deposit more in total and in both halves of the check; a working one below that many
     # trades counts as none.
     scalp_eval: bool = True
-    scalp_eval_floor_pct: float = -0.49                # owner 1.11 19:12 PC: -0.49 (quiet market, no candidates at -0.4); 17:05 PC -0.4 (was -0.6)
+    scalp_eval_floor_pct: float = -0.7                 # owner 1.11 20:07 PC: -0.7 (more trades for the evaluator); 19:12 PC: -0.49 (quiet market, no candidates at -0.4); 17:05 PC -0.4 (was -0.6)
     scalp_eval_min_pct: float = 0.0
     scalp_eval_deposit: float = Field(100.0, gt=0)     # owner 1.11: 100 USDT, easy to count (was 500)
     scalp_eval_min_trades: int = Field(20, ge=1)
