@@ -14,6 +14,9 @@ Watchdog (owner's decision 15.10.2026), every 2 minutes; writes data/control/hea
     training is off on purpose: shown as «пауза», no warning (30.10.2026).
   - Bybit flow recorder: switched off by the owner 30.10.2026 (the bot never used it), so the watchdog no longer starts it;
     Install-Restart-Helper.bat disables its Windows task. Old recordings go away by themselves after FLOW_KEEP_DAYS.
+  - per-second order book recorder (owner 1.11.2026): not running -> started; running -> its status.json must be
+    fresh (rows written in the last 5 min, fresh books for 80 % of the coins), else a warning in health.json. A recorder
+    with nothing written for 10 min ends itself, so the next check starts it again.
   - at most 3 automatic starts per service per hour.
   - free disk space < 30 GB -> log line.
   - once a day after 04:00 -> scripts/backup_project.py (zip without large databases, last 5 kept)
@@ -119,6 +122,29 @@ SERVICES: dict[str, tuple[Path, str, str]] = {  # name: (lock file held by the r
     "book": (ROOT / "data" / "vivaly" / "book" / "recorder.lock", "TradeGuard-Book-Recorder", "backend.vivaly.book_recorder"),
 }
 # The Bybit flow recorder ("flow") was here; owner 30.10.2026: switched off, it is not used by the bot.
+BOOK_STATUS = ROOT / "data" / "vivaly" / "book" / "status.json"
+BOOK_STALE_S = 300           # the recorder rewrites status.json every 10 s and writes rows every 10 s
+
+
+def book_state(now: float | None = None) -> str:
+    """«ok» or a warning from the recorder's own status.json (1.11 evening: a running process is not yet a recording)."""
+    now = time.time() if now is None else now
+    try:
+        st = json.loads(BOOK_STATUS.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "ВНИМАНИЕ: запись стакана запущена, но нет её отчёта status.json"
+    if st.get("paused"):
+        return f"ВНИМАНИЕ: запись стакана на паузе, мало места на диске ({st.get('disk_free_gb')} ГБ)"
+    age = now - float(st.get("t") or 0)
+    if age > BOOK_STALE_S:
+        return f"ВНИМАНИЕ: запись стакана не обновляла отчёт {age / 60:.0f} мин (зависла?)"
+    idle = now - float(st.get("last_write") or st.get("t") or 0)
+    if idle > BOOK_STALE_S:
+        return f"ВНИМАНИЕ: запись стакана ничего не пишет {idle / 60:.0f} мин (нет связи с биржей?)"
+    coins, fresh = int(st.get("coins") or 0), int(st.get("fresh_books") or 0)
+    if coins and fresh < coins * 0.8:
+        return f"ВНИМАНИЕ: свежий стакан только у {fresh} из {coins} монет"
+    return "ok"
 
 
 def lock_free(path: Path) -> bool:
@@ -263,7 +289,7 @@ class Watchdog:
     def service(self, name: str) -> None:
         lock, task, module = SERVICES[name]
         if not lock_free(lock):
-            self.note(name, "ok")
+            self.note(name, book_state() if name == "book" else "ok")
             return
         if not self.may_start(name):
             return
