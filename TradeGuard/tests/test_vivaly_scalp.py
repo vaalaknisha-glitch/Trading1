@@ -1346,8 +1346,11 @@ def test_ladder_take_and_protection_owner_1_11():
     assert reason is None and np.isclose(ladder.net_pct(p, level, s), 0.02) and p['rung'] == 1
     p['stop'] = level
     assert ladder.update(p, 99.8, s, 1) == (None, None)                                             # never looser
-    p['best'] = 99.0          # +1 % = take before the 2nd step (0.28 + 1 = 1.28 %)
-    assert ladder.update(p, 98.99, s, 2) == ('TAKE', None)      # a limit take fills once the price trades past it
+    p['best'] = 99.0          # +1 %: owner 1.11 21:41 PC, a ladder trade has no take (it used to close here, before the
+    assert ladder.update(p, 98.99, s, 2) == (None, None) and not ladder.has_take(p)      # 2nd step at 0.28 + 1 = 1.28 %)
+    p['best'] = 98.7          # +1.3 %: past the 2nd step, the stop locks +0.07 % or trails
+    reason, level = ladder.update(p, 98.7, s, 3)
+    assert reason is None and p['rung'] >= 2 and ladder.net_pct(p, level, s) >= 0.07 - 1e-9
     wide = Settings(scalp_take_steps=1.5, scalp_trail_steps=1.0)                                     # take 3 %, trail 2 %
     q = ladder.setup(dict(side='LONG', entry=100.0, stop_pct=4.0, stop=96.0, best=100.0), wide)
     q['best'] = 101.281                                                                              # 0.28 + 0.5 step
@@ -1383,8 +1386,14 @@ def test_paper_take_ladder_and_minute_5_owner_1_11(tmp_path):
     assert got and got[0]['reason'] == 'BREAKEVEN' and got[0]['pnl'] > 0
     assert paper.margin('O7') > 100                                                                   # profit reinvested
     p = paper.open('O7', 'XUSDT', 'LONG', 99.99, 100.0, 4.0, T + 3, dec)                                  # no coin pause
-    got = paper.tick('XUSDT', p['entry'] * 1.0101, p['entry'] * 1.0102, T + 4)
-    assert got and got[0]['reason'] == 'TAKE'
+    assert paper.tick('XUSDT', p['entry'] * 1.0101, p['entry'] * 1.0102, T + 4) == []   # owner 1.11 21:41: no take, it trails
+    assert p['rung'] == 1
+    assert paper.tick('XUSDT', p['entry'] * 1.014, p['entry'] * 1.0141, T + 5) == [] and p['rung'] >= 2
+    got = paper.tick('XUSDT', p['stop'], p['stop'] + 0.01, T + 6)                                          # back: the locked stop
+    assert got and got[0]['pnl'] > 0
+    p = paper.open('O7', 'YUSDT', 'LONG', 99.99, 100.0, 0.4, T + 7, dec)                                  # minimum take 0.28 %
+    got = paper.tick('YUSDT', p['entry'] * 1.003, p['entry'] * 1.0031, T + 8)
+    assert not p['ladder'] and got and got[0]['reason'] == 'TAKE'
 
 
 @pytest.mark.new_defaults
@@ -1435,11 +1444,11 @@ def test_paper_limit_entry_and_take_owner_1_11(tmp_path):
     paper.misses = limits.Misses(store, s)
     T = time.time() + 10
     dec = dict(target='scalp15', t=T)
-    p = paper.open('O7', 'XUSDT', 'LONG', 99.99, 100.0, 4.0, T, dec)
+    p = paper.open('O7', 'XUSDT', 'LONG', 99.99, 100.0, 0.4, T, dec)              # the minimum take (a ladder trade has none)
     assert p['pending'] and p['entry'] == 99.99 and p['fee_in'] == s.maker_fee
     assert paper.tick('XUSDT', 99.99, 100.0, T + 1) == [] and p['pending']             # nobody sold to us yet
     assert paper.tick('XUSDT', 99.98, 99.99, T + 2) == [] and not p['pending']         # the ask came down to our bid
-    take = 99.99 * 1.01
+    take = 99.99 * 1.0028
     assert paper.tick('XUSDT', take, take + 0.01, T + 3) == []                         # at the take: not yet past it
     (t,) = paper.tick('XUSDT', take + 0.01, take + 0.02, T + 4)
     assert t['reason'] == 'TAKE' and t['exit'] == pytest.approx(take)

@@ -674,7 +674,7 @@ class Real:
         then the old one cancelled) when the take moves (minute 5: break-even) or the size changed. Refused because the
         price is already past it (-5022): closed at market (TAKE). Any other failure: logged, tried again by reconcile."""
         s = self.settings
-        if not (laddered(p) and s.scalp_limit_take and p.get('take_pct') and self.client) or p.get('closing'):
+        if not (laddered(p) and s.scalp_limit_take and ladder.has_take(p) and self.client) or p.get('closing'):
             return
         long = p['side'] == 'LONG'
         level = quantize(ladder.take_price(p, s), p['tick'], up=long)
@@ -815,7 +815,7 @@ class Real:
             if reason and self.settings.scalp_limit_take and p.get('take_order'):
                 reason = None                     # owner 1.11 stage 1c: the take order on Binance fills by itself
             want = p.get('take_price')
-            if self.settings.scalp_limit_take and p.get('take_order') and want and level is None \
+            if self.settings.scalp_limit_take and ladder.has_take(p) and want and level is None \
                     and quantize(want, p['tick'], up=d == 1) != p.get('take_at'):
                 job = self.move_take(symbol)      # the take moved (minute 5: break-even)
             elif reason:
@@ -1003,7 +1003,7 @@ class Real:
                 p.pop('guard', None)
             # the exchange stop must match the bot's stop (break-even included); protect() does nothing when it does
             await self.protect(p)
-            if laddered(p) and self.settings.scalp_limit_take and p.get('take_pct'):   # owner 1.11 stage 1c
+            if laddered(p) and self.settings.scalp_limit_take and ladder.has_take(p):   # owner 1.11 stage 1c
                 try:
                     open_ = {r.get('clientOrderId') for r in await self.client.call('GET', '/fapi/v1/openOrders', {'symbol': sym})}
                     if p.get('take_order') not in open_:

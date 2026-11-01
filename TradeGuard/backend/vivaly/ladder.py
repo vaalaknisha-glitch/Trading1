@@ -3,7 +3,9 @@
 The coin's step is its usual 15-minute move: step = stop_pct / scalp_stop_atr15 (the stop is scalp_stop_atr15 x ATR15).
 - Take: max(scalp_take_min_pct, scalp_take_steps x step) % of the price from the entry, closed when the price (bid of a
   long, ask of a short) reaches it (stage 1b at market, reason TAKE; limit orders come with stage 1c).
-- Ladder, only when the take is above the minimum: from +scalp_take_min_pct the stop goes to break-even
+- Ladder, only when the take is above the minimum (owner 1.11 21:41 PC: then there is NO take, so the trailing can run;
+  before, the take at scalp_take_steps closed every such trade before the +0.07 % and trailing rungs, which lie further
+  out): from +scalp_take_min_pct the stop goes to break-even
   +scalp_be_net_pct % after costs; scalp_lock_steps further, to +scalp_lock_net_pct %; from there it trails
   scalp_trail_steps behind the best price. A stop only ever moves tighter.
 - Minute 5 (scalp_min5_min, engine.exits_scalp): deeper than scalp_min5_deep_pct % after costs -> closed (MIN5);
@@ -42,6 +44,12 @@ def take_price(p, s):
     return p['entry'] * (1 + d * p['take_pct'] / 100)
 
 
+def has_take(p):
+    """Does the trade have a take? The minimum take (no ladder) always; a ladder trade only after minute 5 moved its take
+    to break-even (take_be). Owner 1.11 21:41 PC: a ladder trade's own take is off, the trailing stop takes the profit."""
+    return p.get('take_pct') is not None and (not p.get('ladder') or bool(p.get('take_be')))
+
+
 def setup(p, s):
     """Take and ladder of a trade, once (kept in the position, so a restart keeps them). None when the take is off."""
     if 'take_pct' in p:
@@ -67,7 +75,7 @@ def update(p, price, s, now):
     d = 1 if p['side'] == 'LONG' else -1
     entry = p['entry']
     tp = p['take_price'] = take_price(p, s)
-    if d * (price - tp) > 0 if s.scalp_limit_take else d * (price - tp) >= 0:     # a limit fills once the price trades past it
+    if has_take(p) and (d * (price - tp) > 0 if s.scalp_limit_take else d * (price - tp) >= 0):   # a limit fills once past it
         return ('TAKE_BE' if p.get('take_be') else 'TAKE'), None
     if not p.get('ladder'):
         return None, None
