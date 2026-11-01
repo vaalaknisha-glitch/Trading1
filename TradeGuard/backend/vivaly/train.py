@@ -2009,7 +2009,11 @@ def main():
     os.write(fd, str(os.getpid()).encode())
     os.close(fd)
     try:
-        if '--year' in sys.argv:
+        if '--year-live' in sys.argv:
+            # owner 1.11 20:13 PC: the year model goes to work, the evaluator and the exit AI new (scalp_year.LIVE_REQUEST)
+            from . import scalp_year
+            report = scalp_year.go_live()
+        elif '--year' in sys.argv:
             # owner 1.11 (plan «путь к $1500», stage 3): the yearly entry AI, on request (scalp_year.REQUEST)
             from . import scalp_year
             report = scalp_year.run()

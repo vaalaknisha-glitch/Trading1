@@ -829,18 +829,20 @@ def exit_hold_check(hold, data, cand, settings, threshold, above, hours=None, va
     return res
 
 
-def version_preds(data, settings, rng, lo, test_start, end_exit, models):
+def version_preds(data, settings, rng, lo, test_start, end_exit, models, whole=()):
     """Owner 30.10 (16:20 PC): every version's own predictions on the rows of the window [lo, end_exit), each by a model
     of that version that learned only its days before the row's part: the window before the test in two parts, each
     predicted by a model of the version on its scalp_days before that part; the test by the version's checking model
     (models: days -> (booster, names), learned before the test). No model saw the rows it predicts or the 48 h check.
-    {days: (rows, sides, preds)}."""
+    whole: versions whose model in `models` predicts the whole window (owner 1.11, the year model's start: its checking
+    model learned only the year before the window). {days: (rows, sides, preds)}."""
     t, hold = data.time, settings.scalp_hold_min * 60
     mid = (lo + test_start) / 2
     out = {}
     for d in sorted(models):
         rows, sides, preds = [], [], []
-        parts = [(lo, mid, None), (mid, test_start, None), (test_start, end_exit, models[d])]
+        parts = ([(lo, end_exit, models[d])] if d in whole else
+                 [(lo, mid, None), (mid, test_start, None), (test_start, end_exit, models[d])])
         for a, b, got in parts:
             target = np.flatnonzero((t >= a) & (t < min(b, end_exit)) & np.isfinite(data.stop))
             if not len(target):
@@ -864,7 +866,7 @@ def version_preds(data, settings, rng, lo, test_start, end_exit, models):
     return out
 
 
-def oof_trades(data, settings, rng, lo, test_start, end_exit, models, evaluator=None):
+def oof_trades(data, settings, rng, lo, test_start, end_exit, models, evaluator=None, whole=()):
     """Entries the bot would take in the window [lo, end_exit) (rows whose EXIT_MAX_MIN minutes are not over yet are
     left out), from every version's own out-of-sample predictions (version_preds, owner 30.10 16:20 PC; were two
     half-window models for all versions). With the evaluator on: the candidates from scalp_eval_floor_pct the working
@@ -872,7 +874,7 @@ def oof_trades(data, settings, rng, lo, test_start, end_exit, models, evaluator=
     other candidates get evaluator cards too, up to EVAL_MAX_TRADES trades. A coin's minute and side is one trade
     however many versions want it. Returns (trades dict(row, side, pred, exit), candidates dict(row, side, pred, days,
     trade: its number in trades or -1), report)."""
-    vp = version_preds(data, settings, rng, lo, test_start, end_exit, models)
+    vp = version_preds(data, settings, rng, lo, test_start, end_exit, models, whole)
     empty = np.empty(0, np.int64)
     if not vp:
         z = dict(row=empty, side=np.empty(0), pred=np.empty(0))
@@ -1381,13 +1383,14 @@ def champion_info():
 
 
 def save(entries, exit_, meta, book=None, checks=None, exit_check_=None, eval_=None, eval_check_=None, prev=None,
-         gate=None, gate_check=None):
+         gate=None, gate_check=None, restart=False):
     """entries: days -> entry booster (one per version); meta['entries']: days -> its feature names. book: the B versions
     (days -> booster, owner 29.10), meta['book_entries']: their feature names. checks: days -> the checking model of the
     version's working model (owner 29.10, the champion rule), meta['check_entries']: its feature names.
     meta['champion'][d] with model None (the new model won) gets this folder's id and version. exit_check_: the exit
     AI's checking model (owner 29.10, the exit champion compares it), meta['exit_check_names']. eval_ / eval_check_: the
-    entry evaluator and its checking model (owner 30.10). prev: the replaced models (prev_models), kept for the rollback."""
+    entry evaluator and its checking model (owner 30.10). prev: the replaced models (prev_models), kept for the rollback.
+    restart: owner 1.11 (the year model's start, all models new): the numbers start again from v1."""
     stamp = time.strftime('%Y%m%d-%H%M%S', time.gmtime())
     folder = FOLDER / stamp
     folder.mkdir(parents=True, exist_ok=True)
@@ -1410,7 +1413,7 @@ def save(entries, exit_, meta, book=None, checks=None, exit_check_=None, eval_=N
     if gate_check is not None:
         gate_check.save_model(str(folder / 'exit_gate_check.txt'))
     meta = dict(meta, rollback=save_prev(folder, prev)) if prev else meta
-    old = champion_info()
+    old = {} if restart else champion_info()
     n = int(old.get('n') or 0) + 1
     meta = {**meta, 'id': stamp, 'version': f'v{n}', 'target': TARGET, 'target_title': TITLE}
     for c in (meta.get('champion') or {}).values():
@@ -1419,7 +1422,8 @@ def save(entries, exit_, meta, book=None, checks=None, exit_check_=None, eval_=N
     (folder / 'meta.json').write_text(json.dumps(meta, ensure_ascii=False, indent=1, default=str), encoding='utf8')
     tmp = FOLDER / 'champion.tmp'
     tmp.write_text(json.dumps(dict(id=stamp, n=n, version=f'v{n}', target=TARGET, target_title=TITLE,
-                                   since=old.get('since') or time.time()), ensure_ascii=False), encoding='utf8')
+                                   since=old.get('since') or time.time(),
+                                   restarted=time.time() if restart else old.get('restarted')), ensure_ascii=False), encoding='utf8')
     tmp.replace(FOLDER / 'champion.json')
     stamps = sorted(p.name for p in FOLDER.iterdir() if p.is_dir())
     for name in stamps[:-KEEP]:
@@ -1677,7 +1681,12 @@ def steps(settings):
     return 2 * len(settings.scalp_days) + 2 * len(book_days(settings)) + 2, 3 + bool(settings.scalp_eval) + bool(settings.scalp_exit_eval)
 
 
-def run(settings=None, store=None, now=None, universe=None):
+def run(settings=None, store=None, now=None, universe=None, fresh=None):
+    """One training. fresh (owner 1.11 20:13 PC, the year model's start): dict(days, work=(booster, names),
+    check=(booster, names), source) — every model new: the version `days` trades the year model (work) with its checking
+    model (check: learned the year only up to EXIT_DAYS + 1 day before now, so it predicts the evaluator's and exit AI's
+    candidates and the 48 h check honestly), the entry evaluator and the exit AI learn anew on its candidates, no champion
+    and no rollback this time, numbers from v1."""
     settings = settings or Settings()
     store = store or BarStore()
     rng = np.random.default_rng(int(time.time()))
@@ -1720,12 +1729,12 @@ def run(settings=None, store=None, now=None, universe=None):
     checks, report['variants'] = {}, {}
     # owner 29.10: the champion rule. champs: the working model of every version with its checking model; kept: the
     # versions whose champion stays (step 3 then copies it instead of training a new working model)
-    champs = champions() if settings.scalp_champion else {}
+    champs = champions() if settings.scalp_champion and not fresh else {}
     check_models, kept, report['champion'] = {}, {}, {}
     # owner 30.10: the rollback. prev: the replaced models; a working model clearly worse on paper goes back now
     prev, back = dict(entry={}, exit=None, eval=None, exit_gate=None), {}
     report['rollback'] = dict(entry={}, exit=None, eval=None, exit_gate=None)
-    if settings.scalp_champion and settings.scalp_rollback_trades and settings.scalp_eval:
+    if settings.scalp_champion and settings.scalp_rollback_trades and settings.scalp_eval and not fresh:
         prev = prev_models()
     for d, r in list(prev['entry'].items()):
         state, text = rollback_verdict(trade_net([f'O{d}'], r['since']), trade_net([f'PE{d}'], r['since']), settings)
@@ -1748,9 +1757,12 @@ def run(settings=None, store=None, now=None, universe=None):
     else:
         exit_prev = None
     try:
-        champ = load()
+        champ = None if fresh else load()      # owner 1.11: the year model's start, all models new
     except Exception as e:                     # a broken folder: no champion, the fresh exit AI goes live
         champ, report['exit_champion_error'] = None, repr(e)
+    if fresh:
+        days_list = [fresh['days']]
+        report.update(fresh=dict(source=fresh.get('source'), days=fresh['days']), year_entry=fresh.get('source'))
     if champ and exit_back:                    # owner 30.10: the replaced exit AI comes back
         champ.update(exit=exit_prev['exit'], exit_check=exit_prev['exit_check'], rolled_back=True)
         champ['meta'].update(exit_names=exit_prev['names'], exit_check_names=exit_prev['check_names'], exit_from=exit_prev['model'],
@@ -1781,17 +1793,26 @@ def run(settings=None, store=None, now=None, universe=None):
         held_eval, held_exit = champ['eval_check'], ExitHold(tdata, champ['exit_check'], champ['meta']['exit_check_names'], settings,
                                                                   gate=champ.get('exit_gate_check'))
     for i, d in enumerate(days_list):
-        train.progress('entry', 1 + i, n_entry, f'проверка версии {d} дн. на последних {settings.scalp_test_hours} ч')
-        X, y, names = data.training((t >= eval_mask_end - d * 86400) & (t < eval_mask_end), rng)
-        if len(y) < 2000:
-            report['variants'][d] = dict(skipped=f'{len(y)} строк')
-            continue
-        booster = fit(X, y, names)
+        if fresh:
+            train.progress('entry', 1 + i, n_entry, f'проверка годовой модели на последних {settings.scalp_test_hours} ч')
+            booster, names = fresh['check']
+        else:
+            train.progress('entry', 1 + i, n_entry, f'проверка версии {d} дн. на последних {settings.scalp_test_hours} ч')
+            X, y, names = data.training((t >= eval_mask_end - d * 86400) & (t < eval_mask_end), rng)
+            if len(y) < 2000:
+                report['variants'][d] = dict(skipped=f'{len(y)} строк')
+                continue
+            booster = fit(X, y, names)
+            del X, y
         res, trades_d, cand_d = entry_check(tdata, booster, names, test, settings)
-        del X, y
         checks[d] = (res, trades_d, cand_d)
         check_models[d] = (booster, names)
         report['variants'][d] = res
+        if fresh:                             # owner 1.11: the year model goes to work, no champion this time
+            info = dict(kept=False, why='годовая модель: новый старт, все модели новые', model=None, version=None, since=None)
+            report['variants'][d]['champion'] = info
+            report['champion'][d] = info
+            continue
         if not settings.scalp_champion:
             continue
         c, old = champs.get(d), None
@@ -1891,7 +1912,8 @@ def run(settings=None, store=None, now=None, universe=None):
     # 2. entries for the exit AI's cards, predicted by models that did not see their days
     train.progress('entry', len(days_list) + len(bdays) + 1, n_entry, f'входы для карточек ИИ выхода и оценщика (прогнозы каждой версии, {2 * len(days_list)} модели)')
     trades, cands, report['exit_cards'] = oof_trades(data, settings, rng, exit_lo, test_start, end_exit, check_models,
-                                                     (champ or {}).get('eval') if settings.scalp_eval else None)
+                                                     (champ or {}).get('eval') if settings.scalp_eval else None,
+                                                     whole=(fresh['days'],) if fresh else ())
     report['exit_cards']['days'] = EXIT_DAYS
     # 3. the working entry models: every version on its days up to the last complete label
     entries, names_of = {}, {}
@@ -1899,6 +1921,9 @@ def run(settings=None, store=None, now=None, universe=None):
         train.progress('entry', len(days_list) + len(bdays) + 2 + i, n_entry, f'рабочая модель входа {d} дн.')
         if d in kept:                         # owner 29.10: the champion stays, its working model goes on
             entries[d], names_of[d] = kept[d]['entry'], kept[d]['names']
+            continue
+        if fresh:                             # owner 1.11: the year model itself
+            entries[d], names_of[d] = fresh['work']
             continue
         X, y, names = data.training((t >= complete - d * 86400) & (t < complete), rng)
         if len(y) < 2000:
@@ -2026,7 +2051,12 @@ def run(settings=None, store=None, now=None, universe=None):
             eval_from = dict(eval_from=champ['meta'].get('eval_from') or champ['id'],
                              eval_version=champ['meta'].get('eval_version') or champ.get('version'))
             eval_info.update({'from': eval_from['eval_from'], 'version': eval_from['eval_version']})
+    year_entry = (fresh or {}).get('source')
+    if not fresh and champ and all(d in kept for d in entries):
+        year_entry = champ['meta'].get('year_entry')   # owner 1.11: the year model still trades
+    report['year_entry'] = year_entry
     meta = dict(entries=names_of, exit_names=exit_names, trained=time.time(), fit_end=complete, recipe=TARGET,
+                year_entry=year_entry,
                 best_test=best, min_pred=settings.scalp_min_pred_pct, hold_min=settings.scalp_hold_min,
                 exit_max_min=EXIT_MAX_MIN, variants=report['variants'], test_exit=report.get('test_exit'),
                 check_entries={d: check_models[d][1] for d in entries if d in check_models},
@@ -2038,8 +2068,9 @@ def run(settings=None, store=None, now=None, universe=None):
                 exit_gate_names=EXIT_GATE_NAMES if gate_ is not None else None, exit_gate=gate_info, **gate_from,
                 **(exit_from or {}))
     meta = save(entries, exit_, meta, book, {d: check_models[d][0] for d in entries if d in check_models},
-                exit_check_=ebooster, eval_=eval_, eval_check_=eval_check_, prev=prev, gate=gate_, gate_check=gate_check_)
-    report.update(model=meta['id'], version=meta['version'])
+                exit_check_=ebooster, eval_=eval_, eval_check_=eval_check_, prev=prev, gate=gate_, gate_check=gate_check_,
+                restart=bool(fresh))
+    report.update(model=meta['id'], version=meta['version'], restarted=champion_info().get('restarted'))
     report['champion'] = meta['champion']
     timing['exit'] = round(time.time() - started)
     report['timing'] = timing
