@@ -125,3 +125,13 @@ def test_year_model_goes_live_all_new(tmp_path, monkeypatch):
         r2 = scalp.run(s.model_copy(update=dict(scalp_champion_margin_pct=100.0)), store, now=now, universe=syms)
         assert r2['version'] == 'v2' and r2['champion'][1]['kept'] and r2['year_entry'] == yr['model']
         assert r0['version'] == 'v1'
+
+
+def test_check_end_of_year_model_owner_1_11_audit_o1():
+    # saved since 1.11: taken as it is
+    assert scalp.check_end_of(dict(check_end=1000.0, since=5e6), dict(year_entry='x')) == 1000.0
+    # the year model in work before it was saved: its start time minus EXIT_DAYS + 1 days (later than its real end)
+    since = 100 * 86400.0
+    assert scalp.check_end_of(dict(since=since), dict(year_entry='20261101_180000')) == since - (scalp.EXIT_DAYS + 1) * 86400
+    # a 7-day model saved before 1.11: unknown, it never predicts the whole window
+    assert scalp.check_end_of(dict(since=since), dict()) is None

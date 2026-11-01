@@ -1742,10 +1742,23 @@ def champions():
             out[int(d)] = dict(entry=lgb.Booster(model_file=str(work)), names=names[d],
                                check=lgb.Booster(model_file=str(check)), check_names=check_names,
                                model=origin.get('model') or info['id'], version=origin.get('version') or info.get('version'),
-                               since=origin.get('since') or meta.get('trained'))
+                               since=origin.get('since') or meta.get('trained'), check_end=check_end_of(origin, meta))
         except Exception:                     # a broken file: that version simply has no champion
             continue
     return out
+
+
+def check_end_of(origin, meta):
+    """Owner 1.11 (audit O1): the last time whose data a version's checking model learned (its rows' labels included),
+    None when unknown. Saved in meta['champion'][d]['check_end'] since 1.11. The year model that went to work before that
+    (no number saved) learned the year up to EXIT_DAYS + 1 day before the end of its start's data (scalp_year.go_live),
+    and that end came before `since` (when it was saved): `since` minus EXIT_DAYS + 1 days is later than its real end,
+    so a window said to be unseen really was."""
+    if origin.get('check_end') is not None:
+        return float(origin['check_end'])
+    if meta.get('year_entry') and origin.get('since'):
+        return float(origin['since']) - (EXIT_DAYS + 1) * 86400
+    return None
 
 
 def entry_held(res, held):
@@ -1923,6 +1936,7 @@ def run(settings=None, store=None, now=None, universe=None, fresh=None):
     # versions whose champion stays (step 3 then copies it instead of training a new working model)
     champs = champions() if settings.scalp_champion and not fresh else {}
     check_models, kept, report['champion'] = {}, {}, {}
+    check_ends = {}                            # owner 1.11 (audit O1): days -> end of its checking model's rows
     tuned, exit_tuned = {}, None              # owner 1.11: which challengers continue the working models (fine_tune)
     # owner 30.10: the rollback. prev: the replaced models; a working model clearly worse on paper goes back now
     prev, back = dict(entry={}, exit=None, eval=None, exit_gate=None), {}
@@ -1991,6 +2005,7 @@ def run(settings=None, store=None, now=None, universe=None, fresh=None):
         if fresh:
             train.progress('entry', 1 + i, n_entry, f'проверка годовой модели на последних {settings.scalp_test_hours} ч')
             booster, names = fresh['check']
+            check_ends[d] = fresh['check_end'] + hold if fresh.get('check_end') is not None else None
         else:
             train.progress('entry', 1 + i, n_entry, f'проверка версии {d} дн. на последних {settings.scalp_test_hours} ч')
             # owner 1.11 (plan stage 3): the challenger's checking model = the working checking model + more trees on
@@ -2007,6 +2022,7 @@ def run(settings=None, store=None, now=None, universe=None, fresh=None):
             booster = fit(X, y, names, rng=rng, **(tune or {}))
             tuned[d] = tuned_info(booster, c0['check'], c0.get('version')) if tune else None
             del X, y
+            check_ends[d] = eval_mask_end + hold          # its rows end at eval_mask_end, their labels a hold later
         # owner 1.11 (21:10 PC): with no working evaluator (the year model's start) the check trades are the candidates
         # from scalp_eval_floor_pct (what the bot passes to the evaluator), not the old S threshold: the year model's
         # predictions rarely reach -0.2 and with no check trades the evaluator was never trained
@@ -2015,7 +2031,8 @@ def run(settings=None, store=None, now=None, universe=None, fresh=None):
         check_models[d] = (booster, names)
         report['variants'][d] = res
         if fresh:                             # owner 1.11: the year model goes to work, no champion this time
-            info = dict(kept=False, why='годовая модель: новый старт, все модели новые', model=None, version=None, since=None)
+            info = dict(kept=False, why='годовая модель: новый старт, все модели новые', model=None, version=None, since=None,
+                        check_end=check_ends.get(d))
             report['variants'][d]['champion'] = info
             report['champion'][d] = info
             continue
@@ -2063,13 +2080,14 @@ def run(settings=None, store=None, now=None, universe=None, fresh=None):
                     k_plus_min=settings.scalp_champion_k_plus_min, k_relative=settings.scalp_champion_k_relative,
                     rule=settings.scalp_champion_entry_rule, k_plus_step=settings.scalp_champion_k_plus_step)
         if keep:
-            info.update(model=c['model'], version=c['version'], since=c['since'])
+            info.update(model=c['model'], version=c['version'], since=c['since'], check_end=c.get('check_end'))
+            check_ends[d] = c.get('check_end')
             checks[d] = old
             check_models[d] = (c['check'], c['check_names'])
             kept[d] = c
             report['variants'][d] = dict(old[0])
         else:
-            info.update(model=None, version=None, since=None)
+            info.update(model=None, version=None, since=None, check_end=check_ends.get(d))
             if c is not None and not minute and settings.scalp_rollback_trades and settings.scalp_eval:
                 prev['entry'][d] = dict(entry=c['entry'], check=c['check'], names=c['names'], check_names=c['check_names'],
                                         model=c['model'], version=c['version'], champ_since=c['since'], since=time.time())
@@ -2117,9 +2135,14 @@ def run(settings=None, store=None, now=None, universe=None, fresh=None):
                                           settings, eval_since)
     # 2. entries for the exit AI's cards, predicted by models that did not see their days
     train.progress('entry', len(days_list) + len(bdays) + 1, n_entry, f'входы для карточек ИИ выхода и оценщика (прогнозы каждой версии, {2 * len(days_list)} модели)')
+    # owner 1.11 (audit O1): a version whose checking model never saw the window (the year model in work: it learned the
+    # year up to 15 days before its start) predicts the whole window itself, so the evaluator learns the predictions it
+    # gets in work; before, only the year model's first training did that and later ones mixed in 7-day models'
+    whole = tuple(d for d, e in check_ends.items() if d in check_models and e is not None and e <= exit_lo)
+    report['exit_cards_whole'] = list(whole)
     trades, cands, report['exit_cards'] = oof_trades(data, settings, rng, exit_lo, test_start, end_exit, check_models,
                                                      (champ or {}).get('eval') if settings.scalp_eval else None,
-                                                     whole=(fresh['days'],) if fresh else ())
+                                                     whole=whole)
     report['exit_cards']['days'] = EXIT_DAYS
     # 3. the working entry models: every version on its days up to the last complete label
     entries, names_of = {}, {}
