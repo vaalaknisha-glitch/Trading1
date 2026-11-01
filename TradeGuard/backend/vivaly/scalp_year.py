@@ -84,7 +84,7 @@ def run(settings=None, store=None, now=None, universe=None):
     store = store or BarStore()
     rng = np.random.default_rng(int(time.time()))
     started = time.time()
-    ys = settings.model_copy(update=dict(scalp_every_min=YEAR_EVERY_MIN))
+    ys = settings.model_copy(update=dict(scalp_every_min=YEAR_EVERY_MIN, scalp_live_min_finite=settings.scalp_year_live_min_finite))
     steps = YEAR_PARTS + 4
     train.progress('entry', 0, steps, 'год: признаки и метки', kind='year')
     symbols, members = train.coins(store, universe, settings)
@@ -221,7 +221,7 @@ def go_live(settings=None, store=None, now=None, universe=None):
     work, work_names, source = got
     rng = np.random.default_rng(int(time.time()))
     train.progress('entry', 0, 2, 'годовая модель: проверочная модель (год без последних 15 дней)', kind='scalp')
-    ys = settings.model_copy(update=dict(scalp_every_min=YEAR_EVERY_MIN))
+    ys = settings.model_copy(update=dict(scalp_every_min=YEAR_EVERY_MIN, scalp_live_min_finite=settings.scalp_year_live_min_finite))
     symbols, members = train.coins(store, universe, settings)
     last = max((store.last_minute(s) or 0) for s in ['BTCUSDT', 'ETHUSDT'] + list(symbols[:5])) if symbols else 0
     end_data = now or last + 60
