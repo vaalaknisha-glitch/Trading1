@@ -41,6 +41,14 @@ from .config import HOME, Settings
 from .paper import Store, laddered, stop_reason
 from . import ladder
 
+
+def day_start(now=None):
+    """Midnight of the PC clock (owner 27.10: «Сегодня» from 00:00 PC, like the paper accounts; was UTC midnight)."""
+    now = time.time() if now is None else now
+    lt = time.localtime(now)
+    return int(now) - (lt.tm_hour * 3600 + lt.tm_min * 60 + lt.tm_sec)
+
+
 # owner 28.10: any close blocks the coin 15 min, a loss too (was 1 h after a loss since 27.10; he stops the bot himself)
 PAUSE_AFTER_CLOSE_S = 0      # owner 1.11 16:40 PC: no pause after a trade at all, paper and real alike (was 900)
 PAUSE_AFTER_LOSS_S = PAUSE_AFTER_CLOSE_S
@@ -169,7 +177,7 @@ class Real:
                     trades=[{k: v for k, v in t.items() if k != 'exit_log'} for t in self.store.trades(limit=200, since=self.since)],
                     since=self.since,
                     summary=dict(all=self.store.summary('REAL', self.since or 0),
-                                 today=self.store.summary('REAL', max(self.since or 0, int(time.time()) // 86400 * 86400))))
+                                 today=self.store.summary('REAL', max(self.since or 0, day_start()))))
 
     async def connect(self, key=None, secret=None, remember=False):
         async with self.lock:

@@ -106,6 +106,9 @@ class Engine:
         self.settings = Settings(**self.store.get('settings', {}))
         self.paper = Paper(self.store, self.settings)
         self.real = Real(self.settings)
+        # owner 1.11 (card «С запуска плана 1.11»): the real tab counts from the plan's start, like the paper account O7
+        if self.real.since is None and self.paper.reinvest_since:
+            self.real.since = self.paper.reinvest_since
         # owner 1.11 stage 1c: missed limit entries of paper and real, followed as if entered at market (limits.py)
         self.misses = limits.Misses(self.store, self.settings)
         self.paper.misses = self.real.misses = self.misses

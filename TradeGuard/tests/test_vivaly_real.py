@@ -981,3 +981,18 @@ def test_real_limit_entry_and_limit_take_owner_1_11(setup, tmp_path, monkeypatch
         assert fake.orders[cid2]['status'] == 'CANCELED' and not r.state['positions'] and not r.state['intents']
         assert r.misses.stats['REAL']['missed'] == 1
     run(go())
+
+
+def test_real_tab_counts_from_plan_start_and_today_from_pc_midnight(tmp_path):
+    # owner 1.11 (card «С запуска плана 1.11»): trades before the plan's start leave the tab, they stay in the base
+    r = real_mod.Real(Settings(), path=tmp_path / 'real.sqlite')
+    now = time.time()
+    for i, opened in enumerate((now - 5 * 86400, now - 600)):
+        r.store.add_trade(dict(account='REAL', symbol=f'C{i}USDT', side='LONG', opened=opened, closed=opened + 300,
+                               pnl=1.0, fees=0.1, funding=0.0, reason='TAKE'))
+    assert len(r.status()['trades']) == 2
+    r.since = now - 3600
+    st = r.status()
+    assert [t['symbol'] for t in st['trades']] == ['C1USDT'] and st['summary']['all']['trades'] == 1
+    lt = time.localtime(now)
+    assert real_mod.day_start(now) == int(now) - (lt.tm_hour * 3600 + lt.tm_min * 60 + lt.tm_sec)
