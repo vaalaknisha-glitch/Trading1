@@ -4,20 +4,18 @@ import pytest
 import numpy as np
 from backend.vivaly.bars import BarStore, COLS, C
 from backend.vivaly.config import Settings
+from vivaly_defaults import OLD, defaults
 from backend.vivaly import scalp, train
 from test_vivaly import walk
 
 
 @pytest.fixture(autouse=True)
-def scalp_mode():
-    """These tests cover «Скальп 15», conserved since «Контр-пробой» (owner 1.11): run them in 'scalp15' mode."""
-    field = Settings.model_fields['entry_mode']
-    was = field.default
-    field.default = 'scalp15'
-    Settings.model_rebuild(force=True)
-    yield
-    field.default = was
-    Settings.model_rebuild(force=True)
+def scalp_mode(request):
+    """These tests cover «Скальп 15» (back since PR #236): run them in 'scalp15' mode, with the rules before the owner's
+    1.11 plan (vivaly_defaults.OLD) unless marked new_defaults."""
+    new = request.node.get_closest_marker('new_defaults')
+    with defaults({'entry_mode': 'scalp15'} if new else dict(OLD, entry_mode='scalp15'), real_pause=None if new else 900):
+        yield
 
 
 def flat(n=200, price=100.0):
@@ -71,6 +69,9 @@ def test_portfolio_three_slots_one_trade_per_coin_and_pause():
     taken = scalp.portfolio(times, syms, value, minutes, s, 0.5)
     # three at 0 (A once), none at 60 (full), A again only after its trade + 15 min pause (900 + 900 s)
     assert list(taken) == [0, 2, 3, 7]
+    # owner 1.11: no pause -> A again right after its trade (60 s) ends
+    taken = scalp.portfolio(times, syms, value, minutes, Settings(scalp_positions=3, pause_after_close_s=0), 0.5)
+    assert list(taken) == [0, 2, 3, 6, 7]
 
 
 def test_exit_cards_hold_minus_close_with_penalties(tmp_path):
@@ -527,9 +528,28 @@ def test_paper_accounts_per_version_and_wick_stop(tmp_path):
     assert closed and closed[0]['reason'] == 'STOP' and np.isclose(closed[0]['exit'], pos['stop'] * (1 - s.slippage))
 
 
-def test_real_coin_pause_is_15_minutes_after_a_loss_too():
+@pytest.mark.new_defaults
+def test_real_has_no_coin_pause_owner_1_11():
     from backend.vivaly import real
-    assert real.PAUSE_AFTER_LOSS_S == real.PAUSE_AFTER_CLOSE_S == 900
+    assert real.PAUSE_AFTER_LOSS_S == real.PAUSE_AFTER_CLOSE_S == 0      # owner 1.11: no pause at all (was 15 min)
+
+
+@pytest.mark.new_defaults
+def test_owner_1_11_defaults_one_version_one_trade_reinvest(tmp_path):
+    """Owner 1.11 plan: one version (7 days), paper = one trade on the whole account, 100 USDT, 10x, profit reinvested,
+    no coin pause, exit evaluator off, 60 minutes at most, candidates from -0.4."""
+    from backend.vivaly.paper import Paper, Store
+    s = Settings()
+    assert s.scalp_days == [7] and s.scalp_real_entry_days == 7 and s.pause_after_close_s == 0
+    assert (s.scalp_positions, s.scalp_leverage, s.scalp_deposit_share, s.scalp_reinvest) == (1, 10, 1.0, True)
+    assert s.scalp_exit_eval is False and s.scalp_time_limit_min == 60 and s.scalp_eval_floor_pct == -0.4
+    names = [a.name for a in s.scalp_accounts()]
+    assert 'O7' in names and not any(n.endswith(('14', '30')) for n in names if n[0] in 'OP')
+    paper = Paper(Store(tmp_path / 'p.sqlite'), s)
+    acc = next(a for a in s.scalp_accounts() if a.name == "O7")
+    assert paper.reinvest_since and paper.margin('O7') == acc.margin
+    since = paper.reinvest_since
+    assert Paper(Store(tmp_path / 'p.sqlite'), s).reinvest_since == since      # kept across restarts
 
 
 def scalp_engine(tmp_path, s, model):
