@@ -330,6 +330,11 @@ class Settings(BaseModel):
     contra_dedupe_min: int = Field(60, ge=1)
     contra_level_lag_min: int = Field(240, ge=0)
     contra_stop_pct: float = Field(5.0, gt=0)
+    # owner 1.11 (spike_check on a year, 6529 signals): the signal counts only when the price ran at least
+    # contra_min_spike_pct % in the breakout's direction over the last contra_spike_min minutes (the signal minute included):
+    # +1.23 % per trade on 28 % of the signals, 11 of 12 months positive; the rest gave +0.09 %. 0 switches the filter off.
+    contra_min_spike_pct: float = Field(1.8, ge=0)
+    contra_spike_min: int = Field(5, ge=1)
     contra_hold_min: int = Field(60, ge=5)
     contra_margin: float = Field(50.0, gt=0)
     contra_leverage: int = Field(5, ge=1, le=20)

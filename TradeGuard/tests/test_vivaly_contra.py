@@ -366,3 +366,45 @@ def test_real_adopts_with_the_rule_target_and_fixed_stop(tmp_path, monkeypatch):
     r.stop_hint = e.adopt_stop_pct
     assert r.adopt_stop_pct('ANYUSDT', 100.0, dict(liquidationPrice=0)) == 5.0
     assert r.adopt_stop_pct('ANYUSDT', 100.0, dict(liquidationPrice=97)) == pytest.approx(2.4)
+
+
+def test_spike_filter_keeps_only_signals_after_a_run():
+    # owner 1.11: the price must have run >= contra_min_spike_pct % in the breakout's direction over contra_spike_min minutes
+    s = Settings(entry_mode='contra', contra_min_spike_pct=1.8, contra_spike_min=5)
+    t, x = calm(5 * 1440)
+    i = len(x) - 100
+    explode(x, i, up=True, size=0.05)                    # a 5 % jump in one minute: the run is the signal minute itself
+    assert i in contra.scan(t, x, s)['at']
+    assert contra.spike_pct(x, [i], [-1], 5)[0] == pytest.approx(5.0, abs=0.1)
+    y = x.copy()                                         # a 3 % rise spread over 10 minutes: only +1.5 % in the last 5
+    for k in range(10):
+        y[i - 9 + k:, C["close"]] = x[i - 10, C["close"]] * (1 + 0.03 * (k + 1) / 10)
+        for col in ('open', 'high', 'low'):
+            y[i - 9 + k, C[col]] = y[i - 9 + k, C['close']]
+    y[i, C['high']] *= 1.001
+    sp = contra.spike_pct(y, [i], [-1], 5)[0]
+    assert 0 < sp < 1.8
+    assert not contra.spike_ok(y, [i], [-1], s)[0]
+    assert contra.spike_ok(y, [i], [-1], Settings(entry_mode='contra', contra_min_spike_pct=0))[0]
+    # the live scanner: a slow run (+1 % over the last 5 min) fails the spike, and the rest of the hour is skipped even
+    # when a later explosive minute of the run would pass
+    store = type('S', (), {'get': lambda self, k, d=None: d, 'set': lambda self, k, v: None, 'event': lambda self, k, b: None})()
+    live = contra.Live(store, s)
+    t, x = calm(5 * 1440)
+    ring = Ring(len(t) + 1440, t, x)
+    c0 = x[-1, C['close']]
+    for k in range(1, 6):                                # five minutes of +0.2 % each: ATR stays small, no signal yet
+        row = x[-1].copy()
+        row[[C['open'], C['close'], C['high'], C['low']]] = [c0 * (1 + 0.002 * (k - 1)), c0 * (1 + 0.002 * k), c0 * (1 + 0.002 * k) * 1.0005, c0 * (1 + 0.002 * (k - 1)) * 0.9995]
+        ring.append(int(t[-1]) + 60 * k, row)
+    row = x[-1].copy()                                   # an explosive minute closing 1.5 % above the old price: run +1.5 % < 1.8
+    row[[C['open'], C['close'], C['high'], C['low']]] = [c0 * 1.01, c0 * 1.015, c0 * 1.06, c0 * 0.97]
+    ring.append(int(t[-1]) + 360, row)
+    assert live.signal('XUSDT', *ring.peek(), NOW + 360) is None
+    row = x[-1].copy()                                   # the next minute would pass (+8 %), but the hour is taken
+    row[[C['open'], C['close'], C['high'], C['low']]] = [c0 * 1.015, c0 * 1.08, c0 * 1.081, c0 * 1.014]
+    ring.append(int(t[-1]) + 420, row)
+    assert live.signal('XUSDT', *ring.peek(), NOW + 420) is None
+    live2 = contra.Live(store, s)                        # a fresh scanner on the same minute: the +8 % jump passes
+    sig = live2.signal('XUSDT', *ring.peek(), NOW + 420)
+    assert sig and sig['side'] == 'SHORT' and sig['spike_pct'] > 1.8

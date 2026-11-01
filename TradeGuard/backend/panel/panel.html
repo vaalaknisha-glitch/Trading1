@@ -380,6 +380,7 @@ function renderSumContra(v,R,set,C){
   const L=[['Монеты',`топ-${S.universe_size} по волатильности`,`оборот от ${num((S.min_turnover_usdt||0)/1e6,0)} млн USDT в сутки, в листинге от ${S.min_listing_days} дн.; на всех монетах с оборотом правило на истории не работало`],
     ['Взрывная минута',`ATR${S.contra_atr_min} в верхних ${p2((1-S.contra_quantile)*100)} %`,`за ${S.contra_lookback_days} дн. по монете, не чаще раза в ${S.contra_dedupe_min} мин`],
     ['Уровни',`максимум и минимум прошлых суток`,`за ${Math.round(S.contra_level_lag_min/60)} ч до сигнала`],
+    ['Рывок перед входом',S.contra_min_spike_pct>0?`≥ ${p2(S.contra_min_spike_pct)} % за ${S.contra_spike_min} мин`:'выключен','в сторону пробоя; без рывка откатывать нечему'],
     ['Стоп и выход',`${p2(S.contra_stop_pct)} % · ${S.contra_hold_min} мин`,'стоп статичный'],
     ['Бумага K',`${S.contra_positions} сделок × ${num(S.contra_margin,0)} USDT`,`${num(S.contra_leverage,0)}x, одна сделка на монету`],
     ['Фильтры лесенки',`ATR15 ≥ ${p2(S.contra_filter_atr15_pct)} % · ход 4 ч ≥ ${p2(S.contra_filter_move4h_pct)} % · объём ≥ ${p2(S.contra_filter_volume)}×`,'от мягкого к строгому'],

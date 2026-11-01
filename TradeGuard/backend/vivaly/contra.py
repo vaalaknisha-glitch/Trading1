@@ -139,6 +139,24 @@ def sides(x, atr28, thr, settings: Settings):
     return side
 
 
+def spike_pct(x, at, side, minutes):
+    """How far the price ran in the breakout's direction (against the trade) over the last `minutes` minutes up to the close
+    of minute `at`, in % (NaN when unknown): -side * (close[at] / close[at - minutes] - 1)."""
+    at, side = np.asarray(at, np.int64), np.asarray(side, np.float64)
+    c = x[:, C['close']]
+    prev = np.where(at - minutes >= 0, c[np.maximum(at - minutes, 0)], np.nan)
+    with np.errstate(invalid='ignore', divide='ignore'):
+        return 100 * -side * (c[at] / prev - 1)
+
+
+def spike_ok(x, at, side, settings: Settings):
+    """The spike filter (owner 1.11): the run of contra_spike_min minutes must be >= contra_min_spike_pct % (0 = off)."""
+    if settings.contra_min_spike_pct <= 0:
+        return np.ones(len(at), bool)
+    sp = spike_pct(x, at, side, settings.contra_spike_min)
+    return np.isfinite(sp) & (sp >= settings.contra_min_spike_pct)
+
+
 def dedupe(idx, side, every):
     """One signal per `every` minutes: the first of a run (a coin's explosion lasts several minutes)."""
     keep, last = [], -10 ** 9
@@ -267,6 +285,7 @@ def scan(t, x, settings: Settings, btc=None, thr=None, mask=None):
         side = np.where(mask, side, 0)
     idx = np.flatnonzero(side)
     at = dedupe(idx, side[idx], settings.contra_dedupe_min)
+    at = at[spike_ok(x, at, side[at], settings)]           # after dedupe: a run's first minute decides, as in the live bot
     return dict(at=at, side=side[at], feats=context(x, at, side[at], atr28, thr, btc), thr=thr)
 
 
@@ -546,12 +565,15 @@ class Live:
         if not side:
             return None
         i = len(x) - 1
+        self.last_signal[sym] = last                     # the run's first explosive minute decides (also when it fails the spike)
+        spike = float(spike_pct(x, [i], [side], s.contra_spike_min)[0])
+        if not spike_ok(x, [i], [side], s)[0]:
+            return None
         if callable(btc):                                # the engine gives BTC's closes only when a signal needs them
             btc = btc()
         feats = context(x, [i], [side], atr28, thr, btc)[0]
-        self.last_signal[sym] = last
         return dict(symbol=sym, t=last, side='LONG' if side > 0 else 'SHORT', feats=feats, thr=thr, atr28_pct=atr,
-                    filters=filter_values(feats), level=self.level_name())
+                    spike_pct=spike, filters=filter_values(feats), level=self.level_name())
 
     # -- the filter ladder
     def level_name(self):

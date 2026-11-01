@@ -908,6 +908,7 @@ function contraEntry(s){
       ['ATR, минут',set.contra_atr_min,'contra_atr_min'],['Порог взрывной минуты',`верхние ${NUM((1-set.contra_quantile)*100)} %`,'contra_quantile '+set.contra_quantile],
       ['Окно порога',`${set.contra_lookback_days} дн.`,'contra_lookback_days; минимум минут '+set.contra_min_minutes],
       ['Один сигнал на монету',`раз в ${set.contra_dedupe_min} мин`,'contra_dedupe_min'],['Уровни прошлых суток',`за ${set.contra_level_lag_min} мин до сигнала`,'contra_level_lag_min'],
+      ['Рывок перед входом',set.contra_min_spike_pct>0?`≥ ${NUM(set.contra_min_spike_pct)} % за ${set.contra_spike_min} мин`:'выключен','contra_min_spike_pct, contra_spike_min; год истории: с рывком +1,23 %/сделку, без него +0,09 %'],
       ['Фильтры',`ATR15 ≥ ${NUM(set.contra_filter_atr15_pct)} % · ход 4 ч ≥ ${NUM(set.contra_filter_move4h_pct)} % · объём ≥ ${NUM(set.contra_filter_volume)}×`,'contra_filter_*'],
       ['Лесенка',`окно ${NUM(set.contra_ladder_window_h)} ч, строже от ${set.contra_ladder_up_trades} входов`,'contra_ladder_window_h, contra_ladder_up_trades'],
       ['Оценщик',set.contra_eval?`включён, порог ${NUM(set.contra_eval_min_pct)} %`:'выключен','contra_eval, contra_eval_min_pct'],
@@ -959,6 +960,7 @@ function contraView(s){
     how('Как входит и выходит',[`Каждую минуту по каждой монете списка: размах последних ${set.contra_atr_min} минут (ATR) к цене попал в верхние ${NUM((1-set.contra_quantile)*100)} % минут этой монеты за ${set.contra_lookback_days} дней — минута «взрывная». Не чаще раза в ${set.contra_dedupe_min} мин на монету.`,
       `Взрывная минута закрылась выше максимума прошлых суток → <b>шорт</b>, ниже минимума → <b>лонг</b>. Уровни берутся за ${Math.round(set.contra_level_lag_min/60)} ч до сигнала, чтобы сам взрыв их не сдвигал.`,
       `Сигнал проходит фильтр-лесенку (сейчас: ${fl(c.level)}) и оценщик (если он есть). Вход по рынку на закрытии минуты, стоп ${NUM(set.contra_stop_pct)} % от цены входа (бумага — по ценам и теням свечей, реал — стоп-ордер на бирже).`,
+      `Рывок перед входом: цена за последние ${set.contra_spike_min} минут (включая сигнальную) должна уйти в сторону пробоя не меньше чем на ${NUM(set.contra_min_spike_pct)} %; иначе откатывать нечему — такие сигналы на годе дали +0,09 % против +1,23 % с рывком. Первая взрывная минута серии решает: не прошла — серия пропускается.`,
       `Через ${set.contra_hold_min} минут сделка закрывается по рынку. Тейка, подтягивания стопа и безубытка нет: на истории всё это только ухудшало результат.`]);
   const rec=[...(c.recent||[])].reverse().slice(0,40);
   $('signals').innerHTML='<tr><th>Время</th><th>Монета</th><th>Сторона</th><th title="Размах 28 минут к цене в минуту сигнала">ATR28, %</th><th>Ход 4 ч, %</th><th title="Оборот дня к среднему дневному за неделю">Объём, ×</th><th>Оценщик, %</th><th>Фильтр</th><th>Итог</th></tr>'+
