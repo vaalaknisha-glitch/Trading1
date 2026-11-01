@@ -921,13 +921,15 @@ def test_real_take_and_ladder_like_paper_owner_1_11(setup, tmp_path):
         await asyncio.gather(*list(r.be_tasks.values()))
         (stop,) = fake.algos.values()
         assert p['rung'] == 1 and p['be_on'] and float(stop['triggerPrice']) > e
-        fake.price = e * 1.0101
+        fake.price = e * 1.0101                # owner 1.11 21:41 PC: a ladder trade has no take, it stays open
         r.on_quote('ABCUSDT', fake.price, fake.price, time.time())
         await asyncio.gather(*list(r.be_tasks.values()))
-        assert fake.amt == 0
-        await r.reconcile()
-        (t,) = r.store.trades('REAL')
-        assert t['reason'] == 'TAKE' and t['pnl'] > 0
+        assert fake.amt != 0 and not r.store.trades('REAL')
+        fake.price = e * 1.014                 # past the 2nd step: the exchange stop locks +0.07 % or trails
+        r.on_quote('ABCUSDT', fake.price, fake.price, time.time())
+        await asyncio.gather(*list(r.be_tasks.values()))
+        (stop,) = fake.algos.values()
+        assert p['rung'] >= 2 and float(stop['triggerPrice']) > e * 1.0007
     run(go())
 
 
@@ -947,7 +949,7 @@ def test_real_limit_entry_and_limit_take_owner_1_11(setup, tmp_path, monkeypatch
     async def go():
         await r.connect('k', 's')
         await r.arm(True)
-        assert not await r.enter('ABCUSDT', 'LONG', 4.0, {'model': 'm', 'target': 'scalp15'})   # placed, not filled yet
+        assert not await r.enter('ABCUSDT', 'LONG', 0.4, {'model': 'm', 'target': 'scalp15'})   # placed, not filled yet
         (cid,) = [k for k in r.state['intents']]
         o = fake.orders[cid]['params']
         assert o['type'] == 'LIMIT' and o['timeInForce'] == 'GTX' and float(o['price']) == 100.0
@@ -959,10 +961,10 @@ def test_real_limit_entry_and_limit_take_owner_1_11(setup, tmp_path, monkeypatch
         p = r.state['positions']['ABCUSDT']
         assert p['fee_in'] == s.maker_fee and p['entry'] == 100.0 and len(fake.algos) == 1
         tp = fake.orders[p['take_order']]['params']
-        assert tp['type'] == 'LIMIT' and tp['side'] == 'SELL' and float(tp['price']) == 101.0 and tp.get('reduceOnly') == 'true'
+        assert tp['type'] == 'LIMIT' and tp['side'] == 'SELL' and float(tp['price']) == 100.28 and tp.get('reduceOnly') == 'true'
         await r.ensure_exclusive()                            # the bot's own orders do not count as foreign
-        fake.price = 101.0
-        r.on_quote('ABCUSDT', 101.02, 101.03, time.time())   # past the take: the order on Binance fills, no market close
+        fake.price = 100.28
+        r.on_quote('ABCUSDT', 100.3, 100.31, time.time())   # past the take: the order on Binance fills, no market close
         assert not r.be_tasks or all(not t.get_coro().__name__ == 'ai_close' for t in r.be_tasks.values())
         await asyncio.gather(*list(r.be_tasks.values()))
         fake.fill_limit(p['take_order'])
