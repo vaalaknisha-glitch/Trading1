@@ -1451,3 +1451,21 @@ def test_paper_limit_entry_and_take_owner_1_11(tmp_path):
     assert paper.tick('XUSDT', 101.5, 101.51, T + 66) == [] and 'XUSDT' not in paper.positions['O7']
     st = paper.misses.stats['O7']
     assert st['missed'] == 1 and st['good'] == 1 and st['good_pct'] > 0               # a market entry would have taken 1 %
+
+
+@pytest.mark.new_defaults
+def test_fresh_start_counts_only_trades_of_the_plan_owner_1_11(tmp_path):
+    """Owner 1.11: the «Скальп 15» accounts start again from the first start of the plan's code: statistics and reinvest
+    count only trades opened since then, older open trades are closed once (PLAN_RESET) and do not count."""
+    import time
+    from backend.vivaly.paper import Paper, Store
+    s = Settings(scalp_limit_entry=False)
+    store = Store(tmp_path / 'p.sqlite')
+    store.add_trade(dict(account='O7', symbol='OLDUSDT', opened=time.time() - 3600, closed=time.time() + 1, pnl=-30.0,
+                         fees=1.0, funding=0.0))
+    paper = Paper(store, s)
+    since = paper.since('O7')
+    assert since and paper.since('A') is None
+    assert paper.margin('O7') == 100.0 and store.summary('O7', opened_since=since)['trades'] == 0
+    assert paper.old_rules('O7', dict(opened=since - 10)) and not paper.old_rules('O7', dict(opened=since + 1))
+    assert [t['symbol'] for t in store.trades('O7', opened_since=since)] == []

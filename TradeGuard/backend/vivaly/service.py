@@ -143,7 +143,9 @@ async def forward():
 @app.get('/api/trades')
 async def trades(account: str = 'A', limit: int = 2000):
     # closed paper trades for the pages under «Закрытые сделки» (the status carries only the last 100)
-    return JSONResponse(safe(engine.store.trades(account=account[:8], limit=max(1, min(limit, 5000)))))
+    # owner 1.11: a «Скальп 15» account from its fresh start of the plan on (older trades stay in the base)
+    return JSONResponse(safe(engine.store.trades(account=account[:8], limit=max(1, min(limit, 5000)),
+                                                 opened_since=engine.paper.since(account[:8]))))
 
 
 @app.get('/api/real')

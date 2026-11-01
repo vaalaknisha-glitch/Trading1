@@ -1501,6 +1501,10 @@ class Engine:
                 q = self.feed.quotes.get(sym)
                 if not q or now - q['t'] > 10:
                     continue
+                if account != 'REAL' and self.paper.old_rules(account, p):   # owner 1.11: fresh start, old trades closed
+                    trade = self.paper.close(account, sym, q['bid'] if p['side'] == 'LONG' else q['ask'], 'PLAN_RESET', now)
+                    self.store.event('CLOSE', trade)
+                    continue
                 age = round(((boundary or now) - (d0.get('t') or p['opened'])) / 60)
                 d = 1 if p['side'] == 'LONG' else -1
                 base = (p.get('fair_entry') or p['entry']) if account != 'REAL' else p['entry']
@@ -1812,9 +1816,12 @@ class Engine:
             # owner 27.10: «Сегодня» from midnight of the PC clock (was UTC midnight = 02:00 PC)
             lt = time.localtime(now)
             day = int(now) - (lt.tm_hour * 3600 + lt.tm_min * 60 + lt.tm_sec)
-            accounts[name] = dict(settings=acc.model_dump(), all=self.store.summary(name), today=self.store.summary(name, day),
+            since = self.paper.since(name)      # owner 1.11: the plan's fresh start of the account (None: all its history)
+            accounts[name] = dict(settings=acc.model_dump(), all=self.store.summary(name, opened_since=since),
+                                  today=self.store.summary(name, day, opened_since=since),
                                   positions=list(self.paper.positions[name].values()),
-                                  unrealized=sum(p.get('unrealized', 0) for p in self.paper.positions[name].values()))
+                                  unrealized=sum(p.get('unrealized', 0) for p in self.paper.positions[name].values()),
+                                  since=since, start=acc.margin, deposit=self.paper.margin(name) if since else None)
         m = self.model
         return dict(now=now, started=self.started, universe=len(self.universe), ready=len(self.ready),
                     backfill=self.backfill, deep=self.deep, ws=self.feed.ws_state, ws_messages=dict(self.feed.counts),
@@ -1837,4 +1844,5 @@ class Engine:
                     accounts=accounts,
                     real=dict(connected=self.real.client is not None, armed=self.real.armed, note=self.real.note,
                               positions=len(self.real.state['positions']), settings=self.real.limits.model_dump()), last_round=self.last_round, last_exit=self.last_exit, limit_stats=self.misses.status(),
-                    settings=self.settings.model_dump(), trades=self.store.trades(limit=100))
+                    settings=self.settings.model_dump(), trades=self.store.trades(limit=100, opened_since=self.paper.reinvest_since
+                                                                                 if self.settings.scalp() else None))

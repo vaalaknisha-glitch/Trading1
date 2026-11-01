@@ -56,9 +56,12 @@ class Store:
                             (trade['account'], trade['symbol'], trade['opened'], trade['closed'], trade['pnl'],
                              json.dumps(trade, default=float)))
 
-    def trades(self, account=None, limit=200, since=None):
+    def trades(self, account=None, limit=200, since=None, opened_since=None):
         sql = 'SELECT body FROM trades WHERE 1=1'
         args = []
+        if opened_since:                 # owner 1.11: only trades opened under the plan's rules (Paper.since)
+            sql += " AND json_extract(body,'$.opened')>=?"
+            args.append(opened_since)
         if account:
             sql += ' AND account=?'
             args.append(account)
@@ -70,12 +73,14 @@ class Store:
         with self.lock:
             return [json.loads(r[0]) for r in self.db.execute(sql, args)]
 
-    def summary(self, account, since=0):
+    def summary(self, account, since=0, opened_since=0):
+        """opened_since (owner 1.11): only trades opened from then on (the plan's fresh start of the «Скальп 15» accounts)."""
         with self.lock:
             n, pnl, wins, fees, funding = self.db.execute(
                 "SELECT count(*), COALESCE(sum(pnl),0), COALESCE(sum(pnl>0),0), COALESCE(sum(json_extract(body,'$.fees')),0),"
-                " COALESCE(sum(json_extract(body,'$.funding')),0) FROM trades WHERE account=? AND closed>=?",
-                (account, since)).fetchone()
+                " COALESCE(sum(json_extract(body,'$.funding')),0) FROM trades WHERE account=? AND closed>=?"
+                " AND COALESCE(json_extract(body,'$.opened'),0)>=?",
+                (account, since, opened_since or 0)).fetchone()
         return dict(trades=n, pnl=round(pnl, 4), wins=wins, fees=round(fees, 4), funding=round(funding, 4))
 
 
@@ -116,7 +121,19 @@ class Paper:
         a, s = self.accounts[account], self.settings
         if not (s.scalp() and s.scalp_reinvest and self.reinvest_since) or account[:1] in ('A', 'B', 'K'):
             return a.margin
-        return max(1.0, round(a.margin + self.store.summary(account, self.reinvest_since)['pnl'], 4))
+        return max(1.0, round(a.margin + self.store.summary(account, opened_since=self.reinvest_since)['pnl'], 4))
+
+    def since(self, account):
+        """Owner 1.11: the fresh start of a «Скальп 15» account under the plan (its statistics and reinvest count from
+        here; older trades stay in the base as history), None for the other accounts."""
+        if self.settings.scalp() and self.settings.scalp_reinvest and self.reinvest_since and account[:1] not in ('A', 'B', 'K'):
+            return self.reinvest_since
+        return None
+
+    def old_rules(self, account, p):
+        """A trade opened before the fresh start (old rules: 10 x 50 USDT, 5x): closed once at market (PLAN_RESET)."""
+        since = self.since(account)
+        return bool(since and p.get('opened', since) < since and not p.get('pending'))
 
     def save(self, force=True):
         if force or time.time() - self.saved > 10:
