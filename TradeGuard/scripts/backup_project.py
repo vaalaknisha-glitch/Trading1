@@ -24,11 +24,10 @@ MAX_FILE = 25*1024*1024
 SKIP_NAMES = {'.venv', 'node_modules', '__pycache__', '.pytest_cache', '.git', '_backups', '.secrets', '.claude'}
 SKIP_DIRS = {
     '_research/data', '_research/csv', '_research/binance_flow', '_research/flow5m', '_research/flow5m2',
-    '_research/binance_all', '_research/bybit_funding',
-    'TradeGuard/data/flow', 'TradeGuard/data/flow_keep',
+    '_research/binance_all',
     'TradeGuard/data/vivaly/book',          # per-second order book (owner 1.11): raw research data, ~0.5 GB a day
 }
-SKIP_FILES = {'_research/bybit_funding_pack.tgz'}
+SKIP_FILES = set()
 BARS = 'TradeGuard/data/vivaly/bars/'
 BARS_FROM = '2026-10-25'          # older day files come from the Binance archive again (see the top)
 

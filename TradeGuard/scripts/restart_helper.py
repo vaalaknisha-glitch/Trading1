@@ -12,15 +12,13 @@ Watchdog (owner's decision 15.10.2026), every 2 minutes; writes data/control/hea
   - new AI bot answers but its status.json is older than 10 min, or no training finished for 4 h while none runs
     -> log line only (nothing is restarted: the owner decides). While Pause-Vivaly.bat holds data/vivaly/pause.flag
     training is off on purpose: shown as «пауза», no warning (30.10.2026).
-  - Bybit flow recorder: switched off by the owner 30.10.2026 (the bot never used it), so the watchdog no longer starts it;
-    Install-Restart-Helper.bat disables its Windows task. Old recordings go away by themselves after FLOW_KEEP_DAYS.
+  - Bybit flow recorder: switched off 30.10.2026 and removed with its recordings 1.11.2026 (owner: the bot trades Binance).
   - per-second order book recorder (owner 1.11.2026): not running -> started; running -> its status.json must be
     fresh (rows written in the last 5 min, fresh books for 80 % of the coins), else a warning in health.json. A recorder
     with nothing written for 10 min ends itself, so the next check starts it again.
   - at most 3 automatic starts per service per hour.
   - free disk space < 30 GB -> log line.
-  - once a day after 04:00 -> scripts/backup_project.py (zip without large databases, last 5 kept)
-    and raw flow recordings older than FLOW_KEEP_DAYS are deleted (data/flow/YYYY-MM-DD, owner's decision 26.10.2026).
+  - once a day after 04:00 -> scripts/backup_project.py (zip without large databases, last 5 kept).
   - every hour, if the C:/Trading folder is a git copy (Setup-Git.bat), git learns the current GitHub version (fetch +
     reset --mixed: files on disk are never changed, only git's index), so differences between this PC and GitHub are
     visible the same day (27.10: it was daily, so `git status` listed every PR merged since 04:00). Logged on change.
@@ -109,8 +107,6 @@ def run(name: str) -> None:
 WATCH_EVERY = 120
 DISK_MIN_GB = 30
 BACKUP_AFTER_HOUR = 4
-FLOW = ROOT / "data" / "flow"
-FLOW_KEEP_DAYS = 14
 HEALTH = CTRL / "health.json"
 VIVALY_HOME = ROOT / "data" / "vivaly"
 STATUS_STALE_S = 600         # vivaly rewrites status.json every few seconds
@@ -121,7 +117,7 @@ SERVICES: dict[str, tuple[Path, str, str]] = {  # name: (lock file held by the r
     # per-second order book of the bot's coins (owner 1.11.2026, research only): backend/vivaly/book_recorder.py
     "book": (ROOT / "data" / "vivaly" / "book" / "recorder.lock", "TradeGuard-Book-Recorder", "backend.vivaly.book_recorder"),
 }
-# The Bybit flow recorder ("flow") was here; owner 30.10.2026: switched off, it is not used by the bot.
+# The Bybit flow recorder ("flow") was here; owner 30.10.2026 switched it off, 1.11.2026 removed it (the bot trades Binance).
 BOOK_STATUS = ROOT / "data" / "vivaly" / "book" / "status.json"
 BOOK_STALE_S = 300           # the recorder rewrites status.json every 10 s and writes rows every 10 s
 
@@ -164,22 +160,6 @@ def lock_free(path: Path) -> bool:
             return True
     except Exception:
         return False  # cannot tell: do nothing
-
-
-def flow_cleanup(today: dt.date | None = None) -> None:
-    """Deletes raw flow recordings (data/flow/YYYY-MM-DD) older than FLOW_KEEP_DAYS days; other files are kept."""
-    cutoff = (today or dt.date.today()) - dt.timedelta(days=FLOW_KEEP_DAYS)
-    gone = []
-    for d in sorted(FLOW.glob("????-??-??")):
-        try:
-            day = dt.date.fromisoformat(d.name)
-        except ValueError:
-            continue
-        if d.is_dir() and day < cutoff:
-            shutil.rmtree(d, ignore_errors=True)
-            gone.append(d.name)
-    if gone:
-        log(f"watchdog: flow recordings older than {FLOW_KEEP_DAYS} days deleted: {gone[0]}..{gone[-1]} ({len(gone)} days)")
 
 
 def git_sync() -> str | None:
@@ -318,7 +298,6 @@ class Watchdog:
                            timeout=1800, creationflags=NOWIN)
         out = " ".join((r.stdout + " " + r.stderr).split())[:300]
         log(f"watchdog: daily backup exit {r.returncode} {out}")
-        flow_cleanup()
 
     def check(self) -> None:
         extra = {}

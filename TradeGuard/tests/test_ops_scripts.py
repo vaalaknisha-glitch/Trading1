@@ -66,19 +66,6 @@ def test_helper_rotates_log_and_finds_last_backup(tmp_path, monkeypatch):
     assert rh.Watchdog().last_backup == "2026-10-18"
 
 
-def test_flow_cleanup_keeps_last_14_days(tmp_path, monkeypatch):
-    import datetime as dt
-    rh = _script("restart_helper")
-    monkeypatch.setattr(rh, "LOG", tmp_path / "restart.log")
-    monkeypatch.setattr(rh, "FLOW", tmp_path / "flow")
-    for name in ("2026-10-11", "2026-10-11", "2026-10-12", "2026-10-13", "2026-10-26"):
-        (tmp_path / "flow" / name).mkdir(parents=True, exist_ok=True)
-        (tmp_path / "flow" / name / "book_1s.parquet").write_bytes(b"x")
-    (tmp_path / "flow" / "recorder.lock").write_bytes(b"")
-    rh.flow_cleanup(dt.date(2026, 10, 26))
-    assert sorted(p.name for p in (tmp_path / "flow").iterdir()) == ["2026-10-12", "2026-10-13", "2026-10-26", "recorder.lock"]
-
-
 def test_watchdog_reports_hung_scanner_and_late_training(tmp_path, monkeypatch):
     import os, time
     rh = _script("restart_helper")

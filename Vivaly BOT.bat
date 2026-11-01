@@ -27,7 +27,7 @@ if errorlevel 1 (
   echo  - сканер: запущен; реальные входы включатся сами, только если были включены до остановки
 ) else (echo  - сканер: уже работает)
 
-rem The Bybit market data recorder is switched off (owner 30.10.2026): the bot never used it. Restart-Flow-Recorder.bat turns it on by hand.
+rem The Bybit market data recorder was removed 1.11.2026 (owner: the bot trades Binance).
 
 start "" "%PYW%" -m backend.panel open
 echo  - пульт: открывается
