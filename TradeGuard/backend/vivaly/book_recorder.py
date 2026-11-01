@@ -46,6 +46,9 @@ STATUS_EVERY_S = 10
 DISK_MIN_GB = 20
 STALL_EXIT_S = 600               # no row written this long (coins known, disk ok): exit, the watchdog starts a new process
 WS_URLS = ['wss://fstream.binance.com/stream', 'wss://fstream.binance.com/market/stream']
+# 1.11 22:45 PC on the owner's PC: aggTrade on /stream stays silent (TimeoutError after 30 s, twice, ~1 min lost on every
+# reconnect), /market/stream delivers it; the order book comes on /stream. Each kind starts on the address that works.
+FIRST_URL = dict(depth=0, trades=1)
 
 
 def universe():
@@ -284,7 +287,7 @@ class Recorder:
                 await self.changed[name].wait()
                 self.changed[name].clear()
                 continue
-            url = WS_URLS[(failures // 2) % len(WS_URLS)] + '?streams=' + '/'.join(want)
+            url = WS_URLS[(FIRST_URL.get(kind, 0) + failures // 2) % len(WS_URLS)] + '?streams=' + '/'.join(want)
             try:
                 self.ws_state[name] = 'CONNECTING'
                 self.changed[name].clear()
