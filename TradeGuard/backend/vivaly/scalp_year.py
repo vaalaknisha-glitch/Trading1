@@ -28,6 +28,7 @@ from . import scalp, train
 FOLDER = train.MODELS / 'scalp_year'
 REPORT = HOME / 'scalp_year.json'
 REQUEST = HOME / 'year_request'
+LIVE_REQUEST = HOME / 'year_live_request'   # owner 1.11 20:13 PC: put the year model to work, every model new
 YEAR_DAYS = 365
 YEAR_EVERY_MIN = 60          # one decision per coin per hour (~100 coins x 24 x 365 = ~0.9 M rows, like 30 days at 5 min)
 YEAR_PARTS = 12
@@ -185,6 +186,57 @@ def save(final, names, data, oof, report):
     for old in sorted(p for p in FOLDER.iterdir() if p.is_dir())[:-2]:
         shutil.rmtree(old, ignore_errors=True)
     return stamp
+
+
+def latest():
+    """The newest saved year model: (booster, names, id) or None."""
+    import lightgbm as lgb
+    if not FOLDER.exists():
+        return None
+    for folder in sorted((p for p in FOLDER.iterdir() if p.is_dir()), reverse=True):
+        try:
+            meta = json.loads((folder / 'meta.json').read_text(encoding='utf8'))
+            return lgb.Booster(model_file=str(folder / 'entry.txt')), meta['names'], meta['id']
+        except (OSError, ValueError, KeyError, lgb.basic.LightGBMError):
+            continue
+    return None
+
+
+def go_live(settings=None, store=None, now=None, universe=None):
+    """Owner 1.11 20:13 PC: «поставь годовую модель на вход, оценщик под неё, ИИ выхода — всё новое, потом обучаются».
+    Once, on request (LIVE_REQUEST, the scanner starts `train --year-live`):
+    1. The checking model of the year model: the same year rows, learned only up to scalp.EXIT_DAYS + EMBARGO_DAYS days
+       before now (plus the 15-minute label), so the 14 days of the evaluator's and exit AI's candidates and the 48 h
+       check are hours it never saw.
+    2. scalp.run(fresh=...): the version scalp_days[0] trades the newest year model (the one the yearly training saved),
+       the entry evaluator and the exit AI learn anew on its candidates, no champion and no rollback, numbers from v1.
+    The hourly training goes on after it as before (its new models have to beat this one by the champion rule)."""
+    import gc
+    LIVE_REQUEST.unlink(missing_ok=True)
+    settings = settings or Settings()
+    store = store or BarStore()
+    got = latest()
+    if got is None:
+        return scalp.finish(dict(kind='scalp', started=time.time(), error='нет годовой модели: сначала годовое обучение'))
+    work, work_names, source = got
+    rng = np.random.default_rng(int(time.time()))
+    train.progress('entry', 0, 2, 'годовая модель: проверочная модель (год без последних 15 дней)', kind='scalp')
+    ys = settings.model_copy(update=dict(scalp_every_min=YEAR_EVERY_MIN))
+    symbols, members = train.coins(store, universe, settings)
+    last = max((store.last_minute(s) or 0) for s in ['BTCUSDT', 'ETHUSDT'] + list(symbols[:5])) if symbols else 0
+    end_data = now or last + 60
+    complete = end_data - settings.scalp_hold_min * 60 - 60
+    cut = complete - (scalp.EXIT_DAYS + EMBARGO_DAYS) * 86400 - settings.scalp_hold_min * 60
+    data = scalp.Data(store, symbols, members, complete - YEAR_DAYS * 86400, cut, ys)
+    if not len(data.time):
+        return scalp.finish(dict(kind='scalp', started=time.time(), error='нет данных для проверочной годовой модели'))
+    X, y, names = data.training(np.isfinite(data.stop), rng)
+    check = scalp.fit(X, y, names)
+    del X, y, data
+    gc.collect()
+    return scalp.run(settings, store, now, universe,
+                     fresh=dict(days=(list(settings.scalp_days) or [7])[0], work=(work, work_names), check=(check, names),
+                                source=source, check_end=cut))
 
 
 def finish(report):

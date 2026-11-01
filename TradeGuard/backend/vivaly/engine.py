@@ -1716,20 +1716,25 @@ class Engine:
                 # owner 1.11 (plan «путь к $1500», stage 3): the yearly training runs once when asked (the file
                 # scalp_year.REQUEST), before the hourly one; it holds train.lock, so the hourly training waits for it
                 year_due = self.settings.scalp() and scalp_year.REQUEST.exists() and self.deep.get('state') == 'READY'
-                if not running and not self.training['paused'] and not self.training['train_paused'] and (due or long_due or year_due) and self.backfill['state'] == 'READY':
+                # owner 1.11 20:13 PC: the year model to work (all models new), once when asked (scalp_year.LIVE_REQUEST)
+                live_due = (self.settings.scalp() and not year_due and scalp_year.LIVE_REQUEST.exists()
+                            and self.deep.get('state') == 'READY')
+                if not running and not self.training['paused'] and not self.training['train_paused'] and (due or long_due or year_due or live_due) and self.backfill['state'] == 'READY':
                     self.flush()
                     log = open(HOME / 'train.log', 'a', encoding='utf8')
                     flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0) | getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0)
                     args = [sys.executable, '-m', 'backend.vivaly.contra'] if self.settings.contra() else \
-                        [sys.executable, '-m', 'backend.vivaly.train'] + (['--year'] if year_due else ['--long', str(ready)] if long_due else [])
+                        [sys.executable, '-m', 'backend.vivaly.train'] + (['--year'] if year_due else ['--year-live'] if live_due else ['--long', str(ready)] if long_due else [])
                     if year_due:          # the request file goes when the run has the lock (scalp_year.run)
                         self.store.event('YEAR_TRAIN', dict(started=time.time()))
+                    if live_due:
+                        self.store.event('YEAR_LIVE', dict(started=time.time()))
                     try:
                         self.trainer = subprocess.Popen(args, cwd=str(ROOT), stdout=log, stderr=log, creationflags=flags,
                                                         env=procs.without_blas_limit())
                     finally:
                         log.close()     # 30.10: the trainer has its own copy; this one stayed open, one per training
-                    if not year_due:
+                    if not year_due:      # the year model's start is a training too: the next hourly one an hour later
                         self.training['long_last_start' if long_due else 'last_start'] = time.time()
                     self.training['kind'] = 'year' if year_due else 'long' if long_due else self.train_kind()
                 if train.LONG_REPORT.exists():
