@@ -791,6 +791,7 @@ def test_real_pick_needs_min_trades_owner_30_10(tmp_path):
     model['meta']['variants'] = {'7': row(0.41, 20), '14': row(0.6, 10)}            # exactly 10 competes
     assert e.real_version(t0 + 7200)['days'] == 14
 
+@pytest.mark.new_defaults   # the spike is a rule of the 1.11 plan era (the old labels knew none)
 def test_spike_close_owner_31_10(tmp_path):
     """Owner 31.10: +0.5 of the stop within 5 minutes and above 0 after costs closes the trade, LONG and SHORT."""
     from types import SimpleNamespace
@@ -833,7 +834,7 @@ def test_spike_closes_paper_and_real_owner_31_10(tmp_path):
             return np.full(len(x), 0.3)
 
     t0 = 1_790_000_040
-    e = scalp_engine(tmp_path, Settings(), dict(id='m1', version='v1', entries={7: Entry()}, exit=Exit(),
+    e = scalp_engine(tmp_path, Settings(scalp_spike_stop=0.5), dict(id='m1', version='v1', entries={7: Entry()}, exit=Exit(),
                                                 meta=dict(entries={7: ['f1', 'side', 'stop_pct']}, variants={},
                                                           exit_names=['f1'] + scalp.EXIT_STATE)))
     name = list(e.paper.accounts)[0]
@@ -1479,6 +1480,111 @@ def test_fresh_start_counts_only_trades_of_the_plan_owner_1_11(tmp_path):
     assert paper.old_rules('O7', dict(opened=since - 10)) and not paper.old_rules('O7', dict(opened=since + 1))
     assert [t['symbol'] for t in store.trades('O7', opened_since=since)] == []
 
+
+@pytest.mark.new_defaults
+def test_rule_path_follows_the_live_rules_owner_1_11():
+    """Owner 1.11 (22:25 PC): the exit AI's cards, the evaluator's labels and the checks hold a trade like the bot: take,
+    ladder, minute 5, spike, 60-minute limit."""
+    s = Settings()
+    assert scalp.rule_horizon(s) == 60 and scalp.rule_horizon(Settings(scalp_time_limit_min=None)) == scalp.EXIT_MAX_MIN
+    market, take_cost = scalp.rule_costs(s)
+    assert np.isclose(market, 2 * (s.taker_fee + s.slippage)) and np.isclose(take_cost, s.taker_fee + s.slippage + s.maker_fee)
+    # 1. a small-step coin (stop 0.4 %): the minimum take 0.28 % is a resting limit, filled once the price trades past it
+    t, x = flat(200)
+    x[12:, C['high']] = 100.29
+    rp = scalp.rule_path(x, x, np.array([10]), 1.0, np.array([0.4]), s)
+    assert scalp.REASONS[rp['reason'][0]] == 'TAKE' and rp['end'][0] == 1 and np.isclose(rp['result'][0], 0.0028)
+    assert np.isclose(rp['cost'][0], take_cost)
+    # 2. flat to the end: closed by the time limit at minute 60
+    t, x = flat(200)
+    rp = scalp.rule_path(x, x, np.array([10]), 1.0, np.array([0.4]), s)
+    assert scalp.REASONS[rp['reason'][0]] == 'TIME' and rp['end'][0] == 59 and np.isclose(rp['result'][0], 0.0)
+    # 3. minute 5 deep against us (-1 % > 0.6 % after costs): MIN5 at the close of minute 5
+    t, x = flat(200)
+    for k in ('open', 'high', 'low', 'close'):
+        x[13:, C[k]] = 99.0
+    rp = scalp.rule_path(x, x, np.array([10]), 1.0, np.array([2.0]), s)
+    assert scalp.REASONS[rp['reason'][0]] == 'MIN5' and rp['end'][0] == 4 and np.isclose(rp['result'][0], -0.01)
+    # 4. minute 5 slightly below 0: the take moves to break-even + 0.02 % (also for a ladder trade), then filled
+    t, x = flat(200)
+    for k in ('open', 'high', 'low', 'close'):
+        x[13:, C[k]] = 99.9
+    x[20:, C['high']] = 100.5
+    rp = scalp.rule_path(x, x, np.array([10]), 1.0, np.array([2.0]), s)
+    be = s.taker_fee + s.maker_fee + s.scalp_be_net_pct / 100
+    assert scalp.REASONS[rp['reason'][0]] == 'TAKE_BE' and rp['end'][0] == 9 and np.isclose(rp['result'][0], be)
+    # 5. a ladder trade (stop 2 %, step 1 %): +0.28 % -> break-even stop, +0.78 % -> lock / trailing 0.5 step, then back
+    t, x = flat(200)
+    for k in ('open', 'high', 'low', 'close'):
+        x[12:, C[k]] = 101.0                        # +1 % at minute 2 -> stop trails to 100.5
+        x[14:, C[k]] = 100.2                        # back below the trailing stop at minute 4 (gap: filled at the open)
+    rp = scalp.rule_path(x, x, np.array([10]), 1.0, np.array([2.0]), s)
+    assert scalp.REASONS[rp['reason'][0]] == 'LADDER' and rp['end'][0] == 3 and np.isclose(rp['result'][0], 0.002)
+    # 6. the hard stop first, inside a minute (conservative), a short
+    t, x = flat(200)
+    x[11, C['high']] = 102.5
+    x[11, C['low']] = 97.0
+    rp = scalp.rule_path(x, x, np.array([10]), -1.0, np.array([2.0]), s)
+    assert scalp.REASONS[rp['reason'][0]] == 'STOP' and rp['end'][0] == 0 and np.isclose(rp['result'][0], -0.02)
+    # 7. a spike: +0.5 stop within 5 minutes above 0 after costs, a ladder trade that has no take
+    t, x = flat(200)
+    for k in ('open', 'high', 'low', 'close'):
+        x[17:, C[k]] = 100.26                       # minute 7 (>= 5): +0.26 % < the take 0.28, run 0.26 >= 0.5 x 0.4 %
+    rp = scalp.rule_path(x, x, np.array([10]), 1.0, np.array([0.4]), Settings(scalp_min5_min=None))
+    assert scalp.REASONS[rp['reason'][0]] == 'SPIKE' and rp['end'][0] == 6 and np.isclose(rp['result'][0], 0.0026)
+    # 8. with the rules off (the old labels): only the stop and EXIT_MAX_MIN
+    old = Settings(scalp_take_min_pct=None, scalp_min5_min=None, scalp_spike_stop=None, scalp_time_limit_min=None)
+    t, x = flat(400)
+    rp = scalp.rule_path(x, x, np.array([10]), 1.0, np.array([0.4]), old)
+    assert rp['reason'][0] == 0 and rp['end'][0] == scalp.EXIT_MAX_MIN and rp['horizon'] == scalp.EXIT_MAX_MIN
+
+
+def test_fit_continues_the_working_model_owner_1_11(monkeypatch):
+    # owner 1.11 («год плюс дообучение»): the challenger = the working booster + scalp_fine_rounds trees on the new rows,
+    # so nothing learned before is forgotten; other feature names are refused; rows above max_rows are sampled
+    rng = np.random.default_rng(3)
+    m = rng.normal(size=(4000, 5)).astype(np.float32)
+    stop = rng.uniform(0.5, 3, 4000).astype(np.float32)
+    sides = [(np.arange(4000), 1.0), (np.arange(4000), -1.0)]
+    cols = np.array([0, 1, 3])
+    rows = scalp.TrainRows(m, stop, sides, cols)
+    y = m[np.r_[np.arange(4000), np.arange(4000)], 0] * rows.sign + rng.normal(size=8000)
+    names = ['a', 'b', 'd'] + scalp.ENTRY_EXTRA
+    monkeypatch.setattr(scalp, 'ROUNDS', 12)
+    monkeypatch.setattr(scalp, 'PARAMS', dict(scalp.PARAMS, min_data_in_leaf=20))
+    base = scalp.fit(rows, y, names)
+    assert base.num_trees() == 12
+    tuned = scalp.fit(rows, y, names, init_model=base, rounds=7, max_rows=3000, rng=rng)
+    assert tuned.num_trees() == 19 and list(tuned.feature_name()) == names
+    # the first 12 trees are the working model's own
+    assert tuned.model_to_string().split('Tree=12')[0].split('feature_importances')[0].count('Tree=') == 12
+    with pytest.raises(ValueError):
+        scalp.fit(rows, y, ['a', 'b', 'c'] + scalp.ENTRY_EXTRA, init_model=base, rounds=3)
+    s = Settings(scalp_fine_rounds=7, scalp_fine_rows=20_000)
+    kw = scalp.fine_tune(s, base, names)
+    assert kw == dict(init_model=base, rounds=7, max_rows=20_000)
+    assert scalp.fine_tune(s, None, names) is None
+    assert scalp.fine_tune(Settings(scalp_fine_tune=False), base, names) is None
+    assert scalp.fine_tune(s, base, ['m1_ret_1', 'b'] + scalp.ENTRY_EXTRA) is None   # a 1-minute-candle model counts as none
+    info = scalp.tuned_info(tuned, base, 'v3')
+    assert info == {'from': 'v3', 'trees': 19, 'base_trees': 12}
+
+
+def test_exit_fit_continues_the_working_exit_model_owner_1_11(monkeypatch):
+    rng = np.random.default_rng(4)
+    f = rng.normal(size=(3000, 6)).astype(np.float32)
+    state = rng.normal(size=(3000, len(scalp.EXIT_STATE))).astype(np.float32)
+    label = f[:, 0] * state[:, 0] + rng.normal(size=3000)
+    cards = dict(features=f, state=state, label=label, names=[f'f{i}' for i in range(6)])
+    monkeypatch.setattr(scalp, 'ROUNDS', 10)
+    monkeypatch.setattr(scalp, 'PARAMS', dict(scalp.PARAMS, min_data_in_leaf=20))
+    base, names = scalp.exit_fit(cards, np.random.default_rng(1))
+    tune = dict(init_model=base, rounds=5, max_rows=2000)
+    tuned, n2 = scalp.exit_fit(cards, np.random.default_rng(2), tune=tune, use=names)
+    assert n2 == names and tuned.num_trees() == 15
+    # a working model with a feature that is not computed any more: a new model from scratch
+    fresh, n3 = scalp.exit_fit(cards, np.random.default_rng(2), tune=tune, use=['gone', 'f1'] + scalp.EXIT_STATE)
+    assert fresh.num_trees() == 10 and 'gone' not in n3
 
 def test_oof_trades_exit_ai_trades_not_picked_by_the_working_evaluator_owner_1_11_audit_o2(monkeypatch):
     # 400 candidates; the evaluator passes only the 100 with the highest prediction (it "remembers" them): the exit AI

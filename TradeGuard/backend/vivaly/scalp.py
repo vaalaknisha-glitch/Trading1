@@ -21,8 +21,10 @@ label = result of holding to the end (minute EXIT_MAX_MIN, 240, or the stop) min
 penalties: closing early would miss upside -> the missed part x2 (x3 above 2 %); holding loses -> the loss x1, from 1 % x2,
 from 3 % x3, from 4 % of the price x4 (owner 31.10, was a flat x1: the AI held losing trades to the stop), at least x3 when the
 stop is hit. The bot asks it every minute and closes when the prediction is below 0 (owner 29.10: not before minute
-EXIT_MIN_CLOSE_MIN, until then only the stop). The bot also closes at minute Settings.scalp_time_limit_min (240, owner 31.10) and on a spike
-in our favour (Settings.scalp_spike_stop, engine.spike_close, owner 31.10); neither is in the labels or the checks. No trailing, no break-even; the exchange stop stays as protection.
+EXIT_MIN_CLOSE_MIN, until then only the stop). Owner 1.11 (22:25 PC): «holding to the end» means holding as the bot really
+holds, rule_path: the take or the protection ladder, minute 5, the spike close and the time limit rule_horizon (60) —
+the cards, the evaluator's labels and every check (ExitHold) follow the same live rules; before, they held to the stop
+or minute 240 and the models learned a trade the bot no longer makes. The exchange stop stays as protection.
 
 Order book, liquidations, premium (owner 29.10 21:37 PC): the versions 7 / 14 / 30 and the exit AI take them when
 known on Settings.scalp_live_min_finite (2 %) of their rows, so they learn them on the recorded days (since 26.10).
@@ -171,6 +173,139 @@ def paths(x, raw, at, sign, stop_frac, minutes):
     return entry, clo, best, worst, s, fill_, bad | ~np.isfinite(stop_frac)
 
 
+REASONS = ('OPEN', 'STOP', 'LADDER', 'TAKE', 'TAKE_BE', 'MIN5', 'SPIKE', 'TIME')
+
+
+def rule_horizon(settings):
+    """Minutes a trade may live under the live rules: Settings.scalp_time_limit_min, else EXIT_MAX_MIN (the labels' reach)."""
+    limit = settings.scalp_time_limit_min
+    return int(min(limit, EXIT_MAX_MIN)) if limit else EXIT_MAX_MIN
+
+
+def rule_costs(settings):
+    """(market close, limit take) round-trip costs as fractions of the price: the entry pays taker + slippage (its price
+    already holds half the spread), a market close the same, a resting limit take the maker fee without slippage."""
+    market = settings.round_trip_cost()
+    take = settings.taker_fee + settings.slippage + (settings.maker_fee if settings.scalp_limit_take else
+                                                     settings.taker_fee + settings.slippage)
+    return market, take
+
+
+def rule_path(x, raw, at, sign, stop_pct, settings, minutes=None):
+    """Owner 1.11 (22:25 PC): the trade as the bot really holds it, minute by minute on the bars, without the exit AI —
+    the rules of ladder.py, engine.min5_rule, engine.spike_close and the time limit, paper and real alike:
+    - the hard stop (checked first inside a minute, filled at its level or the minute's open beyond it);
+    - the take max(scalp_take_min_pct, scalp_take_steps x step), step = stop / scalp_stop_atr15, a resting limit (maker
+      fee); a trade whose take is above the minimum has no take but the ladder: from +scalp_take_min_pct the stop at
+      break-even + scalp_be_net_pct, scalp_lock_steps further at +scalp_lock_net_pct, then trailing scalp_trail_steps
+      behind the best price (a stop moved to or past the minute's close closes at that close, like the bot's next quote);
+    - minute scalp_min5_min: below scalp_min5_deep_pct after costs closed (MIN5), below 0 the take moves to break-even
+      + scalp_be_net_pct (every trade, the ladder's too);
+    - a spike: the close moved our way by scalp_spike_stop x the stop within scalp_spike_min minutes and the trade is
+      above 0 after costs (SPIKE);
+    - the time limit rule_horizon (TIME).
+    With these settings off (the rules before the plan) it is the stop / EXIT_MAX_MIN path of before.
+    Returns dict(entry, clo n x m, best n x m, worst n x m (fractions of the entry in the trade's direction, before
+    costs), end (0-based index of the closing minute, m = still open after the last minute), result (gross fraction at
+    the close), cost (per row, fraction: the take pays the maker fee), reason (index into REASONS), bad)."""
+    n = len(x)
+    at = np.asarray(at, np.int64)
+    m = rule_horizon(settings) if minutes is None else int(minutes)
+    gap = np.concatenate([[0], np.cumsum(np.isnan(raw[:, C['close']]))])
+    idx = at[:, None] + np.arange(1, m + 1)[None, :]
+    bad = (idx[:, -1] >= n) | (gap[np.minimum(at + m + 1, n)] - gap[np.minimum(at + 1, n)] > 0)
+    idx = np.minimum(idx, n - 1)
+    spread = np.nan_to_num(x[at, C['spread_bps']], nan=2.0) / 1e4
+    entry = x[at, C['close']] * (1 + sign * spread / 2)
+    e = entry[:, None]
+    hi, lo = x[idx, C['high']] / e - 1, x[idx, C['low']] / e - 1
+    fav, adv = (hi, lo) if sign > 0 else (-lo, -hi)
+    clo = sign * (x[idx, C['close']] / e - 1)
+    opn = sign * (x[idx, C['open']] / e - 1)
+    stop_frac = np.asarray(stop_pct, np.float64) / 100
+    bad = bad | ~np.isfinite(stop_frac)
+    rows = len(at)
+    s = settings
+    cost_market, cost_take = rule_costs(s)
+    exit_cost = s.taker_fee + s.taker_fee + s.slippage          # ladder.exit_cost: the entry's fee and a market exit
+    take_on = s.scalp_take_min_pct is not None
+    step = stop_frac / s.scalp_stop_atr15
+    first = (s.scalp_take_min_pct or 0.0) / 100
+    take = np.maximum(first, s.scalp_take_steps * step) if take_on else np.full(rows, np.inf)
+    ladder = (take > first + 1e-11) if take_on else np.zeros(rows, bool)
+    has_take = ~ladder if take_on else np.zeros(rows, bool)
+    be_level = exit_cost + s.scalp_be_net_pct / 100
+    lock_level = exit_cost + s.scalp_lock_net_pct / 100
+    second = first + s.scalp_lock_steps * step
+    stop = -np.where(np.isfinite(stop_frac), stop_frac, 1.0)
+    best = np.full(rows, -np.inf)
+    end = np.full(rows, m, np.int64)
+    result = np.full(rows, np.nan)
+    cost = np.full(rows, cost_market)
+    reason = np.zeros(rows, np.int8)
+    open_ = np.ones(rows, bool)
+    for k in range(m):
+        live = open_
+        if not live.any():
+            break
+        # 1. the hard stop (or the ladder's stop), filled at its level or the open beyond it
+        hit = live & (adv[:, k] <= stop)
+        result[hit] = np.minimum(stop[hit], opn[hit, k])
+        reason[hit] = np.where(reason[hit] == 2, 2, 1)
+        end[hit] = k
+        open_ = open_ & ~hit
+        live = open_
+        # 2. the take: a resting limit, filled once the price trades past it
+        tk = live & has_take & (fav[:, k] > take)
+        result[tk], cost[tk], end[tk] = take[tk], cost_take, k
+        reason[tk] = np.where(reason[tk] == 4, 4, 3)
+        open_ = open_ & ~tk
+        live = open_
+        best = np.where(live, np.maximum(best, fav[:, k]), best)
+        now = clo[:, k] - cost_market
+        close_now = np.zeros(rows, bool)
+        # 3. the ladder: break-even, the lock, the trailing stop; only tighter; past the close -> closed at the close
+        if ladder.any():
+            lv = np.where(best >= first - 1e-11, be_level, -np.inf)
+            trail = best - s.scalp_trail_steps * step
+            lv = np.where(best >= second - 1e-11, np.maximum(lock_level, trail), lv)
+            moved = live & ladder & (lv > stop + 1e-11)
+            if moved.any():
+                reason[moved] = 2
+                stop = np.where(moved, lv, stop)
+                past = moved & (stop >= clo[:, k])
+                close_now |= past
+        # 4. minute scalp_min5_min: deep -> closed, below 0 -> the take at break-even
+        if s.scalp_min5_min and k + 1 == s.scalp_min5_min:
+            deep = live & (now < s.scalp_min5_deep_pct / 100)
+            reason[deep] = 5
+            close_now |= deep
+            be = live & ~deep & (now < 0)
+            take = np.where(be, cost_take - s.slippage + s.scalp_be_net_pct / 100, take)   # ladder.net_price, maker=limit take
+            has_take = has_take | be
+            reason[be] = np.where(reason[be] == 2, 2, 4)
+        # 5. a spike in our favour
+        if s.scalp_spike_stop and k >= s.scalp_spike_min:
+            run = clo[:, k] - clo[:, k - s.scalp_spike_min]
+            spike = live & ~close_now & (run >= s.scalp_spike_stop * np.abs(stop_frac)) & (now > 0)
+            reason[spike] = 6
+            close_now |= spike
+        # 6. the time limit
+        if k == m - 1 and s.scalp_time_limit_min:
+            tl = live & ~close_now
+            reason[tl] = 7
+            close_now |= tl
+        done = live & close_now
+        result[done], end[done] = clo[done, k], k
+        open_ = open_ & ~done
+    # a take-be after minute 5 that closed as a take keeps reason 4; a ladder stop keeps 2
+    reason = np.where(open_, 0, reason)
+    worst = np.minimum.accumulate(adv, axis=1)
+    bestm = np.maximum.accumulate(fav, axis=1)
+    return dict(entry=entry, clo=clo, best=bestm, worst=worst, end=end, result=result, cost=cost, reason=reason,
+                bad=bad, horizon=m)
+
+
 def entry_labels(t, x, raw, at, stop, settings):
     """{side: (net %, label %, minutes held, best %, worst %)} of the «Скальп 15» trade (module doc). stop: % of price
     per row. best / worst (owner 28.10, statistics only): the highest and the lowest point of the trade while it was
@@ -272,9 +407,11 @@ class Data:
         self.best = {s: np.concatenate(v[3]) for s, v in lab.items()}
         self.worst = {s: np.concatenate(v[4]) for s, v in lab.items()}
 
-    def training(self, mask, rng, live_min=None):
+    def training(self, mask, rng, live_min=None, use=None):
         """(X, y, names): one row per decision and side; y = the «Скальп 15» label. live_min: see train.select (the B
-        versions pass BOOK_MIN_FINITE; default Settings.scalp_live_min_finite, owner 29.10)."""
+        versions pass BOOK_MIN_FINITE; default Settings.scalp_live_min_finite, owner 29.10). use (owner 1.11, the
+        fine-tune): these feature names instead of select's choice (a working model's names without ENTRY_EXTRA); a name
+        not computed any more falls back to select."""
         live_min = self.settings.scalp_live_min_finite if live_min is None else live_min
         rows = np.flatnonzero(mask & np.isfinite(self.stop))
         # owner 29.10 (memory): the same rows and numbers as before without the full copies (matrix[rows] of up to 1M
@@ -284,7 +421,10 @@ class Data:
         probe = rows
         if len(rows) > SELECT_SAMPLE:
             probe = rows[np.sort(rng.choice(len(rows), size=SELECT_SAMPLE, replace=False))]
-        use = train.select(self.names, self.matrix[probe], rng, sample=SELECT_SAMPLE, live_min=live_min)
+        if use is not None and train.columns(self.names, use) is not None:
+            use = list(use)
+        else:
+            use = train.select(self.names, self.matrix[probe], rng, sample=SELECT_SAMPLE, live_min=live_min)
         cols = np.asarray(train.columns(self.names, use))
         sides, ys = [], []
         for side, sign in SIDES:
@@ -353,12 +493,41 @@ class CardRows:
         return out
 
 
-def fit(X, y, names):
+def fit(X, y, names, init_model=None, rounds=None, max_rows=None, rng=None):
+    """LightGBM on X (a TrainRows / CardRows sequence or a matrix). init_model (owner 1.11, plan stage 3 «дообучение»):
+    continue that booster with `rounds` more trees (default Settings.scalp_fine_rounds via the caller); its feature
+    names must be `names`. The rows are then read into memory (at most max_rows, sampled with rng): LightGBM computes
+    the starting scores from them, which it cannot do on a sequence without a sparse copy."""
     import lightgbm as lgb
     lgb.Sequence.register(TrainRows)
     lgb.Sequence.register(CardRows)
+    if init_model is not None:
+        if list(init_model.feature_name()) != list(names):
+            raise ValueError('fine-tune: the working model has other features')
+        rows = np.arange(len(y))
+        if max_rows and len(rows) > max_rows:
+            rows = np.sort((rng or np.random.default_rng(0)).choice(len(rows), size=max_rows, replace=False))
+        X = X[rows] if isinstance(X, (TrainRows, CardRows)) else np.asarray(X)[rows]
+        y = np.asarray(y)[rows]
+        ds = lgb.Dataset(X, y, feature_name=list(names), free_raw_data=True)
+        return lgb.train({**PARAMS, 'num_threads': train.threads()}, ds, num_boost_round=int(rounds or ROUNDS),
+                         init_model=init_model, keep_training_booster=False)
     ds = lgb.Dataset(X, y, feature_name=list(names), free_raw_data=True)
-    return lgb.train({**PARAMS, 'num_threads': train.threads()}, ds, num_boost_round=ROUNDS)
+    return lgb.train({**PARAMS, 'num_threads': train.threads()}, ds, num_boost_round=int(rounds or ROUNDS))
+
+
+def fine_tune(settings, base, names):
+    """Owner 1.11: may the hourly challenger be `base` (the working booster with feature names `names`) plus more trees?
+    Not for a model on the 1-minute candles (owner 30.10: those count as none). Returns the kwargs of fit or None."""
+    if not settings.scalp_fine_tune or base is None or not names or train.uses_minute_bars(names):
+        return None
+    return dict(init_model=base, rounds=settings.scalp_fine_rounds, max_rows=settings.scalp_fine_rows)
+
+
+def tuned_info(booster, base, version):
+    """The report's note of a fine-tuned model: whose trees it continues and how many it has now."""
+    return dict(**({'from': version} if version else {}), trees=int(booster.num_trees()),
+                base_trees=int(base.num_trees()) if base is not None else None)
 
 
 def predict(booster, model_names, names, matrix, stop, rows=None):
@@ -481,7 +650,7 @@ def exit_coin(item, store, span, settings, ref):
     at = np.searchsorted(t, np.asarray(times) - 60)
     ok = (at < len(t)) & (t[np.minimum(at, len(t) - 1)] == np.asarray(times) - 60)
     x = fill(raw)
-    m, cost = EXIT_MAX_MIN, settings.round_trip_cost()
+    m, cost = rule_horizon(settings), settings.round_trip_cost()
     rows, state, lab, tid, mins, now_l, hold_l, stop_l = [], [], [], [], [], [], [], []
     for sign in (1.0, -1.0):
         sel = np.flatnonzero(ok & (np.asarray(sides) == sign))
@@ -489,17 +658,21 @@ def exit_coin(item, store, span, settings, ref):
             continue
         a = at[sel]
         frac = np.asarray(stops)[sel] / 100
-        _, clo, best, worst, s, fill_, bad = paths(x, raw, a, sign, frac, m)
-        hold = np.where(s < m, fill_, clo[:, -1]) - cost                 # holding to the end, after fees
+        # owner 1.11 (22:25 PC): the trade under the live rules (take, ladder, minute 5, spike, time limit), not the
+        # stop / 240-minute hold of before: the label is what holding on really gives the bot
+        rp = rule_path(x, raw, a, sign, np.asarray(stops)[sel], settings)
+        clo, best, worst, s, bad = rp['clo'], rp['best'], rp['worst'], rp['end'], rp['bad']
+        hold = np.where(s < m, rp['result'] - rp['cost'], clo[:, -1] - cost)   # holding to the end, after fees
+        stopped = rp['reason'] == 1
         for j in np.flatnonzero(~bad):
-            k = EXIT_STEPS[EXIT_STEPS <= min(int(s[j]), m - 1)]           # still open after minute k (stop not hit)
+            k = EXIT_STEPS[EXIT_STEPS <= min(int(s[j]), m - 1)]           # still open after minute k
             if not len(k):
                 continue
             now = clo[j, k - 1] - cost
             diff = (hold[j] - now) * 100
             held = held_mult(-diff, settings)
             mult = np.where(diff >= 0, np.where(diff > EXIT_MISSED_BIG, EXIT_MISSED_BIG_MULT, EXIT_MISSED_MULT),
-                            np.maximum(held, EXIT_STOP_MULT) if s[j] < m else held)
+                            np.maximum(held, EXIT_STOP_MULT) if stopped[j] else held)
             rows.append(a[j] + k)
             state.append(np.column_stack([now * 100, k, (best[j, k - 1] - cost) * 100, (worst[j, k - 1] - cost) * 100,
                                           np.full(len(k), preds[sel[j]]), np.full(len(k), sign),
@@ -509,7 +682,7 @@ def exit_coin(item, store, span, settings, ref):
             mins.append(k)
             now_l.append(now * 100)
             hold_l.append(np.full(len(k), hold[j] * 100))
-            stop_l.append(np.full(len(k), s[j] < m))
+            stop_l.append(np.full(len(k), stopped[j]))
     if not rows:
         return None
     r = np.concatenate(rows)
@@ -541,19 +714,27 @@ def exit_cards(data, trades, settings):
         a += len(f)
         del f
     out['names'] = names
+    out['horizon'] = rule_horizon(settings)
     return out
 
 
-def exit_fit(cards, rng, live_min=train.LIVE_MIN_FINITE, rows=None):
+def exit_fit(cards, rng, live_min=train.LIVE_MIN_FINITE, rows=None, tune=None, use=None):
     """Exit AI on the card rows `rows` (default all). Owner 30.10 (memory): no copy of them; select draws its sample with
-    the same rng call here, like Data.training."""
+    the same rng call here, like Data.training. tune / use (owner 1.11): fine_tune's kwargs and the working exit AI's
+    names (with EXIT_STATE): the working model plus more trees on these cards; a name not computed falls back to a new model."""
     rows = np.arange(len(cards['label'])) if rows is None else rows
     probe = rows
     if len(rows) > SELECT_SAMPLE:
         probe = rows[np.sort(rng.choice(len(rows), size=SELECT_SAMPLE, replace=False))]
-    use = [n for n in train.select(cards['names'], cards['features'][probe], rng, sample=SELECT_SAMPLE, live_min=live_min)]
+    base = None if use is None else list(use)[:-len(EXIT_STATE)]
+    if tune and base is not None and train.columns(cards['names'], base) is not None:
+        use = base
+    else:
+        tune = None
+        use = [n for n in train.select(cards['names'], cards['features'][probe], rng, sample=SELECT_SAMPLE, live_min=live_min)]
     cols = train.columns(cards['names'], use)
-    return fit(CardRows(cards, rows, cols), np.clip(cards['label'][rows], *LABEL_CLIP), use + EXIT_STATE), use + EXIT_STATE
+    return (fit(CardRows(cards, rows, cols), np.clip(cards['label'][rows], *LABEL_CLIP), use + EXIT_STATE, rng=rng, **(tune or {})),
+            use + EXIT_STATE)
 
 
 def exit_predict(booster, model_names, names, features_, state):
@@ -590,7 +771,7 @@ def exit_check(cards, booster, names, gate=None, since=None):
             closed += 1
         else:
             res.append(cards['hold'][r[0]])
-            minute.append(EXIT_MAX_MIN)
+            minute.append(int(cards.get('horizon') or EXIT_MAX_MIN))
         at15 = r[cards['minute'][r] == 15]
         h15.append(cards['now'][at15[0]] if len(at15) else cards['hold'][r[0]])
     hold = [cards['hold'][np.flatnonzero(cards['trade'] == n)[0]] for n in np.unique(cards['trade'])]
@@ -754,7 +935,7 @@ class ExitHold:
         return self.memo[key]
 
     def _trade(self, row, sign, pred):
-        d, m, cost = self.data, EXIT_MAX_MIN, self.cost
+        d, m, cost = self.data, rule_horizon(self.settings), self.cost
         if self.cols is None:
             return None
         sym, a, stop = d.symbol[row], int(d.minute[row]), float(d.stop[row])
@@ -765,16 +946,17 @@ class ExitHold:
             del raw
         lo, raw, x = self.bars[sym]
         frac = stop / 100
-        _, clo, best, worst, s, fill_, bad = paths(x, raw, np.array([a - lo]), sign, np.array([frac]), m)
-        if bad[0]:
+        # owner 1.11 (22:25 PC): held under the live rules (rule_path), the exit AI may close earlier
+        rp = rule_path(x, raw, np.array([a - lo]), sign, np.array([stop]), self.settings)
+        if rp['bad'][0]:
             return None
-        s, clo, best, worst = int(s[0]), clo[0], best[0], worst[0]
-        k = EXIT_STEPS
+        s, clo, best, worst = int(rp['end'][0]), rp['clo'][0], rp['best'][0], rp['worst'][0]
+        k = EXIT_STEPS[EXIT_STEPS <= m]
         at, rr = self.rows[sym]
         pos = np.minimum(np.searchsorted(at, a + k), len(at) - 1)
-        if not (at[pos] == a + k).all():           # every minute of the hour must be a test row
+        if not (at[pos] == a + k).all():           # every minute of the trade's life must be a test row
             return None
-        k = k[k <= min(s, m - 1)]                 # still open after minute k (stop not hit)
+        k = k[k <= min(s, m - 1)]                 # still open after minute k
         if len(k):
             now = clo[k - 1] - cost
             state = np.column_stack([now * 100, k, (best[k - 1] - cost) * 100, (worst[k - 1] - cost) * 100,
@@ -792,7 +974,7 @@ class ExitHold:
             if len(hit):
                 return float(now[hit[0]] * 100), int(k[hit[0]])
         if s < m:
-            return float((fill_[0] - cost) * 100), s + 1
+            return float((rp['result'][0] - rp['cost'][0]) * 100), s + 1
         return float((clo[-1] - cost) * 100), m
 
 
@@ -818,7 +1000,7 @@ def exit_hold_check(hold, data, cand, settings, threshold, above, hours=None, va
         nets = np.array([got[i][0] for i in taken])
         res['halves'] = [summary(nets[h], 1.0, settings)['deposit_pct'] if h.any() else 0.0 for h in (~late, late)]
         res.update(minutes=round(float(np.median([got[i][1] for i in taken])), 1),
-                   ai_closed=int(sum(got[i][1] < EXIT_MAX_MIN for i in taken)))
+                   ai_closed=int(sum(got[i][1] < rule_horizon(settings) for i in taken)))
         if since is not None:                  # owner 30.10 (2.5): only the trades entered after `since`
             f = t[taken] >= since
             mid = fresh_mid(data.time, since)      # owner 31.10: the same split for every model on this check
@@ -1663,6 +1845,16 @@ def exit_penalty(settings):
                 held_mults=list(settings.scalp_exit_held_mults), stop=EXIT_STOP_MULT)
 
 
+def exit_rules(settings):
+    """Owner 1.11: the live rules the exit AI's cards, the evaluator's labels and the checks hold the trades by (rule_path),
+    for the report and the panel's texts."""
+    s = settings
+    return dict(horizon_min=rule_horizon(s), take_min_pct=s.scalp_take_min_pct, take_steps=s.scalp_take_steps,
+                ladder=s.scalp_take_min_pct is not None, be_net_pct=s.scalp_be_net_pct, lock_net_pct=s.scalp_lock_net_pct,
+                trail_steps=s.scalp_trail_steps, min5_min=s.scalp_min5_min, min5_deep_pct=s.scalp_min5_deep_pct,
+                spike_stop=s.scalp_spike_stop, spike_min=s.scalp_spike_min, limit_take=s.scalp_limit_take)
+
+
 def variant_score(res):
     return (res.get('total') or 0.0, res.get('top100') if res.get('top100') is not None else -1e9)
 
@@ -1719,7 +1911,7 @@ def run(settings=None, store=None, now=None, universe=None, fresh=None):
     # every 4 minutes the test saw ~2.5x fewer trades than the bot would take)
     tdata = Data(store, symbols, members, test_start, complete, settings.model_copy(update=dict(scalp_every_min=1)))
     report.update(rows=int(len(data.time)), features=len(data.names or []), test_rows=int(len(tdata.time)),
-                  exit_penalty=exit_penalty(settings), exit_min_close_min=EXIT_MIN_CLOSE_MIN)
+                  exit_penalty=exit_penalty(settings), exit_min_close_min=EXIT_MIN_CLOSE_MIN, exit_rules=exit_rules(settings))
     timing = dict(data=round(time.time() - started))
     if not len(data.time) or not len(tdata.time):
         report['error'] = 'нет данных'
@@ -1734,6 +1926,7 @@ def run(settings=None, store=None, now=None, universe=None, fresh=None):
     # versions whose champion stays (step 3 then copies it instead of training a new working model)
     champs = champions() if settings.scalp_champion and not fresh else {}
     check_models, kept, report['champion'] = {}, {}, {}
+    tuned, exit_tuned = {}, None              # owner 1.11: which challengers continue the working models (fine_tune)
     # owner 30.10: the rollback. prev: the replaced models; a working model clearly worse on paper goes back now
     prev, back = dict(entry={}, exit=None, eval=None, exit_gate=None), {}
     report['rollback'] = dict(entry={}, exit=None, eval=None, exit_gate=None)
@@ -1803,11 +1996,19 @@ def run(settings=None, store=None, now=None, universe=None, fresh=None):
             booster, names = fresh['check']
         else:
             train.progress('entry', 1 + i, n_entry, f'проверка версии {d} дн. на последних {settings.scalp_test_hours} ч')
-            X, y, names = data.training((t >= eval_mask_end - d * 86400) & (t < eval_mask_end), rng)
+            # owner 1.11 (plan stage 3): the challenger's checking model = the working checking model + more trees on
+            # the days before the check (the same features), so the year stays and the fresh days are learned on top
+            c0 = champs.get(d)
+            tune = fine_tune(settings, c0 and c0['check'], c0 and c0['check_names'])
+            X, y, names = data.training((t >= eval_mask_end - d * 86400) & (t < eval_mask_end), rng,
+                                        use=c0['check_names'][:-len(ENTRY_EXTRA)] if tune else None)
             if len(y) < 2000:
                 report['variants'][d] = dict(skipped=f'{len(y)} строк')
                 continue
-            booster = fit(X, y, names)
+            if tune and names != c0['check_names']:
+                tune = None                   # a feature of the working model is not computed any more: a new model
+            booster = fit(X, y, names, rng=rng, **(tune or {}))
+            tuned[d] = tuned_info(booster, c0['check'], c0.get('version')) if tune else None
             del X, y
         # owner 1.11 (21:10 PC): with no working evaluator (the year model's start) the check trades are the candidates
         # from scalp_eval_floor_pct (what the bot passes to the evaluator), not the old S threshold: the year model's
@@ -1933,10 +2134,17 @@ def run(settings=None, store=None, now=None, universe=None, fresh=None):
         if fresh:                             # owner 1.11: the year model itself
             entries[d], names_of[d] = fresh['work']
             continue
-        X, y, names = data.training((t >= complete - d * 86400) & (t < complete), rng)
+        c0 = champs.get(d)                    # owner 1.11: the working model + more trees on its last days (fine_tune)
+        tune = fine_tune(settings, c0 and c0['entry'], c0 and c0['names'])
+        X, y, names = data.training((t >= complete - d * 86400) & (t < complete), rng,
+                                    use=c0['names'][:-len(ENTRY_EXTRA)] if tune else None)
         if len(y) < 2000:
             continue
-        entries[d], names_of[d] = fit(X, y, names), names
+        if tune and names != c0['names']:
+            tune = None
+        entries[d], names_of[d] = fit(X, y, names, rng=rng, **(tune or {})), names
+        if tuned.get(d) is not None:
+            tuned[d]['work_trees'] = int(entries[d].num_trees())
         del X, y
     book, book_names = {}, {}
     for i, d in enumerate(bdays):
@@ -1976,7 +2184,12 @@ def run(settings=None, store=None, now=None, universe=None, fresh=None):
             tcards['late'] = tdata.time[tt['row']] >= (test_start + complete) / 2
             tcards['t'] = tdata.time[tt['row']]       # owner 30.10 (2.5): entry time per trade
         if before.sum() >= 2000 and tcards is not None:
-            ebooster, enames = exit_fit(pool_cards, rng, settings.scalp_live_min_finite, rows=exit_rows[before])
+            # owner 1.11 (plan stage 3): the challenger exit AI = the working checking exit AI + more trees on the new cards
+            xt = fine_tune(settings, (champ or {}).get('exit_check'), (champ or {}).get('meta', {}).get('exit_check_names'))
+            ebooster, enames = exit_fit(pool_cards, rng, settings.scalp_live_min_finite, rows=exit_rows[before], tune=xt,
+                                        use=champ['meta']['exit_check_names'] if xt else None)
+            if xt and enames == champ['meta']['exit_check_names']:
+                exit_tuned = tuned_info(ebooster, champ['exit_check'], champ['meta'].get('exit_version') or champ.get('version'))
             new = exit_check(tcards, ebooster, enames, since=exit_since(champ))   # owner 31.10: also on the honest hours
             decision = exit_champion(tcards, new, champ, settings)
             report['test_exit'] = decision['old'] if decision['kept'] else new
@@ -2010,7 +2223,11 @@ def run(settings=None, store=None, now=None, universe=None, fresh=None):
             ebooster = enames = None
         else:
             train.progress('exit', 2, n_exit, 'рабочая модель выхода')
-            exit_, exit_names = exit_fit(pool_cards, rng, settings.scalp_live_min_finite, rows=exit_rows)
+            xt = fine_tune(settings, (champ or {}).get('exit'), (champ or {}).get('meta', {}).get('exit_names')) if exit_tuned else None
+            exit_, exit_names = exit_fit(pool_cards, rng, settings.scalp_live_min_finite, rows=exit_rows, tune=xt,
+                                         use=champ['meta']['exit_names'] if xt else None)
+            if exit_tuned is not None and xt:
+                exit_tuned['work_trees'] = int(exit_.num_trees())
     else:
         report['exit_cards'].update(rows=int(len(cards['label'])) if cards is not None else 0)
         decision = exit_champion(None, None, champ, settings)
@@ -2023,6 +2240,8 @@ def run(settings=None, store=None, now=None, universe=None, fresh=None):
         exit_from = dict(exit_from=decision['from'], exit_version=decision['version'],
                          exit_trained=champ['meta'].get('exit_trained') or champ['meta'].get('trained'))
     report['exit_champion'] = decision
+    report['fine_tune'] = dict(on=bool(settings.scalp_fine_tune), rounds=settings.scalp_fine_rounds,
+                               entry={int(d): v for d, v in tuned.items()}, exit=exit_tuned)
     del pool_cards
     if (not decision['kept'] and champ and champ.get('exit') is not None and champ.get('exit_check') is not None
             and exit_ is not champ['exit'] and settings.scalp_rollback_trades and settings.scalp_eval
