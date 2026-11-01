@@ -1322,23 +1322,35 @@ class Engine:
             q = self.feed.quotes.get(sym)
             if why is None and (not q or now - q['t'] > 10):
                 why = 'нет свежей цены'
-            taken = False
+            taken = taken2 = False
+            spiky = bool(sig.get('spike_ok'))                # owner 1.11: K2 and real «с фильтром» need the run before the entry
+            why2 = why if why is not None else None if spiky else \
+                f'рывок {sig["spike_pct"]:+.1f} % за {s.contra_spike_min} мин < {s.contra_min_spike_pct:g} %'
             decision = dict(named, expected_pct=pred, level=sig['level'], filters=sig['filters'],
-                            atr28_pct=round(sig['atr28_pct'] * 100, 3))
+                            atr28_pct=round(sig['atr28_pct'] * 100, 3), spike_pct=round(sig['spike_pct'], 3), spike_ok=spiky)
+            not_opened = lambda account: {'already open': 'сделка по монете уже открыта', 'max positions': 'нет свободного места',
+                                          'coin pause after a close': 'пауза монеты после сделки'}.get(
+                self.paper.can_open(account, sym, s.contra_stop_pct, now) or '', 'бумага не открыла')
             if why is None:
                 p = self.paper.open('K', sym, side, q['bid'], q['ask'], s.contra_stop_pct, now, dict(decision))
                 if p:
                     taken = True
                     opened.append(dict(account='K', symbol=sym, side=side, stop_pct=p['stop_pct'], expected_pct=pred))
                 else:
-                    why = {'already open': 'сделка по монете уже открыта', 'max positions': 'нет свободного места',
-                           'coin pause after a close': 'пауза монеты после сделки'}.get(
-                        self.paper.can_open('K', sym, s.contra_stop_pct, now) or '', 'бумага не открыла')
-                if self.real.armed:
-                    real_wanted.append((pred if pred is not None else 0.0, sym, side, s.contra_stop_pct, dict(decision)))
-            live.note(sig, taken, why, pred)
+                    why = not_opened('K')
+                if spiky and 'K2' in self.paper.accounts:
+                    p2 = self.paper.open('K2', sym, side, q['bid'], q['ask'], s.contra_stop_pct, now, dict(decision, variant='spike'))
+                    if p2:
+                        taken2 = True
+                        opened.append(dict(account='K2', symbol=sym, side=side, stop_pct=p2['stop_pct'], expected_pct=pred))
+                    else:
+                        why2 = not_opened('K2')
+                variant = getattr(getattr(self.real, 'limits', None), 'entry_variant', 'base')
+                if self.real.armed and (variant != 'spike' or spiky):
+                    real_wanted.append((pred if pred is not None else 0.0, sym, side, s.contra_stop_pct, dict(decision, variant=variant)))
+            live.note(sig, taken, why, pred, taken2, why2)
             table.append(dict(symbol=sym, side=side, stop_pct=s.contra_stop_pct, expected_pct=None if pred is None else round(pred, 3),
-                              taken=taken, why=why, **sig['filters']))
+                              taken=taken, why=why, taken2=taken2, why2=why2, spike_pct=round(sig['spike_pct'], 3), **sig['filters']))
         for value, sym, side, stop_pct, decision in sorted(real_wanted, key=lambda r: -r[0]):
             if not self.real.armed or self.real.free_slots() <= 0:
                 break

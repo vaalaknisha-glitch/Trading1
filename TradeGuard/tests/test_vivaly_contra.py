@@ -237,7 +237,7 @@ def test_paper_has_one_account_k_and_drops_the_ai_books(tmp_path):
     store = Store(tmp_path / 'p.sqlite')
     store.set('positions', {'O7': {'AUSDT': dict(symbol='AUSDT')}, 'K': {}})
     p = Paper(store, Settings(entry_mode='contra'))
-    assert set(p.accounts) == {'K'} and set(p.positions) == {'K'}
+    assert set(p.accounts) == {'K', 'K2'} and set(p.positions) == {'K', 'K2'}
     a = p.accounts['K']
     assert (a.margin, a.leverage, a.max_positions) == (50.0, 5.0, 10)
     pos = p.open('K', 'XUSDT', 'LONG', 100.0, 100.0, 5.0, NOW, dict(target='contra', t=NOW))
@@ -310,11 +310,12 @@ def test_engine_round_enters_paper_and_real_and_closes_after_the_hold(tmp_path, 
     e.real.armed = True
     asyncio.run(e.enter_contra(boundary))
     r = e.last_round
-    assert r['signals'] == 1 and [o['account'] for o in r['opened']] == ['K', 'REAL']
+    assert r['signals'] == 1 and [o['account'] for o in r['opened']] == ['K', 'K2', 'REAL']   # an 8 % jump: the spike passes
     p = e.paper.positions['K']['AUSDT']
     assert p['side'] == 'LONG' and p['stop_pct'] == 5.0 and p['decision']['target'] == 'contra' and p['decision']['level'] == 'none'
-    assert e.real.entered[0][:3] == ('AUSDT', 'LONG', 5.0) and e.real.entered[0][3]['target'] == 'contra'
-    assert e.contra.recent[-1]['taken'] and e.contra.today['signals'] == 1
+    assert p['decision']['spike_ok'] and p['decision']['spike_pct'] > 1.8 and e.paper.positions['K2']['AUSDT']['decision']['variant'] == 'spike'
+    assert e.real.entered[0][:3] == ('AUSDT', 'LONG', 5.0) and e.real.entered[0][3]['target'] == 'contra' and e.real.entered[0][3]['variant'] == 'base'
+    assert e.contra.recent[-1]['taken'] and e.contra.recent[-1]['taken2'] and e.contra.today['signals'] == 1 and e.contra.today['taken2'] == 1
     # the same minute again (restart): the coin's hour-long dedupe keeps a second entry away
     asyncio.run(e.enter_contra(boundary))
     assert e.last_round['signals'] == 0
@@ -325,6 +326,36 @@ def test_engine_round_enters_paper_and_real_and_closes_after_the_hold(tmp_path, 
     asyncio.run(e.exits_contra(boundary + 60 * 60))
     assert 'AUSDT' not in e.paper.positions['K'] and e.store.trades('K')[0]['reason'] == 'TIME_60'
     assert ('close', 'AUSDT', 'TIME_60') in e.real.entered and not e.real.state['positions']
+
+
+def test_engine_round_without_the_spike_enters_k_only_and_real_by_its_variant(tmp_path, monkeypatch):
+    # owner 1.11: a slow run before the explosive minute: K enters, K2 does not; real «с фильтром» skips it, «стандартный» enters
+    e = make_engine(tmp_path, monkeypatch, ['AUSDT', 'BUSDT', 'CUSDT'])
+    boundary = NOW
+    ring = e.rings['AUSDT']
+    hi = float(np.nanmax(ring.x[ring.n - 1 - 1700:ring.n - 6, C['high']]))   # the previous day's high
+    c0 = hi * 1.002                                             # the signal minute closes just above it
+    for k in range(5, 0, -1):                                   # five calm minutes of +0.1 % each before the signal minute
+        row = ring.x[ring.n - 1 - k]
+        lvl = c0 * (1 - 0.001 * k)
+        row[[C['open'], C['close'], C['high'], C['low']]] = [lvl, lvl, lvl * 1.0003, lvl * 0.9997]
+    row = ring.x[ring.n - 1].copy()
+    row[[C['open'], C['close'], C['high'], C['low']]] = [c0 * 0.999, c0, c0 * 1.04, c0 * 0.96]   # wide minute, run +0.5 % only
+    ring.x[ring.n - 1] = row
+    e.real.armed = True
+    e.real.limits = type('L', (), {'entry_variant': 'spike'})()
+    asyncio.run(e.enter_contra(boundary))
+    r = e.last_round
+    assert r['signals'] == 1 and [o['account'] for o in r['opened']] == ['K'] and not e.real.entered
+    assert r['candidates'][0]['taken'] and not r['candidates'][0]['taken2'] and 'рывок' in r['candidates'][0]['why2']
+    assert 'AUSDT' not in e.paper.positions['K2'] and e.contra.recent[-1]['why2'].startswith('рывок')
+    (tmp_path / 'b').mkdir()
+    e2 = make_engine(tmp_path / 'b', monkeypatch, ['AUSDT', 'BUSDT', 'CUSDT'])
+    e2.rings['AUSDT'].x[:] = ring.x
+    e2.real.armed = True
+    e2.real.limits = type('L', (), {'entry_variant': 'base'})()
+    asyncio.run(e2.enter_contra(boundary))
+    assert [o['account'] for o in e2.last_round['opened']] == ['K', 'REAL'] and e2.real.entered[0][3]['variant'] == 'base'
 
 
 def test_engine_round_skips_by_filter_and_evaluator(tmp_path, monkeypatch):
@@ -368,14 +399,16 @@ def test_real_adopts_with_the_rule_target_and_fixed_stop(tmp_path, monkeypatch):
     assert r.adopt_stop_pct('ANYUSDT', 100.0, dict(liquidationPrice=97)) == pytest.approx(2.4)
 
 
-def test_spike_filter_keeps_only_signals_after_a_run():
-    # owner 1.11: the price must have run >= contra_min_spike_pct % in the breakout's direction over contra_spike_min minutes
+def test_spike_of_a_signal_is_the_run_before_the_entry():
+    # owner 1.11: K2 and real «с фильтром» take a signal only when the price ran >= contra_min_spike_pct % in the breakout's
+    # direction over the last contra_spike_min minutes; K takes every signal, so the scanner reports the spike, not filters
     s = Settings(entry_mode='contra', contra_min_spike_pct=1.8, contra_spike_min=5)
     t, x = calm(5 * 1440)
     i = len(x) - 100
     explode(x, i, up=True, size=0.05)                    # a 5 % jump in one minute: the run is the signal minute itself
-    assert i in contra.scan(t, x, s)['at']
-    assert contra.spike_pct(x, [i], [-1], 5)[0] == pytest.approx(5.0, abs=0.1)
+    got = contra.scan(t, x, s)
+    k = list(got['at']).index(i)
+    assert got['spike'][k] == pytest.approx(5.0, abs=0.1) and contra.spike_ok(x, [i], [-1], s)[0]
     y = x.copy()                                         # a 3 % rise spread over 10 minutes: only +1.5 % in the last 5
     for k in range(10):
         y[i - 9 + k:, C["close"]] = x[i - 10, C["close"]] * (1 + 0.03 * (k + 1) / 10)
@@ -386,8 +419,7 @@ def test_spike_filter_keeps_only_signals_after_a_run():
     assert 0 < sp < 1.8
     assert not contra.spike_ok(y, [i], [-1], s)[0]
     assert contra.spike_ok(y, [i], [-1], Settings(entry_mode='contra', contra_min_spike_pct=0))[0]
-    # the live scanner: a slow run (+1 % over the last 5 min) fails the spike, and the rest of the hour is skipped even
-    # when a later explosive minute of the run would pass
+    # the live scanner reports the spike with the signal: a slow run (+1.5 % in 5 min) -> spike_ok False, a jump -> True
     store = type('S', (), {'get': lambda self, k, d=None: d, 'set': lambda self, k, v: None, 'event': lambda self, k, b: None})()
     live = contra.Live(store, s)
     t, x = calm(5 * 1440)
@@ -397,14 +429,14 @@ def test_spike_filter_keeps_only_signals_after_a_run():
         row = x[-1].copy()
         row[[C['open'], C['close'], C['high'], C['low']]] = [c0 * (1 + 0.002 * (k - 1)), c0 * (1 + 0.002 * k), c0 * (1 + 0.002 * k) * 1.0005, c0 * (1 + 0.002 * (k - 1)) * 0.9995]
         ring.append(int(t[-1]) + 60 * k, row)
-    row = x[-1].copy()                                   # an explosive minute closing 1.5 % above the old price: run +1.5 % < 1.8
+    row = x[-1].copy()                                   # an explosive minute closing 1.5 % above the old price
     row[[C['open'], C['close'], C['high'], C['low']]] = [c0 * 1.01, c0 * 1.015, c0 * 1.06, c0 * 0.97]
     ring.append(int(t[-1]) + 360, row)
-    assert live.signal('XUSDT', *ring.peek(), NOW + 360) is None
-    row = x[-1].copy()                                   # the next minute would pass (+8 %), but the hour is taken
+    sig = live.signal('XUSDT', *ring.peek(), NOW + 360)
+    assert sig and sig['side'] == 'SHORT' and 1.0 < sig['spike_pct'] < 1.8 and not sig['spike_ok']
+    row = x[-1].copy()
     row[[C['open'], C['close'], C['high'], C['low']]] = [c0 * 1.015, c0 * 1.08, c0 * 1.081, c0 * 1.014]
     ring.append(int(t[-1]) + 420, row)
-    assert live.signal('XUSDT', *ring.peek(), NOW + 420) is None
-    live2 = contra.Live(store, s)                        # a fresh scanner on the same minute: the +8 % jump passes
+    live2 = contra.Live(store, s)                        # a fresh scanner (the hour of the first is taken): the +8 % jump passes
     sig = live2.signal('XUSDT', *ring.peek(), NOW + 420)
-    assert sig and sig['side'] == 'SHORT' and sig['spike_pct'] > 1.8
+    assert sig and sig['spike_pct'] > 1.8 and sig['spike_ok']
