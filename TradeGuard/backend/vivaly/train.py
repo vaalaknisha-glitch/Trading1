@@ -1862,6 +1862,8 @@ _PROGRESS = {}
 def expected_phases(kind):
     """Median seconds of the phases of the last PROGRESS_RUNS trainings of this kind (panel: time left); {} = none yet.
     data = features, labels and forward test (the first step of the entry phase), entry includes data."""
+    if kind == 'year':          # owner 1.11: the yearly training (scalp_year) has no history of its phases yet
+        return {}
     if kind == 'long':
         r = long_report()
         return dict(entry=r['seconds'], exit=0, runs=1) if r.get('seconds') else {}
@@ -2007,7 +2009,11 @@ def main():
     os.write(fd, str(os.getpid()).encode())
     os.close(fd)
     try:
-        if Settings().scalp() and '--long' not in sys.argv:
+        if '--year' in sys.argv:
+            # owner 1.11 (plan «путь к $1500», stage 3): the yearly entry AI, on request (scalp_year.REQUEST)
+            from . import scalp_year
+            report = scalp_year.run()
+        elif Settings().scalp() and '--long' not in sys.argv:
             # owner 28.10: «Скальп 15» replaces the entry goals 1-4 and the exit goals (kept below, switched off)
             from . import scalp
             report = scalp.run()

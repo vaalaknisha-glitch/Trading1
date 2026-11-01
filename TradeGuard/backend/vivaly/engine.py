@@ -13,7 +13,7 @@ from .config import HOME, ROOT, STOP_GRID_PCT, Settings, liquidation_distance
 from .feed import Feed
 from .paper import Paper, Store
 from .real import Real
-from . import contra, features, labels, ladder, limits, procs, rowpool, scalp, train, universe
+from . import contra, features, labels, ladder, limits, procs, rowpool, scalp, scalp_year, train, universe
 
 # owner 29.10: while this file exists the bot starts no training and opens no new trades (saves the PC while the entry /
 # exit AI are reworked); exits of open positions and data recording go on. Resume-Vivaly.bat deletes it.
@@ -1713,19 +1713,25 @@ class Engine:
                 except OSError:
                     self.training['train_paused_since'] = None
                 self.training['train_paused'] = self.training['train_paused_since'] is not None
-                if not running and not self.training['paused'] and not self.training['train_paused'] and (due or long_due) and self.backfill['state'] == 'READY':
+                # owner 1.11 (plan «путь к $1500», stage 3): the yearly training runs once when asked (the file
+                # scalp_year.REQUEST), before the hourly one; it holds train.lock, so the hourly training waits for it
+                year_due = self.settings.scalp() and scalp_year.REQUEST.exists() and self.deep.get('state') == 'READY'
+                if not running and not self.training['paused'] and not self.training['train_paused'] and (due or long_due or year_due) and self.backfill['state'] == 'READY':
                     self.flush()
                     log = open(HOME / 'train.log', 'a', encoding='utf8')
                     flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0) | getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0)
                     args = [sys.executable, '-m', 'backend.vivaly.contra'] if self.settings.contra() else \
-                        [sys.executable, '-m', 'backend.vivaly.train'] + (['--long', str(ready)] if long_due else [])
+                        [sys.executable, '-m', 'backend.vivaly.train'] + (['--year'] if year_due else ['--long', str(ready)] if long_due else [])
+                    if year_due:          # the request file goes when the run has the lock (scalp_year.run)
+                        self.store.event('YEAR_TRAIN', dict(started=time.time()))
                     try:
                         self.trainer = subprocess.Popen(args, cwd=str(ROOT), stdout=log, stderr=log, creationflags=flags,
                                                         env=procs.without_blas_limit())
                     finally:
                         log.close()     # 30.10: the trainer has its own copy; this one stayed open, one per training
-                    self.training['long_last_start' if long_due else 'last_start'] = time.time()
-                    self.training['kind'] = 'long' if long_due else self.train_kind()
+                    if not year_due:
+                        self.training['long_last_start' if long_due else 'last_start'] = time.time()
+                    self.training['kind'] = 'year' if year_due else 'long' if long_due else self.train_kind()
                 if train.LONG_REPORT.exists():
                     self.training['long_report'] = json.loads(train.LONG_REPORT.read_text(encoding='utf8'))
                 if self.settings.contra():
