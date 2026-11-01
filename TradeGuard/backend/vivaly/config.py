@@ -144,7 +144,10 @@ class Settings(BaseModel):
     # owner's own real settings (margin, leverage, «активные боты»). No break-even, no trailing (owner 28.10).
     # The exit AI (scalp.py, one for all versions) may hold a trade up to scalp.EXIT_MAX_MIN (60) minutes. Decision rows
     # every scalp_every_min minutes (4: every phase of the 5 and 15 minute candles).
-    entry_mode: Literal['contra', 'scalp15', 'goals'] = 'contra'
+    # Owner 1.11 (13:02 PC, thread «Найти прибыльную стратегию скальпинга»): «Контр-пробой» (K, K2) is conserved in its turn
+    # and the AI (entry, entry evaluator, exit AI, exit evaluator, accounts O7 / O14 / O30 and the shadows) is back:
+    # entry_mode 'contra' brings the rule back.
+    entry_mode: Literal['contra', 'scalp15', 'goals'] = 'scalp15'
     scalp_hold_min: int = Field(15, ge=2, le=240)
     scalp_stop_atr15: float = Field(2.0, gt=0)
     scalp_stop_min_pct: float = Field(0.4, gt=0)

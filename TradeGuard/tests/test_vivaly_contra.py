@@ -440,3 +440,14 @@ def test_spike_of_a_signal_is_the_run_before_the_entry():
     live2 = contra.Live(store, s)                        # a fresh scanner (the hour of the first is taken): the +8 % jump passes
     sig = live2.signal('XUSDT', *ring.peek(), NOW + 420)
     assert sig and sig['spike_pct'] > 1.8 and sig['spike_ok']
+
+
+def test_default_mode_is_the_ai_and_paper_drops_the_books_of_k(tmp_path):
+    """Owner 1.11 (13:02 PC): the AI is back, «Контр-пробой» conserved; the open trades of K / K2 are not booked any more."""
+    s = Settings()
+    assert s.scalp() and not s.contra()
+    store = Store(tmp_path / 'p.sqlite')
+    store.set('positions', {'K': {'AUSDT': dict(symbol='AUSDT')}, 'K2': {}, 'O7': {'BUSDT': dict(symbol='BUSDT')}})
+    p = Paper(store, s)
+    assert 'K' not in p.accounts and 'K2' not in p.positions and p.positions['O7'] == {'BUSDT': dict(symbol='BUSDT')}
+    assert store.db.execute("SELECT count(*) FROM events WHERE kind='PAPER_DROPPED'").fetchone()[0] == 1
