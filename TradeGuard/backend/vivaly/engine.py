@@ -13,7 +13,7 @@ from .config import HOME, ROOT, STOP_GRID_PCT, Settings, liquidation_distance
 from .feed import Feed
 from .paper import Paper, Store
 from .real import Real
-from . import contra, features, labels, procs, rowpool, scalp, train, universe
+from . import contra, features, labels, ladder, procs, rowpool, scalp, train, universe
 
 # owner 29.10: while this file exists the bot starts no training and opens no new trades (saves the PC while the entry /
 # exit AI are reworked); exits of open positions and data recording go on. Resume-Vivaly.bat deletes it.
@@ -723,6 +723,8 @@ class Engine:
         atr = matrix[:, names.index('m15_atr_14')] if 'm15_atr_14' in names else np.full(len(matrix), np.nan)
         stop = scalp.stop_pct(atr, s)
         ok = np.isfinite(stop)
+        ok &= self.scalp_filters(coins, names, matrix, atr, info)     # owner 1.11 plan stage 1b
+        stop = np.where(ok, stop, np.nan)
         preds = {}
         for d, booster in sorted(m['entries'].items()):
             if int(d) not in s.scalp_days:                  # owner 1.11: mothballed versions (a model trained before) do not trade
@@ -833,6 +835,51 @@ class Engine:
                             best_any=overall, real_days=real_days,
                             real=sum(1 for o in opened if o['account'] == 'REAL'), retired=len(retired),
                             seconds=round(time.time() - started, 1), **info, timing=timing))
+
+    def scalp_filters(self, coins, names, matrix, atr, info):
+        """Owner 1.11 plan stage 1b: which coins may enter this round (paper and real alike). Left out: a coin that does not
+        give Settings.scalp_need_leverage (known once Binance's brackets were read with a key), a 24 h turnover below
+        scalp_min_volume_x x the position (the larger of paper's and real's), the last scalp_funding_skip_s before the
+        coin's funding, a 1-minute candle of the last scalp_anomaly_min minutes spanning scalp_anomaly_atr x ATR15 or more.
+        The counts go to info['filtered'] for the page."""
+        s, n = self.settings, len(coins)
+        keep = np.ones(n, bool)
+        out = dict(leverage=0, volume=0, funding=0, anomaly=0)
+        if s.scalp_need_leverage:
+            known = getattr(self.real, 'max_leverage', None) or {}
+            bad = np.array([known.get(c, s.scalp_need_leverage) < s.scalp_need_leverage for c in coins], bool)
+            out['leverage'] = int((bad & keep).sum())
+            keep &= ~bad
+        if s.scalp_min_volume_x and 'qv_log_1440' in names:
+            notional = max([self.paper.margin(a) * self.paper.accounts[a].leverage for a in self.paper.accounts
+                            if a[:1] == 'O' and a[1:].isdigit()] or [0.0])
+            lim = getattr(self.real, 'limits', None)
+            if getattr(self.real, 'armed', False) and lim is not None:
+                notional = max(notional, lim.margin_usdt * lim.leverage)
+            turnover = np.expm1(matrix[:, names.index('qv_log_1440')].astype(float))
+            bad = ~(turnover >= s.scalp_min_volume_x * notional) if notional > 0 else np.zeros(n, bool)
+            out['volume'] = int((bad & keep).sum())
+            keep &= ~bad
+        now = self.feed.now()
+        if s.scalp_funding_skip_s:
+            marks = getattr(self.feed, 'mark', {}) or {}
+            bad = np.array([0 <= (marks.get(c) or {}).get('T', -1e18) - now <= s.scalp_funding_skip_s for c in coins], bool)
+            out['funding'] = int((bad & keep).sum())
+            keep &= ~bad
+        if s.scalp_anomaly_atr:
+            k = s.scalp_anomaly_min
+            bad = np.zeros(n, bool)
+            for i, c in enumerate(coins):
+                ring = self.rings.get(c)
+                if ring is None or ring.n < k or not np.isfinite(atr[i]) or atr[i] <= 0:
+                    continue
+                x = ring.x[ring.n - k:ring.n]
+                span = (x[:, C['high']] - x[:, C['low']]) / x[:, C['close']]
+                bad[i] = bool(np.nanmax(span, initial=0.0) >= s.scalp_anomaly_atr * atr[i]) if np.isfinite(span).any() else False
+            out['anomaly'] = int((bad & keep).sum())
+            keep &= ~bad
+        info['filtered'] = out
+        return keep
 
     def enter_book(self, boundary, coins, names, matrix, stop, ok, named, now, opened, timing):
         """Owner 29.10: the B versions (7 / 14 days + order book, liquidations, premium) on paper only, after real has
@@ -1249,6 +1296,22 @@ class Engine:
             for p in book.values():
                 p['exit_by'] = by
 
+    def min5_rule(self, account, p, q, age):
+        """Owner 1.11 plan stage 1b, once per trade at minute Settings.scalp_min5_min, paper and real alike: deeper than
+        scalp_min5_deep_pct % after costs -> True (closed, reason MIN5); below 0 -> the take moves to break-even
+        + scalp_be_net_pct (ladder.py, reason TAKE_BE) and the exit AI keeps deciding."""
+        s = self.settings
+        if not s.scalp_min5_min or age < s.scalp_min5_min or p.get('min5') is not None or p.get('take_pct') is None:
+            return False
+        net = ladder.net_pct(p, q['bid'] if p['side'] == 'LONG' else q['ask'], s)
+        p['min5'] = round(net, 3)
+        deep = net < s.scalp_min5_deep_pct
+        if not deep and net < 0:
+            p['take_be'] = True
+        self.store.event('MIN5', dict(account=account, symbol=p['symbol'], net_pct=p['min5'], close=deep, take_be=bool(p.get('take_be'))))
+        (self.real.save if account == 'REAL' else self.paper.save)()
+        return deep
+
     def spike_close(self, p, age, mid, base, d):
         """Owner 31.10: did the mid move our way by Settings.scalp_spike_stop of the trade's stop within scalp_spike_min
         minutes, with the trade above 0 after costs? Remembers the mid of each minute in the position (p['mids'])."""
@@ -1438,9 +1501,12 @@ class Engine:
                 mid = (q['bid'] + q['ask']) / 2
                 hold, reason = None, None
                 spike = self.spike_close(p, age, mid, base, d)
+                deep = self.min5_rule(account, p, q, age)
                 limit = self.settings.scalp_time_limit_min
                 if limit and age >= limit:               # owner 31.10: whatever the exit AI says, paper and real alike
                     reason = f'TIME_{limit}'
+                elif deep:                               # owner 1.11: deep against us at minute 5
+                    reason = 'MIN5'
                 elif m['exit'] is None and age >= 60:    # no exit AI yet
                     reason = 'TIME_60'
                 elif m['exit'] is not None and age >= 1 and rows.get(sym) is not None:

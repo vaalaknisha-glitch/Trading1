@@ -1328,3 +1328,94 @@ def test_fresh_halves_and_ranking_owner_31_10():
     assert got['top'] > got['bottom'] and got['gap'] > 0.7 and got['rho'] == 1.0
     out = scalp.entry_ranking(None, {7: dict(since=1.0)}, None, Settings())   # broken input: never raises
     assert out['ok'] is None and 'error' in out
+
+
+@pytest.mark.new_defaults
+def test_ladder_take_and_protection_owner_1_11():
+    """Owner 1.11 plan stage 1b (ladder.py): take max(0.28 %, 0.5 step); with a take above the minimum: break-even +0.02 %
+    after costs from +0.28 %, +0.07 % 0.5 step further, then trailing 0.5 step behind the best price."""
+    from backend.vivaly import ladder
+    s = Settings()
+    small = ladder.setup(dict(side='LONG', entry=100.0, stop_pct=0.4, stop=99.6, best=100.0), s)   # step 0.2 % -> take 0.28 %
+    assert small['take_pct'] == 0.28 and not small['ladder']
+    assert ladder.update(small, 100.27, s, 0) == (None, None) and ladder.update(small, 100.281, s, 0) == ('TAKE', None)
+    p = ladder.setup(dict(side='SHORT', entry=100.0, stop_pct=4.0, stop=104.0, best=100.0), s)       # step 2 % -> take 1 %
+    assert p['take_pct'] == 1.0 and p['ladder']
+    p['best'] = 99.719                                                                               # +0.28 %: break-even
+    reason, level = ladder.update(p, 99.719, s, 0)
+    assert reason is None and np.isclose(ladder.net_pct(p, level, s), 0.02) and p['rung'] == 1
+    p['stop'] = level
+    assert ladder.update(p, 99.8, s, 1) == (None, None)                                             # never looser
+    p['best'] = 99.0          # +1 % = take before the 2nd step (0.28 + 1 = 1.28 %)
+    assert ladder.update(p, 99.0, s, 2) == ('TAKE', None)
+    wide = Settings(scalp_take_steps=1.5, scalp_trail_steps=1.0)                                     # take 3 %, trail 2 %
+    q = ladder.setup(dict(side='LONG', entry=100.0, stop_pct=4.0, stop=96.0, best=100.0), wide)
+    q['best'] = 101.281                                                                              # 0.28 + 0.5 step
+    reason, level = ladder.update(q, 101.281, wide, 0)
+    assert reason is None and q['rung'] == 2 and np.isclose(ladder.net_pct(q, level, wide), 0.07)
+    # with the default trail (0.5 step) the trailing stop (+0.28 % gross) is already above +0.07 % at that point
+    q = ladder.setup(dict(side='LONG', entry=100.0, stop_pct=4.0, stop=96.0, best=101.281), Settings(scalp_take_steps=1.5))
+    reason, level = ladder.update(q, 101.281, s, 0)
+    assert q['rung'] == 3 and np.isclose(level, 100.281)
+    q['stop'], q['best'] = level, 102.5
+    reason, level = ladder.update(q, 102.5, s, 100)
+    assert q['rung'] == 3 and np.isclose(level, 101.5)                                               # 1 % = 0.5 step behind
+    q['stop'], q['best'] = level, 102.6
+    assert ladder.update(q, 102.6, s, 105) == (None, None)                                           # trailing: every 15 s
+    r = ladder.setup(dict(side='LONG', entry=100.0, stop_pct=4.0, stop=96.0, best=100.0, take_be=True), s)
+    assert ladder.update(r, 100.1, s, 0) == (None, None)
+    assert ladder.update(r, ladder.net_price(r, 0.02, s) + 1e-6, s, 0)[0] == 'TAKE_BE'
+
+
+@pytest.mark.new_defaults
+def test_paper_take_ladder_and_minute_5_owner_1_11(tmp_path):
+    from backend.vivaly.paper import Paper, Store
+    s = Settings()
+    paper = Paper(Store(tmp_path / 'p.sqlite'), s)
+    import time
+    T = time.time() + 10
+    dec = dict(target='scalp15', t=T)
+    p = paper.open('O7', 'XUSDT', 'LONG', 99.99, 100.0, 4.0, T, dec)
+    assert p['take_pct'] == 1.0 and p['margin'] == 100 and p['leverage'] == 10
+    up = p['entry'] * 1.003
+    assert paper.tick('XUSDT', up, up + 0.01, T + 1) == [] and p['rung'] == 1 and p['be_on']
+    got = paper.tick('XUSDT', p['stop'], p['stop'] + 0.01, T + 2)                                         # back: break-even stop
+    assert got and got[0]['reason'] == 'BREAKEVEN' and got[0]['pnl'] > 0
+    assert paper.margin('O7') > 100                                                                   # profit reinvested
+    p = paper.open('O7', 'XUSDT', 'LONG', 99.99, 100.0, 4.0, T + 3, dec)                                  # no coin pause
+    got = paper.tick('XUSDT', p['entry'] * 1.0101, p['entry'] * 1.0102, T + 4)
+    assert got and got[0]['reason'] == 'TAKE'
+
+
+@pytest.mark.new_defaults
+def test_minute_5_rule_and_entry_filters_owner_1_11(tmp_path):
+    from types import SimpleNamespace
+    from backend.vivaly import ladder
+    from backend.vivaly.engine import Ring
+    s = Settings()
+    e = scalp_engine(tmp_path, s, None)
+    e.real = SimpleNamespace(armed=False, state=dict(positions={}), client=None, entry_days=0, max_leverage={'LOWUSDT': 8},
+                             save=lambda: None)
+    e.feed = SimpleNamespace(now=lambda: 1_790_000_000.0, mark={})
+    q = dict(bid=99.5, ask=99.51)
+    deep = ladder.setup(dict(symbol='A', side='LONG', entry=100.0, stop_pct=2.0, stop=98.0), s)
+    assert e.min5_rule('O7', deep, q, 4) is False and deep.get('min5') is None                       # not before minute 5
+    assert e.min5_rule('O7', dict(deep), dict(bid=99.3, ask=99.31), 5) is True                       # -0.86 % < -0.6 %
+    small = ladder.setup(dict(symbol='A', side='LONG', entry=100.0, stop_pct=2.0, stop=98.0), s)
+    assert e.min5_rule('O7', small, dict(bid=99.9, ask=99.91), 5) is False and small['take_be']
+    assert e.min5_rule('O7', small, dict(bid=99.0, ask=99.01), 6) is False                           # once per trade
+    coins = ['AUSDT', 'LOWUSDT', 'THINUSDT', 'FUNDUSDT', 'SPIKEUSDT']
+    names = ['qv_log_1440']
+    matrix = np.log1p(np.array([[1e9], [1e9], [1e5], [1e9], [1e9]]))
+    atr = np.full(5, 0.002)
+    now = e.feed.now()
+    e.feed.mark = {'FUNDUSDT': dict(T=now + 60)}
+    t = np.arange(10) * 60
+    x = np.full((10, len(COLS)), 100.0)
+    spike = x.copy()
+    spike[-2, C['high']], spike[-2, C['low']] = 100.2, 99.8                                          # 0.4 % = 2 x ATR15
+    e.rings = {'AUSDT': Ring(1440, t, x), 'SPIKEUSDT': Ring(1440, t, spike)}
+    info = {}
+    keep = e.scalp_filters(coins, names, matrix, atr, info)
+    assert list(keep) == [True, False, False, False, False]
+    assert info['filtered'] == dict(leverage=1, volume=1, funding=1, anomaly=1)

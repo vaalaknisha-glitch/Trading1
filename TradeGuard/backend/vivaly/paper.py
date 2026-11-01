@@ -6,11 +6,18 @@ import sqlite3
 import threading
 import time
 from .config import HOME, Account, Settings, liquidation_distance
+from . import ladder
 
 
 def stop_reason(p):
-    """Why the stop closed a trade: moved by the trailing exit AI, at break-even, or the initial stop."""
-    return 'TRAIL' if p.get('trailed') else 'BREAKEVEN' if p['be_on'] else 'STOP'
+    """Why the stop closed a trade: moved by the trailing exit AI, at break-even, or the initial stop. Owner 1.11 (ladder.py):
+    LOCK for the ladder's +0.07 % step."""
+    return 'TRAIL' if p.get('trailed') else 'LOCK' if p.get('rung') == 2 else 'BREAKEVEN' if p['be_on'] else 'STOP'
+
+
+def laddered(p):
+    """Owner 1.11 plan stage 1b: the take and the protection ladder (ladder.py) apply to «Скальп 15» trades."""
+    return (p.get('decision') or {}).get('target') == 'scalp15'
 
 
 class Store:
@@ -148,6 +155,8 @@ class Paper:
                  liquidation=entry * (1 - d * liquidation_distance(a.leverage, s.maintenance_margin)) if a.leverage > 1 else None,
                  best=(bid + ask) / 2, worst=entry, entry_fee=entry * qty * s.taker_fee, funding=0.0, last_quote=now,
                  decision=decision, unrealized=-entry * qty * s.taker_fee, fair_entry=(bid + ask) / 2)
+        if laddered(p):
+            ladder.setup(p, s)
         self.positions[account][symbol] = p
         self.save()
         self.store.event('OPEN', p)
@@ -167,6 +176,16 @@ class Paper:
                 closed.append(self.close(account, symbol, price, stop_reason(p), now))
                 continue
             self.mark(p, price)
+            if laddered(p):                  # owner 1.11: take, then break-even / +0.07 % / trailing (ladder.py)
+                reason, level = ladder.update(p, price, self.settings, now)
+                if reason:
+                    closed.append(self.close(account, symbol, price, reason, now))
+                    continue
+                if level is not None:
+                    p['stop'], p['be_on'] = level, True
+                    p['trailed'] = p.get('rung') == 3
+                    self.store.event('LADDER', dict(account=account, symbol=symbol, t=now, stop=level, rung=p.get('rung')))
+                    self.save()
             if not p['be_on'] and d * (price - p['be_trigger']) >= 0:
                 # a trailing stop may already be past break-even: never loosen it
                 p['stop'], p['be_on'] = (p['be_stop'] if d * (p['be_stop'] - p['stop']) > 0 else p['stop']), True

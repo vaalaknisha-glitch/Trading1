@@ -38,7 +38,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from .binance import Client, LiveError, quantize
 from . import keystore
 from .config import HOME, Settings
-from .paper import Store, stop_reason
+from .paper import Store, laddered, stop_reason
+from . import ladder
 
 # owner 28.10: any close blocks the coin 15 min, a loss too (was 1 h after a loss since 27.10; he stops the bot himself)
 PAUSE_AFTER_CLOSE_S = 0      # owner 1.11 16:40 PC: no pause after a trade at all, paper and real alike (was 900)
@@ -103,6 +104,8 @@ class Real:
         self.last_sync = 0.0
         self.skipped = []
         self.be_tasks = {}
+        self.max_leverage = {}         # owner 1.11: the coin's highest leverage from Binance's brackets (entry filter)
+        self.brackets_read = 0.0
         self.hedge = False
         self.stops = 0               # how often a protection switched new entries off (see arm())
         self.link_down = None        # time the link to Binance failed while entries were on (see error())
@@ -350,10 +353,29 @@ class Real:
                 r = await self.client.call('GET', '/fapi/v1/leverageBracket', {'symbol': symbol})
                 row = next(x for x in (r if isinstance(r, list) else [r]) if x.get('symbol') == symbol)
                 tiers = sorted((float(b['notionalCap']), float(b['maintMarginRatio'])) for b in row['brackets'])
+                self.max_leverage[symbol] = max(int(b.get('initialLeverage', 0)) for b in row['brackets'])
                 cached = self.brackets[symbol] = (time.time(), tiers)
             except (LiveError, StopIteration, KeyError, ValueError, TypeError):
                 return FALLBACK_MMR
         return next((m for cap, m in cached[1] if cap >= notional), cached[1][-1][1])
+
+    async def read_brackets(self):
+        """Owner 1.11: every coin's margin tiers and highest leverage in one call, every 6 h while a key is connected
+        (the entry filter «монета даёт 10x» of paper and real; until the first read every coin passes)."""
+        if not self.client or time.time() - self.brackets_read < 6 * 3600:
+            return
+        self.brackets_read = time.time()
+        try:
+            rows = await self.client.call('GET', '/fapi/v1/leverageBracket', {})
+        except Exception:             # never in the way of the account sync: tried again in 6 h, mmr() reads per coin
+            return
+        for row in rows if isinstance(rows, list) else []:
+            try:
+                sym, br = row['symbol'], row['brackets']
+                self.brackets[sym] = (time.time(), sorted((float(b['notionalCap']), float(b['maintMarginRatio'])) for b in br))
+                self.max_leverage[sym] = max(int(b.get('initialLeverage', 0)) for b in br)
+            except (KeyError, ValueError, TypeError):
+                continue
 
     def stop_ok(self, stop_pct, mmr):
         """Isolated liquidation must lie beyond the AI stop (with costs); at 1x a long cannot be liquidated."""
@@ -535,6 +557,8 @@ class Real:
                  stop=price * (1 - d * dist), initial_stop=price * (1 - d * dist),
                  be_trigger=price * (1 + d * dist * s.be_r()), be_stop=price * (1 + d * s.round_trip_cost()), be_on=False,
                  tick=ctx['tick'], step=ctx['step'], best=price, worst=price, decision=ctx['decision'], unrealized=0.0)
+        if laddered(p):                     # owner 1.11: take and ladder of the trade, like paper
+            ladder.setup(p, s)
         quote = ctx.get('quote')
         if quote:
             # owner 29.10: the entry's real cost and delay: the side of the book the bot saw vs the fill, seconds after
@@ -646,6 +670,21 @@ class Real:
         p['price'] = price
         p['best'] = max(p['best'], price) if d == 1 else min(p['best'], price)
         p['worst'] = min(p['worst'], price) if d == 1 else max(p['worst'], price)
+        if laddered(p):                     # owner 1.11 plan stage 1b: take and protection ladder, like paper (ladder.py)
+            if p.get('closing') or symbol in self.be_tasks or p.get('be_retry', 0) > now:
+                return
+            before = p.get('rung', 0), p.get('ladder_t', 0)
+            reason, level = ladder.update(p, price, self.settings, now)
+            if reason:
+                job = self.ai_close(symbol, reason)
+            elif level is not None:
+                job = self.ladder_stop(symbol, level, before)
+            else:
+                return
+            task = asyncio.get_running_loop().create_task(job)
+            self.be_tasks[symbol] = task
+            task.add_done_callback(lambda _t: self.be_tasks.pop(symbol, None))
+            return
         if p['be_on'] or p.get('closing') or d * (price - p['be_trigger']) < 0 or symbol in self.be_tasks \
                 or p.get('be_retry', 0) > now:
             return
@@ -672,6 +711,28 @@ class Real:
                 self.store.event('REAL_PROTECTION_FAILURE', dict(symbol=symbol, error=str(exc)))
                 p['be_on'] = False        # the old stop stays on the exchange; retried in 10 s
                 p['stop'] = old
+                p['be_retry'] = time.time() + 10
+            self.save()
+
+    async def ladder_stop(self, symbol, level, before):
+        """Owner 1.11 (ladder.py): the exchange stop moves to the ladder's level (break-even +0.02 %, +0.07 %, trailing);
+        when Binance does not confirm, the old stop stays and the ladder tries again in 10 s (before: rung and time)."""
+        async with self.lock:
+            p = self.state['positions'].get(symbol)
+            if not p or p.get('closing') or not self.client:
+                return
+            d = 1 if p['side'] == 'LONG' else -1
+            if d * (level - p['stop']) <= 0:
+                return
+            old = p['stop'], p['be_on'], p.get('trailed')
+            p['stop'], p['be_on'], p['trailed'] = level, True, p.get('rung') == 3
+            try:
+                await self.protect(p)
+                self.store.event('REAL_LADDER', dict(symbol=symbol, stop=level, before=old[0], rung=p.get('rung')))
+            except LiveError as exc:
+                self.store.event('REAL_PROTECTION_FAILURE', dict(symbol=symbol, error=str(exc)))
+                p['stop'], p['be_on'], p['trailed'] = old
+                p['rung'], p['ladder_t'] = before
                 p['be_retry'] = time.time() + 10
             self.save()
 
@@ -1006,6 +1067,7 @@ class Real:
             if not self.client:
                 continue
             try:
+                await self.read_brackets()
                 async with self.lock:
                     await self.reconcile()
             except Exception as exc:
