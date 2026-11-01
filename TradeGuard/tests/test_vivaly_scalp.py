@@ -191,6 +191,15 @@ def test_test_held_by_the_exit_ai(tmp_path, monkeypatch):
     assert got['trades'] > 0 and got['hold'] == 'exit_ai' and got['above']
     judged = scalp.entry_held(dict(trades=99, mean=9.0, deposit_pct=9.0, k_plus=0.5), got)
     assert judged['trades'] == got['trades'] and judged['deposit_pct'] == got['deposit_pct'] and judged['k_plus'] == 0.5
+    # owner 2.11 (00:37 PC): the evaluator's threshold is picked for scalp_eval_min_per_day trades a day on the check
+    monkeypatch.setattr(scalp, 'eval_score', lambda b, n, m, rows, *a, **k: np.linspace(-0.5, -0.05, len(rows)))
+    s2 = Settings(history_days=1, scalp_every_min=1, scalp_positions=2, scalp_eval_min_per_day=1, scalp_eval_min_pct=0.0)
+    checks = {7: (None, None, cand)}
+    picked, res = scalp.eval_threshold(object(), data, checks, hold, s2)
+    assert picked['need'] == 2 and picked['value'] < 0.0 and res['trades'] >= 2 and res['variants'][7]['threshold'] == picked['value']
+    assert scalp.eval_check(object(), data, checks, hold, s2)['trades'] == 0           # the fixed threshold 0: nothing
+    assert scalp.eval_threshold(object(), data, checks, hold, Settings(scalp_eval_min_per_day=None)) == (None, None)
+    assert scalp.eval_threshold(None, data, checks, hold, s2) == (None, None)
 
 
 def test_entry_predict_in_pieces(monkeypatch):
@@ -1610,3 +1619,28 @@ def test_oof_trades_exit_ai_trades_not_picked_by_the_working_evaluator_owner_1_1
     picked = trades['row'][trades['exit']]
     assert len(picked) == 100 and info['trades'] == 100
     assert (picked < n - 100).sum() > 50                              # most come from outside the evaluator's top 100
+
+
+def test_pick_threshold_owner_2_11():
+    # the highest threshold not above the start that gives `need` trades; none does: the lowest score (every candidate)
+    scores = np.linspace(-1.0, 0.5, 301)
+    trades = lambda t: int((scores > t).sum()) // 10
+    got = scalp.pick_threshold(scores, trades, need=15, start=0.0)          # 10 trades above 0: it has to go lower
+    assert got['need'] == 15 and got['trades'] >= 15 and got['value'] < 0.0 and got['tried'] > 1
+    assert trades(got['value']) >= 15 and trades(got['value'] + 0.06) < 15
+    assert scalp.pick_threshold(scores, trades, need=5, start=0.0) == dict(value=0.0, trades=10, need=5, tried=1)
+    assert scalp.pick_threshold(scores, trades, need=0, start=0.1)['value'] == 0.1
+    low = scalp.pick_threshold(scores, trades, need=10 ** 6, start=0.0)
+    assert low['value'] < -1.0 + 1e-6 and low['trades'] == trades(low['value']) == 30
+    assert scalp.pick_threshold([], trades, need=5, start=0.0)['value'] == 0.0
+
+
+def test_eval_min_follows_the_picked_threshold_owner_2_11():
+    from backend.vivaly.engine import Engine
+    class E:
+        eval_min = Engine.eval_min
+        settings = Settings(scalp_eval_min_pct=-0.1)
+        model = {'meta': {'eval_threshold': -0.37}}
+    assert E().eval_min() == -0.37
+    E.model = {'meta': {}}
+    assert E().eval_min() == -0.1

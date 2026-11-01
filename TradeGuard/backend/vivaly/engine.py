@@ -944,7 +944,8 @@ class Engine:
             best = pred.max(1)
             rows = np.flatnonzero(np.isfinite(best) & (best >= s.scalp_eval_floor_pct))
             info = out[str(d)] = dict(candidates=int(len(rows)), above=0, best=None, symbol=None, side=None,
-                                      check_trades=counts.get(int(d)), min_trades=s.scalp_eval_version_min_trades)
+                                      check_trades=counts.get(int(d)), min_trades=s.scalp_eval_version_min_trades,
+                                      threshold=self.eval_min())
             if not self.eval_version_ok(d, counts):        # owner 30.10 (2.6): too few check trades, no entries
                 info['note'] = f'мало сделок на проверке оценщика ({counts.get(int(d), 0)} < {s.scalp_eval_version_min_trades}): версия не входит'
                 info['blocked'] = True
@@ -965,6 +966,12 @@ class Engine:
                 wide = np.flatnonzero(full.max(1) >= s.scalp_eval_floor_pct)
                 self.eval_round(f'PE{d}', ['PE'], d, full, wide, coins, names, matrix, stop, named, now, opened, timing, {})
         return out
+
+    def eval_min(self):
+        """Owner 2.11: the evaluator's threshold: the one the last training picked for scalp_eval_min_per_day trades a day
+        (meta['eval_threshold']), else Settings.scalp_eval_min_pct. Paper, real and the page alike."""
+        got = (self.model.get('meta') or {}).get('eval_threshold')
+        return float(got) if got is not None else self.settings.scalp_eval_min_pct
 
     def eval_version_trades(self):
         """Owner 30.10 (point 2.6): {days: the version's trades on the working evaluator's 48 h check} from the last
@@ -1006,7 +1013,7 @@ class Engine:
             score = scalp.eval_score(m['eval'], names, matrix, rows, sign, stop[rows], best[rows], days=d)
             if score is None:
                 continue
-            for j in np.flatnonzero(score > s.scalp_eval_min_pct):
+            for j in np.flatnonzero(score > self.eval_min()):
                 i, q = rows[j], self.feed.quotes.get(coins[rows[j]])
                 if not q or now - q['t'] > 10:
                     continue
@@ -1030,13 +1037,13 @@ class Engine:
         if score is None:
             info['note'] = 'оценщик обучен на других признаках: ждём переобучения'
             return False
-        info['above'] = int((score > s.scalp_eval_min_pct).sum())
+        info['above'] = int((score > self.eval_min()).sum())
         for j in np.argsort(-score):
             i = rows[j]
             sym, side = coins[i], 'LONG' if sign[j] > 0 else 'SHORT'
             if info.get('best') is None:
                 info.update(best=round(float(score[j]), 3), symbol=sym, side=side)
-            if score[j] <= s.scalp_eval_min_pct:
+            if score[j] <= self.eval_min():
                 break
             q = self.feed.quotes.get(sym)
             if not q or now - q['t'] > 10:
