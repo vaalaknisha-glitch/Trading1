@@ -537,12 +537,12 @@ def test_real_has_no_coin_pause_owner_1_11():
 @pytest.mark.new_defaults
 def test_owner_1_11_defaults_one_version_one_trade_reinvest(tmp_path):
     """Owner 1.11 plan: one version (7 days), paper = one trade on the whole account, 100 USDT, 10x, profit reinvested,
-    no coin pause, exit evaluator off, 60 minutes at most, candidates from -0.4."""
+    no coin pause, exit evaluator off, 60 minutes at most, candidates from -0.49."""
     from backend.vivaly.paper import Paper, Store
     s = Settings()
     assert s.scalp_days == [7] and s.scalp_real_entry_days == 7 and s.pause_after_close_s == 0
     assert (s.scalp_positions, s.scalp_leverage, s.scalp_deposit_share, s.scalp_reinvest) == (1, 10, 1.0, True)
-    assert s.scalp_exit_eval is False and s.scalp_time_limit_min == 60 and s.scalp_eval_floor_pct == -0.4
+    assert s.scalp_exit_eval is False and s.scalp_time_limit_min == 60 and s.scalp_eval_floor_pct == -0.49
     names = [a.name for a in s.scalp_accounts()]
     assert 'O7' in names and not any(n.endswith(('14', '30')) for n in names if n[0] in 'OP')
     paper = Paper(Store(tmp_path / 'p.sqlite'), s)
