@@ -293,6 +293,29 @@ class Settings(BaseModel):
     # real, in both halves. None = off.
     scalp_spike_stop: float | None = Field(0.5, gt=0)
     scalp_spike_min: int = Field(5, ge=1)
+    # Owner 1.11 plan «путь к $1500», stage 1b (ladder.py), paper and real alike; % of the price; step = stop / scalp_stop_atr15
+    # (the coin's usual 15-minute move). Take: max(scalp_take_min_pct, scalp_take_steps x step) from the entry, None = no take.
+    scalp_take_min_pct: float | None = Field(0.28, gt=0)
+    scalp_take_steps: float = Field(0.5, gt=0)
+    # ladder when the take is above the minimum: break-even + scalp_be_net_pct after costs from +scalp_take_min_pct, then
+    # scalp_lock_steps further a stop at + scalp_lock_net_pct, then trailing scalp_trail_steps behind the best price
+    scalp_be_net_pct: float = 0.02
+    scalp_lock_steps: float = Field(0.5, gt=0)
+    scalp_lock_net_pct: float = 0.07
+    scalp_trail_steps: float = Field(0.5, gt=0)
+    # minute scalp_min5_min: below scalp_min5_deep_pct after costs closed (MIN5), below 0 the take moves to break-even
+    # + scalp_be_net_pct (TAKE_BE); None = off
+    scalp_min5_min: int | None = Field(5, ge=1)
+    scalp_min5_deep_pct: float = -0.6
+    # entry filters (engine.scalp_filters): the coin gives scalp_need_leverage (known from Binance's brackets once a key is
+    # connected), its 24 h turnover is at least scalp_min_volume_x x the position, no entry scalp_funding_skip_s before its
+    # funding, none when a 1-minute candle of the last scalp_anomaly_min minutes spanned scalp_anomaly_atr x ATR15 or more.
+    # None = that filter off.
+    scalp_need_leverage: int | None = Field(10, ge=1)
+    scalp_min_volume_x: float | None = Field(500.0, gt=0)
+    scalp_funding_skip_s: int | None = Field(180, ge=1)
+    scalp_anomaly_atr: float | None = Field(1.5, gt=0)
+    scalp_anomaly_min: int = Field(5, ge=1)
     # Owner 31.10 (01:45 PC): the held loss in the exit AI's label grows with its size, in % of the price: below 1 % x1, from
     # 1 % x2, from 3 % x3, from 4 % x4 (was a flat x1 since 29.10: the exit AI held trades from +17 % of margin to the stop; a
     # flat x2 before that closed too early). Settings, so that a replay can try other values (paper and real: one exit AI).

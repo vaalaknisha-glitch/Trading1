@@ -1,0 +1,79 @@
+"""Owner 1.11 plan «путь к $1500», stage 1b: take and protection ladder of a «Скальп 15» trade, paper and real alike.
+
+The coin's step is its usual 15-minute move: step = stop_pct / scalp_stop_atr15 (the stop is scalp_stop_atr15 x ATR15).
+- Take: max(scalp_take_min_pct, scalp_take_steps x step) % of the price from the entry, closed when the price (bid of a
+  long, ask of a short) reaches it (stage 1b at market, reason TAKE; limit orders come with stage 1c).
+- Ladder, only when the take is above the minimum: from +scalp_take_min_pct the stop goes to break-even
+  +scalp_be_net_pct % after costs; scalp_lock_steps further, to +scalp_lock_net_pct %; from there it trails
+  scalp_trail_steps behind the best price. A stop only ever moves tighter.
+- Minute 5 (scalp_min5_min, engine.exits_scalp): deeper than scalp_min5_deep_pct % after costs -> closed (MIN5);
+  below 0 -> the take moves to break-even +scalp_be_net_pct % (TAKE_BE); the exit AI keeps deciding.
+Net % after costs counts the exit's fee and slippage and the entry's fee (the entry price already holds its slippage)."""
+from __future__ import annotations
+
+EPS = 1e-9
+
+
+def exit_cost(s):
+    """Fraction of the price a trade still pays after its entry fill: both fees and the exit's slippage."""
+    return 2 * s.taker_fee + s.slippage
+
+
+def net_price(p, net_pct, s):
+    """Price at which the trade closes with net_pct % of the price after costs."""
+    d = 1 if p['side'] == 'LONG' else -1
+    return p['entry'] * (1 + d * (exit_cost(s) + net_pct / 100))
+
+
+def net_pct(p, price, s):
+    d = 1 if p['side'] == 'LONG' else -1
+    return (d * (price / p['entry'] - 1) - exit_cost(s)) * 100
+
+
+def setup(p, s):
+    """Take and ladder of a trade, once (kept in the position, so a restart keeps them). None when the take is off."""
+    if 'take_pct' in p:
+        return p
+    if s.scalp_take_min_pct is None or not p.get('stop_pct') or not p.get('entry'):
+        p['take_pct'] = None
+        return p
+    step = float(p['stop_pct']) / s.scalp_stop_atr15
+    take = max(s.scalp_take_min_pct, s.scalp_take_steps * step)
+    p.update(step_pct=round(step, 4), take_pct=round(take, 4), ladder=take > s.scalp_take_min_pct + EPS, rung=0)
+    return p
+
+
+TRAIL_EVERY_S = 15     # trailing moves of the stop at most every 15 s (Binance gets no stream of stop changes; paper alike)
+
+
+def update(p, price, s, now):
+    """One quote (bid of a long, ask of a short) of an open trade at time now: returns (close_reason or None, new stop
+    or None); a new stop also sets p['rung'] (1 break-even, 2 +0.07 %, 3 trailing). p['best'] must be marked already."""
+    setup(p, s)
+    if p.get('take_pct') is None or p.get('closing'):
+        return None, None
+    d = 1 if p['side'] == 'LONG' else -1
+    entry = p['entry']
+    if p.get('take_be') and d * (price - net_price(p, s.scalp_be_net_pct, s)) >= 0:
+        return 'TAKE_BE', None
+    if d * (price - entry * (1 + d * p['take_pct'] / 100)) >= 0:
+        return 'TAKE', None
+    if not p.get('ladder'):
+        return None, None
+    best = max(d * (p['best'] / entry - 1), d * (price / entry - 1)) * 100
+    first = s.scalp_take_min_pct
+    second = first + s.scalp_lock_steps * p['step_pct']
+    level, rung = None, 0
+    if best >= first - EPS:
+        level, rung = net_price(p, s.scalp_be_net_pct, s), 1
+    if best >= second - EPS:
+        level, rung = net_price(p, s.scalp_lock_net_pct, s), 2
+        trail = entry * (1 + d * (best - s.scalp_trail_steps * p['step_pct']) / 100)
+        if d * (trail - level) > 0:
+            level, rung = trail, 3
+    if level is None or d * (level - p['stop']) <= abs(entry) * EPS:
+        return None, None
+    if rung == 3 and p.get('rung') == 3 and now - p.get('ladder_t', 0) < TRAIL_EVERY_S:
+        return None, None
+    p['rung'], p['ladder_t'] = max(p.get('rung', 0), rung), now
+    return None, level

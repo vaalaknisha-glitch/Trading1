@@ -875,3 +875,30 @@ def test_one_trade_closed_by_its_own_button(setup):
         kinds = [k for (k,) in r.store.db.execute('SELECT kind FROM events ORDER BY id')]
         assert 'REAL_CLOSE_ONE' in kinds and 'REAL_CLOSE_ALL' not in kinds and 'REAL_DISARM' not in kinds
     run(go())
+
+
+def test_real_take_and_ladder_like_paper_owner_1_11(setup, tmp_path):
+    """Owner 1.11 plan stage 1b: a «Скальп 15» real trade gets the same take and ladder as paper (ladder.py): the exchange
+    stop moves to break-even +0.02 % after costs from +0.28 %, the take closes it at market."""
+    _, fake = setup
+    r = real_mod.Real(Settings(scalp_take_min_pct=0.28), path=tmp_path / 'r2.sqlite')
+
+    async def go():
+        await r.connect('k', 's')
+        await r.arm(True)
+        assert await r.enter('ABCUSDT', 'LONG', 4.0, {'model': 'm', 'target': 'scalp15'})
+        p = r.state['positions']['ABCUSDT']
+        assert p['take_pct'] == 1.0 and p['ladder']
+        e = p['entry']
+        r.on_quote('ABCUSDT', e * 1.003, e * 1.003, time.time())
+        await asyncio.gather(*list(r.be_tasks.values()))
+        (stop,) = fake.algos.values()
+        assert p['rung'] == 1 and p['be_on'] and float(stop['triggerPrice']) > e
+        fake.price = e * 1.0101
+        r.on_quote('ABCUSDT', fake.price, fake.price, time.time())
+        await asyncio.gather(*list(r.be_tasks.values()))
+        assert fake.amt == 0
+        await r.reconcile()
+        (t,) = r.store.trades('REAL')
+        assert t['reason'] == 'TAKE' and t['pnl'] > 0
+    run(go())
