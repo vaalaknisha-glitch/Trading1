@@ -791,6 +791,7 @@ def test_real_pick_needs_min_trades_owner_30_10(tmp_path):
     model['meta']['variants'] = {'7': row(0.41, 20), '14': row(0.6, 10)}            # exactly 10 competes
     assert e.real_version(t0 + 7200)['days'] == 14
 
+@pytest.mark.new_defaults   # the spike is a rule of the 1.11 plan era (the old labels knew none)
 def test_spike_close_owner_31_10(tmp_path):
     """Owner 31.10: +0.5 of the stop within 5 minutes and above 0 after costs closes the trade, LONG and SHORT."""
     from types import SimpleNamespace
@@ -833,7 +834,7 @@ def test_spike_closes_paper_and_real_owner_31_10(tmp_path):
             return np.full(len(x), 0.3)
 
     t0 = 1_790_000_040
-    e = scalp_engine(tmp_path, Settings(), dict(id='m1', version='v1', entries={7: Entry()}, exit=Exit(),
+    e = scalp_engine(tmp_path, Settings(scalp_spike_stop=0.5), dict(id='m1', version='v1', entries={7: Entry()}, exit=Exit(),
                                                 meta=dict(entries={7: ['f1', 'side', 'stop_pct']}, variants={},
                                                           exit_names=['f1'] + scalp.EXIT_STATE)))
     name = list(e.paper.accounts)[0]
@@ -1478,3 +1479,61 @@ def test_fresh_start_counts_only_trades_of_the_plan_owner_1_11(tmp_path):
     assert paper.margin('O7') == 100.0 and store.summary('O7', opened_since=since)['trades'] == 0
     assert paper.old_rules('O7', dict(opened=since - 10)) and not paper.old_rules('O7', dict(opened=since + 1))
     assert [t['symbol'] for t in store.trades('O7', opened_since=since)] == []
+
+
+@pytest.mark.new_defaults
+def test_rule_path_follows_the_live_rules_owner_1_11():
+    """Owner 1.11 (22:25 PC): the exit AI's cards, the evaluator's labels and the checks hold a trade like the bot: take,
+    ladder, minute 5, spike, 60-minute limit."""
+    s = Settings()
+    assert scalp.rule_horizon(s) == 60 and scalp.rule_horizon(Settings(scalp_time_limit_min=None)) == scalp.EXIT_MAX_MIN
+    market, take_cost = scalp.rule_costs(s)
+    assert np.isclose(market, 2 * (s.taker_fee + s.slippage)) and np.isclose(take_cost, s.taker_fee + s.slippage + s.maker_fee)
+    # 1. a small-step coin (stop 0.4 %): the minimum take 0.28 % is a resting limit, filled once the price trades past it
+    t, x = flat(200)
+    x[12:, C['high']] = 100.29
+    rp = scalp.rule_path(x, x, np.array([10]), 1.0, np.array([0.4]), s)
+    assert scalp.REASONS[rp['reason'][0]] == 'TAKE' and rp['end'][0] == 1 and np.isclose(rp['result'][0], 0.0028)
+    assert np.isclose(rp['cost'][0], take_cost)
+    # 2. flat to the end: closed by the time limit at minute 60
+    t, x = flat(200)
+    rp = scalp.rule_path(x, x, np.array([10]), 1.0, np.array([0.4]), s)
+    assert scalp.REASONS[rp['reason'][0]] == 'TIME' and rp['end'][0] == 59 and np.isclose(rp['result'][0], 0.0)
+    # 3. minute 5 deep against us (-1 % > 0.6 % after costs): MIN5 at the close of minute 5
+    t, x = flat(200)
+    for k in ('open', 'high', 'low', 'close'):
+        x[13:, C[k]] = 99.0
+    rp = scalp.rule_path(x, x, np.array([10]), 1.0, np.array([2.0]), s)
+    assert scalp.REASONS[rp['reason'][0]] == 'MIN5' and rp['end'][0] == 4 and np.isclose(rp['result'][0], -0.01)
+    # 4. minute 5 slightly below 0: the take moves to break-even + 0.02 % (also for a ladder trade), then filled
+    t, x = flat(200)
+    for k in ('open', 'high', 'low', 'close'):
+        x[13:, C[k]] = 99.9
+    x[20:, C['high']] = 100.5
+    rp = scalp.rule_path(x, x, np.array([10]), 1.0, np.array([2.0]), s)
+    be = s.taker_fee + s.maker_fee + s.scalp_be_net_pct / 100
+    assert scalp.REASONS[rp['reason'][0]] == 'TAKE_BE' and rp['end'][0] == 9 and np.isclose(rp['result'][0], be)
+    # 5. a ladder trade (stop 2 %, step 1 %): +0.28 % -> break-even stop, +0.78 % -> lock / trailing 0.5 step, then back
+    t, x = flat(200)
+    for k in ('open', 'high', 'low', 'close'):
+        x[12:, C[k]] = 101.0                        # +1 % at minute 2 -> stop trails to 100.5
+        x[14:, C[k]] = 100.2                        # back below the trailing stop at minute 4 (gap: filled at the open)
+    rp = scalp.rule_path(x, x, np.array([10]), 1.0, np.array([2.0]), s)
+    assert scalp.REASONS[rp['reason'][0]] == 'LADDER' and rp['end'][0] == 3 and np.isclose(rp['result'][0], 0.002)
+    # 6. the hard stop first, inside a minute (conservative), a short
+    t, x = flat(200)
+    x[11, C['high']] = 102.5
+    x[11, C['low']] = 97.0
+    rp = scalp.rule_path(x, x, np.array([10]), -1.0, np.array([2.0]), s)
+    assert scalp.REASONS[rp['reason'][0]] == 'STOP' and rp['end'][0] == 0 and np.isclose(rp['result'][0], -0.02)
+    # 7. a spike: +0.5 stop within 5 minutes above 0 after costs, a ladder trade that has no take
+    t, x = flat(200)
+    for k in ('open', 'high', 'low', 'close'):
+        x[17:, C[k]] = 100.26                       # minute 7 (>= 5): +0.26 % < the take 0.28, run 0.26 >= 0.5 x 0.4 %
+    rp = scalp.rule_path(x, x, np.array([10]), 1.0, np.array([0.4]), Settings(scalp_min5_min=None))
+    assert scalp.REASONS[rp['reason'][0]] == 'SPIKE' and rp['end'][0] == 6 and np.isclose(rp['result'][0], 0.0026)
+    # 8. with the rules off (the old labels): only the stop and EXIT_MAX_MIN
+    old = Settings(scalp_take_min_pct=None, scalp_min5_min=None, scalp_spike_stop=None, scalp_time_limit_min=None)
+    t, x = flat(400)
+    rp = scalp.rule_path(x, x, np.array([10]), 1.0, np.array([0.4]), old)
+    assert rp['reason'][0] == 0 and rp['end'][0] == scalp.EXIT_MAX_MIN and rp['horizon'] == scalp.EXIT_MAX_MIN
