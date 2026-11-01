@@ -1004,10 +1004,10 @@ def test_oof_trades_every_versions_own_predictions_owner_30_10(monkeypatch):
 
     s = Settings()
     trades, cands, info = scalp.oof_trades(Data, s, np.random.default_rng(0), 0, 0, 0, {}, Eval())
-    assert info['source'] == 'evaluator' and info['versions'] == {7: 3, 14: 2}
+    assert info['source'] == 'evaluator_count' and info['versions'] == {7: 3, 14: 2}
     key = sorted(zip(trades['row'].tolist(), trades['side'].tolist()))
     assert key == [(0, 1.0), (1, 1.0), (2, -1.0)]                     # row 1 LONG once; row 3 below the floor
-    assert int(trades['exit'].sum()) == 2                             # the exit AI learns the 2 best (EXIT_MIN_TRADES)
+    assert int(trades['exit'].sum()) == 2                             # the exit AI learns 2 (EXIT_MIN_TRADES), drawn at random
     assert sorted(cands['days'].tolist()) == [7, 7, 14, 14]
     one = cands['trade'][cands['row'] == 1]
     assert len(one) == 2 and one[0] == one[1]                         # both versions' candidate -> the same trade
@@ -1585,3 +1585,28 @@ def test_exit_fit_continues_the_working_exit_model_owner_1_11(monkeypatch):
     # a working model with a feature that is not computed any more: a new model from scratch
     fresh, n3 = scalp.exit_fit(cards, np.random.default_rng(2), tune=tune, use=['gone', 'f1'] + scalp.EXIT_STATE)
     assert fresh.num_trees() == 10 and 'gone' not in n3
+
+def test_oof_trades_exit_ai_trades_not_picked_by_the_working_evaluator_owner_1_11_audit_o2(monkeypatch):
+    # 400 candidates; the evaluator passes only the 100 with the highest prediction (it "remembers" them): the exit AI
+    # learns 100 trades (the count), drawn from all candidates, not the evaluator's top
+    n = 400
+    pred = np.linspace(-0.6, 0.5, n)
+    monkeypatch.setattr(scalp, 'version_preds', lambda *a: {7: (np.arange(n), np.ones(n), pred)})
+    monkeypatch.setattr(scalp, 'EXIT_MIN_TRADES', 10)
+
+    class Eval:
+        def feature_name(self):
+            return scalp.EVAL_NAMES
+
+        def predict(self, x, num_threads=1):
+            return np.where(x[:, scalp.EVAL_NAMES.index('entry_pred')] > pred[n - 101], 1.0, -1.0)
+
+    class Data:
+        names = scalp.EVAL_FEATURES
+        matrix = np.zeros((n, len(names)), np.float32)
+        stop = np.ones(n, np.float32)
+
+    trades, _, info = scalp.oof_trades(Data, Settings(), np.random.default_rng(1), 0, 0, 0, {}, Eval())
+    picked = trades['row'][trades['exit']]
+    assert len(picked) == 100 and info['trades'] == 100
+    assert (picked < n - 100).sum() > 50                              # most come from outside the evaluator's top 100
