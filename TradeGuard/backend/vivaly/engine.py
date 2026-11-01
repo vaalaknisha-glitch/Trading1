@@ -725,6 +725,8 @@ class Engine:
         ok = np.isfinite(stop)
         preds = {}
         for d, booster in sorted(m['entries'].items()):
+            if int(d) not in s.scalp_days:                  # owner 1.11: mothballed versions (a model trained before) do not trade
+                continue
             pred = np.full((len(matrix), 2), -np.inf)
             if ok.any():
                 p = scalp.predict(booster, m['meta']['entries'][d], names, matrix[ok], stop[ok])
@@ -1456,6 +1458,8 @@ class Engine:
                         reason = 'AI_EXIT' if hold < 0 and age >= scalp.EXIT_MIN_CLOSE_MIN and asked else None
                         pg = (m.get('prev') or {}).get('exit_gate') if account.startswith('PG') else None   # owner 30.10 (2.7)
                         gate = pg['model_'] if pg else m.get('exit_gate')
+                        if not self.settings.scalp_exit_eval:    # owner 1.11: exit evaluator off, even in an older model
+                            gate = None
                         if reason and gate is not None:      # owner 30.10: paper and real alike
                             score = scalp.exit_gate_score(gate, names, vec, state, [hold])
                             if score is not None:

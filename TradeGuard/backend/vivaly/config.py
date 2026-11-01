@@ -59,7 +59,8 @@ class Settings(BaseModel):
     # not entered again in that account for this long (paper 26-27.10: 30 of 283 exit AI closes were reopened on the
     # same coin within 90 s, paying the round trip again). The training portfolio uses the same pause. Real keeps its
     # own 1 h pause after a losing trade (real.py).
-    pause_after_close_s: int = Field(900, ge=0)
+    # Owner 1.11 (16:40 PC, plan «путь к $1500»): no pause after a trade at all, paper and real (0 = off; was 900 s).
+    pause_after_close_s: int = Field(0, ge=0)
     decision_every_s: int = 300          # entry decisions on closed 5m boundaries
     exit_every_s: int = 60               # exit loop every minute; the exit AI decides at labels.checkpoint_minutes
     exit_margin_pct: float = 0.3         # closing threshold until training has picked one (champion.json exit_threshold)
@@ -183,16 +184,21 @@ class Settings(BaseModel):
     # Owner 30.10 (21:30 PC): which version's entries real takes, a button in the panel (real.py keeps his choice), this is
     # only the start value: 30 days (K- 0.13 there). 0 = every version. Same entry and exit logic as paper O<d>, the rule
     # scalp_eval_version_min_trades stays; open trades are not touched when it changes.
-    scalp_real_entry_days: int = 30
+    scalp_real_entry_days: int = 7      # owner 1.11: one version (7 days) until the year model of stage 3
     scalp_real_days: int = 7
     scalp_real_pick_days: list[int] = [7, 14]
     # Owner 30.10 (01:59 PC, audit C-1): a version takes part in that choice only with at least this many trades on the
     # check (29.10 night: 14 days won on 4 trades +1.52 % against 7 days on 20 trades +0.41 %: noise)
     scalp_real_pick_min_trades: int = Field(10, ge=1)
     scalp_real_min_pred_pct: float = 0.0
-    scalp_positions: int = Field(10, ge=1, le=10)      # owner 28.10 14:03 UTC: 10 trades x 50 USDT margin, 5x (was 3 x 1/3 of 100)
-    scalp_leverage: int = Field(5, ge=1, le=20)
-    scalp_deposit_share: float = Field(0.1, gt=0, le=1)
+    # Owner 1.11 (16:10 PC): paper = ONE trade at a time on the whole account, 100 USDT margin, 10x, profit reinvested
+    # (scalp_reinvest); was 10 trades x 50 USDT, 5x. Real keeps the owner's own settings.
+    scalp_positions: int = Field(1, ge=1, le=10)
+    scalp_leverage: int = Field(10, ge=1, le=20)
+    scalp_deposit_share: float = Field(1.0, gt=0, le=1)
+    # Owner 1.11: the margin of a paper trade = deposit + every closed trade's result of that account since the switch
+    # (kv 'reinvest_since', set at the first start of this code); never below 1 USDT. False = fixed margin.
+    scalp_reinvest: bool = True
     scalp_paper_deposit: float = Field(500.0, gt=0)     # paper account S: fixed deposit, the owner raises it himself
     scalp_train_every_s: int = Field(3600, ge=600)       # owner 29.10 21:37 PC: every hour, all versions (was 2 h, before 30 min)
     # owner 29.10 21:37 PC: the versions 7 / 14 / 30 (S, F, real) and the exit AI also learn the live order book,
@@ -201,7 +207,9 @@ class Settings(BaseModel):
     scalp_live_min_finite: float = Field(0.02, ge=0, le=1)
     scalp_every_min: int = Field(4, ge=1)
     scalp_test_hours: int = Field(48, ge=6)
-    scalp_days: list[int] = [7, 14, 30]
+    # Owner 1.11 (16:40 PC): ONE entry version; 14 and 30 days are mothballed (a list [7, 14, 30] brings them back).
+    # Temporary 7 days until the year model (plan stage 3) wins its shadow day.
+    scalp_days: list[int] = [7]
     # Owner 29.10 (20:48 PC): the champion rule for the entry models. Every training also checks each version's working
     # model (its checking model, which learned before its own test and so never saw today's scalp_test_hours) on the
     # same test as the new one. The new model replaces it only with at least scalp_champion_min_per_day trades a day on
@@ -263,9 +271,9 @@ class Settings(BaseModel):
     # scalp_champion_deposit_step % of deposit more in total and in both halves of the check; a working one below that many
     # trades counts as none.
     scalp_eval: bool = True
-    scalp_eval_floor_pct: float = -0.6                 # owner 30.10 14:43 PC: was -0.4, too few candidates in a quiet market
+    scalp_eval_floor_pct: float = -0.4                 # owner 1.11 17:05 PC: -0.4 (was -0.6: entered too easily, 8-9 of 10)
     scalp_eval_min_pct: float = 0.0
-    scalp_eval_deposit: float = Field(500.0, gt=0)
+    scalp_eval_deposit: float = Field(100.0, gt=0)     # owner 1.11: 100 USDT, easy to count (was 500)
     scalp_eval_min_trades: int = Field(20, ge=1)
     # Owner 30.10 (16:20 PC, point 2.6): a version enters through the evaluator (O<d>, its background accounts and real
     # alike) only with at least this many trades of its own on the evaluator's last 48 h check (the working evaluator's
@@ -275,10 +283,10 @@ class Settings(BaseModel):
     # Owner 30.10 (14:39 PC): the exit evaluator («оценщик выхода», scalp.py): when the exit AI says close, it decides close
     # or hold on (paper and real alike). Replaces its working one (the first goes in with enough trades) by the
     # exit AI's rule: scalp_champion_min_per_day trades, scalp_champion_margin_pct % per trade more, in both check halves.
-    scalp_exit_eval: bool = True
+    scalp_exit_eval: bool = False      # owner 1.11 16:10 PC: the exit evaluator is switched off (code kept)
     # Owner 31.10 (03:29 PC): every trade of «Скальп 15» is closed at market at this minute at the latest, paper and real
     # alike, whatever the exit AI says (like the check, which ends at scalp.EXIT_MAX_MIN). None = no closing by time.
-    scalp_time_limit_min: int | None = Field(240, ge=1)
+    scalp_time_limit_min: int | None = Field(60, ge=1)   # owner 1.11 17:05 PC: 60 minutes at most (was 240)
     # Owner 31.10 (13:55 PC): close on a spike. The mid price moved our way by at least scalp_spike_stop of the trade's stop
     # within scalp_spike_min minutes and the trade is above 0 after costs: closed at market (reason SPIKE), paper and real
     # alike, the exit evaluator is not asked. Best of 29 rules on the month replay with the timer: better on O7, O14, O30 and

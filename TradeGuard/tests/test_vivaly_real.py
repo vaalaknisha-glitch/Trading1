@@ -5,18 +5,15 @@ from fastapi.testclient import TestClient
 from backend.vivaly.binance import LiveError
 from backend.vivaly import real as real_mod
 from backend.vivaly.config import Settings
+from vivaly_defaults import OLD, defaults
 
 
 @pytest.fixture(autouse=True)
 def goals_mode():
-    """These tests cover the entry / exit goals, switched off by «Скальп 15» (owner 28.10): run them in 'goals' mode."""
-    field = Settings.model_fields['entry_mode']
-    was = field.default
-    field.default = 'goals'
-    Settings.model_rebuild(force=True)
-    yield
-    field.default = was
-    Settings.model_rebuild(force=True)
+    """These tests cover the entry / exit goals, switched off by «Скальп 15» (owner 28.10): run them in 'goals' mode, with
+    the rules before the owner's 1.11 plan (vivaly_defaults.OLD)."""
+    with defaults(dict(OLD, entry_mode='goals'), real_pause=900):
+        yield
 
 
 class Fake:

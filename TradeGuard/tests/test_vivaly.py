@@ -3,6 +3,7 @@ import numpy as np
 import pytest
 from backend.vivaly.bars import BarStore, COLS, C, fill
 from backend.vivaly.config import Settings, STOP_GRID_PCT
+from vivaly_defaults import OLD, defaults
 from backend.vivaly import features, indicators, labels
 from backend.vivaly.paper import Paper, Store
 from backend.vivaly.engine import Ring
@@ -10,14 +11,10 @@ from backend.vivaly.engine import Ring
 
 @pytest.fixture(autouse=True)
 def goals_mode():
-    """These tests cover the entry / exit goals, switched off by «Скальп 15» (owner 28.10): run them in 'goals' mode."""
-    field = Settings.model_fields['entry_mode']
-    was = field.default
-    field.default = 'goals'
-    Settings.model_rebuild(force=True)
-    yield
-    field.default = was
-    Settings.model_rebuild(force=True)
+    """These tests cover the entry / exit goals, switched off by «Скальп 15» (owner 28.10): run them in 'goals' mode, with
+    the rules before the owner's 1.11 plan (vivaly_defaults.OLD)."""
+    with defaults(dict(OLD, entry_mode='goals'), real_pause=900):
+        yield
 
 
 def walk(n=12000, seed=1):

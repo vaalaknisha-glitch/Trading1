@@ -96,6 +96,19 @@ class Paper:
             self.positions.setdefault(name, {})
         self.pauses = store.get('pauses', {})
         self.saved = 0.0
+        # owner 1.11: profit is reinvested from the first start of this code on (older trades of the account do not count)
+        self.reinvest_since = store.get('reinvest_since')
+        if settings.scalp() and settings.scalp_reinvest and self.reinvest_since is None:
+            self.reinvest_since = time.time()
+            store.set('reinvest_since', self.reinvest_since)
+
+    def margin(self, account):
+        """Margin of the next trade of an account: the fixed one, or (owner 1.11, Settings.scalp_reinvest) the «Скальп 15»
+        deposit plus every result of the account's trades closed since reinvest_since, at least 1 USDT."""
+        a, s = self.accounts[account], self.settings
+        if not (s.scalp() and s.scalp_reinvest and self.reinvest_since) or account[:1] in ('A', 'B', 'K'):
+            return a.margin
+        return max(1.0, round(a.margin + self.store.summary(account, self.reinvest_since)['pnl'], 4))
 
     def save(self, force=True):
         if force or time.time() - self.saved > 10:
@@ -126,9 +139,10 @@ class Paper:
         s, a = self.settings, self.accounts[account]
         d = 1 if side == 'LONG' else -1
         entry = (ask if d == 1 else bid) * (1 + d * s.slippage)
-        qty = a.margin * a.leverage / entry
+        margin = self.margin(account)
+        qty = margin * a.leverage / entry
         dist = stop_pct / 100
-        p = dict(account=account, symbol=symbol, side=side, entry=entry, qty=qty, margin=a.margin, leverage=a.leverage,
+        p = dict(account=account, symbol=symbol, side=side, entry=entry, qty=qty, margin=margin, leverage=a.leverage,
                  opened=now, stop=entry * (1 - d * dist), initial_stop=entry * (1 - d * dist), stop_pct=stop_pct,
                  be_trigger=entry * (1 + d * dist * s.be_r()), be_stop=entry * (1 + d * s.round_trip_cost()), be_on=False,
                  liquidation=entry * (1 - d * liquidation_distance(a.leverage, s.maintenance_margin)) if a.leverage > 1 else None,

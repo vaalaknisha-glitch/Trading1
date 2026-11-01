@@ -41,7 +41,7 @@ from .config import HOME, Settings
 from .paper import Store, stop_reason
 
 # owner 28.10: any close blocks the coin 15 min, a loss too (was 1 h after a loss since 27.10; he stops the bot himself)
-PAUSE_AFTER_CLOSE_S = 900
+PAUSE_AFTER_CLOSE_S = 0      # owner 1.11 16:40 PC: no pause after a trade at all, paper and real alike (was 900)
 PAUSE_AFTER_LOSS_S = PAUSE_AFTER_CLOSE_S
 TRAIL_MIN_MOVE = 0.0002       # real.trail: smaller stop moves (fraction of the entry price) wait for the next minute
 ORDER_LOOKUP_WAITS = (0.3, 0.7, 2.0, None)   # resolve: pauses between GETs of a fresh order that Binance does not show yet
@@ -87,6 +87,8 @@ class Real:
         self.store = Store(path or HOME / 'real.sqlite')
         self.limits = RealSettings(**self.store.get('limits', {}))
         self.entry_days = self.store.get('entry_days', settings.scalp_real_entry_days)  # owner 30.10: 0 = every version
+        if self.entry_days and self.entry_days not in settings.scalp_days:   # owner 1.11: a version that no longer exists
+            self.entry_days = settings.scalp_real_entry_days if settings.scalp_real_entry_days in settings.scalp_days else 0
         self.state = self.store.get('state', {})
         for k in ('positions', 'intents', 'pauses'):
             self.state.setdefault(k, {})
@@ -958,7 +960,7 @@ class Real:
         self.store.add_trade(trade)
         self.state['positions'].pop(p['symbol'])
         # owner 28.10: a trade closed because a new entry model took over leaves the coin free for the new model
-        if reason != 'MODEL_CHANGE':
+        if reason != 'MODEL_CHANGE' and (PAUSE_AFTER_LOSS_S if pnl < 0 else PAUSE_AFTER_CLOSE_S):
             until = now + (PAUSE_AFTER_LOSS_S if pnl < 0 else PAUSE_AFTER_CLOSE_S)
             self.state['pauses'][p['symbol']] = max(self.state['pauses'].get(p['symbol'], 0), until)
         self.state['pauses'] = {s: u for s, u in self.state['pauses'].items() if u > now}
