@@ -1452,32 +1452,100 @@ def model_time(stamp):
         return None
 
 
-def eval_hold(booster, data, cand, hold, settings, days=None, since=None):
-    """One version's 48 h check held by the exit AI (hold): its candidates from scalp_eval_floor_pct taken by the evaluator
-    (booster; None: all of them), like an O account. exit_hold_check's result, None when a feature is not computed."""
+def eval_values(booster, data, cand, settings, days=None):
+    """The evaluator's score of one version's 48 h candidates (from scalp_eval_floor_pct; -inf elsewhere), None when a
+    feature is not computed. booster None: the entry prediction itself (no evaluator)."""
     rows = np.flatnonzero(cand['pred'] >= settings.scalp_eval_floor_pct)
     value = np.full(len(cand['pred']), -np.inf)
-    threshold, above = settings.scalp_eval_floor_pct, False
     if booster is None:
         value[rows] = cand['pred'][rows]
-    else:
-        r = cand['row'][rows]
-        got = eval_score(booster, data.names, data.matrix, r, cand['side'][rows], data.stop[r], cand['pred'][rows],
-                         train.threads(), days)
-        if got is None:
+        return value
+    r = cand['row'][rows]
+    got = eval_score(booster, data.names, data.matrix, r, cand['side'][rows], data.stop[r], cand['pred'][rows],
+                     train.threads(), days)
+    if got is None:
+        return None
+    value[rows] = got
+    return value
+
+
+def eval_hold(booster, data, cand, hold, settings, days=None, since=None, threshold=None, value=None):
+    """One version's 48 h check held by the exit AI (hold): its candidates from scalp_eval_floor_pct taken by the evaluator
+    (booster; None: all of them), like an O account. exit_hold_check's result, None when a feature is not computed.
+    threshold (owner 2.11): the evaluator's picked threshold instead of scalp_eval_min_pct; value: its scores, computed
+    already (eval_values)."""
+    if value is None:
+        value = eval_values(booster, data, cand, settings, days)
+        if value is None:
             return None
-        value[rows] = got
-        threshold, above = settings.scalp_eval_min_pct, True
+    if booster is None:
+        threshold, above = settings.scalp_eval_floor_pct, False
+    else:
+        threshold, above = (settings.scalp_eval_min_pct if threshold is None else threshold), True
     return exit_hold_check(hold, data, cand, settings, threshold, above, value=value, since=since)
 
 
-def eval_check(booster, data, checks, hold, settings, since=None):
+def pick_threshold(scores, trades_at, need, start):
+    """Owner 2.11 (00:37 PC, «в сутки должно быть минимум 30 сделок»): the highest threshold not above `start` at which
+    trades_at(threshold) (the 48 h check's trade count, strictly above) reaches `need`; the scores below `start` are tried
+    at up to THRESHOLD_STEPS quantiles, and when none reaches need the lowest one (every candidate) is taken.
+    Returns dict(value, trades, need, tried)."""
+    tried = 0
+    got = trades_at(start)
+    tried += 1
+    if got >= need or not need:
+        return dict(value=float(start), trades=int(got), need=int(need), tried=tried)
+    below = np.asarray([v for v in scores if np.isfinite(v) and v <= start], np.float64)
+    if not len(below):
+        return dict(value=float(start), trades=int(got), need=int(need), tried=tried)
+    steps = np.unique(np.quantile(below, np.linspace(1, 0, THRESHOLD_STEPS + 1)[1:]))[::-1]
+    value, best = float(start), int(got)
+    for t in steps:
+        t = float(np.nextafter(t, -np.inf))         # the check takes strictly above: this score itself passes
+        got = trades_at(t)
+        tried += 1
+        value, best = t, int(got)
+        if got >= need:
+            break
+    return dict(value=value, trades=best, need=int(need), tried=tried)
+
+
+THRESHOLD_STEPS = 25
+
+
+def eval_threshold(booster, data, checks, hold, settings, since=None):
+    """Owner 2.11: the evaluator's threshold that gives at least scalp_eval_min_per_day trades a day on its 48 h check
+    (pick_threshold over every version together), starting from scalp_eval_min_pct. None: no such rule (the fixed
+    threshold), or a feature is not computed. With it, the check at that threshold (eval_check's result)."""
+    per_day = settings.scalp_eval_min_per_day
+    if per_day is None or booster is None:
+        return None, None
+    values = {}
+    for d, (_, _, cand) in checks.items():
+        v = eval_values(booster, data, cand, settings, d)
+        if v is None:
+            return None, None
+        values[d] = v
+    need = int(np.ceil(per_day * settings.scalp_test_hours / 24))
+    results = {}
+
+    def trades_at(t):
+        res = eval_check(booster, data, checks, hold, settings, since, threshold=t, values=values)
+        results[t] = res
+        return res['trades']
+
+    picked = pick_threshold(np.concatenate(list(values.values())), trades_at, need, settings.scalp_eval_min_pct)
+    picked['per_day'] = per_day
+    return picked, results[picked['value']]
+
+
+def eval_check(booster, data, checks, hold, settings, since=None, threshold=None, values=None):
     """The 48 h check of an evaluator (booster; None: all candidates from scalp_eval_floor_pct, no evaluator): every version
     trades its candidates like the bot, held by the exit AI. dict(trades, mean, total, deposit_pct, halves, variants) or None (no
-    features)."""
+    features). threshold / values (owner 2.11): see eval_hold."""
     variants, total, trades, deposit, halves = {}, 0.0, 0, 0.0, [0.0, 0.0]
     for d, (_, _, cand) in checks.items():
-        res = eval_hold(booster, data, cand, hold, settings, d, since)
+        res = eval_hold(booster, data, cand, hold, settings, d, since, threshold, None if values is None else values[d])
         if res is None:
             return None
         variants[d] = res
@@ -1554,6 +1622,14 @@ def eval_step(data, tdata, cands, cards, marks, checks, hold, champ, settings, t
     if old and old.get('fresh'):               # owner 30.10 (2.5): the working one on the hours after it went to work
         info['old_fresh'] = old['fresh']
     info.update(new=new, old=old, kept=keep, reason=why)
+    # owner 2.11 (00:37 PC): the working evaluator's threshold = the one that gives scalp_eval_min_per_day trades a day on
+    # its check; the check at that threshold is the one the page and the «10 check trades» rule read (meta['evaluator'])
+    chosen = work[1] if keep else check
+    picked, rechecked = eval_threshold(chosen, tdata, checks, hold, settings, since if (keep or work[1] is not None) else None)
+    if picked is not None:
+        info['threshold'] = picked
+        if rechecked is not None:
+            info['old' if keep else 'new'] = rechecked
     if keep:
         return work + (info,)
     return eval_fit(data, pool), check, info
@@ -2315,6 +2391,8 @@ def run(settings=None, store=None, now=None, universe=None, fresh=None):
                 book_variants=report['book_variants'], book_min_pred=bthr, book_test_hours=bhours, book_since=since,
                 exit_check_names=enames if ebooster is not None else None, exit_champion=decision,
                 eval_names=eval_names_of(eval_) if eval_ is not None else None, evaluator=eval_info, **eval_from,
+                eval_threshold=(((eval_info or {}).get('threshold') or {}).get('value') if (eval_info or {}).get('threshold')
+                                else ((champ or {}).get('meta') or {}).get('eval_threshold') if (eval_info or {}).get('kept') else None),
                 exit_gate_names=EXIT_GATE_NAMES if gate_ is not None else None, exit_gate=gate_info, **gate_from,
                 **(exit_from or {}))
     meta = save(entries, exit_, meta, book, {d: check_models[d][0] for d in entries if d in check_models},

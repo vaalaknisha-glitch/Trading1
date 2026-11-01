@@ -274,6 +274,12 @@ class Settings(BaseModel):
     scalp_eval_floor_pct: float = -0.7                 # owner 1.11 20:07 PC: -0.7 (more trades for the evaluator); 19:12 PC: -0.49 (quiet market, no candidates at -0.4); 17:05 PC -0.4 (was -0.6)
     scalp_eval_min_pct: float = -0.1                   # owner 2.11 00:17 PC: -0.1 (evaluator v1 on live-rule labels took no trade above 0; was 0.0)
     scalp_eval_deposit: float = Field(100.0, gt=0)     # owner 1.11: 100 USDT, easy to count (was 500)
+    # Owner 2.11 (00:37 PC): at least this many trades a day. Every training picks the evaluator's threshold itself: the
+    # highest value not above scalp_eval_min_pct at which the working evaluator's 48 h check (one trade at a time, held by
+    # the live rules) gives scalp_eval_min_per_day x 2 trades; none reaches it = every candidate from scalp_eval_floor_pct.
+    # The picked threshold (meta eval_threshold, report evaluator.threshold) is the one paper, real and the check use.
+    # None = the fixed scalp_eval_min_pct as before.
+    scalp_eval_min_per_day: float | None = Field(30.0, ge=0)
     scalp_eval_min_trades: int = Field(20, ge=1)
     # Owner 30.10 (16:20 PC, point 2.6): a version enters through the evaluator (O<d>, its background accounts and real
     # alike) only with at least this many trades of its own on the evaluator's last 48 h check (the working evaluator's
