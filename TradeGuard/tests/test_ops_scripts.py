@@ -177,3 +177,23 @@ def test_watchdog_no_longer_starts_flow_recorder(tmp_path, monkeypatch):
     assert "flow" not in dog.state
     assert [a[0][3] for a in started if a and a[0][:1] == ["schtasks"]] == ["TradeGuard-Book-Recorder"]
     assert not any("flow_recorder" in " ".join(map(str, a[0])) for a in started)
+
+
+def test_watchdog_reports_a_book_recorder_that_writes_nothing(tmp_path, monkeypatch):
+    """1.11 evening: a held lock is not a recording; the recorder's own status.json must be fresh."""
+    import json
+    rh = _script("restart_helper")
+    st = tmp_path / "status.json"
+    monkeypatch.setattr(rh, "BOOK_STATUS", st)
+    now = 1_800_000_000.0
+    assert "нет её отчёта" in rh.book_state(now)
+    st.write_text(json.dumps(dict(t=now - 5, last_write=now - 8, coins=100, fresh_books=97)), encoding="utf-8")
+    assert rh.book_state(now) == "ok"
+    st.write_text(json.dumps(dict(t=now - 5, last_write=now - 900, coins=100, fresh_books=0)), encoding="utf-8")
+    assert "ничего не пишет 15 мин" in rh.book_state(now)
+    st.write_text(json.dumps(dict(t=now - 1200, last_write=now - 1200, coins=100, fresh_books=97)), encoding="utf-8")
+    assert "не обновляла отчёт 20 мин" in rh.book_state(now)
+    st.write_text(json.dumps(dict(t=now - 5, last_write=now - 5, coins=100, fresh_books=50)), encoding="utf-8")
+    assert "50 из 100" in rh.book_state(now)
+    st.write_text(json.dumps(dict(t=now - 5, paused=now - 60, disk_free_gb=12.0)), encoding="utf-8")
+    assert "паузе" in rh.book_state(now)

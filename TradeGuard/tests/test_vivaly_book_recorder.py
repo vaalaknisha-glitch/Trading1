@@ -88,3 +88,54 @@ def test_universe_and_streams_follow_the_bot_list(tmp_path, monkeypatch):
 def test_lock_is_reentrant_free_on_linux(tmp_path):
     with br.Lock(tmp_path / 'recorder.lock'):
         assert (tmp_path / 'recorder.lock').stat().st_size == 1
+
+
+def _rows(n, t0=1_800_000_000.0):
+    s = br.Sampler()
+    out = []
+    for i in range(n):
+        s.on_depth('AUSDT', depth('AUSDT', 50.0 + i), t0 + i)
+        out.append(s.row('AUSDT', t0 + i))
+    return out
+
+
+def test_half_written_row_is_cut_before_the_next_append(tmp_path, monkeypatch):
+    """1.11 evening: a power cut in the middle of a write left part of a row; rows appended after it were read shifted."""
+    monkeypatch.setattr(br, 'OUT', tmp_path)
+    rows = _rows(4)
+    day = br.day_of(rows[0]['t'])
+    path = br.path_of('AUSDT', day)
+    path.parent.mkdir(parents=True)
+    path.write_bytes(np.array(rows[:2], br.DTYPE).tobytes() + b'\x01' * 37)    # 2 rows + a broken piece
+    logged = []
+    w = br.Writer(tmp_path, log=logged.append)
+    for r in rows[2:]:
+        w.add('AUSDT', r)
+    w.flush(force=True)
+    got = br.read(path)
+    assert len(got) == 4 and list(got['t']) == [r['t'] for r in rows]
+    assert got['mid'][3] == pytest.approx(53.0) and logged and 'cut 37 bytes' in logged[0]
+    w.add('AUSDT', _rows(1, rows[3]['t'] + 1)[0])     # later flushes do not check again and stay whole
+    w.flush(force=True)
+    assert len(br.read(path)) == 5 and path.stat().st_size % br.DTYPE.itemsize == 0
+
+
+def test_old_days_are_compressed_at_start_and_gz_never_overwritten(tmp_path, monkeypatch):
+    monkeypatch.setattr(br, 'OUT', tmp_path)
+    rows = _rows(3)
+    for sym, day in (('AUSDT', '2026-10-30'), ('AUSDT', '2026-10-31'), ('BUSDT', '2026-10-31'), ('AUSDT', '2026-11-01')):
+        (tmp_path / sym).mkdir(exist_ok=True)
+        (tmp_path / sym / f'{day}.f32').write_bytes(np.array(rows, br.DTYPE).tobytes())
+    first = tmp_path / 'AUSDT' / '2026-10-31.f32.gz'
+    first.write_bytes(gzip.compress(np.array(rows[:1], br.DTYPE).tobytes()))     # an earlier part of that day
+    assert br.compress_old('2026-11-01') == {'2026-10-30': 1, '2026-10-31': 2}
+    assert len(br.read(first)) == 1                                              # kept as it was
+    assert len(br.read(tmp_path / 'AUSDT' / '2026-10-31.2.f32.gz')) == 3         # the rest under its own name
+    assert (tmp_path / 'AUSDT' / '2026-11-01.f32').exists()                      # today stays plain
+    assert not list(tmp_path.glob('*/2026-10-3?.f32'))
+
+
+def test_trades_start_on_market_address():
+    """1.11 22:45 PC: aggTrade is silent on /stream, it comes on /market/stream; the book on /stream."""
+    assert br.WS_URLS[br.FIRST_URL['trades']].endswith('/market/stream')
+    assert br.WS_URLS[br.FIRST_URL['depth']].endswith('fstream.binance.com/stream')
