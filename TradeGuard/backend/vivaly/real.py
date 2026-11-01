@@ -989,7 +989,23 @@ class Real:
                 await self.close_position(sym, p.get('close_reason') or 'AI_EXIT')
                 continue
             expected = float(p['qty']) * (1 if p['side'] == 'LONG' else -1)
-            if abs(amount - expected) > abs(expected) * 1e-6 and amount * expected > 0:
+            takes = laddered(p) and self.settings.scalp_limit_take and ladder.has_take(p)
+            open_ = None
+            if takes:
+                try:
+                    open_ = {r.get('clientOrderId') for r in await self.client.call('GET', '/fapi/v1/openOrders', {'symbol': sym})}
+                except LiveError as exc:
+                    self.store.event('REAL_TAKE_FAILURE', dict(symbol=sym, error=str(exc)[:200]))
+            if abs(amount - expected) > abs(expected) * 1e-6 and amount * expected > 0 and abs(amount) < abs(expected) \
+                    and open_ is not None and p.get('take_order') in open_:
+                # 1.11 (live ALT): the bot's own limit take filled in part. Not a change by hand: the same order stays on the
+                # exchange for the rest, so no second take (Binance refused it, -2022, every sync) and no «resized» mark
+                self.store.event('REAL_TAKE_PARTIAL', dict(symbol=sym, before=p['qty'], after=abs(amount)))
+                p['qty'] = quantize(abs(amount), p['step'])
+                p['take_qty'] = p['qty']
+                p.pop('exchange_stop', None)       # protect() checks the exchange stop against the smaller size
+                p.pop('uncertain', None)
+            elif abs(amount - expected) > abs(expected) * 1e-6 and amount * expected > 0:
                 # owner 29.10: everything on the key is the bot's: a size changed by hand is followed (the exchange's
                 # size and entry price, the stop moved to the new size) instead of stopping entries
                 self.store.event('REAL_POSITION_RESIZED', dict(symbol=sym, before=p['qty'], after=abs(amount)))
@@ -1012,9 +1028,8 @@ class Real:
                 p.pop('guard', None)
             # the exchange stop must match the bot's stop (break-even included); protect() does nothing when it does
             await self.protect(p)
-            if laddered(p) and self.settings.scalp_limit_take and ladder.has_take(p):   # owner 1.11 stage 1c
+            if takes and open_ is not None:   # owner 1.11 stage 1c
                 try:
-                    open_ = {r.get('clientOrderId') for r in await self.client.call('GET', '/fapi/v1/openOrders', {'symbol': sym})}
                     if p.get('take_order') not in open_:
                         p.pop('take_order', None)
                     await self.place_take(p)
