@@ -41,6 +41,14 @@ from .config import HOME, Settings
 from .paper import Store, laddered, stop_reason
 from . import ladder
 
+
+def day_start(now=None):
+    """Midnight of the PC clock (owner 27.10: «Сегодня» from 00:00 PC, like the paper accounts; was UTC midnight)."""
+    now = time.time() if now is None else now
+    lt = time.localtime(now)
+    return int(now) - (lt.tm_hour * 3600 + lt.tm_min * 60 + lt.tm_sec)
+
+
 # owner 28.10: any close blocks the coin 15 min, a loss too (was 1 h after a loss since 27.10; he stops the bot himself)
 PAUSE_AFTER_CLOSE_S = 0      # owner 1.11 16:40 PC: no pause after a trade at all, paper and real alike (was 900)
 PAUSE_AFTER_LOSS_S = PAUSE_AFTER_CLOSE_S
@@ -153,8 +161,9 @@ class Real:
 
     def managed_note(self):
         n = len(self.state['positions'])
-        return '; открытая сделка ведётся до закрытия (стоп на бирже, закрытие по времени)' if n == 1 else \
-            f'; открытые сделки ({n}) ведутся до закрытия (стоп на бирже, закрытие по времени)' if n else ''
+        how = '(стоп на бирже, лесенка защиты, ИИ выхода, предел времени)'
+        return f'; открытая сделка ведётся до закрытия {how}' if n == 1 else \
+            f'; открытые сделки ({n}) ведутся до закрытия {how}' if n else ''
 
     # ------------------------------------------------------------------ owner's controls
     def status(self):
@@ -168,7 +177,7 @@ class Real:
                     trades=[{k: v for k, v in t.items() if k != 'exit_log'} for t in self.store.trades(limit=200, since=self.since)],
                     since=self.since,
                     summary=dict(all=self.store.summary('REAL', self.since or 0),
-                                 today=self.store.summary('REAL', max(self.since or 0, int(time.time()) // 86400 * 86400))))
+                                 today=self.store.summary('REAL', max(self.since or 0, day_start()))))
 
     async def connect(self, key=None, secret=None, remember=False):
         async with self.lock:
@@ -980,7 +989,23 @@ class Real:
                 await self.close_position(sym, p.get('close_reason') or 'AI_EXIT')
                 continue
             expected = float(p['qty']) * (1 if p['side'] == 'LONG' else -1)
-            if abs(amount - expected) > abs(expected) * 1e-6 and amount * expected > 0:
+            takes = laddered(p) and self.settings.scalp_limit_take and ladder.has_take(p)
+            open_ = None
+            if takes:
+                try:
+                    open_ = {r.get('clientOrderId') for r in await self.client.call('GET', '/fapi/v1/openOrders', {'symbol': sym})}
+                except LiveError as exc:
+                    self.store.event('REAL_TAKE_FAILURE', dict(symbol=sym, error=str(exc)[:200]))
+            if abs(amount - expected) > abs(expected) * 1e-6 and amount * expected > 0 and abs(amount) < abs(expected) \
+                    and open_ is not None and p.get('take_order') in open_:
+                # 1.11 (live ALT): the bot's own limit take filled in part. Not a change by hand: the same order stays on the
+                # exchange for the rest, so no second take (Binance refused it, -2022, every sync) and no «resized» mark
+                self.store.event('REAL_TAKE_PARTIAL', dict(symbol=sym, before=p['qty'], after=abs(amount)))
+                p['qty'] = quantize(abs(amount), p['step'])
+                p['take_qty'] = p['qty']
+                p.pop('exchange_stop', None)       # protect() checks the exchange stop against the smaller size
+                p.pop('uncertain', None)
+            elif abs(amount - expected) > abs(expected) * 1e-6 and amount * expected > 0:
                 # owner 29.10: everything on the key is the bot's: a size changed by hand is followed (the exchange's
                 # size and entry price, the stop moved to the new size) instead of stopping entries
                 self.store.event('REAL_POSITION_RESIZED', dict(symbol=sym, before=p['qty'], after=abs(amount)))
@@ -1003,9 +1028,8 @@ class Real:
                 p.pop('guard', None)
             # the exchange stop must match the bot's stop (break-even included); protect() does nothing when it does
             await self.protect(p)
-            if laddered(p) and self.settings.scalp_limit_take and ladder.has_take(p):   # owner 1.11 stage 1c
+            if takes and open_ is not None:   # owner 1.11 stage 1c
                 try:
-                    open_ = {r.get('clientOrderId') for r in await self.client.call('GET', '/fapi/v1/openOrders', {'symbol': sym})}
                     if p.get('take_order') not in open_:
                         p.pop('take_order', None)
                     await self.place_take(p)
@@ -1189,7 +1213,7 @@ class Real:
         if reason in ('STOP', 'TRAIL', 'AI_EXIT', 'EXCHANGE_CLOSE') and pnl < 0 and self.limits.stop_after_stop \
                 and (self.armed or self.store.get('entries_on')):
             self.disarm(protective=True)
-            how = {'STOP': 'стоп на бирже', 'TRAIL': 'стоп ИИ-трейлинга', 'AI_EXIT': 'выход ИИ'}.get(reason, 'закрыта не ботом')
+            how = {'STOP': 'стоп на бирже', 'TRAIL': 'трейлинг-стоп', 'AI_EXIT': 'выход ИИ'}.get(reason, 'закрыта не ботом')
             self.note = f'Остановлено после стопа: убыточная сделка {p["symbol"].removesuffix("USDT")} ({how}, {pnl:+.2f} USDT), ' \
                         'ваша настройка. Нажмите «Запустить», чтобы продолжить'
             self.store.event('REAL_STOPPED_AFTER_STOP', dict(symbol=p['symbol'], pnl=pnl, reason=reason))
