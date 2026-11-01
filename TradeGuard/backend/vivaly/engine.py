@@ -138,7 +138,8 @@ class Engine:
         self.trainer = None
         # owner 28.10 («Скальп 15»): the best prediction of every entry round, so a quiet market shows on the panel
         self.scalp_now = None
-        self.scalp_history = []
+        # owner 1.11: the chart of the last 4 h survives a restart (kv 'scalp_history', written every entry round)
+        self.scalp_history = [h for h in (self.store.get('scalp_history', []) or []) if h and h[0] > time.time() - 4 * 3600]
         self.scalp_pick = None                         # which version real trades and why (real_version)
         # owner 29.10: a position on the bot's key without a record is taken over: its stop by the «Скальп 15» rule, its
         # coin into the feed so the exit AI sees it
@@ -834,6 +835,7 @@ class Engine:
                       if o['account'][:1] == dec and o['account'][1:].isdigit()}.values())
         real_in = [[o['symbol'], o['side'][0]] for o in opened if o['account'] == 'REAL']
         self.scalp_history = (self.scalp_history + [[boundary, self.scalp_now['best'], overall, paper, real_in]])[-240:]
+        self.store.set('scalp_history', self.scalp_history)
         self.last_round = dict(t=boundary, candidates=table[:30], opened=opened, coins=len(coins), retired=retired,
                                above_edge=above, note=None, real_days=real_days, **info)
         self.round_log(dict(boundary=boundary, coins=len(coins), opened=len(opened), best=self.scalp_now['best'],
