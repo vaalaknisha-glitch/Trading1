@@ -35,7 +35,10 @@ DTYPE = np.dtype([('t', '<f8'), ('mid', '<f8'), ('bid_bps', '<f4', LEVELS), ('bi
                   ('ask_bps', '<f4', LEVELS), ('ask_usdt', '<f4', LEVELS), ('buy_usdt', '<f4'), ('sell_usdt', '<f4'),
                   ('trades', '<f4'), ('last', '<f8'), ('book_age_ms', '<f4')])
 FIELDS = list(DTYPE.names)
-STREAMS_PER_CONNECTION = 100     # Binance allows 200 per connection; half keeps the URL short
+# 1.11 evening: with 97 coins on one connection per kind the owner's PC logged a keepalive ping timeout every few minutes
+# (seconds lost each time, 17 % of coin-seconds dropped as stale); the bot's own feed had the same with 200 streams on one
+# connection (27.10, PR #124) and spreading them fixed it. 25 streams each: 4 + 1 spare connections per kind.
+STREAMS_PER_CONNECTION = 25
 BOOK_STALE_S = 5.0               # a book older than this is not written (connection gap)
 UNIVERSE_EVERY_S = 600
 FLUSH_EVERY_S = 10
