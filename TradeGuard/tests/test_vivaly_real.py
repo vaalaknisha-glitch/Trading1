@@ -45,6 +45,18 @@ class Fake:
                                commission=str(abs(q) * price * 0.0002), commissionAsset='USDT', realizedPnl=str(pnl),
                                time=int(time.time() * 1000), positionSide=params['positionSide']))
 
+    def fill_part(self, cid, qty):
+        """1.11: the resting limit take cid fills only qty (it stays open for the rest)."""
+        o = self.orders[cid]
+        params, price = o['params'], float(o['params']['price'])
+        q = qty * (1 if params['side'] == 'BUY' else -1)
+        self.amt = round(self.amt + q, 9)
+        o['executedQty'] = str(float(o['executedQty']) + qty)
+        self.fills.append(dict(orderId=o['orderId'], side=params['side'], qty=str(qty), price=str(price),
+                               commission=str(qty * price * 0.0002), commissionAsset='USDT',
+                               realizedPnl=str((price - self.entry) * -q), time=int(time.time() * 1000),
+                               positionSide=params['positionSide']))
+
     async def close(self):
         pass
 
@@ -996,3 +1008,39 @@ def test_real_tab_counts_from_plan_start_and_today_from_pc_midnight(tmp_path):
     assert [t['symbol'] for t in st['trades']] == ['C1USDT'] and st['summary']['all']['trades'] == 1
     lt = time.localtime(now)
     assert real_mod.day_start(now) == int(now) - (lt.tm_hour * 3600 + lt.tm_min * 60 + lt.tm_sec)
+
+
+def test_partial_fill_of_own_take_is_not_a_resize_and_places_no_second_take(setup, tmp_path, monkeypatch):
+    """1.11 live ALT: Binance filled the bot's break-even limit take in parts; the bot took each part for a change by hand
+    and sent a second take for the rest, refused (-2022) every sync. Now the part is followed and the order left alone."""
+    from backend.vivaly import limits
+    from backend.vivaly.paper import Store
+    _, fake = setup
+    s = Settings(scalp_take_min_pct=0.28, scalp_limit_entry=True, scalp_limit_take=True)
+    r = real_mod.Real(s, path=tmp_path / 'r4.sqlite')
+    r.misses = limits.Misses(Store(tmp_path / 'm.sqlite'), s)
+
+    async def go():
+        await r.connect('k', 's')
+        await r.arm(True)
+        await r.enter('ABCUSDT', 'LONG', 0.4, {'model': 'm', 'target': 'scalp15'})
+        (cid,) = list(r.state['intents'])
+        fake.fill_limit(cid)
+        await r.watchers[cid]
+        p = r.state['positions']['ABCUSDT']
+        take, qty = p['take_order'], float(p['qty'])
+        posted = sum(1 for m, path, prm in fake.calls if m == 'POST' and prm.get('type') == 'LIMIT')
+        fake.fill_part(take, round(qty * 0.4, 3))
+        await r.reconcile()
+        p = r.state['positions']['ABCUSDT']
+        assert p['take_order'] == take and not p.get('resized') and abs(float(p['qty']) - (qty - round(qty * 0.4, 3))) < 1e-9
+        assert sum(1 for m, path, prm in fake.calls if m == 'POST' and prm.get('type') == 'LIMIT') == posted
+        ev = [e for e in r.store.db.execute("SELECT kind FROM events").fetchall()]
+        assert ('REAL_TAKE_PARTIAL',) in ev and ('REAL_POSITION_RESIZED',) not in ev
+        await r.reconcile()                                   # nothing more to do while the rest waits
+        assert sum(1 for m, path, prm in fake.calls if m == 'POST' and prm.get('type') == 'LIMIT') == posted
+        fake.fill_part(take, float(p['qty']))
+        await r.reconcile()
+        (t,) = r.store.trades('REAL')
+        assert t['reason'] == 'TAKE' and not r.state['positions']
+    run(go())
