@@ -133,3 +133,9 @@ def test_old_days_are_compressed_at_start_and_gz_never_overwritten(tmp_path, mon
     assert len(br.read(tmp_path / 'AUSDT' / '2026-10-31.2.f32.gz')) == 3         # the rest under its own name
     assert (tmp_path / 'AUSDT' / '2026-11-01.f32').exists()                      # today stays plain
     assert not list(tmp_path.glob('*/2026-10-3?.f32'))
+
+
+def test_trades_start_on_market_address():
+    """1.11 22:45 PC: aggTrade is silent on /stream, it comes on /market/stream; the book on /stream."""
+    assert br.WS_URLS[br.FIRST_URL['trades']].endswith('/market/stream')
+    assert br.WS_URLS[br.FIRST_URL['depth']].endswith('fstream.binance.com/stream')
