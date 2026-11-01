@@ -8,26 +8,38 @@ The coin's step is its usual 15-minute move: step = stop_pct / scalp_stop_atr15 
   scalp_trail_steps behind the best price. A stop only ever moves tighter.
 - Minute 5 (scalp_min5_min, engine.exits_scalp): deeper than scalp_min5_deep_pct % after costs -> closed (MIN5);
   below 0 -> the take moves to break-even +scalp_be_net_pct % (TAKE_BE); the exit AI keeps deciding.
-Net % after costs counts the exit's fee and slippage and the entry's fee (the entry price already holds its slippage)."""
+Net % after costs counts the exit's fee and slippage and the entry's fee (the entry price already holds its slippage).
+Stage 1c (owner 1.11): a limit entry pays the maker fee (p['fee_in']); with scalp_limit_take the take is a resting limit
+order: maker fee, no slippage, filled once the price trades past it (paper; on Binance the order itself)."""
 from __future__ import annotations
 
 EPS = 1e-9
 
 
-def exit_cost(s):
-    """Fraction of the price a trade still pays after its entry fill: both fees and the exit's slippage."""
-    return 2 * s.taker_fee + s.slippage
+def exit_cost(s, p=None, maker=False):
+    """Fraction of the price a trade still pays after its entry fill: the entry's fee (p['fee_in'], taker when unknown)
+    and the exit's: maker without slippage for a limit take, else taker plus slippage."""
+    fee_in = (p or {}).get('fee_in', s.taker_fee)
+    return fee_in + (s.maker_fee if maker else s.taker_fee + s.slippage)
 
 
-def net_price(p, net_pct, s):
+def net_price(p, net_pct, s, maker=False):
     """Price at which the trade closes with net_pct % of the price after costs."""
     d = 1 if p['side'] == 'LONG' else -1
-    return p['entry'] * (1 + d * (exit_cost(s) + net_pct / 100))
+    return p['entry'] * (1 + d * (exit_cost(s, p, maker) + net_pct / 100))
 
 
 def net_pct(p, price, s):
     d = 1 if p['side'] == 'LONG' else -1
-    return (d * (price / p['entry'] - 1) - exit_cost(s)) * 100
+    return (d * (price / p['entry'] - 1) - exit_cost(s, p)) * 100
+
+
+def take_price(p, s):
+    """Where the take stands now: the take, or break-even + scalp_be_net_pct after minute 5 went below 0 (take_be)."""
+    d = 1 if p['side'] == 'LONG' else -1
+    if p.get('take_be'):
+        return net_price(p, s.scalp_be_net_pct, s, maker=s.scalp_limit_take)
+    return p['entry'] * (1 + d * p['take_pct'] / 100)
 
 
 def setup(p, s):
@@ -54,10 +66,9 @@ def update(p, price, s, now):
         return None, None
     d = 1 if p['side'] == 'LONG' else -1
     entry = p['entry']
-    if p.get('take_be') and d * (price - net_price(p, s.scalp_be_net_pct, s)) >= 0:
-        return 'TAKE_BE', None
-    if d * (price - entry * (1 + d * p['take_pct'] / 100)) >= 0:
-        return 'TAKE', None
+    tp = p['take_price'] = take_price(p, s)
+    if d * (price - tp) > 0 if s.scalp_limit_take else d * (price - tp) >= 0:     # a limit fills once the price trades past it
+        return ('TAKE_BE' if p.get('take_be') else 'TAKE'), None
     if not p.get('ladder'):
         return None, None
     best = max(d * (p['best'] / entry - 1), d * (price / entry - 1)) * 100

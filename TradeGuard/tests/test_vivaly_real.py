@@ -30,6 +30,21 @@ class Fake:
     async def clock(self):
         pass
 
+    def fill_limit(self, cid):
+        """Owner 1.11 stage 1c: the resting limit order cid fills at its price."""
+        o = self.orders[cid]
+        params, price = o['params'], float(o['params']['price'])
+        q = float(params['quantity']) * (1 if params['side'] == 'BUY' else -1)
+        closing = self.amt != 0
+        if not closing:
+            self.side, self.entry = ('LONG' if q > 0 else 'SHORT'), price
+        pnl = 0.0 if not closing else (price - self.entry) * -q
+        self.amt += q
+        o.update(status='FILLED', executedQty=params['quantity'], avgPrice=str(price))
+        self.fills.append(dict(orderId=o['orderId'], side=params['side'], qty=params['quantity'], price=str(price),
+                               commission=str(abs(q) * price * 0.0002), commissionAsset='USDT', realizedPnl=str(pnl),
+                               time=int(time.time() * 1000), positionSide=params['positionSide']))
+
     async def close(self):
         pass
 
@@ -60,6 +75,18 @@ class Fake:
             assert params['positionSide'] == ('BOTH' if not self.hedge else ('LONG' if self.side == 'LONG' or path.endswith('order') and not self.amt and params['side'] == 'BUY' else 'SHORT'))
             if self.hedge and 'reduceOnly' in params:
                 raise LiveError(-1106)
+        if path == '/fapi/v1/order' and method == 'POST' and params.get('type') == 'LIMIT':
+            # owner 1.11 stage 1c: a post-only limit rests until fill_limit()
+            oid = len(self.orders) + 1
+            self.orders[params['newClientOrderId']] = dict(orderId=oid, status='NEW', executedQty='0', avgPrice='0',
+                                                           updateTime=1_790_000_000_000, params=dict(params))
+            return dict(self.orders[params['newClientOrderId']])
+        if path == '/fapi/v1/order' and method == 'DELETE':
+            o = self.orders.get(params.get('origClientOrderId'))
+            if not o or o['status'] != 'NEW':
+                raise LiveError(-2011)
+            o['status'] = 'CANCELED'
+            return dict(o)
         if path == '/fapi/v1/order' and method == 'POST':
             q = float(params['quantity']) * (1 if params['side'] == 'BUY' else -1)
             closing = self.amt != 0
@@ -96,7 +123,7 @@ class Fake:
                 rows.append({'symbol': 'XYZUSDT', 'positionAmt': '1', 'unRealizedProfit': '0'})
             return rows
         if path == '/fapi/v1/openOrders':
-            return []
+            return [dict(clientOrderId=k, orderId=o['orderId'], symbol='ABCUSDT') for k, o in self.orders.items() if o['status'] == 'NEW']
         if path == '/fapi/v1/openAlgoOrders':
             return [{'clientAlgoId': k, 'symbol': v['symbol']} for k, v in self.algos.items()]
         if path == '/fapi/v1/userTrades':
@@ -881,7 +908,7 @@ def test_real_take_and_ladder_like_paper_owner_1_11(setup, tmp_path):
     """Owner 1.11 plan stage 1b: a «Скальп 15» real trade gets the same take and ladder as paper (ladder.py): the exchange
     stop moves to break-even +0.02 % after costs from +0.28 %, the take closes it at market."""
     _, fake = setup
-    r = real_mod.Real(Settings(scalp_take_min_pct=0.28), path=tmp_path / 'r2.sqlite')
+    r = real_mod.Real(Settings(scalp_take_min_pct=0.28, scalp_limit_entry=False, scalp_limit_take=False), path=tmp_path / 'r2.sqlite')
 
     async def go():
         await r.connect('k', 's')
@@ -901,4 +928,54 @@ def test_real_take_and_ladder_like_paper_owner_1_11(setup, tmp_path):
         await r.reconcile()
         (t,) = r.store.trades('REAL')
         assert t['reason'] == 'TAKE' and t['pnl'] > 0
+    run(go())
+
+
+def test_real_limit_entry_and_limit_take_owner_1_11(setup, tmp_path, monkeypatch):
+    """Owner 1.11 plan stage 1c: a «Скальп 15» real entry is a post-only limit at the bid (long) living 60 s; filled -> booked
+    with the maker fee, the exchange stop and a resting reduce-only limit take; the take's fill closes the trade (TAKE).
+    Not filled in time -> cancelled, a miss (limits.Misses)."""
+    from backend.vivaly import limits
+    from backend.vivaly.paper import Store
+    _, fake = setup
+    monkeypatch.setattr(real_mod, 'PAUSE_AFTER_CLOSE_S', 0)
+    monkeypatch.setattr(real_mod, 'PAUSE_AFTER_LOSS_S', 0)
+    s = Settings(scalp_take_min_pct=0.28, scalp_limit_entry=True, scalp_limit_take=True)
+    r = real_mod.Real(s, path=tmp_path / 'r3.sqlite')
+    r.misses = limits.Misses(Store(tmp_path / 'm.sqlite'), s)
+
+    async def go():
+        await r.connect('k', 's')
+        await r.arm(True)
+        assert not await r.enter('ABCUSDT', 'LONG', 4.0, {'model': 'm', 'target': 'scalp15'})   # placed, not filled yet
+        (cid,) = [k for k in r.state['intents']]
+        o = fake.orders[cid]['params']
+        assert o['type'] == 'LIMIT' and o['timeInForce'] == 'GTX' and float(o['price']) == 100.0
+        assert r.free_slots() == 0 and not await r.enter('ABCUSDT', 'LONG', 4.0, {'target': 'scalp15'})
+        await r.reconcile()                                   # the waiting limit is left alone, its fill not adopted
+        assert cid in r.state['intents'] and fake.orders[cid]['status'] == 'NEW'
+        fake.fill_limit(cid)
+        await r.watchers[cid]
+        p = r.state['positions']['ABCUSDT']
+        assert p['fee_in'] == s.maker_fee and p['entry'] == 100.0 and len(fake.algos) == 1
+        tp = fake.orders[p['take_order']]['params']
+        assert tp['type'] == 'LIMIT' and tp['side'] == 'SELL' and float(tp['price']) == 101.0 and tp.get('reduceOnly') == 'true'
+        await r.ensure_exclusive()                            # the bot's own orders do not count as foreign
+        fake.price = 101.0
+        r.on_quote('ABCUSDT', 101.02, 101.03, time.time())   # past the take: the order on Binance fills, no market close
+        assert not r.be_tasks or all(not t.get_coro().__name__ == 'ai_close' for t in r.be_tasks.values())
+        await asyncio.gather(*list(r.be_tasks.values()))
+        fake.fill_limit(p['take_order'])
+        await r.reconcile()
+        (t,) = r.store.trades('REAL')
+        assert t['reason'] == 'TAKE' and t['pnl'] > 0 and not fake.algos
+        assert r.misses.stats['REAL']['placed'] == 1 and r.misses.stats['REAL']['filled'] == 1
+        # a limit that never fills: cancelled at its expiry, a miss
+        fake.price = 100.0
+        assert not await r.enter('ABCUSDT', 'LONG', 4.0, {'model': 'm', 'target': 'scalp15'})
+        (cid2,) = list(r.state['intents'])
+        r.state['intents'][cid2]['expires'] = time.time()
+        await r.watchers[cid2]
+        assert fake.orders[cid2]['status'] == 'CANCELED' and not r.state['positions'] and not r.state['intents']
+        assert r.misses.stats['REAL']['missed'] == 1
     run(go())

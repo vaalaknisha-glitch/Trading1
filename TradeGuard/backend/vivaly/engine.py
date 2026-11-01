@@ -13,7 +13,7 @@ from .config import HOME, ROOT, STOP_GRID_PCT, Settings, liquidation_distance
 from .feed import Feed
 from .paper import Paper, Store
 from .real import Real
-from . import contra, features, labels, ladder, procs, rowpool, scalp, train, universe
+from . import contra, features, labels, ladder, limits, procs, rowpool, scalp, train, universe
 
 # owner 29.10: while this file exists the bot starts no training and opens no new trades (saves the PC while the entry /
 # exit AI are reworked); exits of open positions and data recording go on. Resume-Vivaly.bat deletes it.
@@ -106,6 +106,9 @@ class Engine:
         self.settings = Settings(**self.store.get('settings', {}))
         self.paper = Paper(self.store, self.settings)
         self.real = Real(self.settings)
+        # owner 1.11 stage 1c: missed limit entries of paper and real, followed as if entered at market (limits.py)
+        self.misses = limits.Misses(self.store, self.settings)
+        self.paper.misses = self.real.misses = self.misses
         self.bars = BarStore()
         self.feed = Feed(self.bars)
         self.feed.on_quote = self.on_quote
@@ -151,6 +154,8 @@ class Engine:
         for trade in self.paper.tick(s, bid, ask, now):
             self.store.event('CLOSE', trade)
         self.real.on_quote(s, bid, ask, now)
+        if self.misses.shadows:
+            self.misses.quote(s, bid, ask, now)
 
     def on_minute(self, s, t, row):
         self.buffer.setdefault(s, []).append((t, row))
@@ -1146,7 +1151,8 @@ class Engine:
         """Owner 28.10: when a new entry model takes over, the open trades of older models are closed at market
         (reason MODEL_CHANGE, no coin pause) before the entry round, so the new model trades on its own signals.
         Real trades too while real entries are on (settings.new_model_close_real); their close is booked by the next sync. Returns the closes."""
-        paper = [(a, s) for a, book in self.paper.positions.items() for s, p in book.items() if self.from_old_model(p)]
+        paper = [(a, s) for a, book in self.paper.positions.items() for s, p in book.items()
+                 if self.from_old_model(p) and not p.get('pending')]
         real = [s for s, p in self.real.state['positions'].items() if not p.get('closing') and self.from_old_model(p)] \
             if self.settings.new_model_close_real and self.real.armed and self.real.client else []
         if not paper and not real:
@@ -1490,7 +1496,7 @@ class Engine:
         for account, book in books:
             for sym, p in list(book.items()):
                 d0 = p.get('decision') or {}
-                if d0.get('target') != scalp.TARGET or p.get('closing'):
+                if d0.get('target') != scalp.TARGET or p.get('closing') or p.get('pending'):
                     continue
                 q = self.feed.quotes.get(sym)
                 if not q or now - q['t'] > 10:
@@ -1830,5 +1836,5 @@ class Engine:
                     contra=self.contra.status() if self.contra is not None else None,
                     accounts=accounts,
                     real=dict(connected=self.real.client is not None, armed=self.real.armed, note=self.real.note,
-                              positions=len(self.real.state['positions']), settings=self.real.limits.model_dump()), last_round=self.last_round, last_exit=self.last_exit,
+                              positions=len(self.real.state['positions']), settings=self.real.limits.model_dump()), last_round=self.last_round, last_exit=self.last_exit, limit_stats=self.misses.status(),
                     settings=self.settings.model_dump(), trades=self.store.trades(limit=100))

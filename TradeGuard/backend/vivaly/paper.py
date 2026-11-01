@@ -103,6 +103,7 @@ class Paper:
             self.positions.setdefault(name, {})
         self.pauses = store.get('pauses', {})
         self.saved = 0.0
+        self.misses = None          # owner 1.11 stage 1c: limits.Misses, set by the engine
         # owner 1.11: profit is reinvested from the first start of this code on (older trades of the account do not count)
         self.reinvest_since = store.get('reinvest_since')
         if settings.scalp() and settings.scalp_reinvest and self.reinvest_since is None:
@@ -155,11 +156,22 @@ class Paper:
                  liquidation=entry * (1 - d * liquidation_distance(a.leverage, s.maintenance_margin)) if a.leverage > 1 else None,
                  best=(bid + ask) / 2, worst=entry, entry_fee=entry * qty * s.taker_fee, funding=0.0, last_quote=now,
                  decision=decision, unrealized=-entry * qty * s.taker_fee, fair_entry=(bid + ask) / 2)
+        if laddered(p) and s.scalp_limit_entry:
+            # owner 1.11 stage 1c: a limit at the best price of our side, living scalp_limit_entry_s; maker fee, no slippage
+            limit = bid if d == 1 else ask
+            qty = margin * a.leverage / limit
+            p.update(entry=limit, qty=qty, stop=limit * (1 - d * dist), initial_stop=limit * (1 - d * dist),
+                     be_trigger=limit * (1 + d * dist * s.be_r()), be_stop=limit * (1 + d * s.round_trip_cost()),
+                     liquidation=limit * (1 - d * liquidation_distance(a.leverage, s.maintenance_margin)) if a.leverage > 1 else None,
+                     worst=limit, best=limit, entry_fee=limit * qty * s.maker_fee, unrealized=-limit * qty * s.maker_fee,
+                     fee_in=s.maker_fee, pending=True, limit=limit, placed=now, expires=now + s.scalp_limit_entry_s)
+            if self.misses is not None:
+                self.misses.placed(f'{account}:{symbol}:{now}', account, symbol, side, bid, ask, stop_pct, now)
         if laddered(p):
             ladder.setup(p, s)
         self.positions[account][symbol] = p
         self.save()
-        self.store.event('OPEN', p)
+        self.store.event('LIMIT_PLACED' if p.get('pending') else 'OPEN', p)
         return p
 
     def tick(self, symbol, bid, ask, now):
@@ -172,12 +184,18 @@ class Paper:
             d = 1 if p['side'] == 'LONG' else -1
             price = bid if d == 1 else ask
             p['last_quote'] = now
+            if p.get('pending'):                 # owner 1.11 stage 1c: the limit entry waits
+                self.pending(account, symbol, p, bid, ask, now)
+                continue
             if d * (price - p['stop']) <= 0:
                 closed.append(self.close(account, symbol, price, stop_reason(p), now))
                 continue
             self.mark(p, price)
             if laddered(p):                  # owner 1.11: take, then break-even / +0.07 % / trailing (ladder.py)
                 reason, level = ladder.update(p, price, self.settings, now)
+                if reason and self.settings.scalp_limit_take:      # owner 1.11 stage 1c: the resting take filled
+                    closed.append(self.close(account, symbol, p['take_price'], reason, now, slip=False, maker=True))
+                    continue
                 if reason:
                     closed.append(self.close(account, symbol, price, reason, now))
                     continue
@@ -208,7 +226,7 @@ class Paper:
         closed = []
         for account, book in self.positions.items():
             p = book.get(symbol)
-            if not p or t < p['opened']:
+            if not p or p.get('pending') or t < p['opened']:
                 continue
             d = 1 if p['side'] == 'LONG' else -1
             adverse = l if d == 1 else h
@@ -224,19 +242,20 @@ class Paper:
         """Funding settlement: longs pay a positive rate, shorts receive it."""
         for account, book in self.positions.items():
             p = book.get(symbol)
-            if p and p['opened'] < now:
+            if p and not p.get('pending') and p['opened'] < now:
                 d = 1 if p['side'] == 'LONG' else -1
                 pay = d * rate * p['qty'] * mark
                 p['funding'] -= pay
                 self.store.event('FUNDING', dict(account=account, symbol=symbol, t=now, rate=rate, paid=pay))
         self.save()
 
-    def close(self, account, symbol, price, reason, now, slip=True, pause=True):
+    def close(self, account, symbol, price, reason, now, slip=True, pause=True, maker=False):
         p = self.positions[account].pop(symbol)
         s = self.settings
         d = 1 if p['side'] == 'LONG' else -1
         exit_price = price * (1 - d * s.slippage) if slip else price
-        fees = (p['entry'] + exit_price) * p['qty'] * s.taker_fee
+        # owner 1.11 stage 1c: a limit entry / limit take pays the maker fee
+        fees = p['entry'] * p['qty'] * p.get('fee_in', s.taker_fee) + exit_price * p['qty'] * (s.maker_fee if maker else s.taker_fee)
         gross = d * (exit_price - p['entry']) * p['qty']
         pnl = gross - fees + p['funding']
         if reason == 'LIQUIDATION':
@@ -255,11 +274,36 @@ class Paper:
         closed = []
         for account, book in self.positions.items():
             for symbol, p in list(book.items()):
+                if p.get('pending') and (not only or only(p)):     # a waiting limit entry: just withdrawn
+                    book.pop(symbol)
+                    self.save()
+                    continue
                 q = prices.get(symbol)
                 if not q or not 0 < q[0] <= q[1] or (only and not only(p)):
                     continue
                 closed.append(self.close(account, symbol, q[0] if p['side'] == 'LONG' else q[1], reason, now, pause=pause))
         return closed
+
+    def pending(self, account, symbol, p, bid, ask, now):
+        """Owner 1.11 stage 1c: a waiting limit entry is filled once the price trades at or past it (a long's limit at the bid:
+        the ask comes down to it or the bid goes below it), else withdrawn at its expiry (a miss, limits.Misses)."""
+        d = 1 if p['side'] == 'LONG' else -1
+        lim = p['limit']
+        hit = (bid < lim or ask <= lim) if d == 1 else (ask > lim or bid >= lim)
+        key = f"{account}:{symbol}:{p['placed']}"
+        if hit:
+            p.update(pending=False, opened=now, best=lim, worst=lim, fair_entry=lim)
+            self.store.event('OPEN', p)
+            if self.misses is not None:
+                self.misses.filled(key)
+            self.save()
+        elif now >= p['expires']:
+            self.positions[account].pop(symbol)
+            self.store.event('LIMIT_MISS', dict(account=account, symbol=symbol, side=p['side'], limit=lim, placed=p['placed'],
+                                                 bid=bid, ask=ask, decision=p.get('decision')))
+            if self.misses is not None:
+                self.misses.missed(key)
+            self.save()
 
     def open_symbols(self):
         return {sym for book in self.positions.values() for sym in book}

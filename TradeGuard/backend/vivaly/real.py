@@ -58,7 +58,8 @@ TEXT = {'BELOW_EXCHANGE_MINIMUM': 'объём меньше биржевого м
         'LEVERAGE_NOT_CONFIRMED': 'биржа не подтвердила плечо', 'NOT_ENOUGH_BALANCE': 'не хватает свободного баланса',
         'SYMBOL_UNAVAILABLE': 'монета не торгуется', 'COIN_PAUSED': 'пауза по монете: 15 мин после любой сделки',
         'EXCHANGE_NOTIONAL_LIMIT': 'объём выше биржевого предела для этого плеча',
-        'ORDER_REJECTED': 'биржа отклонила ордер входа, монета пропущена на 15 мин'}
+        'ORDER_REJECTED': 'биржа отклонила ордер входа, монета пропущена на 15 мин',
+        'LIMIT_WAITING': 'лимитный вход не выставлен: цена ушла'}
 
 
 class Skip(Exception):
@@ -104,6 +105,8 @@ class Real:
         self.last_sync = 0.0
         self.skipped = []
         self.be_tasks = {}
+        self.watchers = {}             # owner 1.11 stage 1c: watch_limit tasks of waiting limit entries
+        self.misses = None             # owner 1.11 stage 1c: limits.Misses, set by the engine
         self.max_leverage = {}         # owner 1.11: the coin's highest leverage from Binance's brackets (entry filter)
         self.brackets_read = 0.0
         self.hedge = False
@@ -135,6 +138,18 @@ class Real:
             self.stops += 1
         if self.store.get('entries_on'):
             self.store.set('entries_on', False)
+
+    async def withdraw_limits(self):
+        """Owner 1.11 stage 1c: waiting limit entries are cancelled now (what filled is booked and managed as a trade)."""
+        if not self.client:
+            return
+        for cid, it in list(self.state['intents'].items()):
+            if it.get('limit'):
+                it['expires'] = 0
+                try:
+                    await self.resolve(cid)
+                except LiveError as exc:
+                    self.store.event('REAL_LIMIT_WATCH', dict(symbol=it['symbol'], error=str(exc)[:200]))
 
     def managed_note(self):
         n = len(self.state['positions'])
@@ -208,6 +223,7 @@ class Real:
         async with self.lock:
             if not on:
                 self.disarm()
+                await self.withdraw_limits()      # owner 1.11 stage 1c: a waiting limit entry is not left behind
                 self.note = 'Новые реальные входы остановлены' + (self.managed_note() or '; открытых сделок нет')
                 return
             if not self.client:
@@ -275,6 +291,7 @@ class Real:
             self.disarm()
             if not self.client:
                 raise LiveError('CONNECT_KEY_FIRST')
+            await self.withdraw_limits()
             self.store.event('REAL_CLOSE_ALL', dict(symbols=sorted(self.state['positions'])))
             for sym in list(self.state['positions']):
                 await self.close_position(sym, 'MANUAL_CLOSE')
@@ -327,8 +344,8 @@ class Real:
         for r in await self.client.call('GET', '/fapi/v3/positionRisk'):
             if float(r['positionAmt']) and (r['symbol'], r.get('positionSide', 'BOTH')) not in mine:
                 raise LiveError('OTHER_ACCOUNT_POSITIONS', r['symbol'])
-        if await self.client.call('GET', '/fapi/v1/openOrders'):
-            raise LiveError('OTHER_ACCOUNT_ORDERS')
+        if any(not str(r.get('clientOrderId', '')).startswith('vv-') for r in await self.client.call('GET', '/fapi/v1/openOrders')):
+            raise LiveError('OTHER_ACCOUNT_ORDERS')       # owner 1.11 stage 1c: the bot's own limit orders are fine
         guards = {p.get('guard') for p in self.state['positions'].values()}
         for r in await self.client.call('GET', '/fapi/v1/openAlgoOrders'):
             if r.get('clientAlgoId') not in guards:
@@ -431,14 +448,15 @@ class Real:
         bid, ask = float(q['bidPrice']), float(q['askPrice'])
         if not 0 < bid <= ask:
             raise Skip('SYMBOL_UNAVAILABLE')
-        price = ask if side == 'LONG' else bid
+        limit = isinstance(decision, dict) and laddered(dict(decision=decision)) and self.settings.scalp_limit_entry
+        price = (bid if side == 'LONG' else ask) if limit else (ask if side == 'LONG' else bid)
         if not self.stop_ok(stop_pct, mmr):
             raise Skip('STOP_BEYOND_LIQUIDATION')
         self.available = float(account['availableBalance'])
         if self.available < margin * 1.02 + notional * 0.001:
             raise Skip('NOT_ENOUGH_BALANCE')
         f = {v['filterType']: v for v in info['filters']}
-        lot = f.get('MARKET_LOT_SIZE', f['LOT_SIZE'])
+        lot = f['LOT_SIZE'] if limit else f.get('MARKET_LOT_SIZE', f['LOT_SIZE'])
         if float(lot['stepSize']) <= 0:
             lot = f['LOT_SIZE']
         qty = quantize(min(notional / price, float(lot['maxQty'])), lot['stepSize'])
@@ -453,6 +471,9 @@ class Real:
                      after_signal_s=round(sent - decision['t'], 3) if isinstance(decision, dict) and decision.get('t') else None)
         ctx = dict(side=side, stop_pct=stop_pct, decision=decision, tick=f['PRICE_FILTER']['tickSize'],
                    step=lot['stepSize'], margin=margin, leverage=lev, position_side=self.pside(side), quote=quote)
+        if limit:                    # owner 1.11 stage 1c: a limit at the best price of our side, maker fee
+            await self.limit_entry(symbol, side, qty, quantize(price, ctx['tick'], up=side != 'LONG'), dict(ctx, limit=True))
+            return
         r = await self.market('entry', symbol, 'BUY' if side == 'LONG' else 'SELL', qty, ctx['position_side'], ctx)
         if r:
             await self.book_entry(symbol, r, ctx)
@@ -510,6 +531,65 @@ class Real:
             return await self.settle(cid, sent)
         return await self.resolve(cid)
 
+    async def limit_entry(self, symbol, side, qty, price, ctx):
+        """Owner 1.11 stage 1c: post-only limit entry (GTX: never a taker) living Settings.scalp_limit_entry_s, a durable
+        intent like a market order; watch_limit books it once filled, or cancels it at its expiry (what filled by then is
+        booked). Refused because it would take at once (-5022): a miss."""
+        cid = 'vv-el-' + uuid.uuid4().hex[:24]
+        now = time.time()
+        params = dict(symbol=symbol, side='BUY' if side == 'LONG' else 'SELL', type='LIMIT', timeInForce='GTX', price=price,
+                      quantity=qty, positionSide=ctx['position_side'], newClientOrderId=cid, newOrderRespType='RESULT')
+        self.state['intents'][cid] = dict(kind='entry', symbol=symbol, created=now, ctx=ctx, limit=True,
+                                          expires=now + self.settings.scalp_limit_entry_s)
+        self.save()
+        q = ctx.get('quote') or {}
+        if self.misses is not None:
+            self.misses.placed(cid, 'REAL', symbol, side, q.get('bid', float(price)), q.get('ask', float(price)), ctx['stop_pct'], now)
+        try:
+            sent = await self.client.call('POST', '/fapi/v1/order', params)
+        except LiveError as exc:
+            if isinstance(exc.code, int) and exc.code < 0 and not exc.unknown:
+                self.state['intents'].pop(cid)
+                self.save()
+                self.store.event('REAL_ORDER_REJECTED', dict(kind='limit_entry', symbol=symbol, code=exc.code))
+                if self.misses is not None:
+                    self.misses.missed(cid)
+                if exc.code == -5022:            # the price moved: it would have taken at once
+                    raise Skip('LIMIT_WAITING') from None
+                raise Skip('ORDER_REJECTED') from None
+            self.disarm()
+            self.note = 'Проверяем неизвестный результат ордера; новые входы остановлены'
+            return await self.resolve(cid)
+        self.store.event('REAL_LIMIT_PLACED', dict(symbol=symbol, side=side, price=price, qty=qty, cid=cid))
+        if isinstance(sent, dict) and sent.get('status') == 'FILLED':
+            return await self.settle(cid, sent)
+        self.watchers[cid] = asyncio.get_running_loop().create_task(self.watch_limit(cid))
+
+    async def watch_limit(self, cid, every=1.5):
+        """Owner 1.11 stage 1c: asks Binance about a waiting limit entry every `every` s (without holding the lock while it
+        waits) until it is filled or expired; reconcile does the same for a watch that died (e.g. a restart)."""
+        try:
+            while True:
+                await asyncio.sleep(every)
+                async with self.lock:
+                    it = self.state['intents'].get(cid)
+                    if not it or not self.client:
+                        return
+                    try:
+                        if time.time() >= it['expires']:
+                            await self.resolve(cid)          # cancels what is left and books what filled
+                            return
+                        r = await self.order_status(it, cid)
+                        if r.get('status') in FINAL:
+                            await self.settle(cid, r)
+                            return
+                    except LiveError as exc:
+                        self.store.event('REAL_LIMIT_WATCH', dict(symbol=it['symbol'], error=str(exc)[:200]))
+                        if time.time() >= it['expires'] + 60:
+                            return
+        finally:
+            self.watchers.pop(cid, None)
+
     async def resolve(self, cid):
         it = self.state['intents'][cid]
         try:
@@ -533,7 +613,11 @@ class Real:
         """A final order: the intent is done; an entry is booked."""
         it = self.state['intents'].pop(cid)
         self.save()
+        if it.get('limit') and self.misses is not None:      # owner 1.11 stage 1c
+            (self.misses.filled if float(r.get('executedQty', 0)) > 0 else self.misses.missed)(cid)
         if float(r.get('executedQty', 0)) <= 0:
+            if it.get('limit'):
+                self.store.event('REAL_LIMIT_MISS', dict(symbol=it['symbol'], cid=cid))
             return None
         if it['kind'] == 'entry' and it['symbol'] not in self.state['positions']:
             await self.book_entry(it['symbol'], r, it['ctx'])
@@ -557,6 +641,8 @@ class Real:
                  stop=price * (1 - d * dist), initial_stop=price * (1 - d * dist),
                  be_trigger=price * (1 + d * dist * s.be_r()), be_stop=price * (1 + d * s.round_trip_cost()), be_on=False,
                  tick=ctx['tick'], step=ctx['step'], best=price, worst=price, decision=ctx['decision'], unrealized=0.0)
+        if ctx.get('limit'):
+            p['fee_in'] = s.maker_fee
         if laddered(p):                     # owner 1.11: take and ladder of the trade, like paper
             ladder.setup(p, s)
         quote = ctx.get('quote')
@@ -573,12 +659,63 @@ class Real:
         for attempt in (1, 2):
             try:
                 await self.protect(p)
-                return
+                break
             except LiveError as exc:
                 self.store.event('REAL_PROTECTION_FAILURE', dict(symbol=symbol, attempt=attempt, error=str(exc)))
-        self.disarm()
-        self.note = f'Биржа не подтвердила стоп по {symbol}: сделка закрыта, новые входы остановлены'
-        await self.close_position(symbol, 'PROTECTION_FAILURE')
+        else:
+            self.disarm()
+            self.note = f'Биржа не подтвердила стоп по {symbol}: сделка закрыта, новые входы остановлены'
+            await self.close_position(symbol, 'PROTECTION_FAILURE')
+            return
+        await self.place_take(p)
+
+    async def place_take(self, p):
+        """Owner 1.11 stage 1c: the take as a resting post-only limit order (reduce only), maker fee. Moved (new order first,
+        then the old one cancelled) when the take moves (minute 5: break-even) or the size changed. Refused because the
+        price is already past it (-5022): closed at market (TAKE). Any other failure: logged, tried again by reconcile."""
+        s = self.settings
+        if not (laddered(p) and s.scalp_limit_take and p.get('take_pct') and self.client) or p.get('closing'):
+            return
+        long = p['side'] == 'LONG'
+        level = quantize(ladder.take_price(p, s), p['tick'], up=long)
+        if p.get('take_at') == level and p.get('take_qty') == p['qty'] and p.get('take_order'):
+            return
+        cid = 'vv-tp-' + uuid.uuid4().hex[:24]
+        params = dict(symbol=p['symbol'], side='SELL' if long else 'BUY', type='LIMIT', timeInForce='GTX', price=level,
+                      quantity=p['qty'], positionSide=p['position_side'], newClientOrderId=cid)
+        if p['position_side'] == 'BOTH':
+            params['reduceOnly'] = 'true'
+        try:
+            sent = await self.client.call('POST', '/fapi/v1/order', params)
+        except LiveError as exc:
+            if exc.code == -5022:                 # the price is already past the take: take it at market
+                self.store.event('REAL_TAKE_AT_MARKET', dict(symbol=p['symbol'], take=level))
+                await self.close_position(p['symbol'], 'TAKE_BE' if p.get('take_be') else 'TAKE')
+                return
+            self.store.event('REAL_TAKE_FAILURE', dict(symbol=p['symbol'], error=str(exc)[:200]))
+            return
+        old = p.get('take_order')
+        p.update(take_order=cid, take_order_id=(sent or {}).get('orderId'), take_at=level, take_qty=p['qty'])
+        self.save()
+        self.store.event('REAL_TAKE', dict(symbol=p['symbol'], price=level, qty=p['qty'], be=bool(p.get('take_be'))))
+        if old:
+            await self.cancel_order(p['symbol'], old)
+
+    async def cancel_order(self, symbol, cid):
+        try:
+            await self.client.call('DELETE', '/fapi/v1/order', dict(symbol=symbol, origClientOrderId=cid))
+        except LiveError as exc:
+            if exc.code not in (-2011, -2013):
+                raise
+
+    async def move_take(self, symbol):
+        async with self.lock:
+            p = self.state['positions'].get(symbol)
+            if p:
+                try:
+                    await self.place_take(p)
+                except LiveError as exc:
+                    self.store.event('REAL_TAKE_FAILURE', dict(symbol=symbol, error=str(exc)[:200]))
 
     async def fill_price(self, symbol, r, position_side):
         """Average fill price of an entry order whose answer did not carry it: the order itself, its fills, the position."""
@@ -675,7 +812,13 @@ class Real:
                 return
             before = p.get('rung', 0), p.get('ladder_t', 0)
             reason, level = ladder.update(p, price, self.settings, now)
-            if reason:
+            if reason and self.settings.scalp_limit_take and p.get('take_order'):
+                reason = None                     # owner 1.11 stage 1c: the take order on Binance fills by itself
+            want = p.get('take_price')
+            if self.settings.scalp_limit_take and p.get('take_order') and want and level is None \
+                    and quantize(want, p['tick'], up=d == 1) != p.get('take_at'):
+                job = self.move_take(symbol)      # the take moved (minute 5: break-even)
+            elif reason:
                 job = self.ai_close(symbol, reason)
             elif level is not None:
                 job = self.ladder_stop(symbol, level, before)
@@ -812,6 +955,8 @@ class Real:
         if not self.client:
             return
         for cid in list(self.state['intents']):
+            if self.state['intents'][cid].get('expires', 0) > time.time():     # a limit entry still waiting (watch_limit)
+                continue
             await self.resolve(cid)
         account = await self.client.call('GET', '/fapi/v3/account')
         self.available = float(account['availableBalance'])
@@ -858,6 +1003,14 @@ class Real:
                 p.pop('guard', None)
             # the exchange stop must match the bot's stop (break-even included); protect() does nothing when it does
             await self.protect(p)
+            if laddered(p) and self.settings.scalp_limit_take and p.get('take_pct'):   # owner 1.11 stage 1c
+                try:
+                    open_ = {r.get('clientOrderId') for r in await self.client.call('GET', '/fapi/v1/openOrders', {'symbol': sym})}
+                    if p.get('take_order') not in open_:
+                        p.pop('take_order', None)
+                    await self.place_take(p)
+                except LiveError as exc:
+                    self.store.event('REAL_TAKE_FAILURE', dict(symbol=sym, error=str(exc)[:200]))
         self.save()
         self.last_sync = time.time()
 
@@ -866,7 +1019,10 @@ class Real:
         by hand, or by the bot when the order's answer got lost) is taken over. The other side of a coin the bot already
         holds (hedge mode) is not: one record per coin, so «Запустить» keeps refusing it."""
         mine = {(s, p['position_side']) for s, p in self.state['positions'].items()}
+        waiting = {it['symbol'] for it in self.state['intents'].values()}     # a limit entry filling right now is the bot's
         for (sym, ps), row in rows.items():
+            if sym in waiting:
+                continue
             try:
                 amount = float(row.get('positionAmt') or 0)
             except (TypeError, ValueError):
@@ -989,6 +1145,8 @@ class Real:
             self.store.event('REAL_FILLS_INCOMPLETE', dict(symbol=p['symbol']))
         if p.get('guard'):
             await self.cancel_algo(p['guard'])
+        if p.get('take_order'):                   # owner 1.11 stage 1c: the take order of a closed trade goes too
+            await self.cancel_order(p['symbol'], p['take_order'])
         rates = {}
         for r in fills:
             a = r.get('commissionAsset')
@@ -1010,7 +1168,8 @@ class Real:
         exits = [r for r in fills if r['side'] == ('SELL' if p['side'] == 'LONG' else 'BUY')]
         qty = sum(float(r['qty']) for r in exits)
         exit_price = sum(float(r['price']) * float(r['qty']) for r in exits) / qty if qty else None
-        reason = p.get('close_reason') or self.closed_by(p, exit_price)
+        took = p.get('take_order_id') is not None and any(r['orderId'] == p['take_order_id'] for r in exits)
+        reason = p.get('close_reason') or (('TAKE_BE' if p.get('take_be') else 'TAKE') if took else self.closed_by(p, exit_price))
         pnl = gross - fees + funding
         d = 1 if p['side'] == 'LONG' else -1
         trade = {k: v for k, v in p.items() if k not in ('closing', 'flat_seen')}
