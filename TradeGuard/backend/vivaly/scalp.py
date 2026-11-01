@@ -407,9 +407,11 @@ class Data:
         self.best = {s: np.concatenate(v[3]) for s, v in lab.items()}
         self.worst = {s: np.concatenate(v[4]) for s, v in lab.items()}
 
-    def training(self, mask, rng, live_min=None):
+    def training(self, mask, rng, live_min=None, use=None):
         """(X, y, names): one row per decision and side; y = the «Скальп 15» label. live_min: see train.select (the B
-        versions pass BOOK_MIN_FINITE; default Settings.scalp_live_min_finite, owner 29.10)."""
+        versions pass BOOK_MIN_FINITE; default Settings.scalp_live_min_finite, owner 29.10). use (owner 1.11, the
+        fine-tune): these feature names instead of select's choice (a working model's names without ENTRY_EXTRA); a name
+        not computed any more falls back to select."""
         live_min = self.settings.scalp_live_min_finite if live_min is None else live_min
         rows = np.flatnonzero(mask & np.isfinite(self.stop))
         # owner 29.10 (memory): the same rows and numbers as before without the full copies (matrix[rows] of up to 1M
@@ -419,7 +421,10 @@ class Data:
         probe = rows
         if len(rows) > SELECT_SAMPLE:
             probe = rows[np.sort(rng.choice(len(rows), size=SELECT_SAMPLE, replace=False))]
-        use = train.select(self.names, self.matrix[probe], rng, sample=SELECT_SAMPLE, live_min=live_min)
+        if use is not None and train.columns(self.names, use) is not None:
+            use = list(use)
+        else:
+            use = train.select(self.names, self.matrix[probe], rng, sample=SELECT_SAMPLE, live_min=live_min)
         cols = np.asarray(train.columns(self.names, use))
         sides, ys = [], []
         for side, sign in SIDES:
@@ -488,12 +493,41 @@ class CardRows:
         return out
 
 
-def fit(X, y, names):
+def fit(X, y, names, init_model=None, rounds=None, max_rows=None, rng=None):
+    """LightGBM on X (a TrainRows / CardRows sequence or a matrix). init_model (owner 1.11, plan stage 3 «дообучение»):
+    continue that booster with `rounds` more trees (default Settings.scalp_fine_rounds via the caller); its feature
+    names must be `names`. The rows are then read into memory (at most max_rows, sampled with rng): LightGBM computes
+    the starting scores from them, which it cannot do on a sequence without a sparse copy."""
     import lightgbm as lgb
     lgb.Sequence.register(TrainRows)
     lgb.Sequence.register(CardRows)
+    if init_model is not None:
+        if list(init_model.feature_name()) != list(names):
+            raise ValueError('fine-tune: the working model has other features')
+        rows = np.arange(len(y))
+        if max_rows and len(rows) > max_rows:
+            rows = np.sort((rng or np.random.default_rng(0)).choice(len(rows), size=max_rows, replace=False))
+        X = X[rows] if isinstance(X, (TrainRows, CardRows)) else np.asarray(X)[rows]
+        y = np.asarray(y)[rows]
+        ds = lgb.Dataset(X, y, feature_name=list(names), free_raw_data=True)
+        return lgb.train({**PARAMS, 'num_threads': train.threads()}, ds, num_boost_round=int(rounds or ROUNDS),
+                         init_model=init_model, keep_training_booster=False)
     ds = lgb.Dataset(X, y, feature_name=list(names), free_raw_data=True)
-    return lgb.train({**PARAMS, 'num_threads': train.threads()}, ds, num_boost_round=ROUNDS)
+    return lgb.train({**PARAMS, 'num_threads': train.threads()}, ds, num_boost_round=int(rounds or ROUNDS))
+
+
+def fine_tune(settings, base, names):
+    """Owner 1.11: may the hourly challenger be `base` (the working booster with feature names `names`) plus more trees?
+    Not for a model on the 1-minute candles (owner 30.10: those count as none). Returns the kwargs of fit or None."""
+    if not settings.scalp_fine_tune or base is None or not names or train.uses_minute_bars(names):
+        return None
+    return dict(init_model=base, rounds=settings.scalp_fine_rounds, max_rows=settings.scalp_fine_rows)
+
+
+def tuned_info(booster, base, version):
+    """The report's note of a fine-tuned model: whose trees it continues and how many it has now."""
+    return dict(**({'from': version} if version else {}), trees=int(booster.num_trees()),
+                base_trees=int(base.num_trees()) if base is not None else None)
 
 
 def predict(booster, model_names, names, matrix, stop, rows=None):
@@ -684,16 +718,23 @@ def exit_cards(data, trades, settings):
     return out
 
 
-def exit_fit(cards, rng, live_min=train.LIVE_MIN_FINITE, rows=None):
+def exit_fit(cards, rng, live_min=train.LIVE_MIN_FINITE, rows=None, tune=None, use=None):
     """Exit AI on the card rows `rows` (default all). Owner 30.10 (memory): no copy of them; select draws its sample with
-    the same rng call here, like Data.training."""
+    the same rng call here, like Data.training. tune / use (owner 1.11): fine_tune's kwargs and the working exit AI's
+    names (with EXIT_STATE): the working model plus more trees on these cards; a name not computed falls back to a new model."""
     rows = np.arange(len(cards['label'])) if rows is None else rows
     probe = rows
     if len(rows) > SELECT_SAMPLE:
         probe = rows[np.sort(rng.choice(len(rows), size=SELECT_SAMPLE, replace=False))]
-    use = [n for n in train.select(cards['names'], cards['features'][probe], rng, sample=SELECT_SAMPLE, live_min=live_min)]
+    base = None if use is None else list(use)[:-len(EXIT_STATE)]
+    if tune and base is not None and train.columns(cards['names'], base) is not None:
+        use = base
+    else:
+        tune = None
+        use = [n for n in train.select(cards['names'], cards['features'][probe], rng, sample=SELECT_SAMPLE, live_min=live_min)]
     cols = train.columns(cards['names'], use)
-    return fit(CardRows(cards, rows, cols), np.clip(cards['label'][rows], *LABEL_CLIP), use + EXIT_STATE), use + EXIT_STATE
+    return (fit(CardRows(cards, rows, cols), np.clip(cards['label'][rows], *LABEL_CLIP), use + EXIT_STATE, rng=rng, **(tune or {})),
+            use + EXIT_STATE)
 
 
 def exit_predict(booster, model_names, names, features_, state):
@@ -1896,6 +1937,7 @@ def run(settings=None, store=None, now=None, universe=None, fresh=None):
     champs = champions() if settings.scalp_champion and not fresh else {}
     check_models, kept, report['champion'] = {}, {}, {}
     check_ends = {}                            # owner 1.11 (audit O1): days -> end of its checking model's rows
+    tuned, exit_tuned = {}, None              # owner 1.11: which challengers continue the working models (fine_tune)
     # owner 30.10: the rollback. prev: the replaced models; a working model clearly worse on paper goes back now
     prev, back = dict(entry={}, exit=None, eval=None, exit_gate=None), {}
     report['rollback'] = dict(entry={}, exit=None, eval=None, exit_gate=None)
@@ -1966,11 +2008,19 @@ def run(settings=None, store=None, now=None, universe=None, fresh=None):
             check_ends[d] = fresh['check_end'] + hold if fresh.get('check_end') is not None else None
         else:
             train.progress('entry', 1 + i, n_entry, f'проверка версии {d} дн. на последних {settings.scalp_test_hours} ч')
-            X, y, names = data.training((t >= eval_mask_end - d * 86400) & (t < eval_mask_end), rng)
+            # owner 1.11 (plan stage 3): the challenger's checking model = the working checking model + more trees on
+            # the days before the check (the same features), so the year stays and the fresh days are learned on top
+            c0 = champs.get(d)
+            tune = fine_tune(settings, c0 and c0['check'], c0 and c0['check_names'])
+            X, y, names = data.training((t >= eval_mask_end - d * 86400) & (t < eval_mask_end), rng,
+                                        use=c0['check_names'][:-len(ENTRY_EXTRA)] if tune else None)
             if len(y) < 2000:
                 report['variants'][d] = dict(skipped=f'{len(y)} строк')
                 continue
-            booster = fit(X, y, names)
+            if tune and names != c0['check_names']:
+                tune = None                   # a feature of the working model is not computed any more: a new model
+            booster = fit(X, y, names, rng=rng, **(tune or {}))
+            tuned[d] = tuned_info(booster, c0['check'], c0.get('version')) if tune else None
             del X, y
             check_ends[d] = eval_mask_end + hold          # its rows end at eval_mask_end, their labels a hold later
         # owner 1.11 (21:10 PC): with no working evaluator (the year model's start) the check trades are the candidates
@@ -2104,10 +2154,17 @@ def run(settings=None, store=None, now=None, universe=None, fresh=None):
         if fresh:                             # owner 1.11: the year model itself
             entries[d], names_of[d] = fresh['work']
             continue
-        X, y, names = data.training((t >= complete - d * 86400) & (t < complete), rng)
+        c0 = champs.get(d)                    # owner 1.11: the working model + more trees on its last days (fine_tune)
+        tune = fine_tune(settings, c0 and c0['entry'], c0 and c0['names'])
+        X, y, names = data.training((t >= complete - d * 86400) & (t < complete), rng,
+                                    use=c0['names'][:-len(ENTRY_EXTRA)] if tune else None)
         if len(y) < 2000:
             continue
-        entries[d], names_of[d] = fit(X, y, names), names
+        if tune and names != c0['names']:
+            tune = None
+        entries[d], names_of[d] = fit(X, y, names, rng=rng, **(tune or {})), names
+        if tuned.get(d) is not None:
+            tuned[d]['work_trees'] = int(entries[d].num_trees())
         del X, y
     book, book_names = {}, {}
     for i, d in enumerate(bdays):
@@ -2147,7 +2204,12 @@ def run(settings=None, store=None, now=None, universe=None, fresh=None):
             tcards['late'] = tdata.time[tt['row']] >= (test_start + complete) / 2
             tcards['t'] = tdata.time[tt['row']]       # owner 30.10 (2.5): entry time per trade
         if before.sum() >= 2000 and tcards is not None:
-            ebooster, enames = exit_fit(pool_cards, rng, settings.scalp_live_min_finite, rows=exit_rows[before])
+            # owner 1.11 (plan stage 3): the challenger exit AI = the working checking exit AI + more trees on the new cards
+            xt = fine_tune(settings, (champ or {}).get('exit_check'), (champ or {}).get('meta', {}).get('exit_check_names'))
+            ebooster, enames = exit_fit(pool_cards, rng, settings.scalp_live_min_finite, rows=exit_rows[before], tune=xt,
+                                        use=champ['meta']['exit_check_names'] if xt else None)
+            if xt and enames == champ['meta']['exit_check_names']:
+                exit_tuned = tuned_info(ebooster, champ['exit_check'], champ['meta'].get('exit_version') or champ.get('version'))
             new = exit_check(tcards, ebooster, enames, since=exit_since(champ))   # owner 31.10: also on the honest hours
             decision = exit_champion(tcards, new, champ, settings)
             report['test_exit'] = decision['old'] if decision['kept'] else new
@@ -2181,7 +2243,11 @@ def run(settings=None, store=None, now=None, universe=None, fresh=None):
             ebooster = enames = None
         else:
             train.progress('exit', 2, n_exit, 'рабочая модель выхода')
-            exit_, exit_names = exit_fit(pool_cards, rng, settings.scalp_live_min_finite, rows=exit_rows)
+            xt = fine_tune(settings, (champ or {}).get('exit'), (champ or {}).get('meta', {}).get('exit_names')) if exit_tuned else None
+            exit_, exit_names = exit_fit(pool_cards, rng, settings.scalp_live_min_finite, rows=exit_rows, tune=xt,
+                                         use=champ['meta']['exit_names'] if xt else None)
+            if exit_tuned is not None and xt:
+                exit_tuned['work_trees'] = int(exit_.num_trees())
     else:
         report['exit_cards'].update(rows=int(len(cards['label'])) if cards is not None else 0)
         decision = exit_champion(None, None, champ, settings)
@@ -2194,6 +2260,8 @@ def run(settings=None, store=None, now=None, universe=None, fresh=None):
         exit_from = dict(exit_from=decision['from'], exit_version=decision['version'],
                          exit_trained=champ['meta'].get('exit_trained') or champ['meta'].get('trained'))
     report['exit_champion'] = decision
+    report['fine_tune'] = dict(on=bool(settings.scalp_fine_tune), rounds=settings.scalp_fine_rounds,
+                               entry={int(d): v for d, v in tuned.items()}, exit=exit_tuned)
     del pool_cards
     if (not decision['kept'] and champ and champ.get('exit') is not None and champ.get('exit_check') is not None
             and exit_ is not champ['exit'] and settings.scalp_rollback_trades and settings.scalp_eval

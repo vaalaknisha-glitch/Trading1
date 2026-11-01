@@ -348,6 +348,19 @@ class Settings(BaseModel):
     scalp_pick_window_h: float = Field(72, gt=0)
     scalp_pick_min_trades: int = Field(30, ge=1)
     scalp_pick_margin_pct: float = Field(1.0, ge=0)
+    # Owner 1.11 (22:25 PC, plan stage 3 «дообучение по дням»): the hourly challenger does not learn from scratch on its
+    # days; it is the working model plus scalp_fine_rounds more trees learned on those days (LightGBM init_model), the same
+    # features as the working model — so the year's knowledge stays and the fresh days (with the recorded order book)
+    # are added on top. Entry AI (working and checking model) and exit AI alike; the champion rule still decides whether
+    # the fine-tuned challenger goes to work. False = from scratch as before. Rows above scalp_fine_rows are sampled
+    # (the fine-tune reads its rows into memory, the from-scratch training does not).
+    scalp_fine_tune: bool = True
+    scalp_fine_rounds: int = Field(60, ge=1)
+    scalp_fine_rows: int = Field(300_000, ge=10_000)
+    # Owner 1.11 (22:25 PC): the yearly training takes the live-only features (order book, liquidations, premium) when known
+    # on this share of the year's rows (recorded since 26.10: ~7 of 365 days = 1.9 %, under the 2 % of the hourly training,
+    # so the year model of 1.11 learned none of them). Empty rows are NaN, which LightGBM handles.
+    scalp_year_live_min_finite: float = Field(0.01, ge=0, le=1)
     # Owner 31.10 (12:15 PC): the entry round every 5 minutes, on closed 5-minute candles (was every minute): the evaluator
     # looks at all coins at once and takes the best first, so a weak signal no longer fills a place a minute before a stronger
     # one. Paper and real alike. The exit AI still runs every minute.
