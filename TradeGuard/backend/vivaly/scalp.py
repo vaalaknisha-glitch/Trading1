@@ -1084,8 +1084,11 @@ def oof_trades(data, settings, rng, lo, test_start, end_exit, models, evaluator=
             rank, source = rng.permutation(len(wide)), 'candidates'
             n_take = EXIT_MIN_TRADES
         else:
-            rank, source = np.argsort(-score), 'evaluator'
+            # owner 1.11 (audit O2): the working evaluator learned these very days and knows how its candidates ended: its
+            # best-ranked ones were the trades it remembers winning, so the exit AI learned on too-good trades. It now only
+            # sets how many trades the exit AI learns; which candidates is a random draw (the evaluator's pool likewise)
             n_take = max(int((score > settings.scalp_eval_min_pct).sum()), EXIT_MIN_TRADES)
+            rank, source = rng.permutation(len(wide)), 'evaluator_count'
         order = wide[rank]
     else:
         order = np.argsort(-pred)
