@@ -1429,6 +1429,54 @@ def test_training_pause_button_stops_only_training(tmp_path, monkeypatch):
     assert started and not eng.training['train_paused'], eng.errors
 
 
+def test_train_now_starts_the_hourly_training_at_once_owner_2_11(tmp_path, monkeypatch):
+    # owner 2.11 01:18 PC: «Обучить сейчас»: the flag makes the next loop start a training although the hour is not over
+    import asyncio, time
+    from backend.vivaly import engine, train
+    monkeypatch.setattr(engine, 'HOME', tmp_path)
+    for name in ('PAUSE', 'TRAIN_PAUSE', 'TRAIN_NOW'):
+        monkeypatch.setattr(engine, name, tmp_path / f'{name}.flag')
+    for name, file in (('LOCK', 'train.lock'), ('PROGRESS', 'p.json'), ('LONG_REPORT', 'long.json'), ('REPORT', 'training.json')):
+        monkeypatch.setattr(train, name, tmp_path / file)
+    monkeypatch.setattr(train, 'lock_holder_alive', lambda: False)
+    events = []
+    eng = object.__new__(engine.Engine)
+    eng.settings, eng.deep, eng.errors = Settings(), {}, {}
+    eng.backfill = dict(state='READY')
+    eng.store = type('S', (), {'event': lambda self, kind, body: events.append(kind)})()
+    eng.training = dict(running=False, last_start=time.time() - 60, last_report=None)     # trained a minute ago
+    eng.trainer = None
+    eng.flush = lambda: None
+    started = []
+    monkeypatch.setattr(engine.subprocess, 'Popen', lambda *a, **k: started.append(a[0]) or type('P', (), {'poll': lambda self: None, 'pid': 1})())
+
+    class Stop(Exception):
+        pass
+
+    async def stop(_):
+        raise Stop
+
+    monkeypatch.setattr(engine.asyncio, 'sleep', stop)
+    try:
+        asyncio.run(eng.trainer_loop())
+    except Stop:
+        pass
+    assert not started and not eng.training['requested'], eng.errors         # not due: the hour is not over
+    out = eng.train_now()
+    assert out['requested'] and engine.TRAIN_NOW.exists() and events == ['TRAIN_REQUESTED'] and eng.training['requested']
+    try:
+        asyncio.run(eng.trainer_loop())
+    except Stop:
+        pass
+    assert len(started) == 1 and '--year' not in started[0] and not engine.TRAIN_NOW.exists(), eng.errors
+    assert not eng.training['requested'] and eng.training['last_start'] >= time.time() - 5
+    eng.training['running'] = True
+    assert not eng.train_now()['requested'] and not engine.TRAIN_NOW.exists()     # one is running: nothing to ask
+    eng.training['running'] = False
+    eng.training['train_paused'] = True
+    assert eng.train_now().get('paused') and not engine.TRAIN_NOW.exists()
+
+
 def test_trailing_stop_is_never_closer_than_five_round_trip_costs():
     """Owner 28.10: a trailing distance of the exit AI is widened to Settings.trail_floor (5 x 0.21 % = 1.05 %) in the
     labels and in the bot (0.3-0.6 % closed most trades within minutes on noise)."""
