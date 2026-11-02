@@ -814,13 +814,13 @@ def halves_better(new, old):
     return all(n is not None and (o is None or n > o) for n, o in zip(new, old))
 
 
-def eval_trades(data, checks, evaluator, settings, hold=None):
+def eval_trades(data, checks, evaluator, settings, hold=None, picked=None):
     """Owner 30.10: the exit AI's check trades = what the bot takes on the check, the candidates the evaluator passes, one
     at a time per coin, held by the working exit AI from the entry on (hold: ExitHold, no 15 minutes), every version
-    together (check_trades without an evaluator)."""
+    together (check_trades without an evaluator). picked: a dict that gets the threshold used (owner 2.11)."""
     if evaluator is None:
         return check_trades(checks)
-    parts = []
+    found = []
     for d in sorted(checks):
         c = checks[d][2]
         keep = np.flatnonzero(c['pred'] >= settings.scalp_eval_floor_pct)
@@ -830,16 +830,35 @@ def eval_trades(data, checks, evaluator, settings, hold=None):
         score = eval_score(evaluator, data.names, data.matrix, r, c['side'][keep], data.stop[r], c['pred'][keep], train.threads(), d)
         if score is None:
             return check_trades(checks)
-        def minutes(i):
-            if hold is None:
-                return settings.scalp_hold_min
-            done = hold.trade(int(r[i]), float(c['side'][keep[i]]), float(c['pred'][keep[i]]))
-            return None if done is None else done[1]
-
-        got = keep[portfolio(data.time[r], data.symbol[r], score, minutes, settings, settings.scalp_eval_min_pct, True)]
-        parts.append({k: c[k][got] for k in c})
-    if not parts:
+        found.append((c, keep, r, np.asarray(score, np.float64)))   # float64: the picked threshold sits just below a score
+    if not found:
         return check_trades(checks)
+
+    def take(threshold):
+        parts = []
+        for c, keep, r, score in found:
+            def minutes(i, c=c, keep=keep, r=r):
+                if hold is None:
+                    return settings.scalp_hold_min
+                done = hold.trade(int(r[i]), float(c['side'][keep[i]]), float(c['pred'][keep[i]]))
+                return None if done is None else done[1]
+
+            got = keep[portfolio(data.time[r], data.symbol[r], score, minutes, settings, threshold, True)]
+            parts.append({k: c[k][got] for k in c})
+        return parts
+
+    threshold = settings.scalp_eval_min_pct
+    if settings.scalp_eval_min_per_day is not None:
+        # owner 2.11 (01:51 PC): at the fixed threshold the evaluator may pass nothing on the check, then the exit AI and
+        # the evaluator get no check at all and the threshold is never picked: the check trades come from the threshold
+        # that gives scalp_eval_min_per_day trades a day (pick_threshold), the same rule as the evaluator's own
+        need = int(np.ceil(settings.scalp_eval_min_per_day * settings.scalp_test_hours / 24))
+        threshold = pick_threshold(np.concatenate([f[3] for f in found]),
+                                   lambda t: sum(len(p['row']) for p in take(t)), need, threshold)
+        if picked is not None:
+            picked.update(threshold, per_day=settings.scalp_eval_min_per_day, source='check_trades')
+        threshold = threshold['value']
+    parts = take(threshold)
     row = np.concatenate([p['row'] for p in parts])
     _, first = np.unique(row, return_index=True)
     first = np.sort(first)
@@ -2205,7 +2224,9 @@ def run(settings=None, store=None, now=None, universe=None, fresh=None):
     worker = None
     if champ and champ.get('exit_check') is not None:
         worker = ExitHold(tdata, champ['exit_check'], champ['meta']['exit_check_names'], settings, gate=champ.get('exit_gate_check'))
-    test_trades = eval_trades(tdata, checks, (champ or {}).get('eval_check') if settings.scalp_eval else None, settings, worker)
+    early_pick = {}
+    test_trades = eval_trades(tdata, checks, (champ or {}).get('eval_check') if settings.scalp_eval else None, settings, worker,
+                              early_pick)
     del worker
     # owner 31.10 (the quality gauge): the models that traded these hours, on the hours after they went to work
     if champs:
@@ -2360,6 +2381,8 @@ def run(settings=None, store=None, now=None, universe=None, fresh=None):
     if settings.scalp_eval and eval_info is None:       # no check this time: the working evaluator stays
         eval_, eval_check_ = (champ or {}).get('eval'), (champ or {}).get('eval_check')
         eval_info = dict(kept=eval_ is not None, reason='нет проверки: остаётся действующий' if eval_ is not None else 'нет проверки')
+        if eval_ is not None and early_pick:   # owner 2.11: the threshold picked for the check trades
+            eval_info['threshold'] = early_pick
     if settings.scalp_exit_eval and gate_info is None:   # no check this time: the working exit evaluator stays
         gate_, gate_check_ = (champ or {}).get('exit_gate'), (champ or {}).get('exit_gate_check')
         gate_info = dict(kept=True, reason='нет проверки: остаётся как есть')
