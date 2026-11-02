@@ -445,7 +445,9 @@ class Settings(BaseModel):
     knife_rr: float = Field(2.0, gt=0)                # take at x the stop
     # owner 2.11 (23:23 PC, «тейк трейлинговый»): the stop trails knife_trail_atr x ATR behind the best price once the trade
     # is that far in profit (year: +0.29 % per trade, 65 % positive, 12/12 months; take 2R: +0.37 %, 44 %, 10/12). 0 = take 2R.
-    knife_trail_atr: float = Field(0.5, ge=0)
+    # owner 3.11 01:53 PC: 0.3 ATR, moved every 3 s (year check 0.3: +0.26 %/trade, 69 % positive, 10/12 months; 0.5: +0.27)
+    knife_trail_atr: float = Field(0.3, ge=0)
+    knife_trail_every_s: int = Field(3, ge=1)       # the trailing stop moves at most every x s (new exchange stop first, then the old one is cancelled)
     knife_hold_min: int = Field(240, ge=5)
     knife_deposit: float = Field(100.0, gt=0)          # paper N: one trade, the whole deposit, 10x, profit reinvested
     knife_leverage: int = Field(10, ge=1, le=20)

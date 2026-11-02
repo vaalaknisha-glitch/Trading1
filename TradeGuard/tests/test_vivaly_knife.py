@@ -69,6 +69,17 @@ def test_trailing_stop_of_the_short_only_tightens():
     assert ladder.update(p, 99.5, s, 200) == (None, None)       # the price came back: the stop stays
 
 
+def test_owner_3_11_knife_trails_0_3_atr_every_3_s():
+    s = Settings()
+    assert s.knife_trail_atr == 0.3 and s.knife_trail_every_s == 3
+    p = dict(side='SHORT', entry=100.0, stop=102.0, stop_pct=2.0, best=99.0,
+             decision=dict(target='scalp15', trail_pct=0.5, trail_every_s=s.knife_trail_every_s))
+    assert ladder.update(p, 99.0, s, 0)[1] is not None
+    p['stop'], p['best'] = 99.0 * 1.005, 98.0
+    assert ladder.update(p, 98.0, s, 2) == (None, None)         # 2 s: not yet
+    assert np.isclose(ladder.update(p, 98.0, s, 3)[1], 98.0 * 1.005)
+
+
 def test_paper_account_n_enters_at_market_with_its_own_exit():
     s = Settings()
     assert s.knife_on() and s.knife_account().name == 'N' and s.knife_account().leverage == 10

@@ -119,7 +119,8 @@ def trail_update(p, price, now):
     level = best * (1 - d * dist)
     if d * (level - p['stop']) <= abs(p['entry']) * EPS:
         return None, None
-    if p.get('rung') == 3 and now - p.get('ladder_t', 0) < TRAIL_EVERY_S:
+    every = p['decision'].get('trail_every_s') or TRAIL_EVERY_S      # owner 3.11: «Нож» every knife_trail_every_s (3 s)
+    if p.get('rung') == 3 and now - p.get('ladder_t', 0) < every:
         return None, None
     p['rung'], p['ladder_t'] = 3, now
     return None, level
