@@ -91,6 +91,9 @@ class Paper:
         if settings.scalp():
             for a in settings.scalp_accounts():               # owner 28.10: every «Скальп 15» version on its own account
                 self.accounts[a.name] = a
+        if settings.knife_on():                                # owner 2.11: paper account N of «Нож» (knife.py)
+            a = settings.knife_account()
+            self.accounts[a.name] = a
         if settings.contra():                                  # owner 1.11: paper accounts K and K2 of «Контр-пробой»
             self.accounts = {a.name: a for a in settings.contra_accounts()}
         self.positions = store.get('positions', {name: {} for name in self.accounts})
@@ -178,7 +181,7 @@ class Paper:
                  liquidation=entry * (1 - d * liquidation_distance(a.leverage, s.maintenance_margin)) if a.leverage > 1 else None,
                  best=(bid + ask) / 2, worst=entry, entry_fee=entry * qty * s.taker_fee, funding=0.0, last_quote=now,
                  decision=decision, unrealized=-entry * qty * s.taker_fee, fair_entry=(bid + ask) / 2)
-        if laddered(p) and s.scalp_limit_entry:
+        if laddered(p) and s.scalp_limit_entry and not (decision or {}).get('market'):    # owner 2.11: «Нож» enters at market
             # owner 1.11 stage 1c: a limit at the best price of our side, living scalp_limit_entry_s; maker fee, no slippage
             limit = bid if d == 1 else ask
             qty = margin * a.leverage / limit

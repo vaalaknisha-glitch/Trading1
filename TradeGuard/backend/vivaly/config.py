@@ -427,6 +427,32 @@ class Settings(BaseModel):
     contra_train_every_s: int = Field(86400, ge=3600)
     contra_history_days: int = Field(16, ge=9)
 
+    # Owner 2.11 «Нож» (knife.py): SHORT after a pump candle, beside the entry AI, paper account N; real follows it only when
+    # the owner picks it (RealSettings.strategy). Year check on 1-minute bars: ~15 signals a day, +0.37 % of the price per
+    # trade after costs (nozhi_2026-11-02/otchet.md). Runs with entry_mode 'scalp15'.
+    knife: bool = True
+    knife_body_atr: float = Field(3.0, gt=0)          # 15-minute candle body >= x ATR(14)
+    knife_vol_x: float = Field(3.0, gt=0)             # quote volume >= x mean of the 48 candles before
+    knife_wait_min: int = Field(60, ge=5)             # how long a signal waits for the pullback
+    knife_entry_atr: float = Field(0.3, gt=0)         # entry: bid x ATR below the peak
+    knife_stop_atr: float = Field(1.0, gt=0)          # stop: peak + x ATR
+    knife_min_stop_pct: float = Field(0.2, gt=0)
+    knife_rr: float = Field(2.0, gt=0)                # take at x the stop
+    # owner 2.11 (23:23 PC, «тейк трейлинговый»): the stop trails knife_trail_atr x ATR behind the best price once the trade
+    # is that far in profit (year: +0.29 % per trade, 65 % positive, 12/12 months; take 2R: +0.37 %, 44 %, 10/12). 0 = take 2R.
+    knife_trail_atr: float = Field(0.5, ge=0)
+    knife_hold_min: int = Field(240, ge=5)
+    knife_deposit: float = Field(100.0, gt=0)          # paper N: one trade, the whole deposit, 10x, profit reinvested
+    knife_leverage: int = Field(10, ge=1, le=20)
+    knife_positions: int = Field(1, ge=1, le=10)
+
+    def knife_on(self) -> bool:
+        return self.knife and self.scalp()
+
+    def knife_account(self) -> Account:
+        return Account(name='N', margin=self.knife_deposit / self.knife_positions, leverage=self.knife_leverage,
+                       max_positions=self.knife_positions)
+
     def contra(self) -> bool:
         return self.entry_mode == 'contra'
 

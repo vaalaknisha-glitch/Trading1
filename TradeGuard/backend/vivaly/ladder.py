@@ -54,12 +54,16 @@ def setup(p, s):
     """Take and ladder of a trade, once (kept in the position, so a restart keeps them). None when the take is off."""
     if 'take_pct' in p:
         return p
-    if (s.scalp_take_min_pct is None and not s.scalp_rr) or not p.get('stop_pct') or not p.get('entry'):
+    if (p.get('decision') or {}).get('trail_pct'):     # owner 2.11 «Нож»: no take, the stop trails (trail_update)
+        p.update(take_pct=None, ladder=False, rung=0)
+        return p
+    if (s.scalp_take_min_pct is None and not s.scalp_rr and not (p.get('decision') or {}).get('rr')) or not p.get('stop_pct') or not p.get('entry'):
         p['take_pct'] = None
         return p
     step = float(p['stop_pct']) / s.scalp_stop_atr15
-    if s.scalp_rr:                       # owner 2.11 «1 к 3»: the take at scalp_rr x the stop, no ladder
-        p.update(step_pct=round(step, 4), take_pct=round(s.scalp_rr * float(p['stop_pct']), 4), ladder=False, rung=0)
+    rr = (p.get('decision') or {}).get('rr') or s.scalp_rr     # owner 2.11: «Нож» brings its own (knife_rr)
+    if rr:                               # owner 2.11 «1 к 3»: the take at scalp_rr x the stop, no ladder
+        p.update(step_pct=round(step, 4), take_pct=round(rr * float(p['stop_pct']), 4), ladder=False, rung=0)
         return p
     take = max(s.scalp_take_min_pct, s.scalp_take_steps * step)
     p.update(step_pct=round(step, 4), take_pct=round(take, 4), ladder=take > s.scalp_take_min_pct + EPS, rung=0)
@@ -73,6 +77,8 @@ def update(p, price, s, now):
     """One quote (bid of a long, ask of a short) of an open trade at time now: returns (close_reason or None, new stop
     or None); a new stop also sets p['rung'] (1 break-even, 2 +0.07 %, 3 trailing). p['best'] must be marked already."""
     setup(p, s)
+    if (p.get('decision') or {}).get('trail_pct') and not p.get('closing'):
+        return trail_update(p, price, now)
     if p.get('take_pct') is None or p.get('closing'):
         return None, None
     d = 1 if p['side'] == 'LONG' else -1
@@ -98,4 +104,22 @@ def update(p, price, s, now):
     if rung == 3 and p.get('rung') == 3 and now - p.get('ladder_t', 0) < TRAIL_EVERY_S:
         return None, None
     p['rung'], p['ladder_t'] = max(p.get('rung', 0), rung), now
+    return None, level
+
+
+def trail_update(p, price, now):
+    """Owner 2.11 «Нож» (knife.py): once the trade is decision['trail_pct'] % of the price in profit (best price so far),
+    the stop follows the best price at that distance (rung 3); it only ever moves tighter, at most every TRAIL_EVERY_S.
+    Year check on 1-minute bars: +0.29 % per trade, 65 % of the trades positive, 12 of 12 months."""
+    d = 1 if p['side'] == 'LONG' else -1
+    dist = float(p['decision']['trail_pct']) / 100
+    best = max(p['best'], price) if d == 1 else min(p['best'], price)
+    if d * (best / p['entry'] - 1) < dist - EPS:
+        return None, None
+    level = best * (1 - d * dist)
+    if d * (level - p['stop']) <= abs(p['entry']) * EPS:
+        return None, None
+    if p.get('rung') == 3 and now - p.get('ladder_t', 0) < TRAIL_EVERY_S:
+        return None, None
+    p['rung'], p['ladder_t'] = 3, now
     return None, level
