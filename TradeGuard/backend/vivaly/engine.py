@@ -1386,7 +1386,7 @@ class Engine:
                 self.knife.done(sym, f'стоп {stop_pct:.2f} % вне границ')
                 return
             trail = round(s.knife_trail_atr * g['atr'] * 100, 4) if s.knife_trail_atr else None
-            decision = dict(target=scalp.TARGET, strategy='knife', market=True, rr=s.knife_rr, trail_pct=trail, t=now, model=None,
+            decision = dict(target=scalp.TARGET, strategy='knife', market=True, rr=s.knife_rr, trail_pct=trail, trail_every_s=s.knife_trail_every_s, t=now, model=None,
                             version='правило', recipe='knife', stop_pct=stop_pct, expected_pct=None,
                             peak=g['peak'], atr_pct=round(g['atr'] * 100, 3), body_pct=g['body'], vol_x=g['vol_x'],
                             signal_t=g['t'], risk_pct=s.knife_risk_pct or None)
