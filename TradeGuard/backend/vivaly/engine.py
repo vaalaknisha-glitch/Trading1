@@ -1530,6 +1530,8 @@ class Engine:
                     reason = f'TIME_{limit}'
                 elif deep:                               # owner 1.11: deep against us at minute 5
                     reason = 'MIN5'
+                elif not self.settings.scalp_exit_ai:   # owner 2.11 «1 к 3»: only the stop, the take and the time limit
+                    pass
                 elif m['exit'] is None and age >= 60:    # no exit AI yet
                     reason = 'TIME_60'
                 elif m['exit'] is not None and age >= 1 and rows.get(sym) is not None:

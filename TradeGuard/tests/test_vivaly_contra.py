@@ -447,7 +447,7 @@ def test_default_mode_is_the_ai_and_paper_drops_the_books_of_k(tmp_path):
     s = Settings()
     assert s.scalp() and not s.contra()
     store = Store(tmp_path / 'p.sqlite')
-    store.set('positions', {'K': {'AUSDT': dict(symbol='AUSDT')}, 'K2': {}, 'O7': {'BUSDT': dict(symbol='BUSDT')}})
-    p = Paper(store, s)
-    assert 'K' not in p.accounts and 'K2' not in p.positions and p.positions['O7'] == {'BUSDT': dict(symbol='BUSDT')}
+    store.set('positions', {'K': {'AUSDT': dict(symbol='AUSDT')}, 'K2': {}, 'S7': {'BUSDT': dict(symbol='BUSDT')}})
+    p = Paper(store, s)        # owner 2.11 «1 к 3»: the AI's account is S7 (no evaluator)
+    assert 'K' not in p.accounts and 'K2' not in p.positions and p.positions['S7'] == {'BUSDT': dict(symbol='BUSDT')}
     assert store.db.execute("SELECT count(*) FROM events WHERE kind='PAPER_DROPPED'").fetchone()[0] == 1

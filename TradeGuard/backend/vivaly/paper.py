@@ -111,9 +111,14 @@ class Paper:
         self.misses = None          # owner 1.11 stage 1c: limits.Misses, set by the engine
         # owner 1.11: profit is reinvested from the first start of this code on (older trades of the account do not count)
         self.reinvest_since = store.get('reinvest_since')
-        if settings.scalp() and settings.scalp_reinvest and self.reinvest_since is None:
+        # owner 2.11 («1 к 3»): a new Settings.scalp_plan starts the accounts again (older trades stay in the base as history)
+        plan = store.get('reinvest_plan')
+        if settings.scalp() and settings.scalp_reinvest and (self.reinvest_since is None or plan != settings.scalp_plan):
+            if self.reinvest_since is not None:
+                store.event('PLAN_START', dict(plan=settings.scalp_plan, was=plan, since=self.reinvest_since))
             self.reinvest_since = time.time()
             store.set('reinvest_since', self.reinvest_since)
+            store.set('reinvest_plan', settings.scalp_plan)
 
     def margin(self, account):
         """Margin of the next trade of an account: the fixed one, or (owner 1.11, Settings.scalp_reinvest) the «Скальп 15»

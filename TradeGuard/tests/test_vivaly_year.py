@@ -1,9 +1,10 @@
+import pytest
 """Owner 1.11 (plan «путь к $1500», stage 3): the yearly entry AI (scalp_year), on a small synthetic store."""
 import json
 import numpy as np
 from backend.vivaly.bars import BarStore, C
 from backend.vivaly.config import Settings
-from vivaly_defaults import defaults
+from vivaly_defaults import PLAN_1_11, defaults
 from backend.vivaly import scalp, scalp_year, train
 from test_vivaly import walk
 
@@ -76,7 +77,8 @@ def test_year_against_working_model(tmp_path, monkeypatch):
     assert got['working']['rows'] == got['year']['rows'] > 0 and got['working']['sensor'] == got['year']['sensor']
 
 
-def test_year_model_goes_live_all_new(tmp_path, monkeypatch):
+@pytest.mark.parametrize('old', [True, False])     # owner 2.11: the 1.11 rules and «1 к 3» (no evaluator, no exit AI)
+def test_year_model_goes_live_all_new(tmp_path, monkeypatch, old):
     """Owner 1.11 20:13 PC: the year model trades, the evaluator and the exit AI learn anew on its candidates, numbers
     from v1; the hourly training goes on and its champion rule keeps the year model (marked year_entry)."""
     for mod, name in ((scalp, 'FOLDER'), (scalp_year, 'FOLDER')):
@@ -101,7 +103,7 @@ def test_year_model_goes_live_all_new(tmp_path, monkeypatch):
         x[:, C['spread_bps']] = 2.0
         store.write(sym, t, x)
     now = int(t[-1]) + 60
-    with defaults({'entry_mode': 'scalp15'}):
+    with defaults(dict(PLAN_1_11, entry_mode='scalp15') if old else {'entry_mode': 'scalp15'}):
         s = Settings(history_days=2, scalp_test_hours=24, scalp_min_pred_pct=-1.0, scalp_days=[1])
         r0 = scalp.run(s, store, now=now, universe=syms)
         r0b = scalp.run(s, store, now=now, universe=syms)
@@ -112,13 +114,15 @@ def test_year_model_goes_live_all_new(tmp_path, monkeypatch):
         # its check trades are the candidates from scalp_eval_floor_pct
         r = scalp_year.go_live(s.model_copy(update=dict(scalp_min_pred_pct=50.0, scalp_eval_floor_pct=-1.0)), store, now=now,
                                universe=syms)
-        assert r['test_exit'].get('trades') and r['evaluator'].get('new') is not None
+        if old:
+            assert r['test_exit'].get('trades') and r['evaluator'].get('new') is not None
         assert not (tmp_path / 'year_live_request').exists()               # asked once
         assert r.get('error') is None and r['version'] == 'v1' and r['year_entry'] == yr['model']
-        assert r['champion'][1]['kept'] is False and r['exit_champion']['kept'] is False
-        assert r['evaluator']['kept'] is False and r['rollback']['entry'] == {}
+        assert r['champion'][1]['kept'] is False and r['rollback']['entry'] == {}
+        if old:
+            assert r['exit_champion']['kept'] is False and r['evaluator']['kept'] is False
         m = scalp.load()
-        assert m['meta']['year_entry'] == yr['model'] and m['eval'] is not None and m['exit'] is not None
+        assert m['meta']['year_entry'] == yr['model'] and (m['eval'] is not None and m['exit'] is not None or not old)
         assert m['entries'][1].num_trees() == scalp_year.latest()[0].num_trees()
         assert m['prev']['entry'] == {} and m['version'] == 'v1'
         # the next hourly training: the year model kept as champion (unbeatable margin) stays marked, numbers go on
