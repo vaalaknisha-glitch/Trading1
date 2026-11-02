@@ -175,6 +175,11 @@ class Paper:
         margin = self.margin(account)
         qty = margin * a.leverage / entry
         dist = stop_pct / 100
+        risk = (decision or {}).get('risk_pct')
+        if risk and stop_pct > 0 and margin * risk / stop_pct < margin * a.leverage:
+            # owner 3.11 «Нож»: the stop costs at most risk % of the deposit; the margin put up is what that size needs
+            qty = margin * risk / stop_pct / entry
+            margin = round(qty * entry / a.leverage, 6)
         p = dict(account=account, symbol=symbol, side=side, entry=entry, qty=qty, margin=margin, leverage=a.leverage,
                  opened=now, stop=entry * (1 - d * dist), initial_stop=entry * (1 - d * dist), stop_pct=stop_pct,
                  be_trigger=entry * (1 + d * dist * s.be_r()), be_stop=entry * (1 + d * s.round_trip_cost()), be_on=False,

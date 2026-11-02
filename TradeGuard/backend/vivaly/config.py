@@ -434,7 +434,12 @@ class Settings(BaseModel):
     knife_body_atr: float = Field(3.0, gt=0)          # 15-minute candle body >= x ATR(14)
     knife_vol_x: float = Field(3.0, gt=0)             # quote volume >= x mean of the 48 candles before
     knife_wait_min: int = Field(60, ge=5)             # how long a signal waits for the pullback
-    knife_entry_atr: float = Field(0.3, gt=0)         # entry: bid x ATR below the peak
+    # owner 3.11 00:00 PC (card «ATR, вход 0.15, риск 2 %»): year check on 1-minute bars, one trade at a time
+    # (nozhi_2026-11-02/uluchsheniya_2026-11-03.md): +0.36 %/trade, 12/12 months, vs +0.18 before
+    knife_entry_atr: float = Field(0.15, gt=0)        # entry: bid x ATR below the peak
+    knife_min_atr_pct: float = Field(1.0, ge=0)       # only coins whose ATR(14) of 15-minute candles is >= x % (calm coins ~0)
+    # size by risk: the stop costs at most x % of the deposit (paper N) / of the owner's real amount; the leverage stays the cap
+    knife_risk_pct: float = Field(2.0, ge=0)          # 0 = the whole deposit x leverage as before
     knife_stop_atr: float = Field(1.0, gt=0)          # stop: peak + x ATR
     knife_min_stop_pct: float = Field(0.2, gt=0)
     knife_rr: float = Field(2.0, gt=0)                # take at x the stop
