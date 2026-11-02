@@ -448,6 +448,11 @@ class Real:
             raise Skip('SYMBOL_UNAVAILABLE')
         lev, margin = self.limits.leverage, self.limits.margin_usdt
         notional = margin * lev
+        risk = decision.get('risk_pct') if isinstance(decision, dict) else None
+        if risk and stop_pct > 0 and margin * risk / stop_pct < notional:
+            # owner 3.11 «Нож»: the stop costs at most risk % of the owner's amount; his leverage stays, the margin shrinks
+            notional = margin * risk / stop_pct
+            margin = notional / lev
         got = await asyncio.gather(
             self.client.call('GET', '/fapi/v1/ticker/bookTicker', {'symbol': symbol}, signed=False),
             self.mmr(symbol, notional), self.client.call('GET', '/fapi/v3/account'), self.prepare(symbol),

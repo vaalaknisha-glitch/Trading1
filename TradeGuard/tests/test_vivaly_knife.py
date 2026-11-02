@@ -20,7 +20,7 @@ def minutes(n, start=1_800_000_000 - 1_800_000_000 % 900):
 
 
 def test_signal_needs_a_big_green_candle_with_volume():
-    s = Settings()
+    s = Settings(knife_min_atr_pct=0.0)                         # the calm test coin has ATR ~0.3 %
     t, x = minutes(49 * 15 + 15)
     end = int(t[-1]) + 60
     assert knife.signal(t, x, end, s) is None                  # calm: nothing
@@ -37,7 +37,7 @@ def test_signal_needs_a_big_green_candle_with_volume():
 
 
 def test_entry_waits_for_the_pullback_and_the_peak_follows_the_price():
-    s = Settings()
+    s = Settings(knife_entry_atr=0.3)
     live = knife.Live(Store(':memory:'), s)
     live.pending['XUSDT'] = dict(t=0, peak=100.0, atr=0.01, body=4.0, vol_x=5.0, until=3600)
     assert live.trigger('XUSDT', 99.8, 99.9, 10) is None        # 0.2 % below the peak: < 0.3 ATR
@@ -87,3 +87,24 @@ def test_paper_account_n_enters_at_market_with_its_own_exit():
 def test_real_follows_the_entry_ai_unless_the_owner_picks_the_knife():
     assert RealSettings().strategy == 'scalp'
     assert RealSettings(strategy='knife').strategy == 'knife'
+
+
+def test_owner_3_11_atr_filter_entry_and_risk_size():
+    s = Settings()
+    assert s.knife_entry_atr == 0.15 and s.knife_min_atr_pct == 1.0 and s.knife_risk_pct == 2.0
+    t, x = minutes(49 * 15 + 15)
+    end = int(t[-1]) + 60
+    last = slice(len(t) - 15, len(t))
+    x[last, C['open']] = np.linspace(100, 103, 15)
+    x[last, C['close']] = np.linspace(100.2, 103.2, 15)
+    x[last, C['high']] = x[last, C['close']] * 1.001
+    x[last, C['low']] = x[last, C['open']] * 0.999
+    x[last, C['quote_volume']] = 5000.0
+    assert knife.signal(t, x, end, s) is None                  # the calm coin's ATR is ~0.3 %: filtered out
+    assert knife.signal(t, x, end, s.model_copy(update=dict(knife_min_atr_pct=0.0)))
+    paper = Paper(Store(':memory:'), s)
+    d = dict(target='scalp15', strategy='knife', market=True, rr=2.0, trail_pct=None, t=0, risk_pct=2.0)
+    p = paper.open('N', 'XUSDT', 'SHORT', 100.0, 100.01, 1.0, 0, d)
+    assert np.isclose(p['qty'] * p['entry'], 100 * 2.0 / 1.0) and np.isclose(p['margin'], 200 / 10)   # 2x notional, not 10x
+    q = Paper(Store(':memory:'), s).open('N', 'YUSDT', 'SHORT', 100.0, 100.01, 0.1, 0, d)
+    assert np.isclose(q['qty'] * q['entry'], 100 * 10)                                                # tiny stop: leverage caps

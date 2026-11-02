@@ -4,6 +4,7 @@ follows it when the owner picks it (RealSettings.strategy = 'knife'). Year check
 entry 0.3 ATR(15m) below the peak, stop peak + 1 ATR(15m), take 2R, 4 h: ~15 signals a day, +0.37 % of the price per
 trade after costs (May-Oct, not used for the choice: +0.47 %), 10 of 12 months positive.
 
+- Owner 3.11: entry 0.15 ATR, only coins with ATR(15m) >= knife_min_atr_pct, size by risk knife_risk_pct (paper and real).
 - Signal, at the close of every 15-minute candle (UTC grid): green candle, body (close - open) / open >= knife_body_atr x
   ATR(14) of the 15-minute candles before it, quote volume >= knife_vol_x x the mean of the 48 candles before it.
 - Waiting: up to knife_wait_min minutes. The peak starts at the candle's high and follows the price up (closed minutes and
@@ -57,6 +58,8 @@ def signal(t, x, end, settings):
     vm = float(v[-49:-1].mean())
     body = (c[-1] - o[-1]) / o[-1]
     if not (atr > 0 and vm > 0 and np.isfinite(body)):
+        return None
+    if atr * 100 < s.knife_min_atr_pct:          # owner 3.11: calm coins give ~0
         return None
     if body >= s.knife_body_atr * atr and v[-1] >= s.knife_vol_x * vm:
         return dict(high=float(h[-1]), atr=atr, body=round(float(body) * 100, 3), vol_x=round(float(v[-1] / vm), 2),

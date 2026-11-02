@@ -101,6 +101,8 @@ class Ring:
 
 
 class Engine:
+    knife = None          # «Нож» (set in __init__ when on); a bare Engine of the tests has none
+
     def __init__(self):
         HOME.mkdir(parents=True, exist_ok=True)
         self.store = Store()
@@ -1387,7 +1389,7 @@ class Engine:
             decision = dict(target=scalp.TARGET, strategy='knife', market=True, rr=s.knife_rr, trail_pct=trail, t=now, model=None,
                             version='правило', recipe='knife', stop_pct=stop_pct, expected_pct=None,
                             peak=g['peak'], atr_pct=round(g['atr'] * 100, 3), body_pct=g['body'], vol_x=g['vol_x'],
-                            signal_t=g['t'])
+                            signal_t=g['t'], risk_pct=s.knife_risk_pct or None)
             p = self.paper.open(knife.ACCOUNT, sym, 'SHORT', bid, ask, stop_pct, now, dict(decision))
             why = 'вход' if p else {'already open': 'сделка уже открыта', 'max positions': 'нет свободного места',
                                     'coin pause after a close': 'пауза монеты'}.get(
