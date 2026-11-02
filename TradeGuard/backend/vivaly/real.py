@@ -86,6 +86,8 @@ class RealSettings(BaseModel):
     # owner 1.11: which «Контр-пробой» variant real follows: 'base' = every signal (like paper K), 'spike' = only signals
     # with the run before the entry (like paper K2, Settings.contra_min_spike_pct)
     entry_variant: Literal['base', 'spike'] = 'base'
+    # owner 2.11: which strategy real follows: 'scalp' = the entry AI («1 к 3»), 'knife' = «Нож» (paper account N)
+    strategy: Literal['scalp', 'knife'] = 'scalp'
 
 
 class Real:
@@ -457,7 +459,8 @@ class Real:
         bid, ask = float(q['bidPrice']), float(q['askPrice'])
         if not 0 < bid <= ask:
             raise Skip('SYMBOL_UNAVAILABLE')
-        limit = isinstance(decision, dict) and laddered(dict(decision=decision)) and self.settings.scalp_limit_entry
+        limit = isinstance(decision, dict) and laddered(dict(decision=decision)) and self.settings.scalp_limit_entry and \
+            not decision.get('market')         # owner 2.11: «Нож» enters at market once the pullback is there
         price = (bid if side == 'LONG' else ask) if limit else (ask if side == 'LONG' else bid)
         if not self.stop_ok(stop_pct, mmr):
             raise Skip('STOP_BEYOND_LIQUIDATION')
