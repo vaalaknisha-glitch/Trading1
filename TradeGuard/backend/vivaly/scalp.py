@@ -234,6 +234,9 @@ def rule_path(x, raw, at, sign, stop_pct, settings, minutes=None):
     take = np.maximum(first, s.scalp_take_steps * step) if take_on else np.full(rows, np.inf)
     ladder = (take > first + 1e-11) if take_on else np.zeros(rows, bool)
     has_take = ~ladder if take_on else np.zeros(rows, bool)
+    if s.scalp_rr:                             # owner 2.11 «1 к 3»: the take at scalp_rr x the stop, no ladder
+        take = np.where(np.isfinite(stop_frac), s.scalp_rr * stop_frac, np.inf)
+        ladder, has_take = np.zeros(rows, bool), np.ones(rows, bool)
     be_level = exit_cost + s.scalp_be_net_pct / 100
     lock_level = exit_cost + s.scalp_lock_net_pct / 100
     second = first + s.scalp_lock_steps * step
@@ -310,6 +313,8 @@ def entry_labels(t, x, raw, at, stop, settings):
     """{side: (net %, label %, minutes held, best %, worst %)} of the «Скальп 15» trade (module doc). stop: % of price
     per row. best / worst (owner 28.10, statistics only): the highest and the lowest point of the trade while it was
     open, after the round-trip costs; a stopped trade's worst is its stop fill."""
+    if settings.scalp_label_rules:
+        return rule_labels(t, x, raw, at, stop, settings)
     h, cost = settings.scalp_hold_min, settings.round_trip_cost()
     out = {}
     for side, sign in SIDES:
@@ -326,6 +331,30 @@ def entry_labels(t, x, raw, at, stop, settings):
         mfe, mae = np.where(bad, np.nan, mfe), np.where(bad, np.nan, mae)
         out[side] = (net.astype(np.float32), lab.astype(np.float32), held.astype(np.int16), mfe.astype(np.float32),
                      mae.astype(np.float32))
+    return out
+
+
+def rule_labels(t, x, raw, at, stop, settings):
+    """Owner 2.11 («1 к 3», Settings.scalp_label_rules): entry_labels of the trade exactly as the bot holds it (rule_path:
+    stop, take scalp_rr x the stop, time limit), net % after fees, slippage and funding; the label is that net (with
+    scalp_loss_mult / scalp_stop_mult, 1 = no penalties). Same tuple per side as entry_labels; a row whose trade is still
+    open at the horizon closes at the last minute's close."""
+    out = {}
+    for side, sign in SIDES:
+        rp = rule_path(x, raw, at, sign, stop, settings)
+        m, rows = rp['horizon'], np.arange(len(at))
+        end = np.minimum(rp['end'], m - 1)
+        held = end + 1
+        gross = np.where(np.isfinite(rp['result']), rp['result'], rp['clo'][rows, end])
+        cost = np.where(np.isfinite(rp['result']), rp['cost'], settings.round_trip_cost())
+        net = (gross - cost - labels.funding_paid(t, raw[:, C['funding_rate']], np.asarray(at), held, sign)) * 100
+        stopped = rp['reason'] == 1
+        lab = np.where(net >= 0, net, net * np.where(stopped, settings.scalp_stop_mult, settings.scalp_loss_mult))
+        mfe = (rp['best'][rows, end] - settings.round_trip_cost()) * 100
+        mae = np.where(stopped, net, (rp['worst'][rows, end] - settings.round_trip_cost()) * 100)
+        bad = rp['bad'] | ~np.isfinite(net)
+        f = lambda v: np.where(bad, np.nan, v).astype(np.float32)
+        out[side] = (f(net), f(lab), held.astype(np.int16), f(mfe), f(mae))
     return out
 
 
@@ -971,6 +1000,8 @@ class ExitHold:
             return None
         s, clo, best, worst = int(rp['end'][0]), rp['clo'][0], rp['best'][0], rp['worst'][0]
         k = EXIT_STEPS[EXIT_STEPS <= m]
+        if not self.settings.scalp_exit_ai:       # owner 2.11 «1 к 3»: only the rules hold the trade
+            k = k[:0]
         at, rr = self.rows[sym]
         pos = np.minimum(np.searchsorted(at, a + k), len(at) - 1)
         if not (at[pos] == a + k).all():           # every minute of the trade's life must be a test row

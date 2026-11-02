@@ -149,26 +149,36 @@ class Settings(BaseModel):
     # and the AI (entry, entry evaluator, exit AI, exit evaluator, accounts O7 / O14 / O30 and the shadows) is back:
     # entry_mode 'contra' brings the rule back.
     entry_mode: Literal['contra', 'scalp15', 'goals'] = 'scalp15'
-    scalp_hold_min: int = Field(15, ge=2, le=240)
-    scalp_stop_atr15: float = Field(2.0, gt=0)
+    # Owner 2.11 (13:15 PC), strategy «1 к 3»: the trade is the stop (scalp_stop_atr15 = 1 x ATR15) and a take at scalp_rr x
+    # the stop (a resting limit), closed at minute scalp_time_limit_min (240) at the latest; nothing else (no 0.28 take, no
+    # ladder, no break-even, no minute-5 rule, no spike, no exit AI, no evaluator). The entry AI learns exactly that trade
+    # (scalp_label_rules: scalp.rule_path, its net % after fees, slippage and funding, no penalties: loss / stop mult 1) and
+    # enters above 0 (scalp_min_pred_pct). scalp_hold_min = the label's reach (240). Paper starts again (scalp_plan).
+    # The rules before: vivaly_defaults.PLAN_1_11 in the tests (scalp_rr None, scalp_label_rules False, ...).
+    scalp_rr: float | None = Field(3.0, gt=0)          # take = scalp_rr x the stop, no ladder; None = take / ladder of 1.11
+    scalp_label_rules: bool = True                     # entry label = the live-rule trade (rule_path); False = 15 min / stop
+    scalp_exit_ai: bool = False                        # the exit AI closes trades (paper, real, checks); False = only the rules
+    scalp_plan: str = 'rr3'                            # a new value starts the paper accounts again (paper.reinvest_since)
+    scalp_hold_min: int = Field(240, ge=2, le=240)
+    scalp_stop_atr15: float = Field(1.0, gt=0)
     scalp_stop_min_pct: float = Field(0.4, gt=0)
     scalp_stop_max_pct: float = Field(10.0, gt=0)
     # owner 29.10 (audit П5): no entry when the stop (scalp_stop_atr15 x ATR15) is wider than this % of the price; paper,
     # real and training alike (such rows are not learned or tested either). QUSDT 28-29.10: 2 stops at 10 % x 5x cost
     # -45 USDT, more than its 7 winning trades made. None = off.
     scalp_skip_stop_pct: float | None = 8.0
-    scalp_loss_mult: float = Field(2.0, ge=1)
-    scalp_stop_mult: float = Field(3.0, ge=1)
+    scalp_loss_mult: float = Field(1.0, ge=1)          # owner 2.11: no penalties (was 2)
+    scalp_stop_mult: float = Field(1.0, ge=1)          # owner 2.11: no penalties (was 3)
     # Owner 29.10 (07:34 UTC, year walk-forward 29.09-27.10): S7 / S14 / S30 enter from -0.2 (was +0.5). The prediction is
     # on the penalised label scale (median about -0.5): above about -0.4 the real net was positive in every version and
     # week, +0.5 gave only 3-108 trades. Owner 30.10: with scalp_eval on nobody trades from it any more (the evaluator
     # decides); it stays for the version rows of the check (K- / K+) and as the rule with scalp_eval off.
-    scalp_min_pred_pct: float = -0.2
+    scalp_min_pred_pct: float = 0.0                    # owner 2.11: honest «above 0» (was -0.2 on the penalised scale)
     # Owner 28.10 (19:14 PC): every version also trades on paper WITHOUT the threshold, accounts F7 / F14 / F30: entry on
     # any prediction above scalp_free_min_pred_pct (0: any expected profit), deposit scalp_free_deposit, same positions /
     # leverage / exit AI / coin pause as S7 / S14 / S30 (was one account F for the real version). They never steer real
     # or the choice of the real version. None switches them off.
-    scalp_free_min_pred_pct: float | None = 0.0
+    scalp_free_min_pred_pct: float | None = None       # owner 2.11: off (was 0.0)
     scalp_free_deposit: float = Field(500.0, gt=0)
     # Owner 28.10 15:55 UTC (few trades, he wants to see real work): real takes the signals of ALL versions above
     # scalp_real_min_pred_pct (0: any expected profit, no +0.5 % threshold); one coin once, the higher prediction wins.
@@ -180,7 +190,7 @@ class Settings(BaseModel):
     # ИИ выхода») gives more net % per trade after fees; re-picked after every training. No trades / a tie: keep the current.
     # Owner 30.10 (14:38 PC): 'eval' = real takes the evaluator's signals of every version, like O7 / O14 / O30; one coin
     # once, the higher evaluator score wins. Needs scalp_eval. Margin, leverage and places stay real's own settings.
-    scalp_real_versions: Literal['all', 'best', 'fixed', 'mean', 'eval'] = 'eval'
+    scalp_real_versions: Literal['all', 'best', 'fixed', 'mean', 'eval'] = 'fixed'   # owner 2.11: no evaluator (was 'eval')
     # Owner 30.10 (21:30 PC): which version's entries real takes, a button in the panel (real.py keeps his choice), this is
     # only the start value: 30 days (K- 0.13 there). 0 = every version. Same entry and exit logic as paper O<d>, the rule
     # scalp_eval_version_min_trades stays; open trades are not touched when it changes.
@@ -199,7 +209,7 @@ class Settings(BaseModel):
     # Owner 1.11: the margin of a paper trade = deposit + every closed trade's result of that account since the switch
     # (kv 'reinvest_since', set at the first start of this code); never below 1 USDT. False = fixed margin.
     scalp_reinvest: bool = True
-    scalp_paper_deposit: float = Field(500.0, gt=0)     # paper account S: fixed deposit, the owner raises it himself
+    scalp_paper_deposit: float = Field(100.0, gt=0)     # paper account S (owner 2.11: 100 USDT, was 500)
     scalp_train_every_s: int = Field(3600, ge=600)       # owner 29.10 21:37 PC: every hour, all versions (was 2 h, before 30 min)
     # owner 29.10 21:37 PC: the versions 7 / 14 / 30 (S, F, real) and the exit AI also learn the live order book,
     # liquidations and premium (train.LIVE_ONLY; recorded since 26.10 00:16 PC, empty in older rows): such a feature
@@ -270,7 +280,7 @@ class Settings(BaseModel):
     # A new evaluator replaces the working one with at least scalp_eval_min_trades check trades (all versions together) and
     # scalp_champion_deposit_step % of deposit more in total and in both halves of the check; a working one below that many
     # trades counts as none.
-    scalp_eval: bool = True
+    scalp_eval: bool = False                            # owner 2.11: the entry evaluator off (paper account S7)
     scalp_eval_floor_pct: float = -0.7                 # owner 1.11 20:07 PC: -0.7 (more trades for the evaluator); 19:12 PC: -0.49 (quiet market, no candidates at -0.4); 17:05 PC -0.4 (was -0.6)
     scalp_eval_min_pct: float = -0.1                   # owner 2.11 00:17 PC: -0.1 (evaluator v1 on live-rule labels took no trade above 0; was 0.0)
     scalp_eval_deposit: float = Field(100.0, gt=0)     # owner 1.11: 100 USDT, easy to count (was 500)
@@ -292,12 +302,12 @@ class Settings(BaseModel):
     scalp_exit_eval: bool = False      # owner 1.11 16:10 PC: the exit evaluator is switched off (code kept)
     # Owner 31.10 (03:29 PC): every trade of «Скальп 15» is closed at market at this minute at the latest, paper and real
     # alike, whatever the exit AI says (like the check, which ends at scalp.EXIT_MAX_MIN). None = no closing by time.
-    scalp_time_limit_min: int | None = Field(60, ge=1)   # owner 1.11 17:05 PC: 60 minutes at most (was 240)
+    scalp_time_limit_min: int | None = Field(240, ge=1)   # owner 2.11: 4 hours (1.11 17:05 PC: 60)
     # Owner 31.10 (13:55 PC): close on a spike. The mid price moved our way by at least scalp_spike_stop of the trade's stop
     # within scalp_spike_min minutes and the trade is above 0 after costs: closed at market (reason SPIKE), paper and real
     # alike, the exit evaluator is not asked. Best of 29 rules on the month replay with the timer: better on O7, O14, O30 and
     # real, in both halves. None = off.
-    scalp_spike_stop: float | None = Field(0.5, gt=0)
+    scalp_spike_stop: float | None = None               # owner 2.11: off (was 0.5)
     scalp_spike_min: int = Field(5, ge=1)
     # Owner 1.11 plan «путь к $1500», stage 1b (ladder.py), paper and real alike; % of the price; step = stop / scalp_stop_atr15
     # (the coin's usual 15-minute move). Take: max(scalp_take_min_pct, scalp_take_steps x step) from the entry, None = no take.
@@ -311,7 +321,7 @@ class Settings(BaseModel):
     scalp_trail_steps: float = Field(0.5, gt=0)
     # minute scalp_min5_min: below scalp_min5_deep_pct after costs closed (MIN5), below 0 the take moves to break-even
     # + scalp_be_net_pct (TAKE_BE); None = off
-    scalp_min5_min: int | None = Field(5, ge=1)
+    scalp_min5_min: int | None = None                   # owner 2.11: off (was 5)
     scalp_min5_deep_pct: float = -0.6
     # entry filters (engine.scalp_filters): the coin gives scalp_need_leverage (known from Binance's brackets once a key is
     # connected), its 24 h turnover is at least scalp_min_volume_x x the position, no entry scalp_funding_skip_s before its

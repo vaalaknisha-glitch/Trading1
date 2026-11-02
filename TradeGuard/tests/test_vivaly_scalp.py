@@ -4,8 +4,8 @@ import pytest
 import numpy as np
 from backend.vivaly.bars import BarStore, COLS, C
 from backend.vivaly.config import Settings
-from vivaly_defaults import OLD, defaults
-from backend.vivaly import scalp, train
+from vivaly_defaults import OLD, PLAN_1_11, defaults
+from backend.vivaly import ladder, scalp, train
 from test_vivaly import walk
 
 
@@ -14,7 +14,10 @@ def scalp_mode(request):
     """These tests cover «Скальп 15» (back since PR #236): run them in 'scalp15' mode, with the rules before the owner's
     1.11 plan (vivaly_defaults.OLD) unless marked new_defaults."""
     new = request.node.get_closest_marker('new_defaults')
-    with defaults({'entry_mode': 'scalp15'} if new else dict(OLD, entry_mode='scalp15'), real_pause=None if new else 900):
+    rr = request.node.get_closest_marker('rr_defaults')         # owner 2.11 «1 к 3»: today's defaults
+    values = ({'entry_mode': 'scalp15'} if rr else dict(PLAN_1_11, entry_mode='scalp15') if new else
+              dict(OLD, entry_mode='scalp15'))
+    with defaults(values, real_pause=None if (new or rr) else 900):
         yield
 
 
@@ -1653,3 +1656,28 @@ def test_eval_min_follows_the_picked_threshold_owner_2_11():
     assert E().eval_min() == -0.37
     E.model = {'meta': {}}
     assert E().eval_min() == -0.1
+
+
+@pytest.mark.rr_defaults
+def test_rr_take_three_stops_and_honest_label_owner_2_11():
+    # owner 2.11 «1 к 3»: stop 1 x ATR15, take 3 x the stop (limit, maker), nothing else; the entry AI learns that trade's
+    # net after costs without penalties
+    s = Settings()
+    assert s.scalp_rr == 3 and s.scalp_stop_atr15 == 1 and s.scalp_loss_mult == s.scalp_stop_mult == 1
+    assert not s.scalp_eval and not s.scalp_exit_ai and s.scalp_min5_min is None and s.scalp_spike_stop is None
+    assert [a.name for a in s.scalp_accounts()] == ['S7'] and s.scalp_accounts()[0].margin == 100
+    market, take = scalp.rule_costs(s)
+    t, x = flat(400)
+    x[21:, C['high']] = 102.0                        # past +3 % x 0.5 stop = +1.5 % at minute 11
+    x[21:, C['close']] = x[21:, C['open']] = 101.0
+    net, y, held, _, _ = scalp.entry_labels(t, x, x, np.array([10]), np.array([0.5]), s)['LONG']
+    assert held[0] == 11 and np.isclose(net[0], 1.5 - take * 100, atol=1e-4) and np.isclose(y[0], net[0])
+    t, x = flat(400)
+    x[15, C['low']] = 99.0                           # the stop at minute 5: the loss as it is (no x3)
+    net, y, held, _, _ = scalp.entry_labels(t, x, x, np.array([10]), np.array([0.5]), s)['LONG']
+    assert held[0] == 5 and np.isclose(net[0], -0.5 - market * 100, atol=1e-4) and np.isclose(y[0], net[0])
+    t, x = flat(400)                                 # neither: closed at minute 240 (the time limit)
+    net, y, held, _, _ = scalp.entry_labels(t, x, x, np.array([10]), np.array([0.5]), s)['LONG']
+    assert held[0] == 240 and np.isclose(net[0], -market * 100, atol=1e-4)
+    p = ladder.setup(dict(side='LONG', entry=100.0, stop_pct=0.5), s)
+    assert p['take_pct'] == 1.5 and p['ladder'] is False

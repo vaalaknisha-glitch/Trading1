@@ -54,10 +54,13 @@ def setup(p, s):
     """Take and ladder of a trade, once (kept in the position, so a restart keeps them). None when the take is off."""
     if 'take_pct' in p:
         return p
-    if s.scalp_take_min_pct is None or not p.get('stop_pct') or not p.get('entry'):
+    if (s.scalp_take_min_pct is None and not s.scalp_rr) or not p.get('stop_pct') or not p.get('entry'):
         p['take_pct'] = None
         return p
     step = float(p['stop_pct']) / s.scalp_stop_atr15
+    if s.scalp_rr:                       # owner 2.11 «1 к 3»: the take at scalp_rr x the stop, no ladder
+        p.update(step_pct=round(step, 4), take_pct=round(s.scalp_rr * float(p['stop_pct']), 4), ladder=False, rung=0)
+        return p
     take = max(s.scalp_take_min_pct, s.scalp_take_steps * step)
     p.update(step_pct=round(step, 4), take_pct=round(take, 4), ladder=take > s.scalp_take_min_pct + EPS, rung=0)
     return p
