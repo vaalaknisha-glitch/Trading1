@@ -7,7 +7,7 @@ Honest check: 12 times train on everything except one month (plus 1 day around i
 = higher predicted Q, stop = 1.2 x predicted C, take = 0.8 x predicted P, timer = 2 x predicted T, minute bars, costs.
 
 Data: the bot's own minute bars data/vivaly/bars and its daily coin lists data/vivaly/universe_history.json (read only).
-Output: data/nn_q/report.json, data/nn_q/otchet.txt, cache data/nn_q/cache/*.npy. Run: NN-Train.bat.
+Output: data/nn_q/report.json, data/nn_q/otchet.txt, predictions data/nn_q/preds/<month>.npz, cache data/nn_q/cache/*.npy. Run: NN-Train.bat.
 """
 import json
 import math
@@ -355,6 +355,12 @@ def evaluate(mon, te, pr, ref, cards, YL, YS, keep, report):
         else:
             r['levels'][name] = dict(threshold=round(thr, 3), trades=0)
     report['months'][mon] = r
+    # owner 2.11 21:30 PC: every honest prediction of this month kept, to combine with the year model and look for filters
+    (OUT / 'preds').mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(OUT / 'preds' / f'{mon}.npz', symbol=np.array([keep[int(k)][0] for k in cc[:, 0]]),
+                        t=cc[:, 5] * 60, side=side.astype(np.int8), q=q.astype(np.float32), pred=pr.astype(np.float32),
+                        stop=stop.astype(np.float32), take=take.astype(np.float32), timer=timer.astype(np.int16),
+                        net=net_.astype(np.float32), true_long=YL[te], true_short=YS[te])
     say(f'месяц {mon}: датчик лучшие 20 % {r["sensor"]["top20_net"]:+.3f} / худшие {r["sensor"]["bottom20_net"]:+.3f} %; '
         + '; '.join(f'топ {k}: {v.get("trades", 0)} сд., {v.get("mean", 0):+.3f} %/сд.' for k, v in r['levels'].items()))
     return r
