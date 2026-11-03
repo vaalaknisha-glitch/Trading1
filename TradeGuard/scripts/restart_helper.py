@@ -16,6 +16,7 @@ Watchdog (owner's decision 15.10.2026), every 2 minutes; writes data/control/hea
   - per-second order book recorder (owner 1.11.2026): not running -> started; running -> its status.json must be
     fresh (rows written in the last 5 min, fresh books for 80 % of the coins), else a warning in health.json. A recorder
     with nothing written for 10 min ends itself, so the next check starts it again.
+  - full order book recorder (owner 3.11.2026, backend/vivaly/deep_book.py, 25 coins): the same way, «deep» in health.json.
   - at most 3 automatic starts per service per hour.
   - free disk space < 30 GB -> log line.
   - once a day after 04:00 -> scripts/backup_project.py (zip without large databases, last 5 kept).
@@ -116,17 +117,21 @@ GIT_EVERY_S = 3600
 SERVICES: dict[str, tuple[Path, str, str]] = {  # name: (lock file held by the running bot, Windows task, module)
     # per-second order book of the bot's coins (owner 1.11.2026, research only): backend/vivaly/book_recorder.py
     "book": (ROOT / "data" / "vivaly" / "book" / "recorder.lock", "TradeGuard-Book-Recorder", "backend.vivaly.book_recorder"),
+    # full order book of 25 coins (owner 3.11.2026, research only: big resting orders): backend/vivaly/deep_book.py
+    "deep": (ROOT / "data" / "vivaly" / "deep_book" / "recorder.lock", "TradeGuard-Deep-Book", "backend.vivaly.deep_book"),
 }
 # The Bybit flow recorder ("flow") was here; owner 30.10.2026 switched it off, 1.11.2026 removed it (the bot trades Binance).
 BOOK_STATUS = ROOT / "data" / "vivaly" / "book" / "status.json"
+DEEP_STATUS = ROOT / "data" / "vivaly" / "deep_book" / "status.json"
 BOOK_STALE_S = 300           # the recorder rewrites status.json every 10 s and writes rows every 10 s
 
 
-def book_state(now: float | None = None) -> str:
-    """«ok» or a warning from the recorder's own status.json (1.11 evening: a running process is not yet a recording)."""
+def book_state(now: float | None = None, path: Path | None = None) -> str:
+    """«ok» or a warning from the recorder's own status.json (1.11 evening: a running process is not yet a recording).
+    `path`: another recorder's status.json (3.11: the full book recorder, DEEP_STATUS)."""
     now = time.time() if now is None else now
     try:
-        st = json.loads(BOOK_STATUS.read_text(encoding="utf-8"))
+        st = json.loads((path or BOOK_STATUS).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return "ВНИМАНИЕ: запись стакана запущена, но нет её отчёта status.json"
     if st.get("paused"):
@@ -271,7 +276,7 @@ class Watchdog:
     def service(self, name: str) -> None:
         lock, task, module = SERVICES[name]
         if not lock_free(lock):
-            self.note(name, book_state() if name == "book" else "ok")
+            self.note(name, book_state() if name == "book" else book_state(path=DEEP_STATUS) if name == "deep" else "ok")
             return
         if not self.may_start(name):
             return
