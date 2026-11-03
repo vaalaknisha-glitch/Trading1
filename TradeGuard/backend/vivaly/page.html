@@ -281,7 +281,7 @@ function stratNote(s,id,exit){
   const what={storm:exit?`стоп пик + ${NUM(set.pump_stop_atr)} ATR · тейк ${NUM(set.pump_rr)}R · ${set.pump_hold_min} мин`:`шорт после пампа, только бурная монета (ATR минуток от ${NUM(set.storm_atr1m_pct)} %)`,
     pump:exit?`стоп пик + ${NUM(set.pump_stop_atr)} ATR · тейк ${NUM(set.pump_rr)}R · ${set.pump_hold_min} мин`:`шорт, когда минута закроется на ${NUM(set.pump_entry_atr)} ATR ниже пика после пампа`,
     wick:exit?`тейк +${NUM(set.wick_take_pct)} % · стоп −${NUM(set.wick_stop_pct)} % · ${set.wick_hold_min} мин`:`лонг лимиткой на ${NUM(set.wick_depth_pct)} % ниже, когда цена за минуту падает на ${NUM(set.wick_trigger_pct)} %`,
-    cascade:exit?`стоп −${NUM(set.cascade_stop_pct)} % · без тейка · ${set.cascade_hold_min} мин`:`лонг по рынку: монета упала за час на ${NUM(set.cascade_drop_pct)} %+ и стала бурной, рядом за ${set.cascade_window_min} мин обвалились другие`};
+    cascade:exit?`стоп −${NUM(set.cascade_stop_pct)} % · без тейка · ${set.cascade_hold_min} мин`:`лонг по рынку: монета упала за час на ${NUM(set.cascade_drop_pct)} %+ (во время каскада — от ${NUM(set.cascade_small_drop_pct||set.cascade_drop_pct)} %) и стала бурной, рядом за ${set.cascade_window_min} мин обвалились другие`};
   const A=s.accounts||{},acc=k=>{const a=A[S_ACC[k]];if(!a)return '—';const all=a.all||{};return `${S_ACC[k]} · ${all.trades?`${all.trades} сд., ${all.pnl>0?'+':''}${n(all.pnl)} USDT`:'сделок пока нет'}`;};
   const real=k=>realFollows(s,k)?`<span class="up">${R.armed?'да':'да, когда включён'}</span>`:'<span class="muted">нет</span>';
   el.innerHTML=`<h2>Стратегии сейчас <span class="muted">· ${exit?'как каждая выходит':'как каждая входит'}; все — правила без ИИ</span></h2><div class="scroll"><table><tr><th class="l" style="text-align:left">Стратегия</th><th class="l" style="text-align:left">${exit?'Выход':'Вход'}</th><th class="l" style="text-align:left">Бумага</th><th class="l" style="text-align:left" title="Входит ли реал по этой стратегии: выбор во вкладке «Реальная торговля»">Реал${st==='auto'?' («Авто»)':''}</th></tr>`+
@@ -340,11 +340,12 @@ function wickCard(s){
 function cascadeNote(s,id,exit){
   const el=$(id),set=s.settings||{},k=s.cascade;el.hidden=!k;if(!k)return;const real=realNote(s,'cascade');
   const rows=exit?[
-    ['1. Стоп',`−${NUM(set.cascade_stop_pct)} % на бирже`,'ставится сразу при входе; на истории срабатывал примерно в 4 сделках из 100'],
+    ['1. Стоп',`−${NUM(set.cascade_stop_pct)} % на бирже`,'ставится сразу при входе; на истории срабатывал примерно в 12 сделках из 100'],
     ['2. Время',`через ${set.cascade_hold_min} мин после входа по рынку`,'основной выход: отскок после обвала обычно случается в первый час'],
     ['Чего нет','тейка, ИИ выхода, трейлинга, безубытка','сделку ведут только стоп и время'],
   ]:[
-    ['1. Обвал',`монета упала на ${NUM(set.cascade_drop_pct)} % и больше за последний час`,'по закрытию минуты'],
+    ['1. Обвал',`монета упала на ${NUM(set.cascade_drop_pct)} % и больше за последний час`,'по закрытию минуты; такой обвал запускает каскад для других монет'],
+    ...(set.cascade_small_drop_pct?[['1б. Обвал поменьше',`во время каскада хватает падения от ${NUM(set.cascade_small_drop_pct)} % за час`,'сам каскад не запускает; на тиках за год 805 сделок, +2,7 % цены на сделку, 10 из 12 месяцев в плюсе']]:[]),
     ['2. Начало «бури»',`ATR(14) минутных свечей впервые стал от ${NUM(set.cascade_atr1m_pct)} % цены`,`в минуту раньше монета была спокойнее; одна монета — не чаще раза в ${set.cascade_cooldown_min} мин`],
     ['3. Каскад',`за ${set.cascade_window_min} мин до этого так же обвалились ещё ${set.cascade_n}+ других монет`,'одиночный обвал не торгуется: на истории он давал около нуля'],
     ['4. Вход','лонг по рынку сразу после закрытия минуты','на тиках вход через 1–30 секунд даёт тот же результат'],
@@ -359,7 +360,7 @@ function cascadeCard(s){
   const set=s.settings||{},st=a.settings,all=a.all,today=a.today,R=s.real||{};
   const hm=t=>new Date(t*1000).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'});
   const last=(k.recent||[]).slice(-5).reverse().map(r=>`${hm(r.t)} ${r.symbol.replace('USDT','')}: ${r.what}`).join(', ');
-  $('accounts').insertAdjacentHTML('beforeend',`<div class="sc-t" style="margin-top:10px;grid-column:1/-1">Бумага · «${k.title}» (счёт L)${R.armed&&realFollows(s,'cascade')?' <span class="chip2 real">и реал</span>':''}<div class="muted">Лонг по рынку, когда монета за час упала на ${NUM(set.cascade_drop_pct)} %+ и в эту минуту стала бурной (ATR минутных свечей от ${NUM(set.cascade_atr1m_pct)} %), а за ${set.cascade_window_min} мин до этого так же обвалилась хотя бы ${set.cascade_n} другая монета. Стоп −${NUM(set.cascade_stop_pct)} %, выход через ${set.cascade_hold_min} мин, тейка нет. Депозит ${n(a.deposit||set.cascade_deposit,0)} USDT, ${n(st.leverage,0)}x: на сделку ${NUM(set.cascade_share_pct)} % депозита, до ${st.max_positions} сделок сразу.</div>`+
+  $('accounts').insertAdjacentHTML('beforeend',`<div class="sc-t" style="margin-top:10px;grid-column:1/-1">Бумага · «${k.title}» (счёт L)${R.armed&&realFollows(s,'cascade')?' <span class="chip2 real">и реал</span>':''}<div class="muted">Лонг по рынку, когда монета за час упала на ${NUM(set.cascade_drop_pct)} %+ (во время каскада — от ${NUM(set.cascade_small_drop_pct||set.cascade_drop_pct)} %) и в эту минуту стала бурной (ATR минутных свечей от ${NUM(set.cascade_atr1m_pct)} %), а за ${set.cascade_window_min} мин до этого так же обвалилась хотя бы ${set.cascade_n} другая монета. Стоп −${NUM(set.cascade_stop_pct)} %, выход через ${set.cascade_hold_min} мин, тейка нет. Депозит ${n(a.deposit||set.cascade_deposit,0)} USDT, ${n(st.leverage,0)}x: на сделку ${NUM(set.cascade_share_pct)} % депозита, до ${st.max_positions} сделок сразу.</div>`+
     `<div class="muted">${last?`Последние обвалы: ${last}`:'Обвалов в «бурю» пока не было'} · проверено минут ${k.checked}</div></div>`+
     `<div class="card sc${ACC(s)==='L'?' sel':''}" style="grid-column:1/-1" onclick="pickVer('L')" title="${st.max_positions} сделок, ${NUM(set.cascade_share_pct)} % депозита, плечо ${n(st.leverage,0)}x · комиссии ${n(all.fees)} USDT · фандинг ${n(all.funding,3)} USDT">
       <div class="sc-h"><b>Счёт L</b><span class="big ${cls(all.pnl)}">${all.pnl>0?'+':''}${n(all.pnl)} USDT</span></div>

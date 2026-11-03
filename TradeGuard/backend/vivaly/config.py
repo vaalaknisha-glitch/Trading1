@@ -488,6 +488,10 @@ class Settings(BaseModel):
     cascade: bool = True
     cascade_atr1m_pct: float = Field(1.234, gt=0)
     cascade_drop_pct: float = Field(9.56, gt=0)       # the fall over the last 60 min, % of the price
+    # owner 4.11 01:23 PC: inside a cascade (another coin's >= cascade_drop_pct dump in the window) a smaller fall from
+    # cascade_small_drop_pct % enters too (it is not a dump itself: it does not start a cascade). Year ticks: 805 trades,
+    # +2.7 % per trade (+2.5 % with the -8.5 % stop), 82 % in plus, 10/12 months, +1.1 % without the 4 best days. 0 = off.
+    cascade_small_drop_pct: float = Field(5.0, ge=0)
     cascade_window_min: int = Field(30, ge=1)         # other coins' dumps counted in the minutes before
     cascade_n: int = Field(1, ge=0)                   # at least x other coins
     cascade_cooldown_min: int = Field(240, ge=0)      # a coin's storm start counts once per x min
