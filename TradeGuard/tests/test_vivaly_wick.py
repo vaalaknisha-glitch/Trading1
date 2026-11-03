@@ -131,3 +131,21 @@ def test_take_from_rr():
     p = dict(side='LONG', entry=92.0, stop_pct=20.0, decision=dict(target='scalp15', strategy='wick', rr=0.6))
     ladder.setup(p, s)
     assert np.isclose(p['take_pct'], 12.0) and not p['ladder']
+
+
+def test_real_auto_follows_every_running_strategy():
+    """Owner 3.11 12:36 PC: «Авто» in real takes the signals of every strategy that runs; a single choice takes only it."""
+    s = Settings()                                                 # the entry AI is conserved (scalp_ai = False)
+    eng = SimpleNamespace(settings=s, pump=object(), wick=object(), real=SimpleNamespace(limits=RealSettings(strategy='auto')))
+    eng.real_strategy = lambda: Engine.real_strategy(eng)
+    assert Engine.real_rules(eng) == ['pump', 'wick']
+    assert Engine.real_strategy(eng) == 'auto'
+    assert [Engine.real_follows(eng, k) for k in ('scalp', 'pump', 'wick')] == [False, True, True]
+    eng.real.limits = RealSettings(strategy='wick')
+    assert [Engine.real_follows(eng, k) for k in ('scalp', 'pump', 'wick')] == [False, False, True]
+    eng.wick = None
+    eng.real.limits = RealSettings(strategy='auto')
+    assert [Engine.real_follows(eng, k) for k in ('scalp', 'pump', 'wick')] == [False, True, False]
+    s2 = s.model_copy(update=dict(scalp_ai=True))
+    eng.settings = s2
+    assert Engine.real_follows(eng, 'scalp') and Engine.real_follows(eng, 'pump')

@@ -101,6 +101,31 @@ class Ring:
             shared.close()
 
 
+
+# ---------------------------------------------------------------------- which strategy real follows (owner 3.11)
+def real_rules(eng):
+    """The strategies that run now and real can follow: the entry AI unless conserved, then every rule that is on.
+    owner 3.11 12:36 PC: a new strategy is added here once and then appears in 'auto' and in the panel choice."""
+    out = [] if eng.settings.ai_off() else ['scalp']
+    out += [k for k, on in (('pump', getattr(eng, 'pump', None) is not None), ('wick', getattr(eng, 'wick', None) is not None)) if on]
+    return out
+
+
+def real_strategy(eng):
+    """Which strategy real follows (the owner's choice in the panel): 'auto' (every strategy that runs), 'scalp' (the
+    entry AI), 'pump' or 'wick'. A choice that does not run now falls back to 'pump', else any rule that runs."""
+    st = getattr(getattr(eng.real, 'limits', None), 'strategy', 'scalp')
+    rules = real_rules(eng)
+    if st == 'auto' or st in rules:
+        return st
+    return 'pump' if 'pump' in rules else rules[0] if rules else 'none'
+
+
+def real_follows(eng, name):
+    """True when real takes the signals of strategy `name` ('auto' takes every running one)."""
+    st = real_strategy(eng)
+    return name in real_rules(eng) if st == 'auto' else st == name
+
 class Engine:
     pump = None           # «Шорт пампа» (set in __init__ when on); a bare Engine of the tests has none
     wick = None           # «Шпильки» (set in __init__ when on)
@@ -830,7 +855,7 @@ class Engine:
             chosen = {d: p for d, p in preds.items() if not only or d == only}
             real_wanted += self.eval_real(coins, names, matrix, stop, chosen, named, now)
         tried = set()            # owner 28.10: several versions may want one coin: the higher prediction goes first, once
-        if self.real_strategy() != 'scalp':      # owner 3.11: real follows «Шорт пампа» (enter_pump)
+        if not real_follows(self, 'scalp'):       # owner 3.11: real follows a rule (or 'auto' without the AI)
             real_wanted = []
         for value, sym, side, stop_pct, decision in sorted(real_wanted, key=lambda r: -r[0]):
             if not self.real.armed or self.real.free_slots() <= 0:
@@ -1372,13 +1397,14 @@ class Engine:
                     and d * (mid / base - 1) - s.round_trip_cost() > 0)
 
     # ------------------------------------------------------------------ «Шорт пампа» (owner 3.11, pump.py)
+    def real_rules(self):
+        return real_rules(self)
+
     def real_strategy(self):
-        """Which strategy real follows (the owner's choice in the panel): 'scalp' (the entry AI) or 'pump'."""
-        st = getattr(getattr(self.real, 'limits', None), 'strategy', 'scalp')
-        rules = {k for k, on in (('pump', self.pump is not None), ('wick', getattr(self, 'wick', None) is not None)) if on}
-        if self.settings.ai_off():          # owner 3.11: «1 к 3» conserved, real follows a rule only
-            return st if st in rules else 'pump' if 'pump' in rules else next(iter(rules), 'none')
-        return st if st == 'scalp' or st in rules else 'scalp'
+        return real_strategy(self)
+
+    def real_follows(self, name):
+        return real_follows(self, name)
 
     def scan_pump(self, boundary):
         """Every minute: at a 15-minute boundary the closed candle of every coin of the list is checked; a coin whose last
@@ -1414,7 +1440,7 @@ class Engine:
             why = 'вход' if p else {'already open': 'сделка уже открыта', 'max positions': 'нет свободного места',
                                     'coin pause after a close': 'пауза монеты'}.get(
                 self.paper.can_open(pump.ACCOUNT, sym, stop_pct, now) or '', 'бумага не открыла')
-            if self.real.armed and self.real_strategy() == 'pump' and self.real.free_slots() > 0:
+            if self.real.armed and real_follows(self, 'pump') and self.real.free_slots() > 0:
                 try:
                     if await self.real.enter(sym, 'SHORT', stop_pct, dict(decision)):
                         why += ' + реал'
@@ -1457,7 +1483,7 @@ class Engine:
             why = 'заявка' if p else {'already open': 'сделка уже открыта', 'max positions': 'нет свободного места',
                                       'coin pause after a close': 'пауза монеты', 'stop beyond liquidation': 'стоп дальше ликвидации'}.get(
                 self.paper.can_open(wick.ACCOUNT, sym, s.wick_stop_pct, now) or '', 'бумага не открыла')
-            if self.real.armed and self.real_strategy() == 'wick' and self.real.free_slots() > 0:
+            if self.real.armed and real_follows(self, 'wick') and self.real.free_slots() > 0:
                 try:
                     if await self.real.enter(sym, 'LONG', s.wick_stop_pct, dict(decision)):
                         why += ' + реал'

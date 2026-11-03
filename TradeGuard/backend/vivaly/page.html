@@ -232,7 +232,7 @@ function pumpCard(s){
   const set=s.settings||{},st=a.settings,all=a.all,today=a.today,used=all.trades*st.margin,R=s.real||{},rs=R.settings||{};
   const hm=t=>new Date(t*1000).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'});
   const wait=(k.pending||[]).map(p=>`${p.symbol.replace('USDT','')} (вход, если минута закроется ниже ${n(p.trigger,6)}, до ${hm(p.until)})`).join(', ');
-  $('accounts').insertAdjacentHTML('beforeend',`<div class="sc-t" style="margin-top:10px;grid-column:1/-1">Бумага · «${k.title}» (счёт H)${R.armed&&rs.strategy==='pump'?' <span class="chip2 real">и реал</span>':''}<div class="muted">${PUMP_IN(set)} ${PUMP_OUT(set)} ${st.max_positions} × ${n(a.deposit||st.margin,0)} USDT, ${n(st.leverage,0)}x${set.scalp_reinvest?', прибыль и убыток идут в следующую сделку':''}. Реал повторяет «Шорт пампа», только если вы выбрали его во вкладке «Реальная торговля».</div>`+
+  $('accounts').insertAdjacentHTML('beforeend',`<div class="sc-t" style="margin-top:10px;grid-column:1/-1">Бумага · «${k.title}» (счёт H)${R.armed&&(rs.strategy==='pump'||rs.strategy==='auto')?' <span class="chip2 real">и реал</span>':''}<div class="muted">${PUMP_IN(set)} ${PUMP_OUT(set)} ${st.max_positions} × ${n(a.deposit||st.margin,0)} USDT, ${n(st.leverage,0)}x${set.scalp_reinvest?', прибыль и убыток идут в следующую сделку':''}. Реал повторяет «Шорт пампа», если во вкладке «Реальная торговля» выбран он или «Авто».</div>`+
     `<div class="muted">${wait?`Ждут: ${wait}`:'Сейчас сигналов в ожидании нет'}${k.scanned?` · последняя проверка ${hm(k.scanned.t)}, монет ${k.scanned.coins}`:''}</div></div>`+
     `<div class="card sc${ACC(s)==='H'?' sel':''}" style="grid-column:1/-1" onclick="pickVer('H')" title="${st.max_positions} × ${n(st.margin,2)} USDT, плечо ${n(st.leverage,0)}x · комиссии ${n(all.fees)} USDT · фандинг ${n(all.funding,3)} USDT">
       <div class="sc-h"><b>Счёт H</b><span class="big ${cls(all.pnl)}">${all.pnl>0?'+':''}${n(all.pnl)} USDT</span></div>
@@ -244,7 +244,7 @@ function pumpCard(s){
 // owner 3.11: tabs «Вход» / «Выход» describe «Шорт пампа» as its own item, step by step, above the entry AI / exit AI blocks
 function pumpNote(s,id,exit){
   const el=$(id),set=s.settings||{},k=s.pump;el.hidden=!k;if(!k)return;
-  const rs=((s.real||{}).settings)||{},real=rs.strategy==='pump'?'реал тоже входит по этому правилу':'реал сейчас входит по ИИ входа (выбор во вкладке «Реальная торговля»)';
+  const rs=((s.real||{}).settings)||{},real=rs.strategy==='pump'||rs.strategy==='auto'?'реал тоже входит по этому правилу':'реал сейчас входит по ИИ входа (выбор во вкладке «Реальная торговля»)';
   const rows=exit?[
     ['1. Стоп',`пик + ${NUM(set.pump_stop_atr)} ATR`,`ставится на бирже сразу при входе; от ${NUM(set.pump_min_stop_pct)} % до ${NUM(set.scalp_skip_stop_pct??8)} % от цены, иначе сделки нет`],
     ['2. Тейк',`${NUM(set.pump_rr)}R лимитным ордером`,`R = расстояние до стопа; тейк стоит заранее, исполняется только когда цена пройдёт его насквозь (комиссия мейкера)`],
@@ -267,7 +267,7 @@ function wickCard(s){
   const set=s.settings||{},st=a.settings,all=a.all,today=a.today,used=all.trades*st.margin,R=s.real||{},rs=R.settings||{};
   const hm=t=>new Date(t*1000).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'});
   const last=(k.recent||[]).slice(-5).reverse().map(r=>`${hm(r.t)} ${r.symbol.replace('USDT','')}: ${r.what}`).join(', ');
-  $('accounts').insertAdjacentHTML('beforeend',`<div class="sc-t" style="margin-top:10px;grid-column:1/-1">Бумага · «${k.title}» (счёт W)${R.armed&&rs.strategy==='wick'?' <span class="chip2 real">и реал</span>':''}<div class="muted">${WICK_IN(set)} ${WICK_OUT(set)} ${st.max_positions} × ${n(a.deposit||st.margin,0)} USDT, ${n(st.leverage,0)}x. Реал повторяет «Шпильки», только если вы выбрали их во вкладке «Реальная торговля».</div>`+
+  $('accounts').insertAdjacentHTML('beforeend',`<div class="sc-t" style="margin-top:10px;grid-column:1/-1">Бумага · «${k.title}» (счёт W)${R.armed&&(rs.strategy==='wick'||rs.strategy==='auto')?' <span class="chip2 real">и реал</span>':''}<div class="muted">${WICK_IN(set)} ${WICK_OUT(set)} ${st.max_positions} × ${n(a.deposit||st.margin,0)} USDT, ${n(st.leverage,0)}x. Реал повторяет «Шпильки», если во вкладке «Реальная торговля» выбраны они или «Авто».</div>`+
     `<div class="muted">${last?`Последние заявки: ${last}`:'Обвалов с заявками пока не было'} · монет под наблюдением ${k.coins}</div></div>`+
     `<div class="card sc${ACC(s)==='W'?' sel':''}" style="grid-column:1/-1" onclick="pickVer('W')" title="${st.max_positions} × ${n(st.margin,2)} USDT, плечо ${n(st.leverage,0)}x · комиссии ${n(all.fees)} USDT · фандинг ${n(all.funding,3)} USDT">
       <div class="sc-h"><b>Счёт W</b><span class="big ${cls(all.pnl)}">${all.pnl>0?'+':''}${n(all.pnl)} USDT</span></div>
@@ -278,7 +278,7 @@ function wickCard(s){
 }
 function wickNote(s,id,exit){
   const el=$(id),set=s.settings||{},k=s.wick;el.hidden=!k;if(!k)return;
-  const rs=((s.real||{}).settings)||{},real=rs.strategy==='wick'?'реал тоже входит по этому правилу':'реал сейчас входит по другой стратегии (выбор во вкладке «Реальная торговля»)';
+  const rs=((s.real||{}).settings)||{},real=rs.strategy==='wick'||rs.strategy==='auto'?'реал тоже входит по этому правилу':'реал сейчас входит по другой стратегии (выбор во вкладке «Реальная торговля»)';
   const rows=exit?[
     ['1. Тейк',`+${NUM(set.wick_take_pct)} % лимитным ордером`,'стоит заранее, исполняется, когда цена отскочит и пройдёт его насквозь (комиссия мейкера)'],
     ['2. Аварийный стоп',`−${NUM(set.wick_stop_pct)} % на бирже`,'только на случай настоящего краха монеты; на истории срабатывал примерно в 1 сделке из 10'],
