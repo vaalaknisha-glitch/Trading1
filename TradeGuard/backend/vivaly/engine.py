@@ -1478,7 +1478,10 @@ class Engine:
             decision = dict(target=scalp.TARGET, strategy='wick', rr=round(s.wick_take_pct / s.wick_stop_pct, 6), t=now,
                             model=None, version='правило', recipe='wick', stop_pct=s.wick_stop_pct, expected_pct=None,
                             limit_price=g['level'], limit_s=g['limit_s'], ref=g['ref'], trigger_bid=g['trigger_bid'],
-                            depth_pct=s.wick_depth_pct, take_pct=s.wick_take_pct)
+                            depth_pct=s.wick_depth_pct, take_pct=s.wick_take_pct,
+                            cascade=g.get('cascade', 0), share_pct=g.get('share_pct', s.wick_share_pct),
+                            # real: the owner's margin times cascade / ordinary share (owner 3.11 15:20 PC)
+                            size_x=round(g.get('share_pct', s.wick_share_pct) / s.wick_share_pct, 4))
             p = self.paper.open(wick.ACCOUNT, sym, 'LONG', bid, ask, s.wick_stop_pct, now, dict(decision))
             why = 'заявка' if p else {'already open': 'сделка уже открыта', 'max positions': 'нет свободного места',
                                       'coin pause after a close': 'пауза монеты', 'stop beyond liquidation': 'стоп дальше ликвидации'}.get(
@@ -1489,6 +1492,8 @@ class Engine:
                         why += ' + реал'
                 except Exception as exc:
                     self.real.error(exc)
+            if g.get('share_pct', 0) > s.wick_share_pct:
+                why += f" · каскад ({g.get('cascade')} монет), ставка {g['share_pct']:g} %"
             self.wick.done(sym, why)
         except Exception as exc:
             self.errors['wick'] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
@@ -2027,7 +2032,8 @@ class Engine:
                                   today=self.store.summary(name, day, opened_since=since),
                                   positions=list(self.paper.positions[name].values()),
                                   unrealized=sum(p.get('unrealized', 0) for p in self.paper.positions[name].values()),
-                                  since=since, start=acc.margin, deposit=self.paper.margin(name) if since else None)
+                                  since=since, start=self.settings.wick_deposit if name == 'W' else acc.margin,
+                                  deposit=self.paper.deposit(name) if since else None)
         m = self.model
         return dict(now=now, started=self.started, universe=len(self.universe), ready=len(self.ready),
                     backfill=self.backfill, deep=self.deep, ws=self.feed.ws_state, ws_messages=dict(self.feed.counts),

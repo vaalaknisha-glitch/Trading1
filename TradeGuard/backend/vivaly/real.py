@@ -456,6 +456,10 @@ class Real:
         if info.get('status') != 'TRADING' or info.get('quoteAsset') != 'USDT':
             raise Skip('SYMBOL_UNAVAILABLE')
         lev, margin = self.limits.leverage, self.limits.margin_usdt
+        # owner 3.11 15:20 PC «Шпильки»: in a cascade the owner's margin times decision['size_x'] (at most the free balance)
+        size_x = float(decision.get('size_x') or 1) if isinstance(decision, dict) else 1.0
+        base = margin
+        margin = margin * max(1.0, size_x)
         notional = margin * lev
         got = await asyncio.gather(
             self.client.call('GET', '/fapi/v1/ticker/bookTicker', {'symbol': symbol}, signed=False),
@@ -477,6 +481,9 @@ class Real:
         if not self.stop_ok(stop_pct, mmr):
             raise Skip('STOP_BEYOND_LIQUIDATION')
         self.available = float(account['availableBalance'])
+        if margin > base and self.available < margin * 1.02 + notional * 0.001:    # a cascade stake: what the balance allows
+            margin = max(base, (self.available * 0.95) / (1.02 + lev * 0.001))
+            notional = margin * lev
         if self.available < margin * 1.02 + notional * 0.001:
             raise Skip('NOT_ENOUGH_BALANCE')
         f = {v['filterType']: v for v in info['filters']}

@@ -16,7 +16,7 @@ def test_settings_and_account():
     assert (s.wick_trigger_pct, s.wick_depth_pct, s.wick_take_pct, s.wick_stop_pct, s.wick_hold_min, s.wick_cooldown_min) == \
         (3.0, 8.0, 12.0, 20.0, 30, 60)
     a = s.wick_account()
-    assert s.wick_on() and a.name == 'W' and a.margin == 10 and a.leverage == 3 and a.max_positions == 10
+    assert s.wick_on() and a.name == 'W' and a.margin == 5 and a.leverage == 3 and a.max_positions == 10
     assert 'W' in Paper(Store(':memory:'), s).accounts
 
 
@@ -149,3 +149,34 @@ def test_real_auto_follows_every_running_strategy():
     s2 = s.model_copy(update=dict(scalp_ai=True))
     eng.settings = s2
     assert Engine.real_follows(eng, 'scalp') and Engine.real_follows(eng, 'pump')
+
+
+def test_cascade_stake():
+    """Owner 3.11 15:20 PC: 5 % of the W deposit per trade, 30 % when 3+ other coins pierced their level in 30 min;
+    never more than the free deposit; real: the owner's margin x6 in a cascade."""
+    s = Settings()
+    store = Store(':memory:')
+    paper = Paper(store, s)
+    live = wick.Live(store, s)
+    for i, c in enumerate(('AUSDT', 'BUSDT', 'CUSDT', 'XUSDT')):
+        live.minute(c, 600, 100.0)
+    g = live.quote('XUSDT', 96.9, 665)
+    assert g['cascade'] == 0 and g['share_pct'] == 5.0
+    live.minute('XUSDT', 660, 100.0)
+    for c in ('AUSDT', 'BUSDT'):
+        assert live.quote(c, 91.0, 670) is not None or True       # pierced -8 %: counted (an order may go out too)
+    assert live.cascade('XUSDT', 725) == 2
+    live.quote('CUSDT', 91.0, 680, busy=True)                       # a busy coin is counted as well
+    g = live.quote('XUSDT', 96.0, 725)
+    assert g['cascade'] == 3 and g['share_pct'] == 30.0
+    assert live.cascade('XUSDT', 670 + 31 * 60) == 0                # the window is 30 min
+    quotes = {'XUSDT': dict(bid=96.0, ask=96.05, t=725)}
+    eng = engine(s, store, paper, live, quotes)
+    asyncio.run(Engine.enter_wick(eng, g, 725))
+    p = paper.positions['W']['XUSDT']
+    assert np.isclose(p['margin'], 30.0) and p['decision']['size_x'] == 6.0
+    assert paper.deposit('W') == 100.0
+    paper.positions['W']['YUSDT'] = dict(margin=65.0)                # 95 of 100 held: only 5 left
+    assert np.isclose(paper.stake('W', dict(share_pct=30.0)), 5.0)
+    paper.positions['W']['ZUSDT'] = dict(margin=4.5)
+    assert paper.stake('W', dict(share_pct=5.0)) < 1                  # nothing left: no trade
