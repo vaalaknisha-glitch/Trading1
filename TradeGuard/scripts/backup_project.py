@@ -26,6 +26,7 @@ SKIP_DIRS = {
     '_research/data', '_research/csv', '_research/binance_flow', '_research/flow5m', '_research/flow5m2',
     '_research/binance_all',
     'TradeGuard/data/vivaly/book',          # per-second order book (owner 1.11): raw research data, ~0.5 GB a day
+    'TradeGuard/data/vivaly/deep_book',     # full order book of 25 coins (owner 3.11): raw research data, ~0.5 GB a day
 }
 SKIP_FILES = set()
 BARS = 'TradeGuard/data/vivaly/bars/'

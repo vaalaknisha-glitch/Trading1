@@ -162,7 +162,8 @@ def test_watchdog_no_longer_starts_flow_recorder(tmp_path, monkeypatch):
     dog.check()
     # owner 30.10: Bybit recorder off, never started again; owner 1.11: the book recorder is the only service it starts
     assert "flow" not in dog.state
-    assert [a[0][3] for a in started if a and a[0][:1] == ["schtasks"]] == ["TradeGuard-Book-Recorder"]
+    # owner 3.11: plus the full order book recorder
+    assert [a[0][3] for a in started if a and a[0][:1] == ["schtasks"]] == ["TradeGuard-Book-Recorder", "TradeGuard-Deep-Book"]
     assert not any("flow_recorder" in " ".join(map(str, a[0])) for a in started)
 
 
@@ -184,3 +185,7 @@ def test_watchdog_reports_a_book_recorder_that_writes_nothing(tmp_path, monkeypa
     assert "50 из 100" in rh.book_state(now)
     st.write_text(json.dumps(dict(t=now - 5, paused=now - 60, disk_free_gb=12.0)), encoding="utf-8")
     assert "паузе" in rh.book_state(now)
+    # 3.11: the full book recorder is checked from its own status.json
+    deep = tmp_path / "deep.json"
+    deep.write_text(json.dumps(dict(t=now - 5, last_write=now - 5, coins=25, fresh_books=25)), encoding="utf-8")
+    assert rh.book_state(now, deep) == "ok"

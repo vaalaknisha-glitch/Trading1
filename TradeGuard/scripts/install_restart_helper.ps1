@@ -18,6 +18,12 @@ Register-ScheduledTask -TaskName "TradeGuard-Book-Recorder" -Action $bookAction 
     -Description "Per-second Binance order book of the bot coins, research only" -Force | Out-Null
 Start-ScheduledTask -TaskName "TradeGuard-Book-Recorder"
 Write-Host "Запись стакана раз в секунду (data\vivaly\book): задача установлена и запущена."
+# Full order book of 25 coins (owner 3.11.2026, big resting orders): own task at logon, the watchdog keeps it alive.
+$deepAction = New-ScheduledTaskAction -Execute $py -Argument "-m backend.vivaly.deep_book run" -WorkingDirectory $root
+Register-ScheduledTask -TaskName "TradeGuard-Deep-Book" -Action $deepAction -Trigger $trigger -Settings $settings `
+    -Description "Full Binance order book of 25 coins, research only" -Force | Out-Null
+Start-ScheduledTask -TaskName "TradeGuard-Deep-Book"
+Write-Host "Запись полного стакана 25 монет (data\vivaly\deep_book): задача установлена и запущена."
 Start-ScheduledTask -TaskName "TradeGuard Restart Helper"
 Write-Host "Помощник перезапуска установлен и запущен."
 Write-Host "Удалить: Unregister-ScheduledTask -TaskName 'TradeGuard Restart Helper' -Confirm:`$false"

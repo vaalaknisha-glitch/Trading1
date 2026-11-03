@@ -459,6 +459,8 @@ function renderSum(){
     tile(sndOn?!snd.play_error:null,'Звук',sndOn?(snd.play_error?'ошибка':'включён'):'выключен','Звук на компьютере при входе и выходе из сделки'),
     // owner 1.11: per-second order book recorder (research), reported by the watchdog as health.book
     ...(h.book!=null?[tile(h.book==='ok'||/started/.test(h.book),'Запись стакана',h.book==='ok'?'пишет':/started/.test(h.book)?'запущена':/ВНИМАНИЕ/.test(h.book)?'есть сбой':'не идёт',(/ВНИМАНИЕ/.test(h.book)?h.book.replace('ВНИМАНИЕ: ','')+'. ':'')+'Стакан 100 монет раз в секунду в data\\vivaly\\book, только для исследования; сторож поднимает запись, если она упала или зависла')]:[]),
+    // owner 3.11: full order book of 25 coins (big resting orders), reported by the watchdog as health.deep
+    ...(h.deep!=null?[tile(h.deep==='ok'||/started/.test(h.deep),'Полный стакан',h.deep==='ok'?'пишет':/started/.test(h.deep)?'запущена':/ВНИМАНИЕ/.test(h.deep)?'есть сбой':'не идёт',(/ВНИМАНИЕ/.test(h.deep)?h.deep.replace('ВНИМАНИЕ: ','')+'. ':'')+'Весь стакан 25 монет (крупные заявки ±3 %) раз в секунду в data\\vivaly\\deep_book, только для исследования')]:[]),
   ].join('');
   $('#sumAiGo').dataset.go='aiin'; $('#sumAiH').textContent=C?'Стратегия «Контр-пробой»':AOFF(v)?'Стратегия «Шорт пампа»':'ИИ и обучение'; $('#sumSetH').textContent=C||AOFF(v)?'Параметры правила':'Настройки сканера';
   if(C){renderSumContra(v,R,set,C);renderSumReal(R);trPauseBtn(v.training||{});return;}
@@ -554,7 +556,7 @@ $('#trPause').onclick=async()=>{
 
 // ---- Служебное: журнал помощника ----
 let logLines=[];
-const SVC={scanner:'модуль реальной торговли',panel:'пульт',vivaly:'сканер',vivaly_status:'статус сканера',training:'обучение ИИ',capitulation:'«Капитуляция» (удалена)',flow:'запись рыночных данных',book:'запись стакана Binance',disk:'диск'};
+const SVC={scanner:'модуль реальной торговли',panel:'пульт',vivaly:'сканер',vivaly_status:'статус сканера',training:'обучение ИИ',capitulation:'«Капитуляция» (удалена)',flow:'запись рыночных данных',book:'запись стакана Binance',deep:'запись полного стакана',disk:'диск'};
 const ACT={'vivaly.restart':'Перезапуск сканера','multi_market.restart':'Перезапуск модуля реальной торговли','multi_market.stop':'Остановка модуля реальной торговли','multi_market.start':'Запуск модуля реальной торговли','capitulation.restart':'Перезапуск «Капитуляции»','rotation.update':'Обновление ротации'};
 function logParse(l){const m=/^(\d{4})-(\d\d)-(\d\d) (\d\d:\d\d:\d\d) (.*)$/.exec(l);if(!m)return {t:'',ev:'',st:'',det:l,ok:false};
   const t=`${m[3]}.${m[2]}.${m[1]} ${m[4]}`,x=m[5];let r;
