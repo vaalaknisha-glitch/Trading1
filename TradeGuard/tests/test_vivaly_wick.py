@@ -1,0 +1,133 @@
+"""Owner 3.11 «Шпильки» (wick.py): LONG limit deep below the price during a crash, paper account W, real on the owner's choice."""
+import asyncio
+from types import SimpleNamespace
+
+import numpy as np
+
+from backend.vivaly import ladder, wick
+from backend.vivaly.config import Settings
+from backend.vivaly.engine import Engine
+from backend.vivaly.paper import Paper, Store
+from backend.vivaly.real import RealSettings
+
+
+def test_settings_and_account():
+    s = Settings()
+    assert (s.wick_trigger_pct, s.wick_depth_pct, s.wick_take_pct, s.wick_stop_pct, s.wick_hold_min, s.wick_cooldown_min) == \
+        (3.0, 8.0, 12.0, 20.0, 30, 60)
+    a = s.wick_account()
+    assert s.wick_on() and a.name == 'W' and a.margin == 10 and a.leverage == 3 and a.max_positions == 10
+    assert 'W' in Paper(Store(':memory:'), s).accounts
+
+
+def test_trigger_once_per_minute_and_floor_and_cooldown():
+    s = Settings()
+    live = wick.Live(Store(':memory:'), s)
+    live.minute('XUSDT', 600, 100.0)
+    assert live.quote('XUSDT', 98.0, 665) is None                 # -2 %: nothing
+    g = live.quote('XUSDT', 96.9, 665)                            # -3.1 %: the order goes out
+    assert g and np.isclose(g['level'], 92.0) and np.isclose(g['limit_s'], 600 + 120 + 2 - 665)
+    assert live.quote('XUSDT', 96.0, 670) is None                 # once per reference minute
+    assert live.quote('XUSDT', 96.0, 670, busy=True) is None
+    live.minute('XUSDT', 660, 96.5)
+    assert live.quote('XUSDT', 93.0, 725) is not None             # the next minute: again
+    live.floors['BTCUSDT'] = 0.97                                 # Binance does not take a BUY 8 % below for BTC
+    live.minute('BTCUSDT', 600, 100.0)
+    assert live.quote('BTCUSDT', 96.0, 665) is None
+    live.fill('YUSDT', 700)
+    live.minute('YUSDT', 720, 100.0)
+    assert live.quote('YUSDT', 95.0, 790) is None                 # cooldown after a fill
+    live.minute('YUSDT', 700 + 3600, 100.0)
+    assert live.quote('YUSDT', 95.0, 700 + 3600 + 65) is not None
+    live.minute('ZUSDT', 600, 100.0)
+    assert live.quote('ZUSDT', 90.0, 600 + 60 + 120) is None      # stale reference
+
+
+def engine(s, store, paper, live, quotes, strategy='wick'):
+    real = SimpleNamespace(armed=False, limits=RealSettings(strategy=strategy), free_slots=lambda: 1, state=dict(positions={}))
+    eng = SimpleNamespace(settings=s, paper=paper, wick=live, pump=None, real=real, errors={}, model=None, store=store,
+                          universe=[], feed=SimpleNamespace(quotes=quotes, now=lambda: quotes['XUSDT']['t']), rings={})
+    eng.real_strategy = lambda: Engine.real_strategy(eng)
+    eng.enter_wick = lambda g, now: Engine.enter_wick(eng, g, now)
+    return eng
+
+
+def test_paper_w_waits_at_the_deep_limit_then_takes_or_times_out():
+    s = Settings()
+    store = Store(':memory:')
+    paper = Paper(store, s)
+    live = wick.Live(store, s)
+    live.minute('XUSDT', 600, 100.0)
+    quotes = {'XUSDT': dict(bid=96.9, ask=96.95, t=665)}
+    eng = engine(s, store, paper, live, quotes)
+    g = live.quote('XUSDT', 96.9, 665)
+    asyncio.run(Engine.enter_wick(eng, g, 665))
+    p = paper.positions['W']['XUSDT']
+    assert p['pending'] and np.isclose(p['limit'], 92.0) and p['side'] == 'LONG' and not eng.errors
+    assert np.isclose(p['take_pct'], 12.0) and np.isclose(p['stop_pct'], 20.0)
+    assert paper.tick('XUSDT', 95.0, 95.1, 670) == [] and paper.positions['W']['XUSDT']['pending']
+    paper.tick('XUSDT', 91.9, 92.0, 680)                           # the crash pierces the order
+    p = paper.positions['W']['XUSDT']
+    assert not p['pending'] and p['entry'] == 92.0 and p['opened'] == 680
+    Engine.quote_wick(eng, 'XUSDT', 91.9, 681)                     # the fill starts the cooldown
+    assert live.filled['XUSDT'] == 680
+    closed = paper.tick('XUSDT', 103.2, 103.3, 900)                # +12 % passed: the resting take filled
+    assert closed and closed[0]['reason'] == 'TAKE' and np.isclose(closed[0]['exit'], 92.0 * 1.12)
+    assert closed[0]['pnl'] > 0
+
+
+def test_a_missed_wick_order_expires():
+    s = Settings()
+    store = Store(':memory:')
+    paper = Paper(store, s)
+    live = wick.Live(store, s)
+    live.minute('XUSDT', 600, 100.0)
+    quotes = {'XUSDT': dict(bid=96.9, ask=96.95, t=665)}
+    eng = engine(s, store, paper, live, quotes)
+    asyncio.run(Engine.enter_wick(eng, live.quote('XUSDT', 96.9, 665), 665))
+    paper.tick('XUSDT', 97.5, 97.6, 723)
+    assert 'XUSDT' not in paper.positions['W']
+
+
+def test_wick_trade_closes_on_its_timer():
+    s = Settings()
+    store = Store(':memory:')
+    paper = Paper(store, s)
+    live = wick.Live(store, s)
+    live.minute('XUSDT', 600, 100.0)
+    quotes = {'XUSDT': dict(bid=96.9, ask=96.95, t=665)}
+    eng = engine(s, store, paper, live, quotes)
+    asyncio.run(Engine.enter_wick(eng, live.quote('XUSDT', 96.9, 665), 665))
+    paper.tick('XUSDT', 91.9, 92.0, 680)
+    paper.since = lambda account: None          # the test's clock starts at 0, before the plan's fresh start
+    eng.mark_exit = lambda x: None
+    eng.load_model = lambda: None
+    eng.exits_scalp = lambda b=None: Engine.exits_scalp(eng, b)
+    for k in ('spike_close', 'min5_rule', 'market_row', 'close_real'):
+        setattr(eng, k, lambda *a, **kw: None)
+    eng.pool = None
+    quotes['XUSDT'].update(bid=93.0, ask=93.05, t=680 + (s.wick_hold_min - 1) * 60)
+    asyncio.run(Engine.exits(eng, quotes['XUSDT']['t']))
+    assert 'XUSDT' in paper.positions['W']                        # the timer counts from the fill
+    quotes['XUSDT']['t'] = 680 + s.wick_hold_min * 60 + 5
+    asyncio.run(Engine.exits(eng, quotes['XUSDT']['t']))
+    assert 'XUSDT' not in paper.positions['W']
+
+
+def test_real_strategy_choice():
+    s = Settings()
+    assert RealSettings(strategy='wick').strategy == 'wick'
+    eng = SimpleNamespace(settings=s, pump=object(), wick=object(), real=SimpleNamespace(limits=RealSettings(strategy='wick')))
+    assert Engine.real_strategy(eng) == 'wick'
+    eng.real.limits = RealSettings(strategy='pump')
+    assert Engine.real_strategy(eng) == 'pump'
+    eng.wick = None
+    eng.real.limits = RealSettings(strategy='wick')
+    assert Engine.real_strategy(eng) == 'pump'                    # «Шпильки» off: a rule that runs
+
+
+def test_take_from_rr():
+    s = Settings()
+    p = dict(side='LONG', entry=92.0, stop_pct=20.0, decision=dict(target='scalp15', strategy='wick', rr=0.6))
+    ladder.setup(p, s)
+    assert np.isclose(p['take_pct'], 12.0) and not p['ladder']

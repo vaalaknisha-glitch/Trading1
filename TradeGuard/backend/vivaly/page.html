@@ -82,9 +82,11 @@ html{color-scheme:light dark;background:var(--bg);scrollbar-color:var(--line) va
   <div class="card" data-v="scan"><h2 id="openTitle">Открытые сделки</h2><div class="scroll"><table id="open"></table></div></div>
   <div class="card" data-v="scan"><h2 id="tradesTitle">Закрытые сделки</h2><div class="scroll"><table id="trades"></table></div><div class="pager" data-for="trades"></div></div>
   <div class="card" data-v="entry" id="pumpEntry" hidden></div>
+  <div class="card" data-v="entry" id="wickEntry" hidden></div>
   <div class="card hero" data-v="entry" id="training"></div>
   <div id="goals" data-v="entry" class="stack"></div>
   <div class="card" data-v="exit" id="pumpExit" hidden></div>
+  <div class="card" data-v="exit" id="wickExit" hidden></div>
   <div class="card hero" data-v="exit" id="exitNow"></div>
   <div class="card" data-v="exit" data-old="1"><h2>Соревнование целей выхода <span class="muted">· проверка после каждого обучения</span></h2><div id="exitGoals"></div></div>
   <div class="card" data-v="exit"><h2>Открытые сделки: что думает ИИ выхода</h2><div class="scroll"><table id="exitOpen"></table></div></div>
@@ -131,11 +133,11 @@ const modelText=(m,fmt)=>m?`<b>${m.version||'—'}</b>${histDays(m)}${recipeText
 const TGT_SHORT={scalp15:'итог за 15 мин',rel:'лучше рынка',goal:'чистый плюс',fast:'+1 % быстро',grid:'сетка тейков'},EXIT_SHORT={whole:'до конца',h60:'час',h15:'15 мин',RULE:'без ИИ',scalp:'ИИ выхода + оценщик',TIME:'60 мин'};
 let NOW_EXIT=null,EXIT_SC={},YEAR_T=null;  // YEAR_T (owner 1.11 20:13 PC): since when the year entry model trades
 const isYear=d=>YEAR_T!=null&&(d.t||0)>=YEAR_T-120;  // the exit goal working now (open trades opened before 27.10 carry none) and the goal titles
-const aiIn=d=>{if(d&&d.strategy==='pump')return '<span title="Сделку открыло правило «Шорт пампа»: шорт после пампа, когда минута закрылась на 0,4 ATR ниже пика">Шорт пампа · правило</span>';if(d&&d.strategy==='knife')return '<span title="Старая сделка правила «Нож» (правило удалено 3.11)">Нож · правило</span>';if(d&&d.adopted)return '<span title="Позиция была на Binance без записи бота (открыта вручную или ответ биржи потерялся); бот её подхватил: стоп на бирже по правилу ИИ входа (2 ATR за 15 минут), закрывает ИИ выхода вместе с оценщиком выхода (с 5-й минуты), закрытия по времени нет">подхвачена</span>';if(!d||!d.version)return '—';const k=d.target||goalOf(d.recipe||''),dd=d.days||tagDays(d.recipe||'');
+const aiIn=d=>{if(d&&d.strategy==='wick')return '<span title="Сделку открыло правило «Шпильки»: лимитная покупка глубоко под ценой, исполнилась во время обвала">Шпильки · правило</span>';if(d&&d.strategy==='pump')return '<span title="Сделку открыло правило «Шорт пампа»: шорт после пампа, когда минута закрылась на 0,4 ATR ниже пика">Шорт пампа · правило</span>';if(d&&d.strategy==='knife')return '<span title="Старая сделка правила «Нож» (правило удалено 3.11)">Нож · правило</span>';if(d&&d.adopted)return '<span title="Позиция была на Binance без записи бота (открыта вручную или ответ биржи потерялся); бот её подхватил: стоп на бирже по правилу ИИ входа (2 ATR за 15 минут), закрывает ИИ выхода вместе с оценщиком выхода (с 5-й минуты), закрытия по времени нет">подхвачена</span>';if(!d||!d.version)return '—';const k=d.target||goalOf(d.recipe||''),dd=d.days||tagDays(d.recipe||'');
   // owner 30.10: in plain words which model opened the trade and what the entry evaluator expected
   if(k==='scalp15'){const yr=isYear(d);return `<span title="Сделку открыла ${yr?`годовая модель входа ${d.version} (обучена на годе истории)`:`модель входа ${d.version} версии ${dd||'—'} дн.`} (цель: итог сделки за 15 минут). Её прогноз ${NUM(d.expected_pct??0)} %${d.eval_pct!=null?`, оценщик входа ждал ${d.eval_pct>0?'+':''}${NUM(d.eval_pct)} % после комиссий и пропустил сделку`:''}">вход ${d.version}${yr?' · годовая':dd?' · '+dd+' дн.':''}${d.eval_pct!=null?` · <span style="white-space:nowrap">оценщик ${d.eval_pct>0?'+':''}${NUM(d.eval_pct)} %</span>`:''}</span>`;}
   return `<span title="ИИ входа ${d.version}: ${TARGET_TITLE[k]||k}${dd?', обучена на '+dd+' днях истории':''}">${d.version} · ${TGT_SHORT[k]||k}${d.days?' · '+d.days+' дн.':''}</span>`;};
-const aiOut=(t,closed)=>{if((t.decision||{}).strategy==='pump')return '<span title="Стоп над пиком, тейк лимитным ордером 3R и предел времени; ИИ выхода «Шорт пампа» не трогает">стоп / тейк 3R / время</span>';if((t.decision||{}).strategy==='knife')return `<span title="Только стоп над пиком, трейлинг за лучшей ценой и предел времени; ИИ выхода «Нож» не трогает">${t.decision.trail_pct?'трейлинг':'стоп / тейк / время'}</span>`;const by=t.exit_by||(closed?null:NOW_EXIT);if(!by||!by.goal)return '—';if(by.goal==='RULE')return '<span title="ИИ выхода не было: закрывают стоп и безубыток">без ИИ</span>';
+const aiOut=(t,closed)=>{if((t.decision||{}).strategy==='wick')return '<span title="Тейк лимитным ордером, аварийный стоп на бирже и предел времени; ИИ выхода «Шпильки» не трогает">стоп / тейк / время</span>';if((t.decision||{}).strategy==='pump')return '<span title="Стоп над пиком, тейк лимитным ордером 3R и предел времени; ИИ выхода «Шорт пампа» не трогает">стоп / тейк 3R / время</span>';if((t.decision||{}).strategy==='knife')return `<span title="Только стоп над пиком, трейлинг за лучшей ценой и предел времени; ИИ выхода «Нож» не трогает">${t.decision.trail_pct?'трейлинг':'стоп / тейк / время'}</span>`;const by=t.exit_by||(closed?null:NOW_EXIT);if(!by||!by.goal)return '—';if(by.goal==='RULE')return '<span title="ИИ выхода не было: закрывают стоп и безубыток">без ИИ</span>';
   const g=exitGoal(by.goal,EXIT_SC),sh=(by.goal==='scalp'&&!SET.scalp_exit_eval?'ИИ выхода':EXIT_SHORT[by.goal])||(/^trail/.test(by.goal)?'трейлинг':g.name);
   return `<span title="${g.title}${by.version?' · модель '+by.version:''}">${g.num<99?'цель '+g.num+' · ':''}${sh}</span>`;};
 const aiCell=(t,closed)=>`<td class="ai">${aiIn(t.decision)}<small>выход: ${aiOut(t,closed)}</small></td>`;
@@ -173,7 +175,7 @@ const realDays=s=>((s.scalp||{}).pick||{}).days||(((s.scalp||{}).days)||[7])[0];
 // owner 30.10: real trades like the F column since 29.10 (scalp_real_versions 'mean'): open the account real follows
 let CACC=(()=>{try{return localStorage.getItem('cacc')==='K2'?'K2':'K'}catch(e){return 'K'}})();   // owner 1.11: K or K2 shown in the tables
 const AIOFF=s=>!!s.scalp&&((s.settings||{}).scalp_ai===false);   // owner 3.11: «1 к 3» conserved, only «Шорт пампа» (account H) is shown
-const ACC=s=>s.contra?((s.accounts||{})[CACC]?CACC:'K'):AIOFF(s)?'H':s.scalp?(VER||((s.settings||{}).scalp_eval?'O':((s.settings||{}).scalp_real_versions)==='mean'?'F':'S')+realDays(s)):'A';
+const ACC=s=>s.contra?((s.accounts||{})[CACC]?CACC:'K'):AIOFF(s)?(VER==='W'&&(s.accounts||{}).W?'W':'H'):s.scalp?(VER||((s.settings||{}).scalp_eval?'O':((s.settings||{}).scalp_real_versions)==='mean'?'F':'S')+realDays(s)):'A';
 // owner 29.10: B7 / B14 = 7 / 14 days + order book, liquidations, premium (paper only, own exam on the last 24 h)
 // owner 30.10: O7 / O14 / O30 = the entries decided by the evaluator (scalp.py), they replaced S and F on paper
 const isS=k=>/^S\d+$/.test(k),isSF=k=>/^[SFBO]\d+$/.test(k);
@@ -205,8 +207,8 @@ const evalReal=s=>((s.settings||{}).scalp_eval)&&((s.settings||{}).scalp_real_ve
 const realOnly=s=>((s.scalp||{}).pick||{}).only||0;   // owner 30.10: the version he chose for real in the panel, 0 = every version
 function pickVer(k){VER=k;TA=null;taN=-1;tick();}
 function accounts(s){
-  if(AIOFF(s)){$('accounts').className='sgrid one';$('accounts').innerHTML='';pumpCard(s);return;}
-  if(s.scalp){scalpAccounts(s);pumpCard(s);return;}
+  if(AIOFF(s)){$('accounts').className='sgrid one';$('accounts').innerHTML='';pumpCard(s);wickCard(s);return;}
+  if(s.scalp){scalpAccounts(s);pumpCard(s);wickCard(s);return;}
   const list=Object.entries(s.accounts).filter(([k])=>!isSF(k)&&k!=='F');
   $('accounts').className='grid';
   $('accounts').innerHTML=list.map(([name,a])=>{
@@ -254,6 +256,40 @@ function pumpNote(s,id,exit){
     ['3. Вход',`шорт по рынку, когда минута закрылась на ${NUM(set.pump_entry_atr)} ATR ниже пика`,'решение — только по закрытой минуте, поэтому на истории и в жизни одно и то же'],
     ['Размер',`бумага H: ${set.pump_positions} × ${n(set.pump_deposit/set.pump_positions,0)} USDT, ${set.pump_leverage}x${set.scalp_reinvest?', с реинвестом':''}`,real],
     ['История (год, с комиссиями)','≈ 30 сделок в сутки, +0,125 % на сделку','плюс в 10 из 12 месяцев, но хрупко: без 1 % лучших сделок — минус, просадки большие. Поэтому — проверка на бумаге вперёд'],
+  ];
+  el.innerHTML=`<h2>«${k.title}» · ${exit?'как выходит':'как входит'} <span class="muted">· правило, без ИИ</span></h2>`+P_T(rows);
+}
+// owner 3.11 «Шпильки» (wick.py): LONG limit deep below the price during a crash, its own paper account W; a click shows its trades
+const WICK_IN=set=>`Когда цена монеты падает на ${NUM(set.wick_trigger_pct)} % ниже закрытия прошлой минуты, бот ставит лимитную покупку на ${NUM(set.wick_depth_pct)} % ниже этого закрытия (до конца минуты). Исполняется, только если обвал «прошьёт» цену.`;
+const WICK_OUT=set=>`Тейк: +${NUM(set.wick_take_pct)} % лимитным ордером. Аварийный стоп: −${NUM(set.wick_stop_pct)} % (на бирже). Если ни тейк, ни стоп — по рынку через ${set.wick_hold_min} мин после входа. Без ИИ выхода, трейлинга и безубытка.`;
+function wickCard(s){
+  const k=s.wick,a=(s.accounts||{}).W;if(!k||!a)return;
+  const set=s.settings||{},st=a.settings,all=a.all,today=a.today,used=all.trades*st.margin,R=s.real||{},rs=R.settings||{};
+  const hm=t=>new Date(t*1000).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'});
+  const last=(k.recent||[]).slice(-5).reverse().map(r=>`${hm(r.t)} ${r.symbol.replace('USDT','')}: ${r.what}`).join(', ');
+  $('accounts').insertAdjacentHTML('beforeend',`<div class="sc-t" style="margin-top:10px;grid-column:1/-1">Бумага · «${k.title}» (счёт W)${R.armed&&rs.strategy==='wick'?' <span class="chip2 real">и реал</span>':''}<div class="muted">${WICK_IN(set)} ${WICK_OUT(set)} ${st.max_positions} × ${n(a.deposit||st.margin,0)} USDT, ${n(st.leverage,0)}x. Реал повторяет «Шпильки», только если вы выбрали их во вкладке «Реальная торговля».</div>`+
+    `<div class="muted">${last?`Последние заявки: ${last}`:'Обвалов с заявками пока не было'} · монет под наблюдением ${k.coins}</div></div>`+
+    `<div class="card sc${ACC(s)==='W'?' sel':''}" style="grid-column:1/-1" onclick="pickVer('W')" title="${st.max_positions} × ${n(st.margin,2)} USDT, плечо ${n(st.leverage,0)}x · комиссии ${n(all.fees)} USDT · фандинг ${n(all.funding,3)} USDT">
+      <div class="sc-h"><b>Счёт W</b><span class="big ${cls(all.pnl)}">${all.pnl>0?'+':''}${n(all.pnl)} USDT</span></div>
+      <div class="sc-k"><span>Сделки</span><b>${dealsShort(all)}</b>
+      <span>В среднем</span><b>${used?sgn(all.pnl/used*100)+' % от маржи':'—'}</b>
+      <span title="С 00:00 по времени компьютера">Сегодня</span><b>${sgn(today.pnl)} USDT · ${deals(today.trades)}</b>
+      <span>Открыто</span><b>${openLine(a,st)}</b>${a.since?`<span>Депозит</span><b>${n(a.start,0)} → ${n(a.deposit)} USDT <span style="white-space:nowrap">(${sgn((a.deposit/a.start-1)*100)} %)</span></b>`:''}</div></div>`);
+}
+function wickNote(s,id,exit){
+  const el=$(id),set=s.settings||{},k=s.wick;el.hidden=!k;if(!k)return;
+  const rs=((s.real||{}).settings)||{},real=rs.strategy==='wick'?'реал тоже входит по этому правилу':'реал сейчас входит по другой стратегии (выбор во вкладке «Реальная торговля»)';
+  const rows=exit?[
+    ['1. Тейк',`+${NUM(set.wick_take_pct)} % лимитным ордером`,'стоит заранее, исполняется, когда цена отскочит и пройдёт его насквозь (комиссия мейкера)'],
+    ['2. Аварийный стоп',`−${NUM(set.wick_stop_pct)} % на бирже`,'только на случай настоящего краха монеты; на истории срабатывал примерно в 1 сделке из 10'],
+    ['3. Время',`через ${set.wick_hold_min} мин после входа по рынку`,'если ни тейк, ни стоп не сработали'],
+    ['Чего нет','ИИ выхода, трейлинга, безубытка, лесенки','сделку ведут только эти три правила'],
+  ]:[
+    ['1. Опора','закрытие прошлой минуты','у каждой монеты из списка, обновляется каждую минуту'],
+    ['2. Триггер',`цена упала на ${NUM(set.wick_trigger_pct)} % ниже опоры`,'по живой цене; одна заявка на монету в минуту, монеты с открытой сделкой W и после входа '+set.wick_cooldown_min+' мин — пропуск'],
+    ['3. Вход',`лимитная покупка на ${NUM(set.wick_depth_pct)} % ниже опоры`,'живёт до конца минуты; исполняется, только если обвал прошьёт цену. Монеты, где Binance не даёт ставить так далеко (BTC, ETH, SOL…), пропускаются'],
+    ['Размер',`бумага W: ${set.wick_positions} × ${n(set.wick_deposit/set.wick_positions,0)} USDT, ${set.wick_leverage}x`,real+'. Аварийный стоп −'+NUM(set.wick_stop_pct)+' % требует плеча не выше 3x, иначе реал сделку пропустит'],
+    ['История (год, тики Binance)','≈ 4–5 сделок в сутки, +0,85…+1,3 % на сделку','обе половины года в плюсе, все 36 соседних настроек в плюсе; плюс собирается в дни обвалов, в спокойные дни сделок почти нет'],
   ];
   el.innerHTML=`<h2>«${k.title}» · ${exit?'как выходит':'как входит'} <span class="muted">· правило, без ИИ</span></h2>`+P_T(rows);
 }
@@ -1101,8 +1137,8 @@ async function tick(){
       const t=({scan:'Сканер',entry:'Вход',exit:'Выход'})[VIEW];$('title').textContent=t;document.title='Vivaly T-Bot — '+t.toLowerCase();}
     if(VIEW==='scan'){await loadTA(s);if(CONTRA)contraView(s);else accounts(s);openTable(s);tradesTable(s);restoreCharts();
       if(CONTRA)document.querySelectorAll('[data-cacc]').forEach(e=>e.onclick=()=>{CACC=e.dataset.cacc;try{localStorage.setItem('cacc',CACC)}catch(x){}tick();});}
-    else if(VIEW==='entry'){if(AIOFF(s))['training','goals'].forEach(id=>$(id).hidden=true);else CONTRA?contraEntry(s):SCALP?scalpEntry(s):training(s);if(!CONTRA)pumpNote(s,'pumpEntry',false);}
-    else{await loadTA(s);if(AIOFF(s)){$('exitNow').hidden=true;$('exitOpen').closest('.card').hidden=true;exitPaperH(s);}else CONTRA?contraExit(s):SCALP?scalpExit(s):exitView(s);if(!CONTRA)pumpNote(s,'pumpExit',true);}
+    else if(VIEW==='entry'){if(AIOFF(s))['training','goals'].forEach(id=>$(id).hidden=true);else CONTRA?contraEntry(s):SCALP?scalpEntry(s):training(s);if(!CONTRA){pumpNote(s,'pumpEntry',false);wickNote(s,'wickEntry',false);}}
+    else{await loadTA(s);if(AIOFF(s)){$('exitNow').hidden=true;$('exitOpen').closest('.card').hidden=true;exitPaperH(s);}else CONTRA?contraExit(s):SCALP?scalpExit(s):exitView(s);if(!CONTRA){pumpNote(s,'pumpExit',true);wickNote(s,'wickExit',true);}}
   }catch(e){$('chips').innerHTML='<span class="chip down">Нет связи со сканером</span>'}
 }
 tick();setInterval(tick,5000);

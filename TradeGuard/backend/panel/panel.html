@@ -217,8 +217,8 @@ dl.dd dt{color:var(--muted);font-size:13px;padding-right:0}dl.dd dd{font-size:14
           <div class="fld wide3" id="rcDaysFld" style="display:none"><span>Версия ИИ входа (какая модель открывает реальные сделки)</span><div class="seg" data-for="rcDays"><button data-v="0">Все версии (авто)</button><button data-v="7">7 дней</button><button data-v="14">14 дней</button><button data-v="30">30 дней</button></div>
             <select id="rcDays" hidden><option value="0">все версии</option><option value="7">7 дней</option><option value="14">14 дней</option><option value="30">30 дней</option></select>
             <div class="fn" id="rcDaysNote"></div></div>
-          <div class="fld wide3" id="rcStratFld" style="display:none"><span>Стратегия (по чьим сигналам входит реал)</span><div class="seg" data-for="rcStrat"><button data-v="scalp">ИИ входа (как бумага O/S)</button><button data-v="pump">«Шорт пампа» — правило (как бумага H)</button></div>
-            <select id="rcStrat" hidden><option value="scalp">ИИ входа</option><option value="pump">Шорт пампа</option></select>
+          <div class="fld wide3" id="rcStratFld" style="display:none"><span>Стратегия (по чьим сигналам входит реал)</span><div class="seg" data-for="rcStrat"><button data-v="scalp">ИИ входа (как бумага O/S)</button><button data-v="pump">«Шорт пампа» — правило (как бумага H)</button><button data-v="wick">«Шпильки» — правило (как бумага W)</button></div>
+            <select id="rcStrat" hidden><option value="scalp">ИИ входа</option><option value="pump">Шорт пампа</option><option value="wick">Шпильки</option></select>
             <div class="fn" id="rcStratNote"></div></div>
           <div class="fld wide3" id="rcVarFld" style="display:none"><span>Вход (какие сигналы «Контр-пробоя» берёт реал)</span><div class="seg" data-for="rcVar"><button data-v="base">Стандартный — все сигналы (как бумага K)</button><button data-v="spike">С фильтром «рывок» (как бумага K2)</button></div>
             <select id="rcVar" hidden><option value="base">стандартный</option><option value="spike">с фильтром</option></select>
@@ -375,18 +375,20 @@ const C_LT={none:'без фильтра',atr15:'ATR 15 мин',move4h:'ход 4 
 // owner 3.11 06:38 PC: «1 к 3» (the entry AI, paper O7) conserved: the summary shows only «Шорт пампа» (pump.py, paper H)
 const AOFF=v=>!!(v&&v.scalp&&(v.settings||{}).scalp_ai===false);
 function renderSumPump(v,R,set){
-  const P=v.pump||{},A=(v.accounts||{}).H,p2=x=>(+x).toLocaleString('ru-RU',{maximumFractionDigits:2}),c1=x=>`<dt>${x[0]}</dt><dd>${x[1]}${x[2]?`<small>${x[2]}</small>`:''}</dd>`;
-  const real=R&&R.armed;
-  if(A){const s=A.settings,all=A.all,td=A.today||{},used=all.trades*s.margin,avgM=used?all.pnl/used*100:null;
-    $('#sumAcc').innerHTML=`<table class="sm"><thead><tr><th>Счёт</th><th>Итог, USDT</th><th>Сегодня, USDT</th><th>В среднем на сделку, % маржи</th><th>Сделок</th><th>В плюс</th><th>Открыто</th></tr></thead><tbody>`+
-      `<tr><td><b>H · «${esc(P.title||'Шорт пампа')}»</b>${real?' <span class="tag real" title="Реал входит по тем же сигналам">и реал</span>':''}<small>${A.since?`депозит ${num(A.start,0)} → <b>${num(A.deposit)}</b> USDT (${sgp((A.deposit/A.start-1)*100)}) · с ${dtm(A.since)}, реинвест · `:''}${s.max_positions} × ${num(s.margin,0)} USDT, ${num(s.leverage,0)}x · комиссии ${num(all.fees)} · фандинг ${num(all.funding,2)}</small></td>`+
-      `<td>${all.trades?sgn(all.pnl,''):'—'}</td><td>${td.trades?sgn(td.pnl,''):'—'}</td><td>${avgM==null?'—':sgp(avgM)}</td><td>${all.trades||'—'}</td><td>${all.trades?Math.round(100*(all.wins||0)/all.trades)+' %':'—'}</td><td>${(A.positions||[]).length} из ${s.max_positions}</td></tr></tbody></table>`;}
-  else $('#sumAcc').innerHTML='<div class="sb-e">Счёт H ещё не создан.</div>';
+  const P=v.pump||{},AA=v.accounts||{},A=AA.H,p2=x=>(+x).toLocaleString('ru-RU',{maximumFractionDigits:2}),c1=x=>`<dt>${x[0]}</dt><dd>${x[1]}${x[2]?`<small>${x[2]}</small>`:''}</dd>`;
+  const st=((R||{}).settings||{}).strategy, armed=R&&R.armed;
+  // owner 3.11: one row per rule account: H «Шорт пампа», W «Шпильки»; «и реал» on the one the real strategy follows
+  const row=(n,title,real)=>{const A=AA[n];if(!A)return '';const s=A.settings,all=A.all,td=A.today||{},used=all.trades*s.margin,avgM=used?all.pnl/used*100:null;
+    return `<tr><td><b>${n} · «${esc(title)}»</b>${real?' <span class="tag real" title="Реал входит по тем же сигналам">и реал</span>':''}<small>${A.since?`депозит ${num(A.start,0)} → <b>${num(A.deposit)}</b> USDT (${sgp((A.deposit/A.start-1)*100)}) · с ${dtm(A.since)}, реинвест · `:''}${s.max_positions} × ${num(s.margin,0)} USDT, ${num(s.leverage,0)}x · комиссии ${num(all.fees)} · фандинг ${num(all.funding,2)}</small></td>`+
+      `<td>${all.trades?sgn(all.pnl,''):'—'}</td><td>${td.trades?sgn(td.pnl,''):'—'}</td><td>${avgM==null?'—':sgp(avgM)}</td><td>${all.trades||'—'}</td><td>${all.trades?Math.round(100*(all.wins||0)/all.trades)+' %':'—'}</td><td>${(A.positions||[]).length} из ${s.max_positions}</td></tr>`;};
+  const rows=row('H',P.title||'Шорт пампа',armed&&st!=='wick')+(v.wick?row('W',v.wick.title||'Шпильки',armed&&st==='wick'):'');
+  $('#sumAcc').innerHTML=rows?`<table class="sm"><thead><tr><th>Счёт</th><th>Итог, USDT</th><th>Сегодня, USDT</th><th>В среднем на сделку, % маржи</th><th>Сделок</th><th>В плюс</th><th>Открыто</th></tr></thead><tbody>${rows}</tbody></table>`:'<div class="sb-e">Счёт H ещё не создан.</div>';
   const wait=(P.pending||[]).map(x=>x.symbol.replace('USDT','')).join(', ');
   $('#sumAi').innerHTML='<dl class="dd">'+[
     ['Вход',`правило «${esc(P.title||'Шорт пампа')}» · без ИИ`,`зелёная 15-минутная свеча, тело от ${p2(set.pump_body_atr)} ATR, объём от ${p2(set.pump_vol_x)}× среднего; ждём до ${set.pump_wait_min} мин и шортим, когда минута закроется на ${p2(set.pump_entry_atr)} ATR ниже пика`],
     ['Выход',`стоп пик + ${p2(set.pump_stop_atr)} ATR · тейк ${p2(set.pump_rr)}R лимиткой · ${set.pump_hold_min} мин`,'ИИ выхода, трейлинга и безубытка нет; стоп на бирже; подробно — вкладка «Выход»'],
     ['Сейчас',wait?`ждут входа: ${esc(wait)}`:'сигналов в ожидании нет',P.scanned?`последняя проверка ${hm(P.scanned.t)}, монет ${P.scanned.coins}`:''],
+    ...(v.wick?[['«Шпильки» (W)',`лонг лимиткой на ${p2(set.wick_depth_pct)} % ниже цены, когда за минуту упала на ${p2(set.wick_trigger_pct)} %`,`тейк +${p2(set.wick_take_pct)} % · стоп −${p2(set.wick_stop_pct)} % · ${set.wick_hold_min} мин; без ИИ`]]:[]),
     ['ИИ входа «1 к 3»','законсервирован','не обучается и не торгует; код, модели и старые сделки сохранены (решение владельца 3.11)'],
   ].map(c1).join('')+'</dl>';
   const f=x=>num(x*100,3).replace(/0+$/,'').replace(/,$/,'');
@@ -461,9 +463,9 @@ function renderSum(){
   if(AOFF(v)){renderSumPump(v,R,set);renderSumReal(R);return;}
   // 2. paper accounts: one table, the size of the account in the grey line with fees and funding (owner 30.10)
   const A=v&&v.accounts||{}, pk=v&&v.scalp&&v.scalp.pick||{}, rd=pk.days, mean=set.scalp_real_versions==='mean', evalReal=set.scalp_eval&&set.scalp_real_versions==='eval', only=R&&R.entry_days||0;
-  const pumpReal=!!(v&&v.pump)&&((R||{}).settings||{}).strategy==='pump';   // owner 3.11: real follows «Шорт пампа» (account H) instead of the entry AI
+  const pumpReal=!!(v&&v.pump)&&((R||{}).settings||{}).strategy==='pump'; const wickReal=!!(v&&v.wick)&&((R||{}).settings||{}).strategy==='wick';   // owner 3.11: «Шпильки» (account W)   // owner 3.11: real follows «Шорт пампа» (account H) instead of the entry AI
   const accRow=n=>{const a=A[n];if(!a)return '';const s=a.settings,all=a.all,used=all.trades*s.margin,dd=+n.slice(1);
-    const real=n==='H'?pumpReal:!pumpReal&&(evalReal?n[0]==='O'&&(!only||dd===only):rd===dd&&(n[0]===(mean?'F':'S'))), also=n!=='H'&&evalReal&&!only&&ds.length>1;
+    const real=n==='W'?wickReal:n==='H'?pumpReal:!pumpReal&&!wickReal&&(evalReal?n[0]==='O'&&(!only||dd===only):rd===dd&&(n[0]===(mean?'F':'S'))), also=n!=='H'&&n!=='W'&&evalReal&&!only&&ds.length>1;
     return `<tr><td><b>${n==='H'?'Счёт H':PLAN(set)?'Счёт '+n:dayW(dd)}</b>${real?` <span class="tag real" title="${also?'Реал входит по сигналам этой версии тоже: реал берёт сигналы всех версий':(PLAN(set)?'Реал входит по тем же сигналам, что и этот счёт':'Реал входит по сигналам этой версии')}">${also?'и реал':'реал'}</span>`:''}<small>${[...(a.since?[`депозит ${num(a.start,0)} → <b>${num(a.deposit)}</b> USDT (${sgp((a.deposit/a.start-1)*100)})`,`с ${dtm(a.since)}, реинвест`]:[`${s.max_positions} × ${num(s.margin,0)} USDT`]),`${num(s.leverage,0)}x`,`комиссии ${num(all.fees)}`,`фандинг ${num(all.funding,2)}`].map(x=>`<span class="nw">${x}</span>`).join(' · ')}</small></td>`+
       `<td>${all.trades?sgn(all.pnl,''):'—'}</td><td>${used?sgp(all.pnl/used*100):'—'}</td><td>${all.trades||'—'}</td><td>${all.trades?Math.round(100*(all.wins||0)/all.trades)+' %':'—'}</td></tr>`;};
   const ds=(set.scalp_days||[]), grp=(t,k)=>ds.some(x=>A[k+x])?`<tr class="g"><td colspan="5">${t}</td></tr>`+ds.map(x=>accRow(k+x)).join(''):'';
@@ -472,7 +474,7 @@ function renderSum(){
       grp(PLAN(set)?`«${STRAT(set)}»: одна сделка, сделки выбирает ${set.scalp_eval?'ИИ-оценщик':'ИИ входа'}`:`Бумажные счета O: сделки выбирает ИИ-оценщик`,'O')+
       grp(`Вход при прогнозе от ${thr(set.scalp_min_pred_pct??0)}`,'S')+
       (set.scalp_free_min_pred_pct!=null?grp(`Вход при прогнозе выше ${p2(set.scalp_free_min_pred_pct)} %${mean?' · так же входит реал':''}`,'F'):'')+
-      (A.H&&v.pump?`<tr class="g"><td colspan="5">«${esc(v.pump.title||'Шорт пампа')}»: правило без ИИ — шорт после пампа, стоп над пиком, тейк ${p2(set.pump_rr??3)}R, до ${set.pump_hold_min||480} мин</td></tr>`+accRow('H'):'')+'</tbody></table>'
+      (A.H&&v.pump?`<tr class="g"><td colspan="5">«${esc(v.pump.title||'Шорт пампа')}»: правило без ИИ — шорт после пампа, стоп над пиком, тейк ${p2(set.pump_rr??3)}R, до ${set.pump_hold_min||480} мин</td></tr>`+accRow('H'):'')+(A.W&&v.wick?`<tr class="g"><td colspan="5">«${esc(v.wick.title||'Шпильки')}»: правило без ИИ — лонг лимиткой на ${p2(set.wick_depth_pct??8)} % ниже цены во время обвала, тейк +${p2(set.wick_take_pct??12)} %, стоп −${p2(set.wick_stop_pct??20)} %, до ${set.wick_hold_min||30} мин</td></tr>`+accRow('W'):'')+'</tbody></table>'
     :'<div class="sb-e">Сканер не отвечает — данных нет.</div>';
   renderSumReal(R);
   // 4. AI and training: one list, label | value (owner 30.10: the old cards wrapped labels into two lines)
@@ -677,6 +679,7 @@ const R_EXIT={whole:'до конца',h60:'час',h15:'15 мин',scalp:'ИИ �
 function rNowExit(){const m=viv&&viv.model;if(!m)return null;const es=((viv.training||{}).last_report||{}).exit_scores||{};
   return m.exit_goal?{goal:m.exit_goal,version:m.version}:m.exit_mode==='AI'?{goal:(es.pick||{}).goal||es.objective,version:m.version}:{goal:'RULE'};}
 function rAi(t,closed){const d=t.decision||{};
+  if(d.strategy==='wick')return `<td class="ai"><span title="Сделку открыло правило «Шпильки»: лимитный лонг глубоко под ценой, исполнился во время обвала">Шпильки · правило</span><small>выход: <span title="Тейк лимиткой, аварийный стоп и предел времени; ИИ выхода не трогает">тейк / стоп / время</span></small></td>`;   // owner 3.11: «Шпильки»
   if(d.strategy==='pump')return `<td class="ai"><span title="Сделку открыло правило «Шорт пампа»: шорт после пампа, когда минута закрылась на 0,4 ATR ниже пика">Шорт пампа · правило</span><small>выход: <span title="Стоп над пиком, тейк лимитным ордером 3R и предел времени; ИИ выхода не трогает">стоп / тейк 3R / время</span></small></td>`;   // owner 3.11: «Шорт пампа» is not led by the exit AI
   if(d.strategy==='knife')return `<td class="ai"><span title="Сделку открыло правило «Нож»: шорт после пампа, на откате от пика">Нож · правило</span><small>выход: <span title="Только стоп над пиком, трейлинг за лучшей ценой и предел времени; ИИ выхода «Нож» не трогает">${d.trail_pct?'трейлинг':'стоп / тейк / время'}</span></small></td>`;   // owner 3.11: «Нож» is not led by the exit AI
   if(d.recipe==='contra'||d.target==='contra'||(!d.version&&viv&&viv.contra)){const S=(viv||{}).settings||{};
@@ -747,8 +750,8 @@ function renderReal(){
   ['#rcMargin','#rcLev','#rcBots','#rcMode','#rcAfter','#rcVar','#rcStrat'].forEach(i=>$(i).disabled=!!busy); $('#rcSave').disabled=!!busy||!rDirty(); rCalc();
   $('#rcLock').hidden=!busy;
   const C=!!(viv&&viv.contra), HM=(viv&&viv.settings||{}).contra_hold_min||60; $('#rcDaysFld').style.display=(C||AOFF(viv)||!viv||((viv.settings||{}).scalp_days||[]).length<2)?'none':''; $('#rcVarFld').style.display=C?'':'none'; if(C)$('#rcVarNote').textContent=`«${(viv.contra||{}).title2||'Контр-пробой +1,8'}»: вход только при рывке ≥ ${((viv.settings||{}).contra_min_spike_pct??1.8).toLocaleString('ru-RU')} % за ${(viv.settings||{}).contra_spike_min||5} мин в сторону пробоя; на годе +1,23 % на сделку против +0,41 % у всех сигналов. Меняется, как и остальные параметры, при остановленной торговле.`;
-  const KN=!!(viv&&viv.pump), AO=AOFF(viv); $('#rcStratFld').style.display=KN?'':'none'; {const sg=document.querySelector('.seg[data-for="rcStrat"]');if(sg)sg.style.display=AO?'none':'';}   // owner 3.11: «1 к 3» conserved: no choice, only the note   // owner 3.11: real follows the entry AI or «Шорт пампа» (replaced «Нож»)
-  if(KN){const ks=(viv.settings||{}),f=x=>(+x).toLocaleString('ru-RU');$('#rcStratNote').textContent=AO||$('#rcStrat').value==='pump'?`Реал входит только по «Шорту пампа»: после 15-минутной зелёной свечи от ${f(ks.pump_body_atr??2)} ATR с объёмом от ${f(ks.pump_vol_x??2)}× — шорт, когда минута закроется на ${f(ks.pump_entry_atr??0.4)} ATR ниже пика; стоп пик + ${f(ks.pump_stop_atr??1.5)} ATR, тейк ${f(ks.pump_rr??3)}R лимиткой, не дольше ${ks.pump_hold_min||480} мин. Ваши сумма и плечо. Сигналы ИИ входа реал не берёт.`:'Реал входит по сигналам ИИ входа, как сейчас. «Шорт пампа» торгует только на бумаге (счёт H).';}
+  const KN=!!(viv&&(viv.pump||viv.wick)), AO=AOFF(viv); $('#rcStratFld').style.display=KN?'':'none'; {const sg=document.querySelector('.seg[data-for="rcStrat"]');if(sg)sg.style.display=AO?'none':'';}   // owner 3.11: «1 к 3» conserved: no choice, only the note   // owner 3.11: real follows the entry AI or «Шорт пампа» (replaced «Нож»)
+  if(KN){const ks=(viv.settings||{}),f=x=>(+x).toLocaleString('ru-RU');$('#rcStratNote').textContent=$('#rcStrat').value==='wick'?`Реал входит только по «Шпилькам»: когда цена монеты за минуту падает на ${f(ks.wick_trigger_pct??3)} %, ставится лимитный лонг на ${f(ks.wick_depth_pct??8)} % ниже; тейк +${f(ks.wick_take_pct??12)} % лимиткой, стоп −${f(ks.wick_stop_pct??20)} %, не дольше ${ks.wick_hold_min||30} мин. Плечо не выше 3x, иначе стоп дальше ликвидации и сделки не будет. Ваши сумма и плечо.`:AO||$('#rcStrat').value==='pump'?`Реал входит только по «Шорту пампа»: после 15-минутной зелёной свечи от ${f(ks.pump_body_atr??2)} ATR с объёмом от ${f(ks.pump_vol_x??2)}× — шорт, когда минута закроется на ${f(ks.pump_entry_atr??0.4)} ATR ниже пика; стоп пик + ${f(ks.pump_stop_atr??1.5)} ATR, тейк ${f(ks.pump_rr??3)}R лимиткой, не дольше ${ks.pump_hold_min||480} мин. Ваши сумма и плечо. Сигналы ИИ входа реал не берёт.`:'Реал входит по сигналам ИИ входа, как сейчас. «Шорт пампа» торгует только на бумаге (счёт H).';}
   if(!C)rDays();
   // stats
   const A=(R.summary||{}).all||{}, T=(R.summary||{}).today||{}, tr=R.trades||[];

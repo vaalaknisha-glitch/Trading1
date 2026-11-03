@@ -95,6 +95,7 @@ class Feed:
         self.settled: dict = {}         # last settled funding (minute, rate) per coin, written into that minute's row
         self.deriv: dict = {}           # oi value, ratios (REST every 5 min)
         self.liq = defaultdict(lambda: [0.0, 0.0])   # current minute liquidations (long, short USDT)
+        self.floors: dict[str, float] = {}         # owner 3.11 «Шпильки»: Binance PERCENT_PRICE multiplierDown per coin
         self.ws_state = {f'{r}{i}': 'INIT' for r, n in CONNECTIONS.items() for i in range(n)}
         self.on_quote = None            # callbacks set by the service
         self.on_minute = None
@@ -146,6 +147,13 @@ class Feed:
             if r.get('underlyingType') not in (None, 'COIN'):
                 continue
             ok[r['symbol']] = int(r.get('onboardDate', 0) // 86400000)
+            # owner 3.11 «Шпильки»: how far below the mark price Binance accepts a limit BUY (PERCENT_PRICE)
+            for f in r.get('filters') or []:
+                if f.get('filterType') == 'PERCENT_PRICE':
+                    try:
+                        self.floors[r['symbol']] = float(f['multiplierDown'])
+                    except (KeyError, TypeError, ValueError):
+                        pass
         return ok
 
     async def daily_klines(self, symbol, days):

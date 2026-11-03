@@ -456,6 +456,28 @@ class Settings(BaseModel):
         return Account(name='H', margin=self.pump_deposit / self.pump_positions, leverage=self.pump_leverage,
                        max_positions=self.pump_positions)
 
+    # Owner 3.11 «Шпильки» (wick.py): a LONG limit order deep below the price during a crash, beside the entry AI, paper
+    # account W; real follows it only when the owner picks it (RealSettings.strategy). Year check on Binance ticks: +1.29 %
+    # of the price per trade, both halves positive, ~4-5 trades a day (razgon_200_1000_2026-11-03/zacepka_shpilki.md).
+    wick: bool = True
+    wick_trigger_pct: float = Field(3.0, gt=0)        # the bid fell x % below the last minute's close -> the order goes out
+    wick_depth_pct: float = Field(8.0, gt=0)          # limit BUY x % below the last minute's close
+    wick_take_pct: float = Field(12.0, gt=0)          # take (resting limit order), % of the fill
+    wick_stop_pct: float = Field(20.0, gt=0)          # emergency stop on the exchange, % of the fill
+    wick_hold_min: int = Field(30, ge=5)              # timer
+    wick_cooldown_min: int = Field(60, ge=0)          # no new order on the coin for x min after a fill
+    # paper W: up to 10 trades at once, 100 USDT split in ten, 3x (the 20 % emergency stop must stay inside liquidation)
+    wick_deposit: float = Field(100.0, gt=0)
+    wick_leverage: int = Field(3, ge=1, le=20)
+    wick_positions: int = Field(10, ge=1, le=10)
+
+    def wick_on(self) -> bool:
+        return self.wick and self.scalp()
+
+    def wick_account(self) -> Account:
+        return Account(name='W', margin=self.wick_deposit / self.wick_positions, leverage=self.wick_leverage,
+                       max_positions=self.wick_positions)
+
     def contra(self) -> bool:
         return self.entry_mode == 'contra'
 

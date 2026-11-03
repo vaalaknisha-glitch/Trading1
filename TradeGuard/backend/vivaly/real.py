@@ -88,7 +88,8 @@ class RealSettings(BaseModel):
     entry_variant: Literal['base', 'spike'] = 'base'
     # owner 3.11: which strategy real follows: 'scalp' = the entry AI («1 к 3»), 'pump' = «Шорт пампа» (paper account H).
     # «Нож» was removed 3.11; the owner chose (card 05:30 PC) that a saved 'knife' becomes 'pump'.
-    strategy: Literal['scalp', 'pump'] = 'scalp'
+    # owner 3.11: 'wick' = «Шпильки» (paper account W, wick.py)
+    strategy: Literal['scalp', 'pump', 'wick'] = 'scalp'
 
     @field_validator('strategy', mode='before')
     @classmethod
@@ -465,9 +466,12 @@ class Real:
         bid, ask = float(q['bidPrice']), float(q['askPrice'])
         if not 0 < bid <= ask:
             raise Skip('SYMBOL_UNAVAILABLE')
-        limit = isinstance(decision, dict) and laddered(dict(decision=decision)) and self.settings.scalp_limit_entry and \
-            not decision.get('market')         # owner 3.11: «Шорт пампа» enters at market
-        price = (bid if side == 'LONG' else ask) if limit else (ask if side == 'LONG' else bid)
+        own = decision.get('limit_price') if isinstance(decision, dict) else None    # owner 3.11 «Шпильки»: its own price
+        limit = isinstance(decision, dict) and laddered(dict(decision=decision)) and \
+            (self.settings.scalp_limit_entry or bool(own)) and not decision.get('market')   # owner 3.11: «Шорт пампа» enters at market
+        price = float(own) if limit and own else (bid if side == 'LONG' else ask) if limit else (ask if side == 'LONG' else bid)
+        if own and limit and (price >= bid if side == 'LONG' else price <= ask):
+            raise Skip('LIMIT_WAITING')       # the price is already at the order: post-only would be refused
         if not self.stop_ok(stop_pct, mmr):
             raise Skip('STOP_BEYOND_LIQUIDATION')
         self.available = float(account['availableBalance'])
@@ -490,7 +494,8 @@ class Real:
         ctx = dict(side=side, stop_pct=stop_pct, decision=decision, tick=f['PRICE_FILTER']['tickSize'],
                    step=lot['stepSize'], margin=margin, leverage=lev, position_side=self.pside(side), quote=quote)
         if limit:                    # owner 1.11 stage 1c: a limit at the best price of our side, maker fee
-            await self.limit_entry(symbol, side, qty, quantize(price, ctx['tick'], up=side != 'LONG'), dict(ctx, limit=True))
+            await self.limit_entry(symbol, side, qty, quantize(price, ctx['tick'], up=side != 'LONG'), dict(ctx, limit=True),
+                                   life_s=decision.get('limit_s') if own else None)
             return
         r = await self.market('entry', symbol, 'BUY' if side == 'LONG' else 'SELL', qty, ctx['position_side'], ctx)
         if r:
@@ -549,7 +554,7 @@ class Real:
             return await self.settle(cid, sent)
         return await self.resolve(cid)
 
-    async def limit_entry(self, symbol, side, qty, price, ctx):
+    async def limit_entry(self, symbol, side, qty, price, ctx, life_s=None):
         """Owner 1.11 stage 1c: post-only limit entry (GTX: never a taker) living Settings.scalp_limit_entry_s, a durable
         intent like a market order; watch_limit books it once filled, or cancels it at its expiry (what filled by then is
         booked). Refused because it would take at once (-5022): a miss."""
@@ -558,7 +563,7 @@ class Real:
         params = dict(symbol=symbol, side='BUY' if side == 'LONG' else 'SELL', type='LIMIT', timeInForce='GTX', price=price,
                       quantity=qty, positionSide=ctx['position_side'], newClientOrderId=cid, newOrderRespType='RESULT')
         self.state['intents'][cid] = dict(kind='entry', symbol=symbol, created=now, ctx=ctx, limit=True,
-                                          expires=now + self.settings.scalp_limit_entry_s)
+                                          expires=now + (life_s or self.settings.scalp_limit_entry_s))
         self.save()
         q = ctx.get('quote') or {}
         if self.misses is not None:
