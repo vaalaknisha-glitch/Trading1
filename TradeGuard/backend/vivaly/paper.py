@@ -100,6 +100,9 @@ class Paper:
         if settings.storm_on():                                # owner 3.11 21:41 PC: paper account T of «Шорт буря»
             a = settings.storm_account()
             self.accounts[a.name] = a
+        if settings.cascade_on():                              # owner 4.11 00:43 PC: paper account L of «Каскадный лонг»
+            a = settings.cascade_account()
+            self.accounts[a.name] = a
         if settings.contra():                                  # owner 1.11: paper accounts K and K2 of «Контр-пробой»
             self.accounts = {a.name: a for a in settings.contra_accounts()}
         self.positions = store.get('positions', {name: {} for name in self.accounts})
@@ -148,10 +151,10 @@ class Paper:
         return self.margin(account)
 
     def start(self, account):
-        """Starting deposit of an account that splits its deposit into shares: «Шпильки» (W) and «Шорт буря» (T, owner 3.11
-        21:41 PC); None for the accounts where one trade = the whole deposit."""
+        """Starting deposit of an account that splits its deposit into shares: «Шпильки» (W), «Шорт буря» (T, owner 3.11
+        21:41 PC) and «Каскадный лонг» (L, owner 4.11 00:43 PC); None for the accounts where one trade = the whole deposit."""
         s = self.settings
-        return {'W': s.wick_deposit, 'T': s.storm_deposit}.get(account)
+        return {'W': s.wick_deposit, 'T': s.storm_deposit, 'L': s.cascade_deposit}.get(account)
 
     def stake(self, account, decision):
         """Margin of a new trade. «Шпильки» (W, owner 3.11 15:20 PC): decision['share_pct'] % of the W deposit, never more

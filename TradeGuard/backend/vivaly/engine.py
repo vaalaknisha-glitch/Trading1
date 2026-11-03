@@ -13,7 +13,7 @@ from .config import HOME, ROOT, STOP_GRID_PCT, Settings, liquidation_distance
 from .feed import Feed
 from .paper import Paper, Store
 from .real import Real
-from . import contra, features, labels, ladder, limits, procs, pump, rowpool, scalp, scalp_year, train, universe, wick
+from . import cascade, contra, features, labels, ladder, limits, procs, pump, rowpool, scalp, scalp_year, train, universe, wick
 
 # owner 29.10: while this file exists the bot starts no training and opens no new trades (saves the PC while the entry /
 # exit AI are reworked); exits of open positions and data recording go on. Resume-Vivaly.bat deletes it.
@@ -108,13 +108,14 @@ def real_rules(eng):
     owner 3.11 12:36 PC: a new strategy is added here once and then appears in 'auto' and in the panel choice."""
     out = [] if eng.settings.ai_off() else ['scalp']
     out += [k for k, on in (('storm', getattr(eng, 'pump', None) is not None and eng.settings.storm_on()),
-                            ('pump', getattr(eng, 'pump', None) is not None), ('wick', getattr(eng, 'wick', None) is not None)) if on]
+                            ('pump', getattr(eng, 'pump', None) is not None), ('wick', getattr(eng, 'wick', None) is not None),
+                            ('cascade', getattr(eng, 'cascade', None) is not None)) if on]     # owner 4.11 00:43 PC
     return out
 
 
 def real_strategy(eng):
     """Which strategy real follows (the owner's choice in the panel): 'auto' (every strategy that runs), 'scalp' (the
-    entry AI), 'pump', 'wick' or 'storm' (owner 3.11 21:41 PC «Шорт буря»). A choice that does not run now falls back to
+    entry AI), 'pump', 'wick', 'storm' (owner 3.11 21:41 PC «Шорт буря») or 'cascade' (00:43 PC «Каскадный лонг»). A choice that does not run now falls back to
     'pump', else any rule that runs."""
     st = getattr(getattr(eng.real, 'limits', None), 'strategy', 'scalp')
     rules = real_rules(eng)
@@ -130,6 +131,7 @@ def real_follows(eng, name):
 
 class Engine:
     pump = None           # «Шорт пампа» (set in __init__ when on); a bare Engine of the tests has none
+    cascade = None        # «Каскадный лонг» (set in __init__ when on)
     wick = None           # «Шпильки» (set in __init__ when on)
 
     def __init__(self):
@@ -192,6 +194,9 @@ class Engine:
         self.wick = wick.Live(self.store, self.settings) if self.settings.wick_on() else None
         if self.wick is not None:
             self.wick.floors = self.feed.floors
+        # owner 4.11 00:43 PC: «Каскадный лонг» (cascade.py): LONG at market on a dump at the storm start during a crash
+        # cascade, paper account L; real on RealSettings.strategy
+        self.cascade = cascade.Live(self.store, self.settings) if self.settings.cascade_on() else None
 
     # ------------------------------------------------------------------ callbacks from the feed
     def on_quote(self, s, bid, ask, now):
@@ -215,6 +220,11 @@ class Engine:
             self.store.event('CLOSE', trade)
         if self.wick is not None:
             self.wick.minute(s, t, row[C['close']])
+        if self.cascade is not None and ring is not None and (not self.universe or s in self.universe):
+            tt, xx = ring.peek()
+            g = self.cascade.minute(s, t, tt, xx)
+            if g and now - (t + 60) < 120:              # only a fresh minute opens a trade (not a backfill)
+                asyncio.get_running_loop().create_task(self.enter_cascade(g, now))
         if self.pump is not None and s in self.pump.pending:
             g = self.pump.minute(s, row[C['high']], row[C['close']], t, now)
             if g:
@@ -1525,6 +1535,38 @@ class Engine:
             self.errors['wick'] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
             self.wick.done(sym, 'ошибка')
 
+    # ------------------------------------------------------------------ «Каскадный лонг» (owner 4.11 00:43 PC, cascade.py)
+    async def enter_cascade(self, g, now):
+        """A coin dumped at its storm start during a cascade (cascade.Live.minute): LONG at market on paper L and, when the
+        owner picked «Каскадный лонг» for real (or «Авто») and real is on, on Binance with the owner's real settings.
+        Stop cascade_stop_pct %, timer cascade_hold_min, no take."""
+        s, sym = self.settings, g['symbol']
+        try:
+            q = self.feed.quotes.get(sym) if getattr(self, 'feed', None) is not None else None
+            if not q or not 0 < q['bid'] <= q['ask']:
+                self.cascade.done(sym, 'нет котировки')
+                return
+            bid, ask = q['bid'], q['ask']
+            decision = dict(target=scalp.TARGET, strategy='cascade', market=True, no_take=True, t=now, model=None,
+                            version='правило', recipe='cascade', stop_pct=s.cascade_stop_pct, expected_pct=None,
+                            drop_pct=g['drop_pct'], atr1m_pct=g['atr1m_pct'], cascade=g['cascade'],
+                            share_pct=s.cascade_share_pct, signal_t=g['t'],
+                            max_leverage=s.cascade_leverage)   # owner 4.11: real enters at most at cascade_leverage (10x)
+            p = self.paper.open(cascade.ACCOUNT, sym, 'LONG', bid, ask, s.cascade_stop_pct, now, dict(decision))
+            why = 'вход' if p else {'already open': 'сделка уже открыта', 'max positions': 'нет свободного места',
+                                    'coin pause after a close': 'пауза монеты', 'stop beyond liquidation': 'стоп дальше ликвидации'}.get(
+                self.paper.can_open(cascade.ACCOUNT, sym, s.cascade_stop_pct, now) or '', 'нет свободного депозита')
+            if self.real.armed and real_follows(self, 'cascade') and self.real.free_slots() > 0:
+                try:
+                    if await self.real.enter(sym, 'LONG', s.cascade_stop_pct, dict(decision)):
+                        why += ' + реал'
+                except Exception as exc:
+                    self.real.error(exc)
+            self.cascade.done(sym, why, drop_pct=g['drop_pct'], cascade=g['cascade'])
+        except Exception as exc:
+            self.errors['cascade'] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
+            self.cascade.done(sym, 'ошибка')
+
     # ------------------------------------------------------------------ «Контр-пробой» (owner 1.11, contra.py)
     async def enter_contra(self, boundary):
         """Entry round every minute: the last closed minute of every coin of the list is checked by the rule (contra.Live.signal);
@@ -1703,11 +1745,11 @@ class Engine:
                 mid = (q['bid'] + q['ask']) / 2
                 hold, reason = None, None
                 # owner 3.11 «Шорт пампа»: only its stop, its take and its timer (a «Нож» trade still open: its 240 min)
-                ruled = d0.get('strategy') in ('pump', 'knife', 'wick', 'storm')      # owner 3.11 «Шпильки», «Шорт буря» alike
+                ruled = d0.get('strategy') in ('pump', 'knife', 'wick', 'storm', 'cascade')   # owner 3.11 «Шпильки», «Шорт буря», «Каскадный лонг» alike
                 spike = self.spike_close(p, age, mid, base, d) if not ruled else False
                 deep = self.min5_rule(account, p, q, age) if not ruled else None
                 limit = ({'pump': self.settings.pump_hold_min, 'storm': self.settings.pump_hold_min,
-                          'wick': self.settings.wick_hold_min}.get(d0.get('strategy'), 240)
+                          'wick': self.settings.wick_hold_min, 'cascade': self.settings.cascade_hold_min}.get(d0.get('strategy'), 240)
                          if ruled else self.settings.scalp_time_limit_min)
                 if limit and age >= limit:               # owner 31.10: whatever the exit AI says, paper and real alike
                     reason = f'TIME_{limit}'
@@ -2084,6 +2126,7 @@ class Engine:
                     storm=dict(title=pump.STORM_TITLE, account=pump.STORM_ACCOUNT,
                                atr1m_pct=self.settings.storm_atr1m_pct) if self.pump is not None and self.settings.storm_on() else None,
                     wick=self.wick.status() if self.wick is not None else None,
+                    cascade=self.cascade.status() if self.cascade is not None else None,
                     accounts=accounts,
                     real=dict(connected=self.real.client is not None, armed=self.real.armed, note=self.real.note,
                               positions=len(self.real.state['positions']), settings=self.real.limits.model_dump()), last_round=self.last_round, last_exit=self.last_exit, limit_stats=self.misses.status(),
