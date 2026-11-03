@@ -13,7 +13,7 @@ from .config import HOME, ROOT, STOP_GRID_PCT, Settings, liquidation_distance
 from .feed import Feed
 from .paper import Paper, Store
 from .real import Real
-from . import contra, features, labels, ladder, limits, procs, pump, rowpool, scalp, scalp_year, train, universe
+from . import contra, features, labels, ladder, limits, procs, pump, rowpool, scalp, scalp_year, train, universe, wick
 
 # owner 29.10: while this file exists the bot starts no training and opens no new trades (saves the PC while the entry /
 # exit AI are reworked); exits of open positions and data recording go on. Resume-Vivaly.bat deletes it.
@@ -103,6 +103,7 @@ class Ring:
 
 class Engine:
     pump = None           # «Шорт пампа» (set in __init__ when on); a bare Engine of the tests has none
+    wick = None           # «Шпильки» (set in __init__ when on)
 
     def __init__(self):
         HOME.mkdir(parents=True, exist_ok=True)
@@ -159,6 +160,11 @@ class Engine:
         # owner 3.11: «Шорт пампа» (pump.py, replaced «Нож») beside the entry AI, paper account H; real follows it on
         # RealSettings.strategy
         self.pump = pump.Live(self.store, self.settings) if self.settings.pump_on() else None
+        # owner 3.11: «Шпильки» (wick.py): LONG limit deep below the price during a crash, paper account W; real on
+        # RealSettings.strategy; the Binance price floors of the coins come with the coin list (feed.candidates)
+        self.wick = wick.Live(self.store, self.settings) if self.settings.wick_on() else None
+        if self.wick is not None:
+            self.wick.floors = self.feed.floors
 
     # ------------------------------------------------------------------ callbacks from the feed
     def on_quote(self, s, bid, ask, now):
@@ -167,6 +173,8 @@ class Engine:
         self.real.on_quote(s, bid, ask, now)
         if self.pump is not None and s in self.pump.pending:
             self.pump.quote(s, ask)
+        if self.wick is not None:
+            self.quote_wick(s, bid, now)
         if self.misses.shadows:
             self.misses.quote(s, bid, ask, now)
 
@@ -178,6 +186,8 @@ class Engine:
         now = self.feed.now()
         for trade in self.paper.bar(s, t, row[C['open']], row[C['high']], row[C['low']], now):
             self.store.event('CLOSE', trade)
+        if self.wick is not None:
+            self.wick.minute(s, t, row[C['close']])
         if self.pump is not None and s in self.pump.pending:
             g = self.pump.minute(s, row[C['high']], row[C['close']], t, now)
             if g:
@@ -1365,9 +1375,10 @@ class Engine:
     def real_strategy(self):
         """Which strategy real follows (the owner's choice in the panel): 'scalp' (the entry AI) or 'pump'."""
         st = getattr(getattr(self.real, 'limits', None), 'strategy', 'scalp')
-        if self.settings.ai_off():          # owner 3.11: «1 к 3» conserved, real follows the rule only
-            return 'pump' if self.pump is not None else 'none'
-        return st if st == 'scalp' or self.pump is not None else 'scalp'
+        rules = {k for k, on in (('pump', self.pump is not None), ('wick', getattr(self, 'wick', None) is not None)) if on}
+        if self.settings.ai_off():          # owner 3.11: «1 к 3» conserved, real follows a rule only
+            return st if st in rules else 'pump' if 'pump' in rules else next(iter(rules), 'none')
+        return st if st == 'scalp' or st in rules else 'scalp'
 
     def scan_pump(self, boundary):
         """Every minute: at a 15-minute boundary the closed candle of every coin of the list is checked; a coin whose last
@@ -1413,6 +1424,49 @@ class Engine:
         except Exception as exc:
             self.errors['pump'] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
             self.pump.done(sym, 'ошибка')
+
+    # ------------------------------------------------------------------ «Шпильки» (owner 3.11, wick.py)
+    def quote_wick(self, sym, bid, now):
+        """Every live quote: a fill of W starts the coin's cooldown; a drop of wick_trigger_pct % below the last minute
+        sends the deep limit order (enter_wick). A coin with a trade of W (open or waiting) gets no new order."""
+        if self.universe and sym not in self.universe:
+            return
+        w = self.paper.positions.get(wick.ACCOUNT, {}).get(sym)
+        if w and not w.get('pending') and self.wick.filled.get(sym, 0) < w['opened']:
+            self.wick.fill(sym, w['opened'])
+        g = self.wick.quote(sym, bid, now, busy=w is not None)
+        if g:
+            asyncio.get_running_loop().create_task(self.enter_wick(g, now))
+
+    async def enter_wick(self, g, now):
+        """The price dropped (wick.Live.quote): a limit BUY wick_depth_pct % below the last minute on paper W and, when the
+        owner picked «Шпильки» for real and real is on, on Binance (post-only, the owner's real settings), both living until
+        the end of the minute. Emergency stop wick_stop_pct, take wick_take_pct as a resting limit, timer wick_hold_min."""
+        s, sym = self.settings, g['symbol']
+        try:
+            q = self.feed.quotes.get(sym) if getattr(self, 'feed', None) is not None else None
+            if not q or not 0 < q['bid'] <= q['ask']:
+                self.wick.done(sym, 'нет котировки')
+                return
+            bid, ask = q['bid'], q['ask']
+            decision = dict(target=scalp.TARGET, strategy='wick', rr=round(s.wick_take_pct / s.wick_stop_pct, 6), t=now,
+                            model=None, version='правило', recipe='wick', stop_pct=s.wick_stop_pct, expected_pct=None,
+                            limit_price=g['level'], limit_s=g['limit_s'], ref=g['ref'], trigger_bid=g['trigger_bid'],
+                            depth_pct=s.wick_depth_pct, take_pct=s.wick_take_pct)
+            p = self.paper.open(wick.ACCOUNT, sym, 'LONG', bid, ask, s.wick_stop_pct, now, dict(decision))
+            why = 'заявка' if p else {'already open': 'сделка уже открыта', 'max positions': 'нет свободного места',
+                                      'coin pause after a close': 'пауза монеты', 'stop beyond liquidation': 'стоп дальше ликвидации'}.get(
+                self.paper.can_open(wick.ACCOUNT, sym, s.wick_stop_pct, now) or '', 'бумага не открыла')
+            if self.real.armed and self.real_strategy() == 'wick' and self.real.free_slots() > 0:
+                try:
+                    if await self.real.enter(sym, 'LONG', s.wick_stop_pct, dict(decision)):
+                        why += ' + реал'
+                except Exception as exc:
+                    self.real.error(exc)
+            self.wick.done(sym, why)
+        except Exception as exc:
+            self.errors['wick'] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
+            self.wick.done(sym, 'ошибка')
 
     # ------------------------------------------------------------------ «Контр-пробой» (owner 1.11, contra.py)
     async def enter_contra(self, boundary):
@@ -1585,16 +1639,18 @@ class Engine:
                     trade = self.paper.close(account, sym, q['bid'] if p['side'] == 'LONG' else q['ask'], 'PLAN_RESET', now)
                     self.store.event('CLOSE', trade)
                     continue
-                age = round(((boundary or now) - (d0.get('t') or p['opened'])) / 60)
+                # owner 3.11 «Шпильки»: its timer counts from the fill of the limit, not from the order
+                age = round(((boundary or now) - (p['opened'] if d0.get('strategy') == 'wick' else d0.get('t') or p['opened'])) / 60)
                 d = 1 if p['side'] == 'LONG' else -1
                 base = (p.get('fair_entry') or p['entry']) if account != 'REAL' else p['entry']
                 mid = (q['bid'] + q['ask']) / 2
                 hold, reason = None, None
                 # owner 3.11 «Шорт пампа»: only its stop, its take and its timer (a «Нож» trade still open: its 240 min)
-                ruled = d0.get('strategy') in ('pump', 'knife')
+                ruled = d0.get('strategy') in ('pump', 'knife', 'wick')      # owner 3.11 «Шпильки» alike
                 spike = self.spike_close(p, age, mid, base, d) if not ruled else False
                 deep = self.min5_rule(account, p, q, age) if not ruled else None
-                limit = (self.settings.pump_hold_min if d0.get('strategy') == 'pump' else 240) if ruled else self.settings.scalp_time_limit_min
+                limit = ({'pump': self.settings.pump_hold_min, 'wick': self.settings.wick_hold_min}.get(d0.get('strategy'), 240)
+                         if ruled else self.settings.scalp_time_limit_min)
                 if limit and age >= limit:               # owner 31.10: whatever the exit AI says, paper and real alike
                     reason = f'TIME_{limit}'
                 elif deep:                               # owner 1.11: deep against us at minute 5
@@ -1966,6 +2022,7 @@ class Engine:
                                launch=self.store.get('scalp_launch')) if self.settings.scalp() else None,
                     contra=self.contra.status() if self.contra is not None else None,
                     pump=self.pump.status() if self.pump is not None else None,
+                    wick=self.wick.status() if self.wick is not None else None,
                     accounts=accounts,
                     real=dict(connected=self.real.client is not None, armed=self.real.armed, note=self.real.note,
                               positions=len(self.real.state['positions']), settings=self.real.limits.model_dump()), last_round=self.last_round, last_exit=self.last_exit, limit_stats=self.misses.status(),

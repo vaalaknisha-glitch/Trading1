@@ -94,6 +94,9 @@ class Paper:
         if settings.pump_on():                                 # owner 3.11: paper account H of «Шорт пампа» (pump.py)
             a = settings.pump_account()
             self.accounts[a.name] = a
+        if settings.wick_on():                                 # owner 3.11: paper account W of «Шпильки» (wick.py)
+            a = settings.wick_account()
+            self.accounts[a.name] = a
         if settings.contra():                                  # owner 1.11: paper accounts K and K2 of «Контр-пробой»
             self.accounts = {a.name: a for a in settings.contra_accounts()}
         self.positions = store.get('positions', {name: {} for name in self.accounts})
@@ -181,15 +184,18 @@ class Paper:
                  liquidation=entry * (1 - d * liquidation_distance(a.leverage, s.maintenance_margin)) if a.leverage > 1 else None,
                  best=(bid + ask) / 2, worst=entry, entry_fee=entry * qty * s.taker_fee, funding=0.0, last_quote=now,
                  decision=decision, unrealized=-entry * qty * s.taker_fee, fair_entry=(bid + ask) / 2)
-        if laddered(p) and s.scalp_limit_entry and not (decision or {}).get('market'):    # owner 3.11: «Шорт пампа» enters at market
+        dec = decision or {}
+        if laddered(p) and (s.scalp_limit_entry or dec.get('limit_price')) and not dec.get('market'):    # owner 3.11: «Шорт пампа» enters at market
             # owner 1.11 stage 1c: a limit at the best price of our side, living scalp_limit_entry_s; maker fee, no slippage
-            limit = bid if d == 1 else ask
+            # owner 3.11 «Шпильки»: the rule brings its own price far below the bid and its own lifetime
+            limit = float(dec['limit_price']) if dec.get('limit_price') else bid if d == 1 else ask
             qty = margin * a.leverage / limit
             p.update(entry=limit, qty=qty, stop=limit * (1 - d * dist), initial_stop=limit * (1 - d * dist),
                      be_trigger=limit * (1 + d * dist * s.be_r()), be_stop=limit * (1 + d * s.round_trip_cost()),
                      liquidation=limit * (1 - d * liquidation_distance(a.leverage, s.maintenance_margin)) if a.leverage > 1 else None,
                      worst=limit, best=limit, entry_fee=limit * qty * s.maker_fee, unrealized=-limit * qty * s.maker_fee,
-                     fee_in=s.maker_fee, pending=True, limit=limit, placed=now, expires=now + s.scalp_limit_entry_s)
+                     fee_in=s.maker_fee, pending=True, limit=limit, placed=now,
+                     expires=now + (dec.get('limit_s') or s.scalp_limit_entry_s))
             if self.misses is not None:
                 self.misses.placed(f'{account}:{symbol}:{now}', account, symbol, side, bid, ask, stop_pct, now)
         if laddered(p):
