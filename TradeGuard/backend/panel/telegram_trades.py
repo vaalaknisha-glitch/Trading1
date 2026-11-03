@@ -43,6 +43,17 @@ REASONS = {"STOP": "Стоп", "TRAIL_STOP": "Подтянутый стоп", "T
            "TIME_60": "60 минут", "TAKE_BE": "Тейк в безубыток", "MIN5": "5-я минута", "LOCK": "Стоп +0,07 %", "TIME_240": "240 минут", "SPIKE": "Рывок", "EXCHANGE_EXIT": "Стоп на бирже", "MANUAL_CLOSE": "Закрыта кнопкой", "MODEL_CHANGE": "Смена модели", "EXCHANGE_CLOSE": "Закрыта не ботом",
            "PROTECTION_FAILURE": "Стоп не подтверждён", "AI_EXIT": "Выход ИИ", "BREAKEVEN": "Безубыток", "TRAIL": "Трейлинг",
            "TAKE": "Тейк", "TIME": "Лимит времени"}
+
+
+def reason_text(code):
+    """Close reason in words; a strategy timer of any length (TIME_480 «Шорт пампа», TIME_30 «Шпильки», owner 3.11)."""
+    if code in REASONS:
+        return REASONS[code]
+    if code and code.startswith("TIME_") and code[5:].isdigit():
+        return f"{code[5:]} минут"
+    return code or "—"
+
+
 _lock = threading.RLock()
 
 
@@ -246,7 +257,7 @@ def facts(t: dict) -> dict:
             "roe": pnl / margin * 100 if pnl is not None and margin else None,
             "entry": float(t["entry"]), "exit": x, "move": d * (x / float(t["entry"]) - 1) * 100 if x else None,
             "opened": float(t["opened"]), "closed": float(t.get("closed") or time.time()),
-            "reason": REASONS.get(t.get("reason"), t.get("reason") or "—")}
+            "reason": reason_text(t.get("reason"))}
 
 
 def caption(t: dict, pct_only: bool, test: bool = False) -> str:
