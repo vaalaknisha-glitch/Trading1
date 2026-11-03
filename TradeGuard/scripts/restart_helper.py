@@ -253,6 +253,8 @@ class Watchdog:
             self.note("training", "пауза (Pause-Vivaly.bat): обучение и новые сделки выключены")
         elif (VIVALY_HOME / "train_pause.flag").exists():     # panel «Пауза обучения» (30.10): trading goes on
             self.note("training", "пауза обучения (кнопка в пульте): сделки идут, обучение выключено")
+        elif (VIVALY_HOME / "ai_off.flag").exists():     # owner 3.11: «1 к 3» conserved, only the rule trades
+            self.note("training", "ok")
         elif (VIVALY_HOME / "train.lock").exists():
             self.note("training", "ok")
         else:

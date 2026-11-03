@@ -731,7 +731,7 @@ def test_real_takes_every_version_above_zero_once_per_coin(tmp_path):
                        ('mean', [('AUSDT', 'LONG', 14, 0.54), ('BUSDT', 'SHORT', 14, 0.18), ('CUSDT', 'LONG', 14, 0.03)])):
         # owner 29.10 17:52 PC 'mean': version 14 has more % per trade with the exit AI above 0, every signal above 0
         # owner 29.10 'fixed': only version scalp_real_days, from its own threshold (here 0.1: CUSDT 0.05 stays out)
-        s = Settings(scalp_real_versions=mode, scalp_min_pred_pct=0.5, scalp_real_days=7,
+        s = Settings(scalp_ai=True, scalp_real_versions=mode, scalp_min_pred_pct=0.5, scalp_real_days=7,
                      scalp_real_min_pred_pct=0.1 if mode == 'fixed' else 0.0)
         held = lambda mean: [dict(threshold=-0.2, above=False, trades=5, mean=1.0), dict(threshold=0.0, above=True, trades=12, mean=mean)]
         (tmp_path / mode).mkdir()

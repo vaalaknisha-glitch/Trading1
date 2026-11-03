@@ -54,14 +54,14 @@ def setup(p, s):
     """Take and ladder of a trade, once (kept in the position, so a restart keeps them). None when the take is off."""
     if 'take_pct' in p:
         return p
-    if (p.get('decision') or {}).get('trail_pct'):     # owner 2.11 «Нож»: no take, the stop trails (trail_update)
+    if (p.get('decision') or {}).get('trail_pct'):     # a «Нож» trade still open when it was removed (3.11): no take, trailing
         p.update(take_pct=None, ladder=False, rung=0)
         return p
     if (s.scalp_take_min_pct is None and not s.scalp_rr and not (p.get('decision') or {}).get('rr')) or not p.get('stop_pct') or not p.get('entry'):
         p['take_pct'] = None
         return p
     step = float(p['stop_pct']) / s.scalp_stop_atr15
-    rr = (p.get('decision') or {}).get('rr') or s.scalp_rr     # owner 2.11: «Нож» brings its own (knife_rr)
+    rr = (p.get('decision') or {}).get('rr') or s.scalp_rr     # owner 3.11: «Шорт пампа» brings its own (pump_rr)
     if rr:                               # owner 2.11 «1 к 3»: the take at scalp_rr x the stop, no ladder
         p.update(step_pct=round(step, 4), take_pct=round(rr * float(p['stop_pct']), 4), ladder=False, rung=0)
         return p
@@ -108,9 +108,8 @@ def update(p, price, s, now):
 
 
 def trail_update(p, price, now):
-    """Owner 2.11 «Нож» (knife.py): once the trade is decision['trail_pct'] % of the price in profit (best price so far),
-    the stop follows the best price at that distance (rung 3); it only ever moves tighter, at most every TRAIL_EVERY_S.
-    Year check on 1-minute bars: +0.29 % per trade, 65 % of the trades positive, 12 of 12 months."""
+    """Only for a «Нож» trade still open when «Нож» was removed (owner 3.11): once the trade is decision['trail_pct'] % of
+    the price in profit, the stop follows the best price at that distance; it only ever moves tighter."""
     d = 1 if p['side'] == 'LONG' else -1
     dist = float(p['decision']['trail_pct']) / 100
     best = max(p['best'], price) if d == 1 else min(p['best'], price)
@@ -119,7 +118,7 @@ def trail_update(p, price, now):
     level = best * (1 - d * dist)
     if d * (level - p['stop']) <= abs(p['entry']) * EPS:
         return None, None
-    every = p['decision'].get('trail_every_s') or TRAIL_EVERY_S      # owner 3.11: «Нож» every knife_trail_every_s (3 s)
+    every = p['decision'].get('trail_every_s') or TRAIL_EVERY_S
     if p.get('rung') == 3 and now - p.get('ladder_t', 0) < every:
         return None, None
     p['rung'], p['ladder_t'] = 3, now
