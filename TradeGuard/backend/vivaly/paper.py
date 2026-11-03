@@ -97,6 +97,9 @@ class Paper:
         if settings.wick_on():                                 # owner 3.11: paper account W of «Шпильки» (wick.py)
             a = settings.wick_account()
             self.accounts[a.name] = a
+        if settings.storm_on():                                # owner 3.11 21:41 PC: paper account T of «Шорт буря»
+            a = settings.storm_account()
+            self.accounts[a.name] = a
         if settings.contra():                                  # owner 1.11: paper accounts K and K2 of «Контр-пробой»
             self.accounts = {a.name: a for a in settings.contra_accounts()}
         self.positions = store.get('positions', {name: {} for name in self.accounts})
@@ -136,18 +139,25 @@ class Paper:
 
     def deposit(self, account):
         """The account's deposit for the summary: «Шпильки» (W, owner 3.11) = wick_deposit + every result since the plan's
-        start; the other accounts = the margin of their next trade (one trade = the whole deposit)."""
-        s = self.settings
-        if account == 'W':
+        start (owner 3.11 21:41 PC: «Шорт буря», T, alike); the other accounts = the margin of their next trade (one trade =
+        the whole deposit)."""
+        start = self.start(account)
+        if start is not None:
             pnl = self.store.summary(account, opened_since=self.reinvest_since)['pnl'] if self.reinvest_since else 0.0
-            return max(1.0, round(s.wick_deposit + pnl, 4))
+            return max(1.0, round(start + pnl, 4))
         return self.margin(account)
+
+    def start(self, account):
+        """Starting deposit of an account that splits its deposit into shares: «Шпильки» (W) and «Шорт буря» (T, owner 3.11
+        21:41 PC); None for the accounts where one trade = the whole deposit."""
+        s = self.settings
+        return {'W': s.wick_deposit, 'T': s.storm_deposit}.get(account)
 
     def stake(self, account, decision):
         """Margin of a new trade. «Шпильки» (W, owner 3.11 15:20 PC): decision['share_pct'] % of the W deposit, never more
         than the deposit not held by open trades and orders. Other accounts: margin()."""
         share = (decision or {}).get('share_pct')
-        if account != 'W' or not share:
+        if self.start(account) is None or not share:
             return self.margin(account)
         dep = self.deposit(account)
         held = sum(p.get('margin', 0) for p in self.positions[account].values())

@@ -456,6 +456,26 @@ class Settings(BaseModel):
         return Account(name='H', margin=self.pump_deposit / self.pump_positions, leverage=self.pump_leverage,
                        max_positions=self.pump_positions)
 
+    # Owner 3.11 21:41 PC «Шорт буря»: the «Шорт пампа» signal, entry, stop, take and timer, taken only when the coin is
+    # stormy: ATR(14) of its 1-minute candles (Wilder, at the entry minute) >= storm_atr1m_pct % of the price. Year check
+    # 11.2025-10.2026 on Binance ticks (vyhod_zatuh_2026-11-03/tiki_proverka.txt): threshold = 90th percentile of the first
+    # half; +0.72 % of the price per trade (ticks = 1-minute candles), +0.63 % with funding, both halves positive, 11/13
+    # months; the bot's 100 coins +0.49 % with funding, ~3 trades a day. Wins only 37 %, stops ~5 %: many small trades.
+    # Paper T: 100 USDT, up to 10 trades at once, 10 % of the deposit each (profit and loss go on), 5x.
+    storm: bool = True
+    storm_atr1m_pct: float = Field(1.234, gt=0)
+    storm_deposit: float = Field(100.0, gt=0)
+    storm_leverage: int = Field(5, ge=1, le=20)
+    storm_positions: int = Field(10, ge=1, le=10)
+    storm_share_pct: float = Field(10.0, gt=0, le=100)
+
+    def storm_on(self) -> bool:
+        return self.storm and self.pump_on()
+
+    def storm_account(self) -> Account:
+        return Account(name='T', margin=self.storm_deposit * self.storm_share_pct / 100, leverage=self.storm_leverage,
+                       max_positions=self.storm_positions)
+
     # Owner 3.11 «Шпильки» (wick.py): a LONG limit order deep below the price during a crash, beside the entry AI, paper
     # account W; real follows it only when the owner picks it (RealSettings.strategy). Year check on Binance ticks: +1.29 %
     # of the price per trade, both halves positive, ~4-5 trades a day (razgon_200_1000_2026-11-03/zacepka_shpilki.md).

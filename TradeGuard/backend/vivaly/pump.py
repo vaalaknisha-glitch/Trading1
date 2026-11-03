@@ -24,6 +24,8 @@ from .bars import C
 
 TITLE = 'Шорт пампа'
 ACCOUNT = 'H'
+STORM_TITLE = 'Шорт буря'    # owner 3.11 21:41 PC: the same signal, only stormy coins (atr1m_pct), paper account T
+STORM_ACCOUNT = 'T'
 TF = 900          # 15-minute candles
 
 
@@ -65,6 +67,37 @@ def signal(t, x, end, settings):
         return dict(high=float(h[-1]), atr=atr, body=round(float(body) * 100, 3), vol_x=round(float(v[-1] / vm), 2),
                     close=float(c[-1]))
     return None
+
+
+def atr1m_pct(t, x, end, count=300):
+    """«Шорт буря» (owner 3.11 21:41 PC): ATR(14) of the 1-minute candles up to the minute that opened at `end` (that minute
+    included), Wilder smoothing like the year check (pandas ewm alpha 1/14, adjust=False, over the last `count` minutes),
+    % of that minute's close. A missing minute counts as a flat one at the last close (as in the check). None when the
+    minute is unknown."""
+    i1 = int(np.searchsorted(t, end, side='right'))
+    if i1 == 0 or t[i1 - 1] != end:
+        return None
+    m = x[max(0, i1 - count):i1]
+    h, l, c = m[:, C['high']].astype(float), m[:, C['low']].astype(float), m[:, C['close']].astype(float)
+    ok = np.isfinite(c)
+    if not ok[-1]:
+        return None
+    c = c.copy()
+    for k in range(len(c)):                        # forward fill the closes; a missing minute = flat at the last close
+        if not np.isfinite(c[k]):
+            c[k] = c[k - 1] if k else np.nan
+    h = np.where(np.isfinite(h) & ok, h, c)
+    l = np.where(np.isfinite(l) & ok, l, c)
+    pc = np.r_[np.nan, c[:-1]]
+    tr = np.fmax(h - l, np.fmax(np.abs(h - pc), np.abs(l - pc)))
+    atr = None
+    for v in tr:
+        if not np.isfinite(v):
+            continue
+        atr = v if atr is None else atr + (v - atr) / 14
+    if atr is None or not c[-1] > 0:
+        return None
+    return float(atr / c[-1] * 100)
 
 
 class Live:
@@ -129,7 +162,7 @@ class Live:
             p['peak'] = float(high)
         if np.isfinite(close) and close <= p['peak'] * (1 - self.settings.pump_entry_atr * p['atr']):
             p['firing'] = True
-            return dict(p, symbol=sym)
+            return dict(p, symbol=sym, minute=t)
         if now >= p['until'] or t + 60 >= p['until']:
             self.pending.pop(sym, None)
             self.note(sym, 'expired')
