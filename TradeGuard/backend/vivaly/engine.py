@@ -107,13 +107,15 @@ def real_rules(eng):
     """The strategies that run now and real can follow: the entry AI unless conserved, then every rule that is on.
     owner 3.11 12:36 PC: a new strategy is added here once and then appears in 'auto' and in the panel choice."""
     out = [] if eng.settings.ai_off() else ['scalp']
-    out += [k for k, on in (('pump', getattr(eng, 'pump', None) is not None), ('wick', getattr(eng, 'wick', None) is not None)) if on]
+    out += [k for k, on in (('storm', getattr(eng, 'pump', None) is not None and eng.settings.storm_on()),
+                            ('pump', getattr(eng, 'pump', None) is not None), ('wick', getattr(eng, 'wick', None) is not None)) if on]
     return out
 
 
 def real_strategy(eng):
     """Which strategy real follows (the owner's choice in the panel): 'auto' (every strategy that runs), 'scalp' (the
-    entry AI), 'pump' or 'wick'. A choice that does not run now falls back to 'pump', else any rule that runs."""
+    entry AI), 'pump', 'wick' or 'storm' (owner 3.11 21:41 PC «Шорт буря»). A choice that does not run now falls back to
+    'pump', else any rule that runs."""
     st = getattr(getattr(eng.real, 'limits', None), 'strategy', 'scalp')
     rules = real_rules(eng)
     if st == 'auto' or st in rules:
@@ -1436,11 +1438,35 @@ class Engine:
                             version='правило', recipe='pump', stop_pct=stop_pct, expected_pct=None,
                             peak=g['peak'], atr_pct=round(g['atr'] * 100, 3), body_pct=g['body'], vol_x=g['vol_x'],
                             signal_t=g['t'])
+            # owner 3.11 21:41 PC «Шорт буря»: the same entry on paper T when the coin is stormy (1-minute ATR at the entry
+            # minute >= storm_atr1m_pct %); real takes it first when it follows «Шорт буря» (also in «Авто»)
+            storm = None
+            rings = getattr(self, 'rings', None) or {}
+            if s.storm_on() and sym in rings:
+                t_, x_ = rings[sym].peek()
+                a1 = pump.atr1m_pct(t_, x_, g['minute']) if 'minute' in g else None
+                decision['atr1m_pct'] = round(a1, 3) if a1 is not None else None
+                if a1 is not None and a1 >= s.storm_atr1m_pct:
+                    storm = dict(decision, strategy='storm', recipe='storm', share_pct=s.storm_share_pct)
             p = self.paper.open(pump.ACCOUNT, sym, 'SHORT', bid, ask, stop_pct, now, dict(decision))
             why = 'вход' if p else {'already open': 'сделка уже открыта', 'max positions': 'нет свободного места',
                                     'coin pause after a close': 'пауза монеты'}.get(
                 self.paper.can_open(pump.ACCOUNT, sym, stop_pct, now) or '', 'бумага не открыла')
-            if self.real.armed and real_follows(self, 'pump') and self.real.free_slots() > 0:
+            real_done = False
+            if storm is not None:
+                pt = self.paper.open(pump.STORM_ACCOUNT, sym, 'SHORT', bid, ask, stop_pct, now, dict(storm))
+                why += ' · буря: ' + ('вход' if pt else {'already open': 'сделка уже открыта',
+                                                          'max positions': 'нет свободного места',
+                                                          'coin pause after a close': 'пауза монеты'}.get(
+                    self.paper.can_open(pump.STORM_ACCOUNT, sym, stop_pct, now) or '', 'нет свободного депозита'))
+                if self.real.armed and real_follows(self, 'storm') and self.real.free_slots() > 0:
+                    try:
+                        if await self.real.enter(sym, 'SHORT', stop_pct, dict(storm)):
+                            why += ' + реал'
+                            real_done = True
+                    except Exception as exc:
+                        self.real.error(exc)
+            if not real_done and self.real.armed and real_follows(self, 'pump') and self.real.free_slots() > 0:
                 try:
                     if await self.real.enter(sym, 'SHORT', stop_pct, dict(decision)):
                         why += ' + реал'
@@ -1677,10 +1703,11 @@ class Engine:
                 mid = (q['bid'] + q['ask']) / 2
                 hold, reason = None, None
                 # owner 3.11 «Шорт пампа»: only its stop, its take and its timer (a «Нож» trade still open: its 240 min)
-                ruled = d0.get('strategy') in ('pump', 'knife', 'wick')      # owner 3.11 «Шпильки» alike
+                ruled = d0.get('strategy') in ('pump', 'knife', 'wick', 'storm')      # owner 3.11 «Шпильки», «Шорт буря» alike
                 spike = self.spike_close(p, age, mid, base, d) if not ruled else False
                 deep = self.min5_rule(account, p, q, age) if not ruled else None
-                limit = ({'pump': self.settings.pump_hold_min, 'wick': self.settings.wick_hold_min}.get(d0.get('strategy'), 240)
+                limit = ({'pump': self.settings.pump_hold_min, 'storm': self.settings.pump_hold_min,
+                          'wick': self.settings.wick_hold_min}.get(d0.get('strategy'), 240)
                          if ruled else self.settings.scalp_time_limit_min)
                 if limit and age >= limit:               # owner 31.10: whatever the exit AI says, paper and real alike
                     reason = f'TIME_{limit}'
@@ -2032,7 +2059,7 @@ class Engine:
                                   today=self.store.summary(name, day, opened_since=since),
                                   positions=list(self.paper.positions[name].values()),
                                   unrealized=sum(p.get('unrealized', 0) for p in self.paper.positions[name].values()),
-                                  since=since, start=self.settings.wick_deposit if name == 'W' else acc.margin,
+                                  since=since, start=self.paper.start(name) or acc.margin,
                                   deposit=self.paper.deposit(name) if since else None)
         m = self.model
         return dict(now=now, started=self.started, universe=len(self.universe), ready=len(self.ready),
@@ -2054,6 +2081,8 @@ class Engine:
                                launch=self.store.get('scalp_launch')) if self.settings.scalp() else None,
                     contra=self.contra.status() if self.contra is not None else None,
                     pump=self.pump.status() if self.pump is not None else None,
+                    storm=dict(title=pump.STORM_TITLE, account=pump.STORM_ACCOUNT,
+                               atr1m_pct=self.settings.storm_atr1m_pct) if self.pump is not None and self.settings.storm_on() else None,
                     wick=self.wick.status() if self.wick is not None else None,
                     accounts=accounts,
                     real=dict(connected=self.real.client is not None, armed=self.real.armed, note=self.real.note,

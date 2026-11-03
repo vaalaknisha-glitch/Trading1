@@ -138,7 +138,7 @@ def test_real_auto_follows_every_running_strategy():
     s = Settings()                                                 # the entry AI is conserved (scalp_ai = False)
     eng = SimpleNamespace(settings=s, pump=object(), wick=object(), real=SimpleNamespace(limits=RealSettings(strategy='auto')))
     eng.real_strategy = lambda: Engine.real_strategy(eng)
-    assert Engine.real_rules(eng) == ['pump', 'wick']
+    assert Engine.real_rules(eng) == ['storm', 'pump', 'wick']          # owner 3.11 21:41 PC: «Шорт буря» first
     assert Engine.real_strategy(eng) == 'auto'
     assert [Engine.real_follows(eng, k) for k in ('scalp', 'pump', 'wick')] == [False, True, True]
     eng.real.limits = RealSettings(strategy='wick')
