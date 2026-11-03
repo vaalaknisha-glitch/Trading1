@@ -149,6 +149,10 @@ class Settings(BaseModel):
     # and the AI (entry, entry evaluator, exit AI, exit evaluator, accounts O7 / O14 / O30 and the shadows) is back:
     # entry_mode 'contra' brings the rule back.
     entry_mode: Literal['contra', 'scalp15', 'goals'] = 'scalp15'
+    # Owner 3.11 (06:38 PC): «1 к 3» (the entry AI, paper O7 and its real entries) is conserved: it lost the deposit. False =
+    # the entry AI does not load, train or trade; only «Шорт пампа» trades (paper H and real). Its code, models and
+    # trades stay; True brings it back.
+    scalp_ai: bool = False
     # Owner 2.11 (13:15 PC), strategy «1 к 3»: the trade is the stop (scalp_stop_atr15 = 1 x ATR15) and a take at scalp_rr x
     # the stop (a resting limit), closed at minute scalp_time_limit_min (240) at the latest; nothing else (no 0.28 take, no
     # ladder, no break-even, no minute-5 rule, no spike, no exit AI, no evaluator). The entry AI learns exactly that trade
@@ -427,38 +431,30 @@ class Settings(BaseModel):
     contra_train_every_s: int = Field(86400, ge=3600)
     contra_history_days: int = Field(16, ge=9)
 
-    # Owner 2.11 «Нож» (knife.py): SHORT after a pump candle, beside the entry AI, paper account N; real follows it only when
-    # the owner picks it (RealSettings.strategy). Year check on 1-minute bars: ~15 signals a day, +0.37 % of the price per
-    # trade after costs (nozhi_2026-11-02/otchet.md). Runs with entry_mode 'scalp15'.
-    knife: bool = True
-    knife_body_atr: float = Field(3.0, gt=0)          # 15-minute candle body >= x ATR(14)
-    knife_vol_x: float = Field(3.0, gt=0)             # quote volume >= x mean of the 48 candles before
-    knife_wait_min: int = Field(60, ge=5)             # how long a signal waits for the pullback
-    # owner 3.11 00:00 PC (card «ATR, вход 0.15, риск 2 %»): year check on 1-minute bars, one trade at a time
-    # (nozhi_2026-11-02/uluchsheniya_2026-11-03.md): +0.36 %/trade, 12/12 months, vs +0.18 before
-    knife_entry_atr: float = Field(0.15, gt=0)        # entry: bid x ATR below the peak
-    knife_min_atr_pct: float = Field(1.0, ge=0)       # only coins whose ATR(14) of 15-minute candles is >= x % (calm coins ~0)
-    # size by risk: the stop costs at most x % of the deposit (paper N) / of the owner's real amount; the leverage stays the cap
-    knife_risk_pct: float = Field(2.0, ge=0)          # 0 = the whole deposit x leverage as before
-    knife_stop_atr: float = Field(1.0, gt=0)          # stop: peak + x ATR
-    knife_min_stop_pct: float = Field(0.2, gt=0)
-    knife_rr: float = Field(2.0, gt=0)                # take at x the stop
-    # owner 2.11 (23:23 PC, «тейк трейлинговый»): the stop trails knife_trail_atr x ATR behind the best price once the trade
-    # is that far in profit (year: +0.29 % per trade, 65 % positive, 12/12 months; take 2R: +0.37 %, 44 %, 10/12). 0 = take 2R.
-    # owner 3.11 01:53 PC: 0.3 ATR, moved every 3 s (year check 0.3: +0.26 %/trade, 69 % positive, 10/12 months; 0.5: +0.27)
-    knife_trail_atr: float = Field(0.3, ge=0)
-    knife_trail_every_s: int = Field(3, ge=1)       # the trailing stop moves at most every x s (new exchange stop first, then the old one is cancelled)
-    knife_hold_min: int = Field(240, ge=5)
-    knife_deposit: float = Field(100.0, gt=0)          # paper N: one trade, the whole deposit, 10x, profit reinvested
-    knife_leverage: int = Field(10, ge=1, le=20)
-    knife_positions: int = Field(1, ge=1, le=10)
+    # Owner 3.11 «Шорт пампа» (pump.py, replaces «Нож»): SHORT after a pump candle, beside the entry AI, paper account H; real
+    # follows it only when the owner picks it (RealSettings.strategy). Year check on Binance ticks: ~30 signals a day,
+    # +0.125 % of the price per trade after costs, 10/12 months (nozhi_2026-11-03/poisk_30_v_den.md). Runs with entry_mode 'scalp15'.
+    pump: bool = True
+    pump_body_atr: float = Field(2.0, gt=0)           # 15-minute candle body >= x ATR(14)
+    pump_vol_x: float = Field(2.0, gt=0)              # quote volume >= x mean of the 48 candles before
+    pump_min_atr_pct: float = Field(0.7, ge=0)        # only coins whose ATR(14) of 15-minute candles is >= x % of the price
+    pump_wait_min: int = Field(60, ge=5)              # how long a signal waits for the pullback
+    pump_entry_atr: float = Field(0.4, gt=0)          # entry: a closed minute x ATR below the peak
+    pump_stop_atr: float = Field(1.5, gt=0)           # stop: peak + x ATR
+    pump_min_stop_pct: float = Field(0.2, gt=0)
+    pump_rr: float = Field(3.0, gt=0)                 # take (resting limit order) at x the stop
+    pump_hold_min: int = Field(480, ge=5)             # timer
+    # owner 3.11 05:30 PC (card «1 сделка, 100 USDT × 10x»): paper H = one trade at a time, 100 USDT, 10x, profit reinvested
+    pump_deposit: float = Field(100.0, gt=0)
+    pump_leverage: int = Field(10, ge=1, le=20)
+    pump_positions: int = Field(1, ge=1, le=10)
 
-    def knife_on(self) -> bool:
-        return self.knife and self.scalp()
+    def pump_on(self) -> bool:
+        return self.pump and self.scalp()
 
-    def knife_account(self) -> Account:
-        return Account(name='N', margin=self.knife_deposit / self.knife_positions, leverage=self.knife_leverage,
-                       max_positions=self.knife_positions)
+    def pump_account(self) -> Account:
+        return Account(name='H', margin=self.pump_deposit / self.pump_positions, leverage=self.pump_leverage,
+                       max_positions=self.pump_positions)
 
     def contra(self) -> bool:
         return self.entry_mode == 'contra'
@@ -481,6 +477,10 @@ class Settings(BaseModel):
 
     def scalp(self) -> bool:
         return self.entry_mode == 'scalp15'
+
+    def ai_off(self) -> bool:
+        """Owner 3.11: the entry AI («1 к 3») conserved, only the rule «Шорт пампа» trades."""
+        return self.scalp() and not self.scalp_ai
 
     def scalp_accounts(self) -> list[Account]:
         """Paper accounts of «Скальп 15»: O7, O14, O30 behind the evaluator (owner 30.10), with scalp_eval off two per

@@ -34,7 +34,7 @@ import time
 import uuid
 from decimal import Decimal
 from typing import Literal
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from .binance import Client, LiveError, quantize
 from . import keystore
 from .config import HOME, Settings
@@ -86,8 +86,14 @@ class RealSettings(BaseModel):
     # owner 1.11: which «Контр-пробой» variant real follows: 'base' = every signal (like paper K), 'spike' = only signals
     # with the run before the entry (like paper K2, Settings.contra_min_spike_pct)
     entry_variant: Literal['base', 'spike'] = 'base'
-    # owner 2.11: which strategy real follows: 'scalp' = the entry AI («1 к 3»), 'knife' = «Нож» (paper account N)
-    strategy: Literal['scalp', 'knife'] = 'scalp'
+    # owner 3.11: which strategy real follows: 'scalp' = the entry AI («1 к 3»), 'pump' = «Шорт пампа» (paper account H).
+    # «Нож» was removed 3.11; the owner chose (card 05:30 PC) that a saved 'knife' becomes 'pump'.
+    strategy: Literal['scalp', 'pump'] = 'scalp'
+
+    @field_validator('strategy', mode='before')
+    @classmethod
+    def _knife_removed(cls, v):
+        return 'pump' if v == 'knife' else v
 
 
 class Real:
@@ -448,11 +454,6 @@ class Real:
             raise Skip('SYMBOL_UNAVAILABLE')
         lev, margin = self.limits.leverage, self.limits.margin_usdt
         notional = margin * lev
-        risk = decision.get('risk_pct') if isinstance(decision, dict) else None
-        if risk and stop_pct > 0 and margin * risk / stop_pct < notional:
-            # owner 3.11 «Нож»: the stop costs at most risk % of the owner's amount; his leverage stays, the margin shrinks
-            notional = margin * risk / stop_pct
-            margin = notional / lev
         got = await asyncio.gather(
             self.client.call('GET', '/fapi/v1/ticker/bookTicker', {'symbol': symbol}, signed=False),
             self.mmr(symbol, notional), self.client.call('GET', '/fapi/v3/account'), self.prepare(symbol),
@@ -465,7 +466,7 @@ class Real:
         if not 0 < bid <= ask:
             raise Skip('SYMBOL_UNAVAILABLE')
         limit = isinstance(decision, dict) and laddered(dict(decision=decision)) and self.settings.scalp_limit_entry and \
-            not decision.get('market')         # owner 2.11: «Нож» enters at market once the pullback is there
+            not decision.get('market')         # owner 3.11: «Шорт пампа» enters at market
         price = (bid if side == 'LONG' else ask) if limit else (ask if side == 'LONG' else bid)
         if not self.stop_ok(stop_pct, mmr):
             raise Skip('STOP_BEYOND_LIQUIDATION')

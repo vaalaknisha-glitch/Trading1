@@ -13,7 +13,7 @@ from .config import HOME, ROOT, STOP_GRID_PCT, Settings, liquidation_distance
 from .feed import Feed
 from .paper import Paper, Store
 from .real import Real
-from . import contra, features, knife, labels, ladder, limits, procs, rowpool, scalp, scalp_year, train, universe
+from . import contra, features, labels, ladder, limits, procs, pump, rowpool, scalp, scalp_year, train, universe
 
 # owner 29.10: while this file exists the bot starts no training and opens no new trades (saves the PC while the entry /
 # exit AI are reworked); exits of open positions and data recording go on. Resume-Vivaly.bat deletes it.
@@ -22,6 +22,7 @@ PAUSE = HOME / 'pause.flag'
 # working models. The flag survives a restart; «Продолжить обучение» deletes it.
 TRAIN_PAUSE = HOME / 'train_pause.flag'
 TRAIN_NOW = HOME / 'train_now.flag'         # owner 2.11 01:18 PC: «Обучить сейчас» on the panel: the next hourly training at once
+AI_OFF = HOME / 'ai_off.flag'               # owner 3.11: «1 к 3» conserved; the watchdog then expects no training
 
 MINUTE = 60
 
@@ -101,7 +102,7 @@ class Ring:
 
 
 class Engine:
-    knife = None          # «Нож» (set in __init__ when on); a bare Engine of the tests has none
+    pump = None           # «Шорт пампа» (set in __init__ when on); a bare Engine of the tests has none
 
     def __init__(self):
         HOME.mkdir(parents=True, exist_ok=True)
@@ -155,18 +156,17 @@ class Engine:
         self.contra = contra.Live(self.store, self.settings) if self.settings.contra() else None
         if self.contra is not None:
             self.real.adopt_target = contra.TARGET
-        # owner 2.11: «Нож» (knife.py) beside the entry AI, paper account N; real follows it on RealSettings.strategy
-        self.knife = knife.Live(self.store, self.settings) if self.settings.knife_on() else None
+        # owner 3.11: «Шорт пампа» (pump.py, replaced «Нож») beside the entry AI, paper account H; real follows it on
+        # RealSettings.strategy
+        self.pump = pump.Live(self.store, self.settings) if self.settings.pump_on() else None
 
     # ------------------------------------------------------------------ callbacks from the feed
     def on_quote(self, s, bid, ask, now):
         for trade in self.paper.tick(s, bid, ask, now):
             self.store.event('CLOSE', trade)
         self.real.on_quote(s, bid, ask, now)
-        if self.knife is not None and s in self.knife.pending:
-            g = self.knife.trigger(s, bid, ask, now)
-            if g:
-                asyncio.get_running_loop().create_task(self.enter_knife(g, bid, ask, now))
+        if self.pump is not None and s in self.pump.pending:
+            self.pump.quote(s, ask)
         if self.misses.shadows:
             self.misses.quote(s, bid, ask, now)
 
@@ -178,8 +178,10 @@ class Engine:
         now = self.feed.now()
         for trade in self.paper.bar(s, t, row[C['open']], row[C['high']], row[C['low']], now):
             self.store.event('CLOSE', trade)
-        if self.knife is not None and s in self.knife.pending:
-            self.knife.minute(s, row[C['high']], now)
+        if self.pump is not None and s in self.pump.pending:
+            g = self.pump.minute(s, row[C['high']], row[C['close']], t, now)
+            if g:
+                asyncio.get_running_loop().create_task(self.enter_pump(g, now))
 
     def on_funding(self, s, rate, mark, when):
         self.paper.funding(s, rate, mark, when)
@@ -504,7 +506,7 @@ class Engine:
         if self.settings.contra():
             return self.contra.load_model()
         if self.settings.scalp():
-            return self.load_scalp()
+            return None if self.settings.ai_off() else self.load_scalp()     # owner 3.11: «1 к 3» conserved
         p = train.MODELS / 'champion.json'
         if not p.exists():
             return
@@ -818,7 +820,7 @@ class Engine:
             chosen = {d: p for d, p in preds.items() if not only or d == only}
             real_wanted += self.eval_real(coins, names, matrix, stop, chosen, named, now)
         tried = set()            # owner 28.10: several versions may want one coin: the higher prediction goes first, once
-        if self.real_strategy() != 'scalp':      # owner 2.11: real follows «Нож» (enter_knife)
+        if self.real_strategy() != 'scalp':      # owner 3.11: real follows «Шорт пампа» (enter_pump)
             real_wanted = []
         for value, sym, side, stop_pct, decision in sorted(real_wanted, key=lambda r: -r[0]):
             if not self.real.armed or self.real.free_slots() <= 0:
@@ -1359,51 +1361,58 @@ class Engine:
         return bool(d * (mid - before) / base * 100 >= s.scalp_spike_stop * p['stop_pct']
                     and d * (mid / base - 1) - s.round_trip_cost() > 0)
 
-    # ------------------------------------------------------------------ «Нож» (owner 2.11, knife.py)
+    # ------------------------------------------------------------------ «Шорт пампа» (owner 3.11, pump.py)
     def real_strategy(self):
-        """Which strategy real follows (the owner's choice in the panel): 'scalp' (the entry AI) or 'knife'."""
+        """Which strategy real follows (the owner's choice in the panel): 'scalp' (the entry AI) or 'pump'."""
         st = getattr(getattr(self.real, 'limits', None), 'strategy', 'scalp')
-        return st if st == 'scalp' or self.knife is not None else 'scalp'
+        if self.settings.ai_off():          # owner 3.11: «1 к 3» conserved, real follows the rule only
+            return 'pump' if self.pump is not None else 'none'
+        return st if st == 'scalp' or self.pump is not None else 'scalp'
 
-    def scan_knife(self, boundary):
+    def scan_pump(self, boundary):
         """Every minute: at a 15-minute boundary the closed candle of every coin of the list is checked; a coin whose last
         minute came late is checked a minute later (the same candle)."""
-        end = boundary - boundary % knife.TF
+        end = boundary - boundary % pump.TF
         if boundary - end > MINUTE:
             return
         coins = [c for c in self.universe if c in self.rings and self.rings[c].last is not None
                  and self.rings[c].last >= end - MINUTE]
-        self.knife.scan(self.rings, coins, end)
+        self.pump.scan(self.rings, coins, end)
 
-    async def enter_knife(self, g, bid, ask, now):
-        """The pullback came (knife.Live.trigger): SHORT on paper N at market and, when the owner picked «Нож» for real
-        and real is on, on Binance with the owner's real settings. Stop = peak + knife_stop_atr x ATR from the fill."""
+    async def enter_pump(self, g, now):
+        """A minute closed far enough below the peak (pump.Live.minute): SHORT on paper H at market and, when the owner
+        picked «Шорт пампа» for real and real is on, on Binance with the owner's real settings. Stop = peak + pump_stop_atr
+        x ATR from the fill; take pump_rr x the stop (resting limit); timer pump_hold_min."""
         s, sym = self.settings, g['symbol']
         try:
-            fill = bid * (1 - s.slippage)
-            stop_pct = self.knife.stop_pct(g, fill)
-            if stop_pct < s.knife_min_stop_pct or (s.scalp_skip_stop_pct is not None and stop_pct > s.scalp_skip_stop_pct):
-                self.knife.done(sym, f'стоп {stop_pct:.2f} % вне границ')
+            q = self.feed.quotes.get(sym) if getattr(self, 'feed', None) is not None else None
+            if not q or not 0 < q['bid'] <= q['ask']:
+                self.pump.done(sym, 'нет котировки')
                 return
-            trail = round(s.knife_trail_atr * g['atr'] * 100, 4) if s.knife_trail_atr else None
-            decision = dict(target=scalp.TARGET, strategy='knife', market=True, rr=s.knife_rr, trail_pct=trail, trail_every_s=s.knife_trail_every_s, t=now, model=None,
-                            version='правило', recipe='knife', stop_pct=stop_pct, expected_pct=None,
+            bid, ask = q['bid'], q['ask']
+            fill = bid * (1 - s.slippage)
+            stop_pct = self.pump.stop_pct(g, fill)
+            if stop_pct < s.pump_min_stop_pct or (s.scalp_skip_stop_pct is not None and stop_pct > s.scalp_skip_stop_pct):
+                self.pump.done(sym, f'стоп {stop_pct:.2f} % вне границ')
+                return
+            decision = dict(target=scalp.TARGET, strategy='pump', market=True, rr=s.pump_rr, t=now, model=None,
+                            version='правило', recipe='pump', stop_pct=stop_pct, expected_pct=None,
                             peak=g['peak'], atr_pct=round(g['atr'] * 100, 3), body_pct=g['body'], vol_x=g['vol_x'],
-                            signal_t=g['t'], risk_pct=s.knife_risk_pct or None)
-            p = self.paper.open(knife.ACCOUNT, sym, 'SHORT', bid, ask, stop_pct, now, dict(decision))
+                            signal_t=g['t'])
+            p = self.paper.open(pump.ACCOUNT, sym, 'SHORT', bid, ask, stop_pct, now, dict(decision))
             why = 'вход' if p else {'already open': 'сделка уже открыта', 'max positions': 'нет свободного места',
                                     'coin pause after a close': 'пауза монеты'}.get(
-                self.paper.can_open(knife.ACCOUNT, sym, stop_pct, now) or '', 'бумага не открыла')
-            if self.real.armed and self.real_strategy() == 'knife' and self.real.free_slots() > 0:
+                self.paper.can_open(pump.ACCOUNT, sym, stop_pct, now) or '', 'бумага не открыла')
+            if self.real.armed and self.real_strategy() == 'pump' and self.real.free_slots() > 0:
                 try:
                     if await self.real.enter(sym, 'SHORT', stop_pct, dict(decision)):
                         why += ' + реал'
                 except Exception as exc:
                     self.real.error(exc)
-            self.knife.done(sym, why)
+            self.pump.done(sym, why)
         except Exception as exc:
-            self.errors['knife'] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
-            self.knife.done(sym, 'ошибка')
+            self.errors['pump'] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
+            self.pump.done(sym, 'ошибка')
 
     # ------------------------------------------------------------------ «Контр-пробой» (owner 1.11, contra.py)
     async def enter_contra(self, boundary):
@@ -1554,7 +1563,7 @@ class Engine:
         scalp.EXIT_MIN_CLOSE_MIN (the prediction is still shown from minute 1). Owner 31.10: closed at market at minute Settings.scalp_time_limit_min
         (240) at the latest, reason TIME_240. Owner 31.10: a spike in our favour closes it too (spike_close, reason SPIKE). No
         trailing, no break-even; the hard stop (paper / exchange) stays as protection."""
-        m, now = self.model, self.feed.now()
+        m, now = self.model or dict(exit=None), self.feed.now()       # owner 3.11: no model while «1 к 3» is conserved
         self.mark_exit(dict(goal='scalp' if m['exit'] is not None else 'TIME', version=m.get('version')))
         books = list(self.paper.positions.items()) + [('REAL', self.real.state['positions'])]
         # 28.10: right after a restart a coin's history may not be loaded yet (KeyError 'QUSDT' stopped the whole exit
@@ -1581,15 +1590,16 @@ class Engine:
                 base = (p.get('fair_entry') or p['entry']) if account != 'REAL' else p['entry']
                 mid = (q['bid'] + q['ask']) / 2
                 hold, reason = None, None
-                knifed = d0.get('strategy') == 'knife'     # owner 2.11 «Нож»: only its stop, its take and its timer
-                spike = self.spike_close(p, age, mid, base, d) if not knifed else False
-                deep = self.min5_rule(account, p, q, age) if not knifed else None
-                limit = self.settings.knife_hold_min if knifed else self.settings.scalp_time_limit_min
+                # owner 3.11 «Шорт пампа»: only its stop, its take and its timer (a «Нож» trade still open: its 240 min)
+                ruled = d0.get('strategy') in ('pump', 'knife')
+                spike = self.spike_close(p, age, mid, base, d) if not ruled else False
+                deep = self.min5_rule(account, p, q, age) if not ruled else None
+                limit = (self.settings.pump_hold_min if d0.get('strategy') == 'pump' else 240) if ruled else self.settings.scalp_time_limit_min
                 if limit and age >= limit:               # owner 31.10: whatever the exit AI says, paper and real alike
                     reason = f'TIME_{limit}'
                 elif deep:                               # owner 1.11: deep against us at minute 5
                     reason = 'MIN5'
-                elif knifed or not self.settings.scalp_exit_ai:   # owner 2.11 «1 к 3» / «Нож»: only the stop, the take and the time limit
+                elif ruled or not self.settings.scalp_exit_ai:    # owner 2.11 «1 к 3» / 3.11 «Шорт пампа»: only the stop, the take and the time limit
                     pass
                 elif m['exit'] is None and age >= 60:    # no exit AI yet
                     reason = 'TIME_60'
@@ -1637,7 +1647,7 @@ class Engine:
         self.load_model()
         if self.settings.contra():
             return await self.exits_contra(boundary)
-        if self.settings.scalp() and self.model:
+        if self.settings.scalp() and (self.model or self.settings.ai_off()):
             return await self.exits_scalp(boundary)
         if not self.model or self.model['exit'] is None:
             self.mark_exit(self.model and dict(goal='RULE', version=self.model.get('version')))
@@ -1725,15 +1735,15 @@ class Engine:
                 self.errors.pop('exit', None)      # 28.10: a passing round clears an old error (it hung on after a restart)
             except Exception as exc:
                 self.errors['exit'] = type(exc).__name__ + ': ' + str(exc)[:160]
-            if self.knife is not None:
+            if self.pump is not None:
                 try:
-                    self.scan_knife(boundary)
-                    self.errors.pop('knife', None)
+                    self.scan_pump(boundary)
+                    self.errors.pop('pump', None)
                 except Exception as exc:
-                    self.errors['knife'] = type(exc).__name__ + ': ' + str(exc)[:160]
+                    self.errors['pump'] = type(exc).__name__ + ': ' + str(exc)[:160]
             every = MINUTE if self.settings.contra() else \
                 self.settings.scalp_decision_every_s if self.settings.scalp() else self.settings.decision_every_s
-            if boundary % every == 0:
+            if boundary % every == 0 and not self.settings.ai_off():     # owner 3.11: «1 к 3» conserved, no AI entries
                 try:
                     await self.decide(boundary)
                     self.errors.pop('decide', None)
@@ -1799,7 +1809,10 @@ class Engine:
                 # owner 1.11 20:13 PC: the year model to work (all models new), once when asked (scalp_year.LIVE_REQUEST)
                 live_due = (self.settings.scalp() and not year_due and scalp_year.LIVE_REQUEST.exists()
                             and self.deep.get('state') == 'READY')
-                if not running and not self.training['paused'] and not self.training['train_paused'] and (due or long_due or year_due or live_due) and self.backfill['state'] == 'READY':
+                self.training['ai_off'] = self.settings.ai_off()      # owner 3.11: «1 к 3» conserved, nothing to train
+                if self.training['ai_off'] != AI_OFF.exists():
+                    AI_OFF.write_text('«1 к 3» законсервирован', encoding='utf8') if self.training['ai_off'] else AI_OFF.unlink(missing_ok=True)
+                if not running and not self.training['ai_off'] and not self.training['paused'] and not self.training['train_paused'] and (due or long_due or year_due or live_due) and self.backfill['state'] == 'READY':
                     self.flush()
                     log = open(HOME / 'train.log', 'a', encoding='utf8')
                     flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0) | getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0)
@@ -1873,6 +1886,8 @@ class Engine:
         """Owner 2.11 (01:18 PC): «Обучить сейчас» in the panel: the hourly training starts within half a minute (the flag
         TRAIN_NOW, read by trainer_loop) instead of waiting for its hour; one already running or the training pause is
         left as it is. Returns what the page shows."""
+        if self.settings.ai_off():
+            return dict(requested=False, running=False, note='ИИ входа законсервирован: обучать нечего')
         if self.training.get('running'):
             return dict(requested=False, running=True, note='обучение уже идёт')
         if self.training.get('train_paused') or self.training.get('paused'):
@@ -1950,7 +1965,7 @@ class Engine:
                                title=scalp.TITLE, pick=self.scalp_pick, days=list(self.settings.scalp_days),
                                launch=self.store.get('scalp_launch')) if self.settings.scalp() else None,
                     contra=self.contra.status() if self.contra is not None else None,
-                    knife=self.knife.status() if self.knife is not None else None,
+                    pump=self.pump.status() if self.pump is not None else None,
                     accounts=accounts,
                     real=dict(connected=self.real.client is not None, armed=self.real.armed, note=self.real.note,
                               positions=len(self.real.state['positions']), settings=self.real.limits.model_dump()), last_round=self.last_round, last_exit=self.last_exit, limit_stats=self.misses.status(),
