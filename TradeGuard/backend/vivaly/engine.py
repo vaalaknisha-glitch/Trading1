@@ -1550,7 +1550,8 @@ class Engine:
             decision = dict(target=scalp.TARGET, strategy='cascade', market=True, no_take=True, t=now, model=None,
                             version='правило', recipe='cascade', stop_pct=s.cascade_stop_pct, expected_pct=None,
                             drop_pct=g['drop_pct'], atr1m_pct=g['atr1m_pct'], cascade=g['cascade'],
-                            share_pct=s.cascade_share_pct, signal_t=g['t'])
+                            share_pct=s.cascade_share_pct, signal_t=g['t'],
+                            max_leverage=s.cascade_leverage)   # owner 4.11: real enters at most at cascade_leverage (10x)
             p = self.paper.open(cascade.ACCOUNT, sym, 'LONG', bid, ask, s.cascade_stop_pct, now, dict(decision))
             why = 'вход' if p else {'already open': 'сделка уже открыта', 'max positions': 'нет свободного места',
                                     'coin pause after a close': 'пауза монеты', 'stop beyond liquidation': 'стоп дальше ликвидации'}.get(

@@ -1044,3 +1044,21 @@ def test_partial_fill_of_own_take_is_not_a_resize_and_places_no_second_take(setu
         (t,) = r.store.trades('REAL')
         assert t['reason'] == 'TAKE' and not r.state['positions']
     run(go())
+
+
+def test_cascade_long_caps_its_own_leverage(setup):
+    """Owner 4.11 00:54 PC «Каскадный лонг»: the -8.5 % stop does not fit inside a 20x liquidation, so its trade goes in at
+    decision['max_leverage'] (10x) with the owner's margin; other trades keep the owner's leverage."""
+    r, fake = setup
+
+    async def go():
+        await r.connect('k', 's')
+        await r.configure(dict(margin_usdt=10, leverage=20, active_bots=2))
+        await r.arm(True)
+        fake.calls.clear()
+        assert not await r.enter('ABCUSDT', 'LONG', 8.5, {'model': 'm'})       # 20x: stop beyond liquidation
+        fake.calls.clear()
+        assert await r.enter('ABCUSDT', 'LONG', 8.5, {'model': None, 'strategy': 'cascade', 'max_leverage': 10})
+        assert ('POST', '/fapi/v1/leverage', {'symbol': 'ABCUSDT', 'leverage': 10}) in fake.calls
+        assert ('POST', '/fapi/v1/leverage', {'symbol': 'ABCUSDT', 'leverage': 20}) not in fake.calls
+    run(go())

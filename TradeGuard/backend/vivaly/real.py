@@ -416,9 +416,9 @@ class Real:
             except (KeyError, ValueError, TypeError):
                 continue
 
-    def stop_ok(self, stop_pct, mmr):
+    def stop_ok(self, stop_pct, mmr, lev=None):
         """Isolated liquidation must lie beyond the AI stop (with costs); at 1x a long cannot be liquidated."""
-        lev = self.limits.leverage
+        lev = lev or self.limits.leverage
         if lev == 1:
             return True
         return stop_pct / 100 + self.settings.round_trip_cost() + 0.002 < 1 / lev - mmr
@@ -458,6 +458,11 @@ class Real:
         if info.get('status') != 'TRADING' or info.get('quoteAsset') != 'USDT':
             raise Skip('SYMBOL_UNAVAILABLE')
         lev, margin = self.limits.leverage, self.limits.margin_usdt
+        # owner 4.11 PC «Каскадный лонг»: its trades use min(owner's leverage, decision['max_leverage']) (10x, the -8.5 %
+        # stop fits inside liquidation up to it); the owner's margin stays, at a higher owner leverage the position is smaller
+        cap = decision.get('max_leverage') if isinstance(decision, dict) else None
+        if cap:
+            lev = max(1, min(lev, int(cap)))
         # owner 3.11 15:20 PC «Шпильки»: in a cascade the owner's margin times decision['size_x'] (at most the free balance)
         size_x = float(decision.get('size_x') or 1) if isinstance(decision, dict) else 1.0
         base = margin
@@ -465,7 +470,7 @@ class Real:
         notional = margin * lev
         got = await asyncio.gather(
             self.client.call('GET', '/fapi/v1/ticker/bookTicker', {'symbol': symbol}, signed=False),
-            self.mmr(symbol, notional), self.client.call('GET', '/fapi/v3/account'), self.prepare(symbol),
+            self.mmr(symbol, notional), self.client.call('GET', '/fapi/v3/account'), self.prepare(symbol, lev),
             return_exceptions=True)
         for x in got:                   # the first failure, in the order the checks had before
             if isinstance(x, BaseException):
@@ -480,7 +485,7 @@ class Real:
         price = float(own) if limit and own else (bid if side == 'LONG' else ask) if limit else (ask if side == 'LONG' else bid)
         if own and limit and (price >= bid if side == 'LONG' else price <= ask):
             raise Skip('LIMIT_WAITING')       # the price is already at the order: post-only would be refused
-        if not self.stop_ok(stop_pct, mmr):
+        if not self.stop_ok(stop_pct, mmr, lev):
             raise Skip('STOP_BEYOND_LIQUIDATION')
         self.available = float(account['availableBalance'])
         if margin > base and self.available < margin * 1.02 + notional * 0.001:    # a cascade stake: what the balance allows
@@ -512,9 +517,10 @@ class Real:
         if r:
             await self.book_entry(symbol, r, ctx)
 
-    async def prepare(self, symbol):
-        """Margin mode and leverage of the coin as the owner set them; returns the exchange's maxNotionalValue."""
-        mode, lev = self.limits.margin_mode, self.limits.leverage
+    async def prepare(self, symbol, lev=None):
+        """Margin mode and leverage of the coin as the owner set them (or the trade's own lower leverage, owner 4.11
+        «Каскадный лонг»); returns the exchange's maxNotionalValue."""
+        mode, lev = self.limits.margin_mode, lev or self.limits.leverage
         known = self.prepared.get(symbol)
         if known and known[:2] == (mode, lev) and time.time() - known[3] < SETUP_TTL_S:
             return known[2]

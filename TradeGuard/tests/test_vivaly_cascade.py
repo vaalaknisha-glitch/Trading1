@@ -35,9 +35,9 @@ def dump_coin(n=400, crash=True, start=START):
 def test_settings_and_account():
     s = Settings()
     assert s.cascade_on() and (s.cascade_atr1m_pct, s.cascade_drop_pct, s.cascade_window_min, s.cascade_n,
-                                s.cascade_stop_pct, s.cascade_hold_min) == (1.234, 9.56, 30, 1, 18.0, 60)
+                                s.cascade_stop_pct, s.cascade_hold_min) == (1.234, 9.56, 30, 1, 8.5, 60)
     a = s.cascade_account()
-    assert a.name == 'L' and a.leverage == 5 and a.max_positions == 10 and np.isclose(a.margin, 10.0)
+    assert a.name == 'L' and a.leverage == 10 and a.max_positions == 10 and np.isclose(a.margin, 10.0)
     paper = Paper(Store(':memory:'), s)
     assert 'L' in paper.accounts and paper.start('L') == 100.0
     assert RealSettings(strategy='cascade').strategy == 'cascade'
@@ -87,10 +87,10 @@ def test_engine_enters_paper_l_at_market_without_a_take_and_closes_on_the_timer(
     g = dict(symbol='XUSDT', t=940, drop_pct=-12.0, atr1m_pct=1.8, cascade=2)
     asyncio.run(Engine.enter_cascade(eng, g, 1000))
     p = paper.positions['L']['XUSDT']
-    assert p['side'] == 'LONG' and np.isclose(p['margin'], 10.0) and np.isclose(p['stop_pct'], 18.0)
+    assert p['side'] == 'LONG' and np.isclose(p['margin'], 10.0) and np.isclose(p["stop_pct"], 8.5)
     ladder.setup(p, s)
     assert p['take_pct'] is None and not eng.errors
-    assert entered == [('XUSDT', 'LONG', 18.0, 'cascade')]           # real follows its choice
+    assert entered == [("XUSDT", "LONG", 8.5, "cascade")]           # real follows its choice
     assert paper.tick('XUSDT', 120.0, 120.1, 1100) == []              # no take: a big jump does not close it
     eng.mark_exit = lambda x: None
     eng.load_model = lambda: None
@@ -107,13 +107,14 @@ def test_engine_enters_paper_l_at_market_without_a_take_and_closes_on_the_timer(
     assert 'XUSDT' not in paper.positions['L']
 
 
-def test_paper_stop_at_minus_18():
+def test_paper_stop_at_minus_8_5_fits_10x():
     s = Settings()
     paper = Paper(Store(':memory:'), s)
     d = dict(target='scalp15', strategy='cascade', market=True, no_take=True, t=0, share_pct=10.0)
-    p = paper.open('L', 'XUSDT', 'LONG', 100.0, 100.01, 18.0, 0, d)
+    p = paper.open('L', 'XUSDT', 'LONG', 100.0, 100.01, s.cascade_stop_pct, 0, d)
+    assert p is not None                                             # -8.5 % + costs fits inside 10x liquidation
     stop = p['stop']
-    assert np.isclose(stop, p['entry'] * 0.82)
+    assert np.isclose(stop, p['entry'] * 0.915)
     closed = paper.tick('XUSDT', stop * 0.999, stop, 60)
     assert closed and closed[0]['reason'] in ('STOP', 'SL')
 

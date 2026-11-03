@@ -6,7 +6,8 @@ of its 1-minute candles crosses 1.234 % of the price) right after falling >= 9.5
 an entry 1-30 s after the minute +2.9..3.0 % of the price per trade after costs (= the 1-minute candles), 74 % in plus;
 923 coins with the delisted ones alike. The plus sits in crash cascades: a lone dump +0.2 % (nothing), a dump with at least
 one other such dump in the 30 minutes before +5.2 % per trade, 10 of 13 months (+2.9 % without the 4 best days).
-Paper L (100 USDT, 10 trades of 10 %, 5x, stop -18 %, 60 min): 100 -> 1354 USDT over the year, drawdown -35 %.
+Paper L (100 USDT, 10 trades of 10 %, 60 min): owner 4.11 00:54 PC chose 10x with stop -8.5 % (paper and real):
+100 -> 681 USDT over the year, drawdown -83 % (5x with stop -18 % would give 100 -> 1354, -35 %).
 
 - Every closed minute of a coin of the list (engine.on_minute): the storm START = ATR(14) of its 1-minute candles (Wilder,
   pump.atr1m_pct) >= cascade_atr1m_pct % at this minute and below it at the minute before; counted once per

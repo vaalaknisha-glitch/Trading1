@@ -482,17 +482,19 @@ class Settings(BaseModel):
     # cascade_stop_pct %, timer cascade_hold_min, no take. Year check 11.2025-10.2026 (burya_long_2026-11-03/otchet.md):
     # ticks = 1-minute candles (entry 1-30 s after the minute +2.9..3.0 % per trade on every such dump), no survivor bias
     # (923 coins incl. delisted); cascades only: +5.2 % per trade, 10/13 months, +2.9 % without the 4 best days. Paper L:
-    # 100 USDT, up to 10 trades, 10 % each, 5x, stop -18 %: 100 -> 1354 USDT a year, drawdown -35 %, both halves positive.
+    # 100 USDT, up to 10 trades, 10 % each. Owner 4.11 00:54 PC: 10x with stop -8.5 % (the -18 % stop fits only up to 5x),
+    # paper and real alike: +3.9 % of the price per trade, 16 % stopped, 100 -> 681 USDT a year, drawdown -83 % (5x/-18 %
+    # would give 100 -> 1354, -35 %). Real enters these trades at min(owner's leverage, cascade_leverage).
     cascade: bool = True
     cascade_atr1m_pct: float = Field(1.234, gt=0)
     cascade_drop_pct: float = Field(9.56, gt=0)       # the fall over the last 60 min, % of the price
     cascade_window_min: int = Field(30, ge=1)         # other coins' dumps counted in the minutes before
     cascade_n: int = Field(1, ge=0)                   # at least x other coins
     cascade_cooldown_min: int = Field(240, ge=0)      # a coin's storm start counts once per x min
-    cascade_stop_pct: float = Field(18.0, gt=0)
+    cascade_stop_pct: float = Field(8.5, gt=0)
     cascade_hold_min: int = Field(60, ge=1)
     cascade_deposit: float = Field(100.0, gt=0)
-    cascade_leverage: int = Field(5, ge=1, le=20)
+    cascade_leverage: int = Field(10, ge=1, le=20)
     cascade_positions: int = Field(10, ge=1, le=10)
     cascade_share_pct: float = Field(10.0, gt=0, le=100)
 
