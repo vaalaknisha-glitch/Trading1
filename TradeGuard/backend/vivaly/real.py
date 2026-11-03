@@ -89,7 +89,9 @@ class RealSettings(BaseModel):
     # owner 3.11: which strategy real follows: 'scalp' = the entry AI («1 к 3»), 'pump' = «Шорт пампа» (paper account H).
     # «Нож» was removed 3.11; the owner chose (card 05:30 PC) that a saved 'knife' becomes 'pump'.
     # owner 3.11: 'wick' = «Шпильки» (paper account W, wick.py)
-    strategy: Literal['scalp', 'pump', 'wick'] = 'scalp'
+    # owner 3.11 12:36 PC: 'auto' = real follows every strategy that runs (each signal of any rule, while slots are free);
+    # new strategies join 'auto' by themselves (Engine.real_rules)
+    strategy: Literal['auto', 'scalp', 'pump', 'wick'] = 'scalp'
 
     @field_validator('strategy', mode='before')
     @classmethod
