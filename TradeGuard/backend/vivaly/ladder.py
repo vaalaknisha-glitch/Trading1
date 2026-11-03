@@ -54,6 +54,9 @@ def setup(p, s):
     """Take and ladder of a trade, once (kept in the position, so a restart keeps them). None when the take is off."""
     if 'take_pct' in p:
         return p
+    if (p.get('decision') or {}).get('no_take'):      # owner 4.11 00:43 PC «Каскадный лонг»: only its stop and its timer
+        p.update(take_pct=None, ladder=False, rung=0)
+        return p
     if (p.get('decision') or {}).get('trail_pct'):     # a «Нож» trade still open when it was removed (3.11): no take, trailing
         p.update(take_pct=None, ladder=False, rung=0)
         return p

@@ -476,6 +476,33 @@ class Settings(BaseModel):
         return Account(name='T', margin=self.storm_deposit * self.storm_share_pct / 100, leverage=self.storm_leverage,
                        max_positions=self.storm_positions)
 
+    # Owner 4.11 00:43 PC «Каскадный лонг» (cascade.py): LONG at market when a coin turns stormy (its 1-minute ATR(14)
+    # crosses cascade_atr1m_pct %, once per cascade_cooldown_min) after falling >= cascade_drop_pct % in the last hour, and
+    # at least cascade_n OTHER coins did the same in the cascade_window_min minutes before (a crash cascade). Stop
+    # cascade_stop_pct %, timer cascade_hold_min, no take. Year check 11.2025-10.2026 (burya_long_2026-11-03/otchet.md):
+    # ticks = 1-minute candles (entry 1-30 s after the minute +2.9..3.0 % per trade on every such dump), no survivor bias
+    # (923 coins incl. delisted); cascades only: +5.2 % per trade, 10/13 months, +2.9 % without the 4 best days. Paper L:
+    # 100 USDT, up to 10 trades, 10 % each, 5x, stop -18 %: 100 -> 1354 USDT a year, drawdown -35 %, both halves positive.
+    cascade: bool = True
+    cascade_atr1m_pct: float = Field(1.234, gt=0)
+    cascade_drop_pct: float = Field(9.56, gt=0)       # the fall over the last 60 min, % of the price
+    cascade_window_min: int = Field(30, ge=1)         # other coins' dumps counted in the minutes before
+    cascade_n: int = Field(1, ge=0)                   # at least x other coins
+    cascade_cooldown_min: int = Field(240, ge=0)      # a coin's storm start counts once per x min
+    cascade_stop_pct: float = Field(18.0, gt=0)
+    cascade_hold_min: int = Field(60, ge=1)
+    cascade_deposit: float = Field(100.0, gt=0)
+    cascade_leverage: int = Field(5, ge=1, le=20)
+    cascade_positions: int = Field(10, ge=1, le=10)
+    cascade_share_pct: float = Field(10.0, gt=0, le=100)
+
+    def cascade_on(self) -> bool:
+        return self.cascade and self.scalp()
+
+    def cascade_account(self) -> Account:
+        return Account(name='L', margin=self.cascade_deposit * self.cascade_share_pct / 100, leverage=self.cascade_leverage,
+                       max_positions=self.cascade_positions)
+
     # Owner 3.11 «Шпильки» (wick.py): a LONG limit order deep below the price during a crash, beside the entry AI, paper
     # account W; real follows it only when the owner picks it (RealSettings.strategy). Year check on Binance ticks: +1.29 %
     # of the price per trade, both halves positive, ~4-5 trades a day (razgon_200_1000_2026-11-03/zacepka_shpilki.md).

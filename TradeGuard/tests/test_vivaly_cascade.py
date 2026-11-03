@@ -1,0 +1,131 @@
+"""Owner 4.11 00:43 PC «Каскадный лонг» (cascade.py): LONG at market on a dump at the storm start when other coins dumped
+just before, paper account L, real on the owner's choice (and in «Авто»)."""
+import asyncio
+from types import SimpleNamespace
+
+import numpy as np
+
+from backend.vivaly import cascade, ladder
+from backend.vivaly.bars import COLS, C
+from backend.vivaly.config import Settings
+from backend.vivaly.engine import Engine
+from backend.vivaly.paper import Paper, Store
+from backend.vivaly.real import RealSettings
+
+START = 1_800_000_000 - 1_800_000_000 % 900
+
+
+def dump_coin(n=400, crash=True, start=START):
+    """Calm minutes around 100, then 59 minutes sliding to 90 and (crash) one wide minute closing at 88."""
+    t = start + 60 * np.arange(n)
+    x = np.full((n, len(COLS)), np.nan)
+    c = np.full(n, 100.0)
+    c[n - 60:n - 1] = np.linspace(100, 90, 59)
+    c[-1] = 88.0 if crash else 89.9
+    o = np.r_[100.0, c[:-1]]
+    x[:, C['open']], x[:, C['close']] = o, c
+    x[:, C['high']] = np.maximum(o, c) * 1.001
+    x[:, C['low']] = np.minimum(o, c) * 0.999
+    if crash:
+        x[-1, C['high']], x[-1, C['low']] = 92.0, 75.0
+    x[:, C['quote_volume']] = 1000.0
+    return t, x
+
+
+def test_settings_and_account():
+    s = Settings()
+    assert s.cascade_on() and (s.cascade_atr1m_pct, s.cascade_drop_pct, s.cascade_window_min, s.cascade_n,
+                                s.cascade_stop_pct, s.cascade_hold_min) == (1.234, 9.56, 30, 1, 18.0, 60)
+    a = s.cascade_account()
+    assert a.name == 'L' and a.leverage == 5 and a.max_positions == 10 and np.isclose(a.margin, 10.0)
+    paper = Paper(Store(':memory:'), s)
+    assert 'L' in paper.accounts and paper.start('L') == 100.0
+    assert RealSettings(strategy='cascade').strategy == 'cascade'
+
+
+def test_only_a_dump_at_the_storm_start_after_another_dump_fires():
+    s = Settings()
+    live = cascade.Live(Store(':memory:'), s)
+    t, x = dump_coin()
+    end = int(t[-1])
+    assert live.minute('AUSDT', end, t, x) is None                 # the first dump: lone, only noted
+    assert live.recent[-1]['what'].startswith('одиночный')
+    t2, x2 = dump_coin(start=START + 600)                           # 10 min later another coin
+    g = live.minute('BUSDT', int(t2[-1]), t2, x2)
+    assert g and g['cascade'] == 1 and g['drop_pct'] <= -9.56 and g['atr1m_pct'] >= 1.234
+    assert live.minute('BUSDT', int(t2[-1]), t2, x2) is None        # once per storm start (cooldown)
+    t3, x3 = dump_coin(crash=False, start=START + 900)               # a slide without the storm: nothing
+    assert live.minute('CUSDT', int(t3[-1]), t3, x3) is None
+    t4, x4 = dump_coin(start=START + 600 + 31 * 60)                  # 31 min after the last dump: the window is 30 min
+    assert live.minute('DUSDT', int(t4[-1]), t4, x4) is None        # B dumped 31 min before: out of the 30-min window
+    t5, x5 = dump_coin(start=START + 600 + 35 * 60)                  # D's dump (4 min before) counts for E
+    x5[-2, C['high']], x5[-2, C['low']] = 95.0, 75.0                 # but E was stormy the minute before: not the start
+    assert live.minute('EUSDT', int(t5[-1]), t5, x5) is None
+
+
+def engine(s, store, paper, quotes, strategy='cascade', armed=False):
+    entered = []
+
+    async def enter(sym, side, stop_pct, decision):
+        entered.append((sym, side, stop_pct, decision['strategy']))
+        return True
+    real = SimpleNamespace(armed=armed, limits=RealSettings(strategy=strategy), free_slots=lambda: 1, state=dict(positions={}),
+                           enter=enter, error=lambda exc: None)
+    eng = SimpleNamespace(settings=s, paper=paper, cascade=cascade.Live(store, s), pump=None, wick=None, real=real,
+                          errors={}, model=None, store=store, universe=[],
+                          feed=SimpleNamespace(quotes=quotes, now=lambda: quotes['XUSDT']['t']), rings={})
+    eng.real_strategy = lambda: Engine.real_strategy(eng)
+    return eng, entered
+
+
+def test_engine_enters_paper_l_at_market_without_a_take_and_closes_on_the_timer():
+    s = Settings()
+    store = Store(':memory:')
+    paper = Paper(store, s)
+    quotes = {'XUSDT': dict(bid=88.0, ask=88.02, t=1000)}
+    eng, entered = engine(s, store, paper, quotes, armed=True)
+    g = dict(symbol='XUSDT', t=940, drop_pct=-12.0, atr1m_pct=1.8, cascade=2)
+    asyncio.run(Engine.enter_cascade(eng, g, 1000))
+    p = paper.positions['L']['XUSDT']
+    assert p['side'] == 'LONG' and np.isclose(p['margin'], 10.0) and np.isclose(p['stop_pct'], 18.0)
+    ladder.setup(p, s)
+    assert p['take_pct'] is None and not eng.errors
+    assert entered == [('XUSDT', 'LONG', 18.0, 'cascade')]           # real follows its choice
+    assert paper.tick('XUSDT', 120.0, 120.1, 1100) == []              # no take: a big jump does not close it
+    eng.mark_exit = lambda x: None
+    eng.load_model = lambda: None
+    eng.exits_scalp = lambda b=None: Engine.exits_scalp(eng, b)
+    for k in ('spike_close', 'min5_rule', 'market_row', 'close_real'):
+        setattr(eng, k, lambda *a, **kw: None)
+    eng.pool = None
+    paper.since = lambda account: None
+    quotes['XUSDT'].update(bid=95.0, ask=95.02, t=1000 + 59 * 60)
+    asyncio.run(Engine.exits(eng, quotes['XUSDT']['t']))
+    assert 'XUSDT' in paper.positions['L']
+    quotes['XUSDT']['t'] = 1000 + 60 * 60 + 5
+    asyncio.run(Engine.exits(eng, quotes['XUSDT']['t']))
+    assert 'XUSDT' not in paper.positions['L']
+
+
+def test_paper_stop_at_minus_18():
+    s = Settings()
+    paper = Paper(Store(':memory:'), s)
+    d = dict(target='scalp15', strategy='cascade', market=True, no_take=True, t=0, share_pct=10.0)
+    p = paper.open('L', 'XUSDT', 'LONG', 100.0, 100.01, 18.0, 0, d)
+    stop = p['stop']
+    assert np.isclose(stop, p['entry'] * 0.82)
+    closed = paper.tick('XUSDT', stop * 0.999, stop, 60)
+    assert closed and closed[0]['reason'] in ('STOP', 'SL')
+
+
+def test_real_auto_includes_the_cascade_long():
+    s = Settings()
+    eng = SimpleNamespace(settings=s, pump=object(), wick=object(), cascade=object(),
+                          real=SimpleNamespace(limits=RealSettings(strategy='auto')))
+    eng.real_strategy = lambda: Engine.real_strategy(eng)
+    assert Engine.real_rules(eng) == ['storm', 'pump', 'wick', 'cascade']
+    assert Engine.real_follows(eng, 'cascade')
+    eng.real.limits = RealSettings(strategy='pump')
+    assert not Engine.real_follows(eng, 'cascade')
+    eng.real.limits = RealSettings(strategy='cascade')
+    assert Engine.real_strategy(eng) == 'cascade' and Engine.real_follows(eng, 'cascade')

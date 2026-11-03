@@ -92,7 +92,8 @@ class RealSettings(BaseModel):
     # owner 3.11 12:36 PC: 'auto' = real follows every strategy that runs (each signal of any rule, while slots are free);
     # new strategies join 'auto' by themselves (Engine.real_rules)
     # owner 3.11 21:41 PC: 'storm' = «Шорт буря» (paper account T: «Шорт пампа» only on stormy coins)
-    strategy: Literal['auto', 'scalp', 'pump', 'wick', 'storm'] = 'scalp'
+    # owner 4.11 00:43 PC: 'cascade' = «Каскадный лонг» (paper account L, cascade.py)
+    strategy: Literal['auto', 'scalp', 'pump', 'wick', 'storm', 'cascade'] = 'scalp'
 
     @field_validator('strategy', mode='before')
     @classmethod
