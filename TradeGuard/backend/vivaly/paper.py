@@ -134,6 +134,25 @@ class Paper:
             return a.margin
         return max(1.0, round(a.margin + self.store.summary(account, opened_since=self.reinvest_since)['pnl'], 4))
 
+    def deposit(self, account):
+        """The account's deposit for the summary: «Шпильки» (W, owner 3.11) = wick_deposit + every result since the plan's
+        start; the other accounts = the margin of their next trade (one trade = the whole deposit)."""
+        s = self.settings
+        if account == 'W':
+            pnl = self.store.summary(account, opened_since=self.reinvest_since)['pnl'] if self.reinvest_since else 0.0
+            return max(1.0, round(s.wick_deposit + pnl, 4))
+        return self.margin(account)
+
+    def stake(self, account, decision):
+        """Margin of a new trade. «Шпильки» (W, owner 3.11 15:20 PC): decision['share_pct'] % of the W deposit, never more
+        than the deposit not held by open trades and orders. Other accounts: margin()."""
+        share = (decision or {}).get('share_pct')
+        if account != 'W' or not share:
+            return self.margin(account)
+        dep = self.deposit(account)
+        held = sum(p.get('margin', 0) for p in self.positions[account].values())
+        return round(min(dep * share / 100, dep - held), 4)
+
     def since(self, account):
         """Owner 1.11: the fresh start of a «Скальп 15» account under the plan (its statistics and reinvest count from
         here; older trades stay in the base as history), None for the other accounts."""
@@ -175,7 +194,9 @@ class Paper:
         s, a = self.settings, self.accounts[account]
         d = 1 if side == 'LONG' else -1
         entry = (ask if d == 1 else bid) * (1 + d * s.slippage)
-        margin = self.margin(account)
+        margin = self.stake(account, decision)
+        if margin < 1.0:             # owner 3.11 «Шпильки»: the whole deposit is in open trades
+            return None
         qty = margin * a.leverage / entry
         dist = stop_pct / 100
         p = dict(account=account, symbol=symbol, side=side, entry=entry, qty=qty, margin=margin, leverage=a.leverage,

@@ -470,12 +470,23 @@ class Settings(BaseModel):
     wick_deposit: float = Field(100.0, gt=0)
     wick_leverage: int = Field(3, ge=1, le=20)
     wick_positions: int = Field(10, ge=1, le=10)
+    # owner 3.11 15:20 PC (card «Да, отдельный PR»): stake by cascade. A trade takes wick_share_pct % of the W deposit
+    # (deposit = wick_deposit + every result of W), wick_cascade_share_pct % when at least wick_cascade_n OTHER coins
+    # pierced their -wick_depth_pct % level in the last wick_cascade_min minutes (a liquidation cascade); never more than
+    # the free deposit. Year on ticks, 3x: flat 10 % -> 200 to ~2050 USDT, drawdown -48 %; 5 % / 30 % -> ~2070, -28 %.
+    # Cascade trades +4.7 % each (89 % in plus, 13 of 14 days), plateau over 10-60 min and 2-8 coins.
+    # Real: the owner's margin is the ordinary stake; in a cascade it is multiplied by cascade/ordinary share (x6), at most
+    # the free balance.
+    wick_share_pct: float = Field(5.0, gt=0, le=100)
+    wick_cascade_share_pct: float = Field(30.0, gt=0, le=100)
+    wick_cascade_n: int = Field(3, ge=1)
+    wick_cascade_min: int = Field(30, ge=1)
 
     def wick_on(self) -> bool:
         return self.wick and self.scalp()
 
     def wick_account(self) -> Account:
-        return Account(name='W', margin=self.wick_deposit / self.wick_positions, leverage=self.wick_leverage,
+        return Account(name='W', margin=self.wick_deposit * self.wick_share_pct / 100, leverage=self.wick_leverage,
                        max_positions=self.wick_positions)
 
     def contra(self) -> bool:

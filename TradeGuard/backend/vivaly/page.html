@@ -267,7 +267,7 @@ function wickCard(s){
   const set=s.settings||{},st=a.settings,all=a.all,today=a.today,used=all.trades*st.margin,R=s.real||{},rs=R.settings||{};
   const hm=t=>new Date(t*1000).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'});
   const last=(k.recent||[]).slice(-5).reverse().map(r=>`${hm(r.t)} ${r.symbol.replace('USDT','')}: ${r.what}`).join(', ');
-  $('accounts').insertAdjacentHTML('beforeend',`<div class="sc-t" style="margin-top:10px;grid-column:1/-1">Бумага · «${k.title}» (счёт W)${R.armed&&(rs.strategy==='wick'||rs.strategy==='auto')?' <span class="chip2 real">и реал</span>':''}<div class="muted">${WICK_IN(set)} ${WICK_OUT(set)} ${st.max_positions} × ${n(a.deposit||st.margin,0)} USDT, ${n(st.leverage,0)}x. Реал повторяет «Шпильки», если во вкладке «Реальная торговля» выбраны они или «Авто».</div>`+
+  $('accounts').insertAdjacentHTML('beforeend',`<div class="sc-t" style="margin-top:10px;grid-column:1/-1">Бумага · «${k.title}» (счёт W)${R.armed&&(rs.strategy==='wick'||rs.strategy==='auto')?' <span class="chip2 real">и реал</span>':''}<div class="muted">${WICK_IN(set)} ${WICK_OUT(set)} Депозит ${n(a.deposit||set.wick_deposit,0)} USDT, ${n(st.leverage,0)}x: на сделку ${NUM(set.wick_share_pct)} % депозита, в каскад (за ${set.wick_cascade_min} мин уже ${set.wick_cascade_n}+ других монет пробили уровень) ${NUM(set.wick_cascade_share_pct)} %, не больше свободного; до ${st.max_positions} сделок сразу. Реал повторяет «Шпильки», если во вкладке «Реальная торговля» выбраны они или «Авто».</div>`+
     `<div class="muted">${last?`Последние заявки: ${last}`:'Обвалов с заявками пока не было'} · монет под наблюдением ${k.coins}</div></div>`+
     `<div class="card sc${ACC(s)==='W'?' sel':''}" style="grid-column:1/-1" onclick="pickVer('W')" title="${st.max_positions} × ${n(st.margin,2)} USDT, плечо ${n(st.leverage,0)}x · комиссии ${n(all.fees)} USDT · фандинг ${n(all.funding,3)} USDT">
       <div class="sc-h"><b>Счёт W</b><span class="big ${cls(all.pnl)}">${all.pnl>0?'+':''}${n(all.pnl)} USDT</span></div>
@@ -288,7 +288,8 @@ function wickNote(s,id,exit){
     ['1. Опора','закрытие прошлой минуты','у каждой монеты из списка, обновляется каждую минуту'],
     ['2. Триггер',`цена упала на ${NUM(set.wick_trigger_pct)} % ниже опоры`,'по живой цене; одна заявка на монету в минуту, монеты с открытой сделкой W и после входа '+set.wick_cooldown_min+' мин — пропуск'],
     ['3. Вход',`лимитная покупка на ${NUM(set.wick_depth_pct)} % ниже опоры`,'живёт до конца минуты; исполняется, только если обвал прошьёт цену. Монеты, где Binance не даёт ставить так далеко (BTC, ETH, SOL…), пропускаются'],
-    ['Размер',`бумага W: ${set.wick_positions} × ${n(set.wick_deposit/set.wick_positions,0)} USDT, ${set.wick_leverage}x`,real+'. Аварийный стоп −'+NUM(set.wick_stop_pct)+' % требует плеча не выше 3x, иначе реал сделку пропустит'],
+    ['Размер',`бумага W: ${NUM(set.wick_share_pct)} % депозита, в каскад ${NUM(set.wick_cascade_share_pct)} % · ${set.wick_leverage}x`,`каскад — за ${set.wick_cascade_min} мин уже ${set.wick_cascade_n}+ других монет пробили уровень; реал: ваша сумма, в каскад ×${NUM(set.wick_cascade_share_pct/set.wick_share_pct)} (не больше свободного баланса)`],
+    ['Реал','',real+'. Аварийный стоп −'+NUM(set.wick_stop_pct)+' % требует плеча не выше 3x, иначе реал сделку пропустит'],
     ['История (год, тики Binance)','≈ 4–5 сделок в сутки, +0,85…+1,3 % на сделку','обе половины года в плюсе, все 36 соседних настроек в плюсе; плюс собирается в дни обвалов, в спокойные дни сделок почти нет'],
   ];
   el.innerHTML=`<h2>«${k.title}» · ${exit?'как выходит':'как входит'} <span class="muted">· правило, без ИИ</span></h2>`+P_T(rows);

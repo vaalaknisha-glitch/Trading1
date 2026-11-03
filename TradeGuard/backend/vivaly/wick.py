@@ -35,6 +35,7 @@ class Live:
         self.filled: dict[str, float] = store.get('wick_filled', {}) or {}    # coin -> time of the last fill (cooldown)
         self.recent = store.get('wick_recent', []) or []
         self.floors: dict[str, float] = {}                # coin -> Binance PERCENT_PRICE multiplierDown (feed.candidates)
+        self.hits: dict[str, float] = {}                  # coin -> last time its bid pierced its level (cascade count)
 
     def save(self):
         self.store.set('wick_recent', self.recent[-60:])
@@ -56,12 +57,14 @@ class Live:
         """A live bid of a coin of the list: a drop of wick_trigger_pct % below the reference -> the order to place
         (dict(symbol, ref, level, t, limit_s)), else None."""
         r = self.ref.get(sym)
-        if r is None or busy or not bid > 0:
+        if r is None or not bid > 0:
             return None
         t, ref = r
         if now - (t + 60) > 90:                          # the reference is stale (the stream lagged): no order
             return None
-        if bid > ref * (1 - self.settings.wick_trigger_pct / 100) or self.fired.get(sym) == t:
+        if bid <= self.level(ref) * 0.999:               # owner 3.11: the coin pierced its level (counted for the cascade)
+            self.hits[sym] = now
+        if busy or bid > ref * (1 - self.settings.wick_trigger_pct / 100) or self.fired.get(sym) == t:
             return None
         if sym in self.filled and now < self.filled[sym] + self.settings.wick_cooldown_min * 60:
             return None
@@ -72,7 +75,17 @@ class Live:
             self.note(sym, 'биржа не даёт поставить так далеко', floor=floor)
             return None
         # the order lives until the end of the minute after the reference (+2 s), at least 5 s
-        return dict(symbol=sym, ref=ref, level=level, t=t, trigger_bid=bid, limit_s=max(5.0, t + 120 + 2 - now))
+        n = self.cascade(sym, now)
+        s = self.settings
+        return dict(symbol=sym, ref=ref, level=level, t=t, trigger_bid=bid, limit_s=max(5.0, t + 120 + 2 - now),
+                    cascade=n, share_pct=s.wick_cascade_share_pct if n >= s.wick_cascade_n else s.wick_share_pct)
+
+    def cascade(self, sym, now):
+        """Owner 3.11: how many OTHER coins pierced their level in the last wick_cascade_min minutes."""
+        since = now - self.settings.wick_cascade_min * 60
+        for k in [k for k, v in self.hits.items() if v < since - 3600]:
+            del self.hits[k]
+        return sum(1 for k, v in self.hits.items() if k != sym and since <= v <= now)
 
     def fill(self, sym, when):
         self.filled[sym] = float(when)
@@ -84,5 +97,7 @@ class Live:
 
     def status(self):
         s = self.settings
+        now = time.time()
         return dict(title=TITLE, account=ACCOUNT, coins=len(self.ref), trigger_pct=s.wick_trigger_pct,
-                    depth_pct=s.wick_depth_pct, recent=self.recent[-20:])
+                    depth_pct=s.wick_depth_pct, recent=self.recent[-20:],
+                    cascade_now=sum(1 for v in self.hits.values() if v >= now - s.wick_cascade_min * 60))
