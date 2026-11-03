@@ -63,6 +63,36 @@ def test_only_a_dump_at_the_storm_start_after_another_dump_fires():
     assert live.minute('EUSDT', int(t5[-1]), t5, x5) is None
 
 
+
+def small_coin(start, close=93.0):
+    """Like dump_coin, but the storm minute closes only ~7 % below the hour before (a smaller fall)."""
+    t, x = dump_coin(start=start)
+    x[-1, C['close']], x[-1, C['high']], x[-1, C['low']] = close, 97.0, 75.0
+    return t, x
+
+
+def test_a_smaller_fall_enters_only_inside_a_cascade_and_starts_none():
+    """Owner 4.11 01:23 PC: inside a cascade a fall from cascade_small_drop_pct (5 %) at the storm start enters too."""
+    s = Settings()
+    assert s.cascade_small_drop_pct == 5.0
+    live = cascade.Live(Store(':memory:'), s)
+    t0, x0 = small_coin(START - 3600)
+    assert live.minute('ZUSDT', int(t0[-1]), t0, x0) is None        # a lone smaller fall: nothing, not even noted
+    assert not live.recent and not live.dumps
+    t, x = dump_coin()
+    assert live.minute('AUSDT', int(t[-1]), t, x) is None            # a big lone dump: noted, starts the cascade
+    t2, x2 = small_coin(START + 600)
+    g = live.minute('BUSDT', int(t2[-1]), t2, x2)
+    assert g and g['small'] and g['cascade'] == 1 and -9.56 < g['drop_pct'] <= -5
+    t3, x3 = small_coin(START + 900, close=96.0)                      # -4 %: not enough even in a cascade
+    assert live.minute('CUSDT', int(t3[-1]), t3, x3) is None
+    t4, x4 = dump_coin(start=START + 32 * 60)                        # A is 32 min back, B only a smaller fall: lone
+    assert live.minute('DUSDT', int(t4[-1]), t4, x4) is None
+    off = Settings(cascade_small_drop_pct=0)
+    live2 = cascade.Live(Store(':memory:'), off)
+    live2.minute('AUSDT', int(t[-1]), t, x)
+    assert live2.minute('BUSDT', int(t2[-1]), t2, x2) is None        # 0 = off
+
 def engine(s, store, paper, quotes, strategy='cascade', armed=False):
     entered = []
 

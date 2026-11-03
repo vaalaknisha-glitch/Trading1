@@ -15,6 +15,8 @@ Paper L (100 USDT, 10 trades of 10 %, 60 min): owner 4.11 00:54 PC chose 10x wit
 - Dump: the close of the minute is >= cascade_drop_pct % below the close 60 minutes earlier. Every dump is remembered.
 - Cascade: at least cascade_n OTHER coins dumped in the cascade_window_min minutes before this minute -> LONG at market
   right away. A lone dump is only noted.
+- Owner 4.11 01:23 PC: inside a cascade a smaller fall (from cascade_small_drop_pct %, below cascade_drop_pct) at the storm
+  start enters as well (small=True). It does not count as a dump for other coins. Year ticks: 805 trades, +2.7 % per trade.
 - Exit: stop cascade_stop_pct % (on the exchange), timer cascade_hold_min from the entry; no take, no trailing, no AI.
 Everything comes from minutes the bot already keeps (engine.Ring); no training, no model."""
 from __future__ import annotations
@@ -80,14 +82,17 @@ class Live:
             return None
         self.started[sym] = t
         drop = (c / c60 - 1) * 100
-        if drop > -s.cascade_drop_pct:
+        big = drop <= -s.cascade_drop_pct
+        if not big and not (s.cascade_small_drop_pct and drop <= -s.cascade_small_drop_pct):
             return None
         n = self.others(sym, t)
-        self.dumps.append((t, sym))
-        g = dict(symbol=sym, t=int(t), drop_pct=round(drop, 2), atr1m_pct=round(a, 3), cascade=n)
+        if big:
+            self.dumps.append((t, sym))
+        g = dict(symbol=sym, t=int(t), drop_pct=round(drop, 2), atr1m_pct=round(a, 3), cascade=n, small=not big)
         if n < s.cascade_n:
-            self.note(sym, 'одиночный обвал, без входа', drop_pct=g['drop_pct'])
-            self.save()
+            if big:
+                self.note(sym, 'одиночный обвал, без входа', drop_pct=g['drop_pct'])
+                self.save()
             return None
         return g
 
