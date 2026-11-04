@@ -492,6 +492,10 @@ class Settings(BaseModel):
     # cascade_small_drop_pct % enters too (it is not a dump itself: it does not start a cascade). Year ticks: 805 trades,
     # +2.7 % per trade (+2.5 % with the -8.5 % stop), 82 % in plus, 10/12 months, +1.1 % without the 4 best days. 0 = off.
     cascade_small_drop_pct: float = Field(5.0, ge=0)
+    # owner 4.11 PC: the rule also on every other USDT perpetual with a 24 h turnover from this (cascade_wide.py), not only
+    # on the list of 100 coins (turnover from 10 M): ticks, turnover from 2 M: 659 cascade trades a year +5.9 % vs 325
+    cascade_wide: bool = True
+    cascade_wide_min_turnover_usdt: float = Field(2e6, ge=0)
     cascade_window_min: int = Field(30, ge=1)         # other coins' dumps counted in the minutes before
     cascade_n: int = Field(1, ge=0)                   # at least x other coins
     cascade_cooldown_min: int = Field(240, ge=0)      # a coin's storm start counts once per x min
