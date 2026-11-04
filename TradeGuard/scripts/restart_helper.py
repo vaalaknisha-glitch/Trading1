@@ -16,7 +16,7 @@ Watchdog (owner's decision 15.10.2026), every 2 minutes; writes data/control/hea
   - per-second order book recorder (owner 1.11.2026): not running -> started; running -> its status.json must be
     fresh (rows written in the last 5 min, fresh books for 80 % of the coins), else a warning in health.json. A recorder
     with nothing written for 10 min ends itself, so the next check starts it again.
-  - full order book recorder (owner 3.11.2026, backend/vivaly/deep_book.py, 25 coins): the same way, «deep» in health.json.
+  - full order book recorder (owner 3.11.2026, backend/vivaly/deep_book.py, 4.11: 37 fixed + 13 dynamic coins): the same way, «deep» in health.json.
   - at most 3 automatic starts per service per hour.
   - free disk space < 30 GB -> log line.
   - once a day after 04:00 -> scripts/backup_project.py (zip without large databases, last 5 kept).
@@ -117,7 +117,8 @@ GIT_EVERY_S = 3600
 SERVICES: dict[str, tuple[Path, str, str]] = {  # name: (lock file held by the running bot, Windows task, module)
     # per-second order book of the bot's coins (owner 1.11.2026, research only): backend/vivaly/book_recorder.py
     "book": (ROOT / "data" / "vivaly" / "book" / "recorder.lock", "TradeGuard-Book-Recorder", "backend.vivaly.book_recorder"),
-    # full order book of 25 coins (owner 3.11.2026, research only: big resting orders): backend/vivaly/deep_book.py
+    # full order book (owner 3.11.2026, research only: big resting orders; 4.11: 50 coins ±15 %): backend/vivaly/deep_book.py
+    # 4.11: the lock and status.json stay on C even when the day files go to E:\VivaBook (data/vivaly/recordings.json)
     "deep": (ROOT / "data" / "vivaly" / "deep_book" / "recorder.lock", "TradeGuard-Deep-Book", "backend.vivaly.deep_book"),
 }
 # The Bybit flow recorder ("flow") was here; owner 30.10.2026 switched it off, 1.11.2026 removed it (the bot trades Binance).
@@ -135,7 +136,9 @@ def book_state(now: float | None = None, path: Path | None = None) -> str:
     except (OSError, ValueError):
         return "ВНИМАНИЕ: запись стакана запущена, но нет её отчёта status.json"
     if st.get("paused"):
-        return f"ВНИМАНИЕ: запись стакана на паузе, мало места на диске ({st.get('disk_free_gb')} ГБ)"
+        # 4.11: the reason comes from the recorder (missing recordings folder on E:, broken recordings.json, low disk)
+        why = st.get("paused_reason") or f"мало места на диске ({st.get('disk_free_gb')} ГБ)"
+        return f"ВНИМАНИЕ: запись стакана на паузе: {why}"
     age = now - float(st.get("t") or 0)
     if age > BOOK_STALE_S:
         return f"ВНИМАНИЕ: запись стакана не обновляла отчёт {age / 60:.0f} мин (зависла?)"

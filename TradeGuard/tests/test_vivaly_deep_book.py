@@ -42,7 +42,7 @@ def test_gap_resets_and_snapshot_older_than_events_waits():
 def test_row_keeps_biggest_levels_bands_and_trade_range():
     s = db.Sampler()
     b = s.book('XUSDT')
-    bids = [(100 - 0.1 * i, 1.0) for i in range(1, 40)] + [(98.0, 500.0), (95.0, 1000.0)]   # walls at -2 % and -5 %
+    bids = [(100 - 0.1 * i, 1.0) for i in range(1, 40)] + [(98.0, 500.0), (95.0, 1000.0), (80.0, 9999.0)]   # -2, -5, -20 %
     asks = [(100 + 0.1 * i, 1.0) for i in range(1, 40)] + [(101.5, 300.0)]
     b.on_snapshot(snap(1, bids, asks), 100.0)
     s.on_trade('XUSDT', dict(p='100.05', q='2', m=False))
@@ -50,13 +50,19 @@ def test_row_keeps_biggest_levels_bands_and_trade_range():
     s.on_trade('XUSDT', dict(p='100.00', q='1', m=False))
     r = s.row('XUSDT', 100.5)
     assert r['mid'] == pytest.approx(100.0)
-    assert r['bid_usdt'][0] == pytest.approx(98.0 * 500, rel=1e-5) and r['bid_bps'][0] == pytest.approx(-200, abs=0.1)
+    # 4.11 ±15 %: the -5 % wall is the biggest, the -20 % one is outside; within ±3 % (near_*) the -2 % wall leads
+    assert r['bid_usdt'][0] == pytest.approx(95.0 * 1000, rel=1e-5) and r['bid_bps'][0] == pytest.approx(-500, abs=0.1)
+    assert r['bid_usdt'][1] == pytest.approx(98.0 * 500, rel=1e-5)
+    assert not np.any(np.isclose(r['bid_bps'], -2000, atol=1))
+    assert r['near_bid_usdt'][0] == pytest.approx(98.0 * 500, rel=1e-5) and r['near_bid_bps'][0] == pytest.approx(-200, abs=0.1)
+    assert not np.any(np.isclose(r['near_bid_bps'], -500, atol=1))
     assert r['ask_usdt'][0] == pytest.approx(101.5 * 300, rel=1e-5) and r['ask_bps'][0] == pytest.approx(150, abs=0.1)
-    assert not np.any(np.isclose(r['bid_bps'], -500, atol=1))          # the -5 % wall is outside ±3 %
+    assert db.NB == 24 and db.BAND_EDGES[12] == 3.0 and db.BAND_EDGES[-1] == 15.0
     assert r['bid_band'][8] == pytest.approx(98.0 * 500 + 2 * 98, rel=1e-3)   # 2.00..2.25 % band: wall + 2 small levels
-    assert r['cover_bid_bps'] == pytest.approx(-500, abs=0.1)
+    assert r['bid_band'][14] == pytest.approx(95.0 * 1000, rel=1e-3)          # 5..6 % band
+    assert r['cover_bid_bps'] == pytest.approx(-2000, abs=0.1)
     assert (r['high'], r['low'], r['last'], r['trades']) == (pytest.approx(100.05), pytest.approx(99.9), pytest.approx(100.0), 3)
-    assert r['levels'] == len(b.bids) + len(b.asks) == 79      # 98.0 and 101.5 are both a small level and a wall
+    assert r['levels'] == len(b.bids) + len(b.asks) == 80      # 98.0 and 101.5 are both a small level and a wall
     r2 = s.row('XUSDT', 101.5)
     assert r2['trades'] == 0 and r2['high'] == pytest.approx(100.0)
     assert s.row('XUSDT', 100.0 + db.BOOK_STALE_S + 2) is None and s.row('YUSDT', 100.0) is None
@@ -65,21 +71,78 @@ def test_row_keeps_biggest_levels_bands_and_trade_range():
 def test_writer_file_reader_and_compress(tmp_path):
     s = db.Sampler()
     s.book('XUSDT').on_snapshot(snap(1, [(99, 1)], [(101, 1)]), 1_800_000_000.0)
-    w = db.Writer(out=tmp_path)
+    out = tmp_path / db.DATA_NAME
+    w = db.Writer(out)
     for k in range(3):
         w.add('XUSDT', s.row('XUSDT', 1_800_000_000.0 + k))
     assert w.flush(force=True) == 3
     day = db.day_of(1_800_000_000.0)
-    f = tmp_path / 'XUSDT' / f'{day}.f32'
-    assert len(db.read(f)) == 3 and db.DTYPE.itemsize < 600
-    assert db.compress_day(day, out=tmp_path) == 1 and len(db.read(f.with_suffix('.f32.gz'))) == 3
+    f = out / 'XUSDT' / f'{day}.f32'
+    assert len(db.read(f)) == 3 and db.DTYPE.itemsize < 800
+    assert db.compress_day(day, out=out) == 1 and len(db.read(f.with_suffix('.f32.gz'))) == 3
 
 
-def test_coin_list_fixed_at_first_start(tmp_path, monkeypatch):
-    monkeypatch.setattr(db, 'universe', lambda: ['XRPUSDT', 'AAAUSDT', 'BBBUSDT'])
-    path = tmp_path / 'coins.json'
-    got = db.coins(path)
-    assert got == ['BTCUSDT', 'ETHUSDT', 'XRPUSDT', 'SOLUSDT', 'AAAUSDT', 'BBBUSDT']
-    monkeypatch.setattr(db, 'universe', lambda: ['CCCUSDT'])
-    assert db.coins(path) == got and json.loads(path.read_text())['symbols'] == got
-    assert len(db.pick_coins([f'C{i}USDT' for i in range(100)])) == db.N_COINS
+def test_old_3pct_files_stay_readable(tmp_path):
+    """The 3–4.11 files in deep_book/ have the ±3 % layout."""
+    f = tmp_path / 'deep_book' / 'XUSDT' / '2026-11-03.f32'
+    f.parent.mkdir(parents=True)
+    rows = np.zeros(4, db.DTYPE_3)
+    rows['mid'] = 7.0
+    f.write_bytes(rows.tobytes())
+    got = db.read(f)
+    assert got.dtype == db.DTYPE_3 and len(got) == 4 and got['mid'][3] == 7.0
+
+
+def tick(s, c, q):
+    return dict(e='24hrMiniTicker', s=s, c=str(c), q=str(q))
+
+
+def test_fixed_pool_is_the_owners_37():
+    assert len(db.FIXED) == len(set(db.FIXED)) == 37 and db.N_DYNAMIC == 13
+    assert db.FIXED[:7] == ['BTCUSDT', 'ETHUSDT', 'XRPUSDT', 'ADAUSDT', 'LTCUSDT', 'TRXUSDT', 'XLMUSDT']
+    assert 'IOTAUSDT' not in db.FIXED
+
+
+def test_dynamic_slots_pick_events_and_hold_them_two_hours():
+    m = db.Movers(fixed=['BTCUSDT'], n=2, hold_s=7200)
+    t0 = 1_800_000_000.0 - 1_800_000_000.0 % 60
+    for k in range(31 * 60):                              # 31 minutes, a tick a second
+        t = t0 + k
+        wave = 1 + (0.02 if (k // 30) % 2 else -0.02)       # ±2 % swings inside every minute: «буря»
+        m.on_ticker([tick('STORMUSDT', 10 * wave, 1e8), tick('PUMPXUSDT', 1 + 0.1 * k / 1860, 1e8),
+                     tick('CALMUSDT', 5.0 + 0.001 * (k % 2), 1e8), tick('TINYUSDT', 10 * wave, 1e5),
+                     tick('BTCUSDT', 100 * wave, 1e10)], t)
+    now = t0 + 31 * 60
+    sc, why = m.score('STORMUSDT', now)
+    assert sc >= 1 and 'буря' in why
+    sc, why = m.score('PUMPXUSDT', now)
+    assert sc >= 1 and 'памп' in why
+    assert m.score('CALMUSDT', now)[0] < 1 and m.score('TINYUSDT', now)[0] == 0      # too small turnover
+    assert 'BTCUSDT' not in m.bars                         # fixed coins are never dynamic
+    assert set(m.pick(now)) == {'STORMUSDT', 'PUMPXUSDT'}
+    # an hour later both are calm, a new one fills nothing: the event coins keep their slots for 2 h
+    m.bars['STORMUSDT'] = {}
+    m.bars['PUMPXUSDT'] = {}
+    assert set(m.pick(now + 3600)) == {'STORMUSDT', 'PUMPXUSDT'}
+    assert m.pick(now + 7300) == []                     # 2 h later the slots are free again
+
+
+def test_dynamic_slots_survive_a_restart(tmp_path):
+    m = db.Movers(fixed=[], n=13)
+    m.held, m.why, m.slots = {'AUSDT': 1000.0, 'BUSDT': 50.0}, {'AUSDT': 'буря'}, ['AUSDT', 'BUSDT']
+    p = tmp_path / 'dynamic.json'
+    m.save(p)
+    m2 = db.Movers(fixed=[], n=13, hold_s=7200)
+    m2.load(p, 1000.0 + 7000)
+    assert m2.slots == ['AUSDT'] and m2.why == {'AUSDT': 'буря'}      # BUSDT's event is older than 2 h
+
+
+def test_recorder_connections_fixed_then_dynamic(monkeypatch, tmp_path):
+    monkeypatch.setattr(db, 'OUT', tmp_path / 'deep_book')
+    monkeypatch.setattr(db, 'data_root', lambda: tmp_path / 'E')
+    rec = db.Recorder()
+    rec.fixed = list(db.FIXED)
+    rec.movers.slots = ['AUSDT', 'BTCUSDT', 'CUSDT']
+    assert rec.parts() == 4 and len(rec.group(0)) == 13 and len(rec.group(2)) == 11
+    assert rec.group(3) == ['AUSDT', 'CUSDT'] and rec.symbols[-2:] == ['AUSDT', 'CUSDT'] and len(rec.symbols) == 39
+    assert rec.data == tmp_path / 'E' / db.DATA_NAME and rec.disk_low()           # E folder missing: paused

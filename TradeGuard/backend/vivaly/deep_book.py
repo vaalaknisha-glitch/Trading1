@@ -10,15 +10,25 @@ U <= lastUpdateId <= u, every next event's pu must equal the previous u — othe
 Levels the snapshot did not reach appear only when they change, so each row also says how far the snapshot reached
 (`cover_bid_bps`, `cover_ask_bps`): walls beyond it are not reliable.
 
-Coins: BTC, ETH, XRP, SOL and the first coins of the bot's list (universe.json, highest score first) up to N_COINS. The
-list is fixed at the first start in `coins.json` (a week of the same coins); delete the file to pick again.
+Coins (owner 4.11.2026, «пул 50 монет, ±15 %»): FIXED (his 7 + the 30 most traded Binance futures of October 2026) plus
+N_DYNAMIC slots picked every DYNAMIC_EVERY_S among all other USDT perps from the `!miniTicker@arr` stream (one message a
+second with every coin's price and 24 h volume): «буря» (1-minute ATR(14) >= 1.234 % of the price), памп/каскад (price
+moved >= MOVE_PCT in 30 min), volume spike (last 10 minutes >= VOL_X times the 24 h average pace). A coin with an event keeps
+its slot DYNAMIC_HOLD_S after its last event (the reversal is recorded too); free slots go to the most active coins below
+the thresholds. Held slots survive a restart (`dynamic.json`). Fixed coins Binance does not list are skipped (log).
 
-Once a second one row per coin into `data/vivaly/deep_book/<COIN>/<UTC day>.f32` (DTYPE below):
-mid; how far the snapshot reached on each side; the TOP biggest bid and ask levels within ±BAND_PCT of the mid (distance
-in basis points and size in USDT, biggest first); the USDT resting in each STEP_PCT band out to BAND_PCT per side; market
-buys/sells in USDT, trade count, last/high/low trade price of the second; book age and number of levels known.
-~0.5 KB a row: ~1 GB a day raw for 25 coins, yesterday's files are gzipped at day change. Reader: `read(path)`.
-Stops writing below DISK_MIN_GB free; ends itself after STALL_EXIT_S without a row (the watchdog starts it again).
+Once a second one row per coin into `<recordings dir>/deep_book_15/<COIN>/<UTC day>.f32` (DTYPE below; the folder comes
+from recordings.json, see book_recorder.py; without it `data/vivaly/deep_book_15/`):
+mid; how far the snapshot reached on each side; the TOP biggest bid and ask levels within ±BAND_PCT of the mid and the
+TOP_NEAR biggest within ±NEAR_PCT (distance in basis points and size in USDT, biggest first); the USDT resting in each band
+of BAND_EDGES per side (0.25 % steps to 3 %, then 1 % steps to 15 %); market buys/sells in USDT, trade count, last/high/low
+trade price of the second; book age and number of levels known. The REST snapshot holds 1000 levels: on BTC/ETH that is a
+fraction of a percent, so far levels there show up only when they change (cover_*). ~0.7 KB a row: ~3 GB a day raw for 50
+coins, yesterday's files are gzipped at day change. Reader: `read(path)`; the old ±3 % files of 3–4.11 (folder `deep_book`,
+25 coins) are read with DTYPE_3.
+Lock, status.json, recorder.log and dynamic.json stay in `data/vivaly/deep_book/` on C.
+Stops writing below DISK_MIN_GB free or when the recordings folder is missing; ends itself after STALL_EXIT_S without a
+row (the watchdog starts it again).
 Nothing in the trading bot reads these files.
 """
 import asyncio
@@ -32,21 +42,43 @@ import urllib.request
 from pathlib import Path
 import numpy as np
 from .config import HOME
-from .book_recorder import Lock, WS_URLS, FIRST_URL, day_of, universe
+from .book_recorder import Lock, WS_URLS, FIRST_URL, day_of, data_root, storage_problem, free_gb
 
-OUT = HOME / 'deep_book'
-FIXED = ['BTCUSDT', 'ETHUSDT', 'XRPUSDT', 'SOLUSDT']
-N_COINS = 25
-TOP = 20                 # biggest levels kept per side
-BAND_PCT = 3.0           # only levels within ±3 % of the mid count
-STEP_PCT = 0.25          # band sums every 0.25 %
-NB = int(round(BAND_PCT / STEP_PCT))
+OUT = HOME / 'deep_book'         # lock, status.json, recorder.log, dynamic.json (always on C)
+DATA_NAME = 'deep_book_15'       # 4.11: the ±15 % rows (another layout than the ±3 % files in deep_book/)
+# owner 4.11: his 7, then the 30 most traded Binance USDT-M perps of October 2026
+FIXED = ['BTCUSDT', 'ETHUSDT', 'XRPUSDT', 'ADAUSDT', 'LTCUSDT', 'TRXUSDT', 'XLMUSDT',
+         'ZECUSDT', 'SOLUSDT', 'NEARUSDT', 'HYPEUSDT', 'BNBUSDT', 'DOGEUSDT', '1000PEPEUSDT', 'WLDUSDT', 'ENAUSDT',
+         'SUIUSDT', 'PUMPUSDT', 'UNIUSDT', 'STRKUSDT', 'AVAXUSDT', 'FILUSDT', 'LINKUSDT', 'TAOUSDT', 'AAVEUSDT',
+         'TIAUSDT', 'ONDOUSDT', 'ARBUSDT', 'INJUSDT', 'BCHUSDT', 'TRUMPUSDT', 'DOTUSDT', 'XMRUSDT', 'FETUSDT',
+         'PENGUUSDT', 'APTUSDT', 'OPUSDT']
+N_DYNAMIC = 13
+DYNAMIC_EVERY_S = 600
+DYNAMIC_HOLD_S = 2 * 3600
+STORM_ATR_PCT = 1.234    # «Шорт буря»: 1-minute ATR(14) >= 1.234 % of the price
+MOVE_PCT = 5.0           # памп / каскад: price moved this much in 30 minutes
+VOL_X = 4.0              # volume spike: last 10 minutes >= 4x the 24 h average pace
+DYNAMIC_MIN_QUOTE = 5e6  # 24 h turnover below this (USDT) is not picked
+TOP = 20                 # biggest levels kept per side within BAND_PCT
+TOP_NEAR = 10            # and within NEAR_PCT
+BAND_PCT = 15.0          # only levels within ±15 % of the mid count
+NEAR_PCT = 3.0
+BAND_EDGES = np.array([k * 0.25 for k in range(13)] + [float(k) for k in range(4, 16)])   # 0, 0.25 … 3, 4 … 15 %
+NB = len(BAND_EDGES) - 1
 KEEP_PCT = 20.0          # levels further than this are forgotten (memory)
 DTYPE = np.dtype([('t', '<f8'), ('mid', '<f8'), ('cover_bid_bps', '<f4'), ('cover_ask_bps', '<f4'),
                   ('bid_bps', '<f4', TOP), ('bid_usdt', '<f4', TOP), ('ask_bps', '<f4', TOP), ('ask_usdt', '<f4', TOP),
+                  ('near_bid_bps', '<f4', TOP_NEAR), ('near_bid_usdt', '<f4', TOP_NEAR),
+                  ('near_ask_bps', '<f4', TOP_NEAR), ('near_ask_usdt', '<f4', TOP_NEAR),
                   ('bid_band', '<f4', NB), ('ask_band', '<f4', NB),
                   ('buy_usdt', '<f4'), ('sell_usdt', '<f4'), ('trades', '<f4'),
                   ('last', '<f8'), ('high', '<f8'), ('low', '<f8'), ('book_age_ms', '<f4'), ('levels', '<f4')])
+# the 3–4.11 files (folder deep_book/, ±3 %, 0.25 % bands, no near_*): kept readable
+DTYPE_3 = np.dtype([('t', '<f8'), ('mid', '<f8'), ('cover_bid_bps', '<f4'), ('cover_ask_bps', '<f4'),
+                    ('bid_bps', '<f4', TOP), ('bid_usdt', '<f4', TOP), ('ask_bps', '<f4', TOP), ('ask_usdt', '<f4', TOP),
+                    ('bid_band', '<f4', 12), ('ask_band', '<f4', 12),
+                    ('buy_usdt', '<f4'), ('sell_usdt', '<f4'), ('trades', '<f4'),
+                    ('last', '<f8'), ('high', '<f8'), ('low', '<f8'), ('book_age_ms', '<f4'), ('levels', '<f4')])
 REST = 'https://fapi.binance.com/fapi/v1/depth?symbol={}&limit=1000'
 SNAPSHOT_GAP_S = 1.5     # weight 20 each: at most ~800 weight a minute of the 2400 limit
 STREAMS_PER_CONNECTION = 13
@@ -58,36 +90,101 @@ STALL_EXIT_S = 600
 
 
 def read(path):
-    """Rows of one coin-day file (plain or gzipped) as a numpy structured array of DTYPE."""
+    """Rows of one coin-day file (plain or gzipped) as a numpy structured array: DTYPE, or DTYPE_3 for the old ±3 % files."""
     import gzip
     path = Path(path)
+    dtype = DTYPE if DATA_NAME in path.parts else DTYPE_3
     raw = gzip.open(path, 'rb').read() if path.suffix == '.gz' else path.read_bytes()
-    return np.frombuffer(raw[:len(raw) - len(raw) % DTYPE.itemsize], dtype=DTYPE)
+    return np.frombuffer(raw[:len(raw) - len(raw) % dtype.itemsize], dtype=dtype)
 
 
-def pick_coins(listed, n=N_COINS):
-    """FIXED first, then the bot's list in its order, n in all."""
-    out = [s for s in FIXED]
-    out += [s for s in listed if s not in out]
-    return out[:n]
+def data_dir(root=None):
+    """Where the ±15 % day files are (research reads them here): `<recordings dir>/deep_book_15`, else data/vivaly/."""
+    return (root or data_root() or HOME) / DATA_NAME
 
 
-def coins(path=None):
-    """The fixed coin list: coins.json if it is there, else picked now from universe.json and saved."""
-    path = path or OUT / 'coins.json'
-    try:
-        got = json.loads(path.read_text(encoding='utf8')).get('symbols')
-        if got:
-            return list(got)
-    except (OSError, ValueError):
-        pass
-    listed = universe()
-    if not listed:
-        return []
-    got = pick_coins(listed)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(dict(symbols=got, t=time.time())), encoding='utf8')
-    return got
+class Movers:
+    """1-minute prices and 24 h turnover of every USDT perp from `!miniTicker@arr`, and the dynamic slots picked from them."""
+    def __init__(self, fixed=FIXED, n=N_DYNAMIC, hold_s=DYNAMIC_HOLD_S):
+        self.fixed, self.n, self.hold_s = set(fixed), n, hold_s
+        self.bars = {}      # symbol -> {minute: [high, low, close]}
+        self.quote = {}     # symbol -> [(t, 24 h quote volume)], the last ~15 min
+        self.held = {}      # symbol -> time of its last event
+        self.slots, self.why = [], {}
+
+    def on_ticker(self, data, now):
+        for d in data if isinstance(data, list) else [data]:
+            s = d.get('s', '')
+            if not s.endswith('USDT') or s in self.fixed:
+                continue
+            c, q = float(d['c']), float(d.get('q') or 0)
+            m = int(now // 60)
+            bars = self.bars.setdefault(s, {})
+            b = bars.get(m)
+            if b is None:
+                bars[m] = [c, c, c]
+                for old in [k for k in bars if k < m - 40]:
+                    del bars[old]
+            else:
+                b[0], b[1], b[2] = max(b[0], c), min(b[1], c), c
+            qs = self.quote.setdefault(s, [])
+            if not qs or now - qs[-1][0] >= 10:
+                qs.append((now, q))
+                while qs and now - qs[0][0] > 900:
+                    qs.pop(0)
+
+    def score(self, s, now):
+        """(score, reason): score >= 1 is an event (storm / move / volume), below 1 only how active the coin is."""
+        bars = self.bars.get(s) or {}
+        m = int(now // 60)
+        done = [bars[k] for k in range(m - 30, m) if k in bars]          # closed minutes of the last half hour
+        if len(done) < 15:
+            return 0.0, ''
+        last14 = done[-14:]
+        atr = 100 * float(np.mean([(h - l) / c for h, l, c in last14 if c > 0]))
+        move = 100 * (done[-1][2] / done[0][2] - 1) if done[0][2] > 0 else 0.0
+        vol = 0.0
+        qs = self.quote.get(s) or []
+        old = [q for t, q in qs if now - t >= 540]
+        if old and qs[-1][1] >= DYNAMIC_MIN_QUOTE:
+            pace = qs[-1][1] / 144                                        # an average 10 minutes of the last 24 h
+            vol = (qs[-1][1] - old[-1] + pace) / pace if pace > 0 else 0.0  # Δ24 h = last 10 min − same 10 min a day ago
+        if qs and qs[-1][1] < DYNAMIC_MIN_QUOTE:
+            return 0.0, ''
+        parts = [(atr / STORM_ATR_PCT, f'буря ATR {atr:.2f} %'), (abs(move) / MOVE_PCT, f'{"памп" if move > 0 else "каскад"} {move:+.1f} % за 30 мин'),
+                 (vol / VOL_X, f'объём x{vol:.1f}')]
+        return max(parts)
+
+    def pick(self, now):
+        """The slots for the next DYNAMIC_EVERY_S: coins with an event in the last hold_s (latest first), then the most active."""
+        scored = {s: self.score(s, now) for s in list(self.bars)}
+        for s, (sc, why) in scored.items():
+            if sc >= 1:
+                self.held[s] = now
+                self.why[s] = why
+        self.held = {s: t for s, t in self.held.items() if now - t <= self.hold_s and s not in self.fixed}
+        slots = sorted(self.held, key=lambda s: -self.held[s])[:self.n]
+        rest = sorted((s for s in scored if s not in slots and scored[s][0] > 0), key=lambda s: -scored[s][0])
+        for s in rest[:self.n - len(slots)]:
+            self.why[s] = scored[s][1] + ' (без события)'
+            slots.append(s)
+        self.slots = slots
+        return slots
+
+    def save(self, path):
+        try:
+            path.write_text(json.dumps(dict(held=self.held, why=self.why, slots=self.slots, t=time.time())), encoding='utf8')
+        except OSError:
+            pass
+
+    def load(self, path, now):
+        try:
+            got = json.loads(path.read_text(encoding='utf8'))
+        except (OSError, ValueError):
+            return
+        self.held = {s: float(t) for s, t in (got.get('held') or {}).items() if now - float(t) <= self.hold_s and s not in self.fixed}
+        self.why = {s: w for s, w in (got.get('why') or {}).items() if s in self.held}
+        self.slots = sorted(self.held, key=lambda s: -self.held[s])[:self.n]
 
 
 class Book:
@@ -159,26 +256,35 @@ class Book:
         self.asks = {p: q for p, q in self.asks.items() if p <= hi}
 
 
+def biggest(p, u, mid, n):
+    """(bps[n], usdt[n]) of the n biggest levels, biggest first, NaN where there are fewer."""
+    bps = np.full(n, np.nan, np.float32)
+    usdt = np.full(n, np.nan, np.float32)
+    if len(u):
+        k = min(n, len(u))
+        idx = np.argpartition(-u, k - 1)[:k]
+        idx = idx[np.argsort(-u[idx])]
+        bps[:k] = (p[idx] / mid - 1) * 1e4
+        usdt[:k] = u[idx]
+    return bps, usdt
+
+
 def side_stats(levels, mid, sign):
-    """(bps[TOP], usdt[TOP]) of the biggest levels within the band, biggest first, and band sums[NB]."""
-    bps = np.full(TOP, np.nan, np.float32)
-    usdt = np.full(TOP, np.nan, np.float32)
+    """(bps[TOP], usdt[TOP]) of the biggest levels within ±BAND_PCT, (bps[TOP_NEAR], usdt[TOP_NEAR]) within ±NEAR_PCT,
+    and the band sums[NB] (BAND_EDGES)."""
     band = np.zeros(NB, np.float32)
     if not levels:
-        return bps, usdt, band
+        return biggest([], [], mid, TOP) + biggest([], [], mid, TOP_NEAR) + (band,)
     p = np.fromiter(levels.keys(), float, len(levels))
     q = np.fromiter(levels.values(), float, len(levels))
     dist = sign * (p / mid - 1) * 100            # % away from the mid, >= 0 on the right side
     m = (dist >= 0) & (dist < BAND_PCT)
     p, u, dist = p[m], p[m] * q[m], dist[m]
+    near = dist < NEAR_PCT
     if len(u):
-        k = min(TOP, len(u))
-        idx = np.argpartition(-u, k - 1)[:k]
-        idx = idx[np.argsort(-u[idx])]
-        bps[:k] = (p[idx] / mid - 1) * 1e4
-        usdt[:k] = u[idx]
-        band = np.bincount(np.minimum((dist / STEP_PCT).astype(int), NB - 1), weights=u, minlength=NB).astype(np.float32)
-    return bps, usdt, band
+        idx = np.clip(np.searchsorted(BAND_EDGES, dist, side='right') - 1, 0, NB - 1)
+        band = np.bincount(idx, weights=u, minlength=NB).astype(np.float32)
+    return biggest(p, u, mid, TOP) + biggest(p[near], u[near], mid, TOP_NEAR) + (band,)
 
 
 class Sampler:
@@ -224,8 +330,8 @@ class Sampler:
         r['t'], r['mid'] = t, mid
         r['cover_bid_bps'] = (b.cover_bid / mid - 1) * 1e4 if b.cover_bid else np.nan
         r['cover_ask_bps'] = (b.cover_ask / mid - 1) * 1e4 if b.cover_ask else np.nan
-        r['bid_bps'], r['bid_usdt'], r['bid_band'] = side_stats(b.bids, mid, -1)
-        r['ask_bps'], r['ask_usdt'], r['ask_band'] = side_stats(b.asks, mid, 1)
+        r['bid_bps'], r['bid_usdt'], r['near_bid_bps'], r['near_bid_usdt'], r['bid_band'] = side_stats(b.bids, mid, -1)
+        r['ask_bps'], r['ask_usdt'], r['near_ask_bps'], r['near_ask_usdt'], r['ask_band'] = side_stats(b.asks, mid, 1)
         if flow:
             r['buy_usdt'], r['sell_usdt'], r['trades'] = flow[0], flow[1], flow[2]
             r['last'], r['high'], r['low'] = flow[3], flow[4], flow[5]
@@ -254,7 +360,7 @@ def whole_rows(path, log=None):
 def compress_day(day, out=None, log=None):
     """Gzips every coin file of `day`; a file is replaced only after its .gz is complete, an old .gz is never overwritten."""
     import gzip
-    out = out or OUT
+    out = out or data_dir()
     n = 0
     for f in sorted(out.glob(f'*/{day}.f32')):
         gz, k = f.with_suffix('.f32.gz'), 2
@@ -273,7 +379,7 @@ def compress_day(day, out=None, log=None):
 
 
 class Writer:
-    def __init__(self, out=OUT, log=None):
+    def __init__(self, out, log=None):
         self.out, self.buffer, self.last_flush, self.written = out, {}, time.time(), 0
         self.log, self.checked = log, set()
 
@@ -305,17 +411,37 @@ def fetch_snapshot(symbol):
         return json.loads(r.read().decode())
 
 
+def listed_perps():
+    """USDT-M perpetuals Binance trades now (exchangeInfo, weight 1); None when it cannot be asked."""
+    req = urllib.request.Request('https://fapi.binance.com/fapi/v1/exchangeInfo', headers={'User-Agent': 'vivaly-deep-book'})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            info = json.loads(r.read().decode())
+        return {x['symbol'] for x in info.get('symbols', [])
+                if x.get('status') == 'TRADING' and x.get('contractType') == 'PERPETUAL'}
+    except Exception:
+        return None
+
+
 class Recorder:
     def __init__(self):
         OUT.mkdir(parents=True, exist_ok=True)
         self.logf = OUT / 'recorder.log'
-        self.sampler, self.writer = Sampler(), Writer(log=self.log)
-        self.symbols = []
+        self.root = data_root()                     # read once: a new place needs a restart (the watchdog does it)
+        self.data = data_dir(self.root) if self.root is not None else None
+        self.sampler, self.writer = Sampler(), Writer(self.data or OUT / DATA_NAME, log=self.log)
+        self.fixed, self.movers = [], Movers()
+        self.movers.load(OUT / 'dynamic.json', time.time())
         self.last_t, self.progress_at = 0.0, time.time()
-        self.ws_state, self.errors = {}, {}
-        self.started, self.paused = time.time(), None
+        self.ws_state, self.errors, self.changed = {}, {}, {}
+        self.started, self.paused, self.pause_reason = time.time(), None, None
         self.day = day_of(time.time())
         self.snapshots = 0
+        self.listed = None
+
+    @property
+    def symbols(self):
+        return self.fixed + [s for s in self.movers.slots if s not in self.fixed]
 
     def log(self, text):
         try:
@@ -324,37 +450,55 @@ class Recorder:
         except OSError:
             pass
 
+    def parts(self):
+        """Connections per kind: the fixed coins in groups of STREAMS_PER_CONNECTION, then one for the dynamic slots."""
+        return -(-len(self.fixed) // STREAMS_PER_CONNECTION) + 1
+
+    def group(self, part):
+        fixed_parts = self.parts() - 1
+        if part < fixed_parts:
+            return self.fixed[part * STREAMS_PER_CONNECTION:(part + 1) * STREAMS_PER_CONNECTION]
+        return [s for s in self.movers.slots if s not in self.fixed][:STREAMS_PER_CONNECTION]
+
     def streams(self, kind, part):
-        chunk = self.symbols[part * STREAMS_PER_CONNECTION:(part + 1) * STREAMS_PER_CONNECTION]
         suffix = '@depth@500ms' if kind == 'depth' else '@aggTrade'
-        return [s.lower() + suffix for s in chunk]
+        return [s.lower() + suffix for s in self.group(part)]
+
+    async def connect(self, name, url, on_data):
+        """One websocket until it fails or `changed[name]` is set (then returns True)."""
+        import websockets
+        self.ws_state[name] = 'CONNECTING'
+        self.changed[name].clear()
+        async with websockets.connect(url, ping_interval=20, ping_timeout=20, max_queue=8192, max_size=2 ** 22) as ws:
+            self.ws_state[name] = 'LIVE'
+            self.log(f'{name}: {url[:60]}… ')
+            while not self.changed[name].is_set():
+                payload = json.loads(await asyncio.wait_for(ws.recv(), timeout=30))
+                data = payload.get('data')
+                if not data:
+                    if 'error' in payload:
+                        self.errors[name + '.reply'] = str(payload)[:200]
+                        self.log(f'{name}: reply {str(payload)[:200]}')
+                    continue
+                on_data(data)
+        return True
 
     async def stream(self, kind, part):
-        import websockets
         name = f'{kind}{part}'
+        self.changed[name] = asyncio.Event()
         failures = 0
         while True:
-            want = self.streams(kind, part)
-            if not want:
+            group = self.group(part)
+            if not group:
                 self.ws_state[name] = 'IDLE'
-                return
-            url = WS_URLS[(FIRST_URL.get(kind, 0) + failures // 2) % len(WS_URLS)] + '?streams=' + '/'.join(want)
+                await self.changed[name].wait()
+                self.changed[name].clear()
+                continue
+            url = WS_URLS[(FIRST_URL.get(kind, 0) + failures // 2) % len(WS_URLS)] + '?streams=' + '/'.join(self.streams(kind, part))
             try:
-                self.ws_state[name] = 'CONNECTING'
-                async with websockets.connect(url, ping_interval=20, ping_timeout=20, max_queue=8192,
-                                              max_size=2 ** 22) as ws:
-                    self.ws_state[name] = 'LIVE'
-                    self.log(f'{name}: {url[:60]}… {len(want)} streams')
-                    while True:
-                        payload = json.loads(await asyncio.wait_for(ws.recv(), timeout=30))
-                        data = payload.get('data')
-                        if not data:
-                            if 'error' in payload:
-                                self.errors[name + '.reply'] = str(payload)[:200]
-                                self.log(f'{name}: reply {str(payload)[:200]}')
-                            continue
-                        failures = 0
-                        self.handle(data)
+                await self.connect(name, url, self.handle)
+                failures = 0
+                self.log(f'{name}: coins changed, reconnecting')
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
@@ -362,10 +506,53 @@ class Recorder:
                 self.errors[name] = f'{type(exc).__name__}: {str(exc)[:160]}'
                 self.ws_state[name] = 'DOWN'
                 self.log(f'{name}: {self.errors[name]}')
-                if kind == 'depth':                  # events were lost: these books must be synced again
-                    for s in self.symbols[part * STREAMS_PER_CONNECTION:(part + 1) * STREAMS_PER_CONNECTION]:
-                        self.sampler.book(s).reset()
                 await asyncio.sleep(min(60, 2 ** min(failures, 6)))
+            if kind == 'depth':                      # events were lost (or the coins changed): sync these books again
+                for s in group:
+                    if s in self.sampler.books:
+                        self.sampler.books[s].reset()
+
+    async def ticker_stream(self):
+        """`!miniTicker@arr`: every coin's price once a second, for picking the dynamic slots."""
+        name = 'movers'
+        self.changed[name] = asyncio.Event()
+        failures = 0
+        while True:
+            url = WS_URLS[(FIRST_URL['trades'] + failures // 2) % len(WS_URLS)] + '?streams=!miniTicker@arr'
+            try:
+                await self.connect(name, url, lambda d: self.movers.on_ticker(d, time.time()))
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                failures += 1
+                self.errors[name] = f'{type(exc).__name__}: {str(exc)[:160]}'
+                self.ws_state[name] = 'DOWN'
+                self.log(f'{name}: {self.errors[name]}')
+                await asyncio.sleep(min(60, 2 ** min(failures, 6)))
+
+    async def dynamic_loop(self):
+        """Every DYNAMIC_EVERY_S: new dynamic slots; their connections reconnect only when the coins really changed."""
+        await asyncio.sleep(60)
+        while True:
+            before = list(self.movers.slots)
+            slots = self.movers.pick(time.time())
+            if self.listed:
+                self.movers.slots = slots = [s for s in slots if s in self.listed]
+            self.movers.save(OUT / 'dynamic.json')
+            if set(slots) != set(before):
+                gone = [s for s in before if s not in slots]
+                self.log(f'dynamic: {", ".join(f"{s} ({self.movers.why.get(s, "")})" for s in slots)}; out: {", ".join(gone) or "-"}')
+                for s in gone:
+                    self.sampler.books.pop(s, None)
+                    self.sampler.flow.pop(s, None)
+                    if s in self.sampler.need:
+                        self.sampler.need.remove(s)
+                last = self.parts() - 1
+                for kind in ('depth', 'trades'):
+                    ev = self.changed.get(f'{kind}{last}')
+                    if ev:
+                        ev.set()
+            await asyncio.sleep(DYNAMIC_EVERY_S)
 
     def handle(self, data):
         kind, symbol = data.get('e'), data.get('s')
@@ -381,7 +568,8 @@ class Recorder:
         while True:
             await asyncio.sleep(SNAPSHOT_GAP_S)
             need = self.sampler.need
-            while need and self.sampler.book(need[0]).synced:
+            wanted = set(self.symbols)
+            while need and (self.sampler.book(need[0]).synced or need[0] not in wanted):
                 need.pop(0)
             if not need:
                 continue
@@ -412,13 +600,20 @@ class Recorder:
             self.last_t = t
             if self.disk_low():
                 self.sampler.flow.clear()
+                self.writer.buffer.clear()
                 continue
             for s in self.symbols:
                 r = self.sampler.row(s, t)
                 if r is not None:
                     self.writer.add(s, r)
-            if self.writer.flush():
-                self.progress_at = time.time()
+            try:
+                if self.writer.flush():
+                    self.progress_at = time.time()
+            except OSError as exc:                 # the drive went away in the middle of a write: pause, keep running
+                self.writer.buffer.clear()
+                self.errors['write'] = f'{type(exc).__name__}: {str(exc)[:160]}'
+                self.log(f'write: {self.errors["write"]}')
+                continue
             n += 1
             if n % 60 == 0:
                 for b in self.sampler.books.values():
@@ -427,8 +622,11 @@ class Recorder:
             day = day_of(t)
             if day != self.day:
                 old, self.day = self.day, day
-                self.writer.flush(force=True)
-                threading.Thread(target=lambda: self.log(f'compressed {old}: {compress_day(old, log=self.log)} files'),
+                try:
+                    self.writer.flush(force=True)
+                except OSError:
+                    self.writer.buffer.clear()
+                threading.Thread(target=lambda: self.log(f'compressed {old}: {compress_day(old, self.writer.out, self.log)} files'),
                                  daemon=True).start()
 
     def stall_guard(self):
@@ -443,15 +641,16 @@ class Recorder:
                 os._exit(3)
 
     def disk_low(self):
-        free = shutil.disk_usage(OUT).free / 1e9
-        low = free < DISK_MIN_GB
-        if low and not self.paused:
+        """True while nothing can be written: too little free space, or the recordings folder is not there (4.11)."""
+        why = storage_problem(self.root, DISK_MIN_GB)
+        if why and not self.paused:
             self.paused = time.time()
-            self.log(f'paused: {free:.0f} GB free on disk (< {DISK_MIN_GB})')
-        elif not low and self.paused:
+            self.log(f'paused: {why}')
+        elif not why and self.paused:
             self.paused = None
-            self.log('resumed: disk ok')
-        return low
+            self.log('resumed: storage ok')
+        self.pause_reason = why
+        return bool(why)
 
     async def status_loop(self):
         last = dict(self.sampler.counts)
@@ -461,12 +660,15 @@ class Recorder:
             rate = {k: round((c[k] - last[k]) / STATUS_EVERY_S, 1) for k in c}
             last = c
             now = time.time()
-            fresh = sum(1 for s in self.symbols if (b := self.sampler.books.get(s)) and b.synced and now - b.got <= BOOK_STALE_S)
-            status = dict(t=now, started=self.started, pid=os.getpid(), coins=len(self.symbols), fresh_books=fresh,
-                          last_write=self.progress_at, per_second=rate, totals=c, snapshots=self.snapshots,
-                          waiting_sync=list(self.sampler.need), written=self.writer.written, ws=dict(self.ws_state),
-                          errors=dict(self.errors), paused=self.paused, day=self.day,
-                          disk_free_gb=round(shutil.disk_usage(OUT).free / 1e9, 1))
+            syms = self.symbols
+            fresh = sum(1 for s in syms if (b := self.sampler.books.get(s)) and b.synced and now - b.got <= BOOK_STALE_S)
+            status = dict(t=now, started=self.started, pid=os.getpid(), coins=len(syms), fixed=len(self.fixed),
+                          dynamic={s: self.movers.why.get(s, '') for s in syms if s not in self.fixed},
+                          fresh_books=fresh, last_write=self.progress_at, per_second=rate, totals=c,
+                          snapshots=self.snapshots, waiting_sync=list(self.sampler.need), written=self.writer.written,
+                          ws=dict(self.ws_state), errors=dict(self.errors), paused=self.paused,
+                          paused_reason=self.pause_reason, day=self.day,
+                          data_dir=str(self.data) if self.data else None, disk_free_gb=free_gb(self.root))
             tmp = OUT / 'status.tmp'
             try:
                 tmp.write_text(json.dumps(status), encoding='utf8')
@@ -475,21 +677,23 @@ class Recorder:
                 pass
 
     async def run(self):
-        while not self.symbols:
-            self.symbols = coins()
-            if not self.symbols:
-                self.log('no coin list yet (universe.json), waiting')
-                self.progress_at = time.time()
-                await asyncio.sleep(60)
-        parts = -(-len(self.symbols) // STREAMS_PER_CONNECTION)
-        tasks = [self.stream(kind, part) for kind in ('depth', 'trades') for part in range(parts)]
-        self.log(f'start: {len(self.symbols)} coins {",".join(self.symbols)}, {len(tasks)} connections')
+        self.listed = await asyncio.to_thread(listed_perps)
+        self.fixed = [s for s in FIXED if self.listed is None or s in self.listed]
+        skipped = [s for s in FIXED if s not in self.fixed]
+        if skipped:
+            self.log(f'not listed on Binance futures, skipped: {", ".join(skipped)}')
+        tasks = [self.stream(kind, part) for kind in ('depth', 'trades') for part in range(self.parts())]
+        self.log(f'start: {len(self.fixed)} fixed + {N_DYNAMIC} dynamic coins, {len(tasks) + 1} connections, '
+                 f'files in {self.data}')
         today = self.day
-        threading.Thread(target=lambda: [self.log(f'compressed {d} (left from before the start): {compress_day(d, log=self.log)} files')
-                                         for d in sorted({f.stem for f in OUT.glob('*/*.f32') if f.stem < today})],
-                         daemon=True).start()
+        if not storage_problem(self.root, DISK_MIN_GB):
+            out = self.writer.out
+            threading.Thread(target=lambda: [self.log(f'compressed {d} (left from before the start): {compress_day(d, out, self.log)} files')
+                                             for d in sorted({f.stem for f in out.glob('*/*.f32') if f.stem < today})],
+                             daemon=True).start()
         threading.Thread(target=self.stall_guard, daemon=True).start()
-        await asyncio.gather(*tasks, self.snapshot_loop(), self.sample_loop(), self.status_loop())
+        await asyncio.gather(*tasks, self.ticker_stream(), self.dynamic_loop(), self.snapshot_loop(),
+                             self.sample_loop(), self.status_loop())
 
 
 def main():

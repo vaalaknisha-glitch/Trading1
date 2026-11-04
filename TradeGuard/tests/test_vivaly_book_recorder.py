@@ -139,3 +139,27 @@ def test_trades_start_on_market_address():
     """1.11 22:45 PC: aggTrade is silent on /stream, it comes on /market/stream; the book on /stream."""
     assert br.WS_URLS[br.FIRST_URL['trades']].endswith('/market/stream')
     assert br.WS_URLS[br.FIRST_URL['depth']].endswith('fstream.binance.com/stream')
+
+
+def test_recordings_folder_setting_and_pause_when_missing(tmp_path, monkeypatch):
+    """Owner 4.11: the day files go to recordings.json `dir` (E:\\VivaBook); a missing folder pauses, never falls back to C."""
+    home = tmp_path / 'home'
+    home.mkdir()
+    setting = home / 'recordings.json'
+    monkeypatch.setattr(br, 'HOME', home)
+    monkeypatch.setattr(br, 'SETTING', setting)
+    monkeypatch.setattr(br, 'OUT', home / 'book')
+    assert br.data_root() == home and br.storage_problem(home, 0) is None          # no file: the old place
+    other = tmp_path / 'E' / 'VivaBook'
+    setting.write_text('{"dir": "%s"}' % str(other).replace('\\', '/'), encoding='utf8')
+    assert br.data_root() == other
+    assert 'нет папки' in br.storage_problem(other, 0) and not other.exists()        # never created by itself
+    rec = br.Recorder()
+    assert rec.data == other / 'book' and rec.disk_low() and 'нет папки' in rec.pause_reason
+    other.mkdir(parents=True)
+    assert not rec.disk_low() and rec.paused is None
+    assert br.path_of('XUSDT', '2026-11-04') == other / 'book' / 'XUSDT' / '2026-11-04.f32'
+    setting.write_text('{broken', encoding='utf8')
+    assert br.data_root() is None and 'recordings.json' in br.storage_problem(None, 0)
+    setting.write_text('\ufeff{"dir": "%s"}' % str(other).replace('\\', '/'), encoding='utf8')   # Notepad BOM
+    assert br.data_root() == other
