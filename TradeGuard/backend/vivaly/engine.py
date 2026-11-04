@@ -108,7 +108,8 @@ def real_rules(eng):
     owner 3.11 12:36 PC: a new strategy is added here once and then appears in 'auto' and in the panel choice."""
     out = [] if eng.settings.ai_off() else ['scalp']
     out += [k for k, on in (('storm', getattr(eng, 'pump', None) is not None and eng.settings.storm_on()),
-                            ('pump', getattr(eng, 'pump', None) is not None), ('wick', getattr(eng, 'wick', None) is not None),
+                            ('pump', getattr(eng, 'pump', None) is not None and eng.settings.pump_on()),   # owner 4.11: «Буря» may run alone
+                            ('wick', getattr(eng, 'wick', None) is not None),
                             ('cascade', getattr(eng, 'cascade', None) is not None)) if on]     # owner 4.11 00:43 PC
     return out
 
@@ -195,7 +196,8 @@ class Engine:
             self.real.adopt_target = contra.TARGET
         # owner 3.11: «Шорт пампа» (pump.py, replaced «Нож») beside the entry AI, paper account H; real follows it on
         # RealSettings.strategy
-        self.pump = pump.Live(self.store, self.settings) if self.settings.pump_on() else None
+        # owner 4.11: the signal is watched for «Шорт буря» too, also when «Шорт пампа» itself is off
+        self.pump = pump.Live(self.store, self.settings) if (self.settings.pump_on() or self.settings.storm_on()) else None
         # owner 3.11: «Шпильки» (wick.py): LONG limit deep below the price during a crash, paper account W; real on
         # RealSettings.strategy; the Binance price floors of the coins come with the coin list (feed.candidates)
         self.wick = wick.Live(self.store, self.settings) if self.settings.wick_on() else None
@@ -1466,26 +1468,36 @@ class Engine:
                 a1 = pump.atr1m_pct(t_, x_, g['minute']) if 'minute' in g else None
                 decision['atr1m_pct'] = round(a1, 3) if a1 is not None else None
                 if a1 is not None and a1 >= s.storm_atr1m_pct:
-                    storm = dict(decision, strategy='storm', recipe='storm', share_pct=s.storm_share_pct)
-            p = self.paper.open(pump.ACCOUNT, sym, 'SHORT', bid, ask, stop_pct, now, dict(decision))
-            why = 'вход' if p else {'already open': 'сделка уже открыта', 'max positions': 'нет свободного места',
-                                    'coin pause after a close': 'пауза монеты'}.get(
-                self.paper.can_open(pump.ACCOUNT, sym, stop_pct, now) or '', 'бумага не открыла')
+                    # owner 4.11 ~11:56 PC: its own exit, paper T and real alike: stop storm_stop_atr x ATR above the peak,
+                    # take storm_rr x it (the pump take price), timer storm_hold_min, check at minute storm_check_min;
+                    # real at min(owner's leverage, storm_leverage) so the wider stop stays inside the liquidation
+                    storm = dict(decision, strategy='storm', recipe='storm', share_pct=s.storm_share_pct, rr=s.storm_rr,
+                                 stop_pct=self.pump.storm_stop_pct(g, fill), hold_min=s.storm_hold_min,
+                                 check_min=s.storm_check_min, max_leverage=s.storm_leverage)
+            why, p = '', None
+            if s.pump_on():                    # owner 4.11: «Шорт пампа» may be off while «Шорт буря» runs
+                p = self.paper.open(pump.ACCOUNT, sym, 'SHORT', bid, ask, stop_pct, now, dict(decision))
+                why = 'вход' if p else {'already open': 'сделка уже открыта', 'max positions': 'нет свободного места',
+                                        'coin pause after a close': 'пауза монеты'}.get(
+                    self.paper.can_open(pump.ACCOUNT, sym, stop_pct, now) or '', 'бумага не открыла')
             real_done = False
             if storm is not None:
-                pt = self.paper.open(pump.STORM_ACCOUNT, sym, 'SHORT', bid, ask, stop_pct, now, dict(storm))
-                why += ' · буря: ' + ('вход' if pt else {'already open': 'сделка уже открыта',
-                                                          'max positions': 'нет свободного места',
-                                                          'coin pause after a close': 'пауза монеты'}.get(
-                    self.paper.can_open(pump.STORM_ACCOUNT, sym, stop_pct, now) or '', 'нет свободного депозита'))
+                sp = storm['stop_pct']
+                pt = self.paper.open(pump.STORM_ACCOUNT, sym, 'SHORT', bid, ask, sp, now, dict(storm))
+                why += (' · ' if why else '') + 'буря: ' + ('вход' if pt else {'already open': 'сделка уже открыта',
+                                                                              'max positions': 'нет свободного места',
+                                                                              'coin pause after a close': 'пауза монеты'}.get(
+                    self.paper.can_open(pump.STORM_ACCOUNT, sym, sp, now) or '', 'нет свободного депозита'))
                 if self.real.armed and real_follows(self, 'storm') and self.real.free_slots() > 0:
                     try:
-                        if await self.real.enter(sym, 'SHORT', stop_pct, dict(storm)):
+                        if await self.real.enter(sym, 'SHORT', sp, dict(storm)):
                             why += ' + реал'
                             real_done = True
                     except Exception as exc:
                         self.real.error(exc)
-            if not real_done and self.real.armed and real_follows(self, 'pump') and self.real.free_slots() > 0:
+            elif not s.pump_on():
+                why = 'буря: монета не бурная'
+            if s.pump_on() and not real_done and self.real.armed and real_follows(self, 'pump') and self.real.free_slots() > 0:
                 try:
                     if await self.real.enter(sym, 'SHORT', stop_pct, dict(decision)):
                         why += ' + реал'
@@ -1770,8 +1782,19 @@ class Engine:
                 limit = ({'pump': self.settings.pump_hold_min, 'storm': self.settings.pump_hold_min,
                           'wick': self.settings.wick_hold_min, 'cascade': self.settings.cascade_hold_min}.get(d0.get('strategy'), 240)
                          if ruled else self.settings.scalp_time_limit_min)
+                if ruled and d0.get('hold_min'):         # owner 4.11 «Шорт буря»: the timer the trade was opened with
+                    limit = int(d0['hold_min'])
+                # owner 4.11 ~11:56 PC «Шорт буря»: once, at minute check_min, a trade still against us is closed (paper and
+                # real alike; a trade seen first more than 5 minutes late, e.g. after a restart, is not checked any more)
+                check = int(d0.get('check_min') or 0)
+                checked = False
+                if check and age >= check and not p.get('checked'):
+                    p['checked'] = True
+                    checked = age < check + 5 and d * (mid / base - 1) < 0
                 if limit and age >= limit:               # owner 31.10: whatever the exit AI says, paper and real alike
                     reason = f'TIME_{limit}'
+                elif checked:
+                    reason = f'CHECK_{check}'
                 elif deep:                               # owner 1.11: deep against us at minute 5
                     reason = 'MIN5'
                 elif ruled or not self.settings.scalp_exit_ai:    # owner 2.11 «1 к 3» / 3.11 «Шорт пампа»: only the stop, the take and the time limit

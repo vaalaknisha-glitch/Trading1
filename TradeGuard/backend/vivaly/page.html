@@ -108,8 +108,8 @@ const hm=t=>t?new Date(t*1000).toLocaleTimeString('ru-RU',{hour:'2-digit',minute
 const px=v=>{if(v==null||isNaN(v))return '—';const x=Math.abs(v),d=x>=100?2:x>=1?4:x>=0.01?6:8;return n(v,d)};
 const coin=s=>String(s||'').replace(/USDT$/,'');
 const side=s=>s==='LONG'?'<span class="up">лонг</span>':'<span class="down">шорт</span>';
-const RS=r=>REASON[r]||(/^TIME_(\d+)$/.test(r||'')?`время: ${r.slice(5)} мин`:r||'');   // owner 3.11: TIME_480 / TIME_30 were shown as code
-const REASON={PLAN_RESET:'старт плана: старая сделка закрыта',TAKE_BE:'тейк в безубыток',MIN5:'5-я минута: минус > 0,6 %',LOCK:'стоп +0,07 %',SPIKE:'рывок',TIME_240:'240 минут',TIME_60:'60 минут',STOP:'стоп',BREAKEVEN:'безубыток',TRAIL:'подтянутый стоп',AI_EXIT:'решение ИИ выхода',LIQUIDATION:'ликвидация',TAKE:'тейк',TIME:'лимит времени',MANUAL_CLOSE:'закрыта вручную',EXCHANGE_CLOSE:'закрыта не ботом',PROTECTION_FAILURE:'биржа не подтвердила стоп',MODEL_CHANGE:'смена модели'};
+const RS=r=>REASON[r]||(/^TIME_(\d+)$/.test(r||'')?`время: ${r.slice(5)} мин`:/^CHECK_(\d+)$/.test(r||'')?`${r.slice(6)}-я минута: в минусе`:r||'');   // owner 3.11: TIME_480 / TIME_30 were shown as code
+const REASON={CHECK_30:'30-я минута: в минусе',TIME_1440:'24 часа',PLAN_RESET:'старт плана: старая сделка закрыта',TAKE_BE:'тейк в безубыток',MIN5:'5-я минута: минус > 0,6 %',LOCK:'стоп +0,07 %',SPIKE:'рывок',TIME_240:'240 минут',TIME_60:'60 минут',STOP:'стоп',BREAKEVEN:'безубыток',TRAIL:'подтянутый стоп',AI_EXIT:'решение ИИ выхода',LIQUIDATION:'ликвидация',TAKE:'тейк',TIME:'лимит времени',MANUAL_CLOSE:'закрыта вручную',EXCHANGE_CLOSE:'закрыта не ботом',PROTECTION_FAILURE:'биржа не подтвердила стоп',MODEL_CHANGE:'смена модели'};
 // recipe tags: d14 = 14 days, d14_t0 = 14 days without time cost, d14_t15 = 14 days, 0.15 % per hour held;
 // goal_d14 / fast_d14: the other entry targets (owner 26.10)
 const TARGET_NAME={goal:'цель «чистый плюс»',fast:'цель «+1 % быстро»',grid:'цель «сетка тейков»'};
@@ -662,7 +662,7 @@ function exitView(s){
     return `<tr${k==='AI_EXIT'?' class="best"':''}><td>${RS(k)}</td><td>${q.k}</td><td>${q.d}</td><td>${n(100*q.w/q.k,0)} %</td><td>${sgn(q.mv/q.k,2)}</td><td>${sgn(q.pnl,2)}</td><td>${dur(q.h/q.k*3600)}</td></tr>`;}).join('')}</table></div>
     <p class="about muted">Все закрытые сделки стратегии A на бумаге. «Решение ИИ выхода» — сделки, которые ИИ закрыл раньше стопа и безубытка.</p>`:'<div class="muted">Закрытых сделок пока нет.</div>';
 }
-const NOW_REASONS=['STOP','AI_EXIT','SPIKE','TAKE','TAKE_BE','MIN5','BREAKEVEN','LOCK','TRAIL','TIME_60','TIME_240','MANUAL_CLOSE','EXCHANGE_CLOSE','LIQUIDATION','PROTECTION_FAILURE'];  // what «Скальп 15» closes by (owner 2.11: «1 к 3» closes by TIME_240; owner 1.11: 60 minutes at most, TIME_240 only in old trades)
+const NOW_REASONS=['STOP','AI_EXIT','SPIKE','TAKE','TAKE_BE','MIN5','BREAKEVEN','LOCK','TRAIL','TIME_60','TIME_240','MANUAL_CLOSE','EXCHANGE_CLOSE','LIQUIDATION','PROTECTION_FAILURE','CHECK_30','TIME_1440'];  // what «Скальп 15» closes by (owner 2.11: «1 к 3» closes by TIME_240; owner 1.11: 60 minutes at most, TIME_240 only in old trades)
 const CHART_COLORS={up:'up',down:'down',acc:'acc'},CHART_REASON=REASON;
 // + : chart of a trade under its row (Binance USDT-M candles, loaded by this window directly from Binance).
 // Works like the Binance chart (owner 27.10): wheel = zoom at the cursor, drag = move (up/down too once prices were stretched), drag the price scale = stretch prices,

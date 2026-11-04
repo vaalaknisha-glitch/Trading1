@@ -180,10 +180,14 @@ class Live:
         self.note(sym, why)
         self.save()
 
-    def stop_pct(self, p, entry):
-        """Stop of the short: pump_stop_atr x ATR above the peak, % of the fill price."""
-        stop = p['peak'] * (1 + self.settings.pump_stop_atr * p['atr'])
+    def stop_pct(self, p, entry, atr_x=None):
+        """Stop of the short: pump_stop_atr (or atr_x) x ATR above the peak, % of the fill price."""
+        stop = p['peak'] * (1 + (self.settings.pump_stop_atr if atr_x is None else atr_x) * p['atr'])
         return round((stop / entry - 1) * 100, 4)
+
+    def storm_stop_pct(self, p, entry):
+        """Owner 4.11: the stop of a «Шорт буря» trade, storm_stop_atr x ATR above the peak."""
+        return self.stop_pct(p, entry, self.settings.storm_stop_atr)
 
     def status(self):
         s = self.settings
