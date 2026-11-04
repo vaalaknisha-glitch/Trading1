@@ -111,6 +111,7 @@ class Movers:
         self.quote = {}     # symbol -> [(t, 24 h quote volume)], the last ~15 min
         self.held = {}      # symbol -> time of its last event
         self.slots, self.why = [], {}
+        self.allowed = None  # USDT-M perpetuals that are trading (exchangeInfo); None: every coin of the stream
 
     def on_ticker(self, data, now):
         for d in data if isinstance(data, list) else [data]:
@@ -157,7 +158,7 @@ class Movers:
 
     def pick(self, now):
         """The slots for the next DYNAMIC_EVERY_S: coins with an event in the last hold_s (latest first), then the most active."""
-        scored = {s: self.score(s, now) for s in list(self.bars)}
+        scored = {s: self.score(s, now) for s in list(self.bars) if self.allowed is None or s in self.allowed}
         for s, (sc, why) in scored.items():
             if sc >= 1:
                 self.held[s] = now
@@ -535,13 +536,12 @@ class Recorder:
         await asyncio.sleep(60)
         while True:
             before = list(self.movers.slots)
-            slots = self.movers.pick(time.time())
-            if self.listed:
-                self.movers.slots = slots = [s for s in slots if s in self.listed]
+            slots = self.movers.pick(time.time())        # only listed perpetuals (movers.allowed), so no slot is lost
             self.movers.save(OUT / 'dynamic.json')
             if set(slots) != set(before):
                 gone = [s for s in before if s not in slots]
-                self.log(f'dynamic: {", ".join(f"{s} ({self.movers.why.get(s, "")})" for s in slots)}; out: {", ".join(gone) or "-"}')
+                names = ', '.join('%s (%s)' % (s, self.movers.why.get(s, '')) for s in slots)   # Python 3.11 too (research VM)
+                self.log(f'dynamic: {names}; out: {", ".join(gone) or "-"}')
                 for s in gone:
                     self.sampler.books.pop(s, None)
                     self.sampler.flow.pop(s, None)
@@ -679,6 +679,9 @@ class Recorder:
     async def run(self):
         self.listed = await asyncio.to_thread(listed_perps)
         self.fixed = [s for s in FIXED if self.listed is None or s in self.listed]
+        self.movers.allowed = self.listed
+        if self.listed:
+            self.movers.slots = [s for s in self.movers.slots if s in self.listed]
         skipped = [s for s in FIXED if s not in self.fixed]
         if skipped:
             self.log(f'not listed on Binance futures, skipped: {", ".join(skipped)}')

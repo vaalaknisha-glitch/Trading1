@@ -146,3 +146,14 @@ def test_recorder_connections_fixed_then_dynamic(monkeypatch, tmp_path):
     assert rec.parts() == 4 and len(rec.group(0)) == 13 and len(rec.group(2)) == 11
     assert rec.group(3) == ['AUSDT', 'CUSDT'] and rec.symbols[-2:] == ['AUSDT', 'CUSDT'] and len(rec.symbols) == 39
     assert rec.data == tmp_path / 'E' / db.DATA_NAME and rec.disk_low()           # E folder missing: paused
+
+
+def test_free_slots_are_filled_only_with_listed_perps():
+    """4.11 on the PC: 9 event coins + 4 fillers that exchangeInfo does not list as perpetuals -> 4 slots stayed empty."""
+    m = db.Movers(fixed=[], n=3)
+    m.allowed = {'AUSDT', 'BUSDT', 'CUSDT'}
+    t0 = 1_800_000_000.0
+    for k in range(31 * 60):
+        m.on_ticker([tick('AUSDT', 5 + 0.01 * (k % 2), 1e8), tick('XSTOCKUSDT', 5 + 0.03 * (k % 2), 1e8),
+                     tick('BUSDT', 5 + 0.02 * (k % 2), 1e8)], t0 + k)
+    assert m.pick(t0 + 31 * 60) == ['BUSDT', 'AUSDT']
