@@ -93,6 +93,7 @@ def test_a_smaller_fall_enters_only_inside_a_cascade_and_starts_none():
     live2.minute('AUSDT', int(t[-1]), t, x)
     assert live2.minute('BUSDT', int(t2[-1]), t2, x2) is None        # 0 = off
 
+
 def engine(s, store, paper, quotes, strategy='cascade', armed=False):
     entered = []
 

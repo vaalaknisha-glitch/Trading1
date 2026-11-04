@@ -13,7 +13,7 @@ from .config import HOME, ROOT, STOP_GRID_PCT, Settings, liquidation_distance
 from .feed import Feed
 from .paper import Paper, Store
 from .real import Real
-from . import cascade, contra, features, labels, ladder, limits, procs, pump, rowpool, scalp, scalp_year, train, universe, wick
+from . import cascade, cascade_wide, contra, features, labels, ladder, limits, procs, pump, rowpool, scalp, scalp_year, train, universe, wick
 
 # owner 29.10: while this file exists the bot starts no training and opens no new trades (saves the PC while the entry /
 # exit AI are reworked); exits of open positions and data recording go on. Resume-Vivaly.bat deletes it.
@@ -132,6 +132,7 @@ def real_follows(eng, name):
 class Engine:
     pump = None           # «Шорт пампа» (set in __init__ when on); a bare Engine of the tests has none
     cascade = None        # «Каскадный лонг» (set in __init__ when on)
+    wide = None           # «Каскадный лонг» on the coins outside the list (cascade_wide.py)
     wick = None           # «Шпильки» (set in __init__ when on)
 
     def __init__(self):
@@ -197,6 +198,8 @@ class Engine:
         # owner 4.11 00:43 PC: «Каскадный лонг» (cascade.py): LONG at market on a dump at the storm start during a crash
         # cascade, paper account L; real on RealSettings.strategy
         self.cascade = cascade.Live(self.store, self.settings) if self.settings.cascade_on() else None
+        # owner 4.11 PC: the same rule on every other coin with a 24 h turnover from cascade_wide_min_turnover_usdt
+        self.wide = cascade_wide.Wide(self) if self.cascade is not None and self.settings.cascade_wide else None
 
     # ------------------------------------------------------------------ callbacks from the feed
     def on_quote(self, s, bid, ask, now):
@@ -1543,6 +1546,12 @@ class Engine:
         s, sym = self.settings, g['symbol']
         try:
             q = self.feed.quotes.get(sym) if getattr(self, 'feed', None) is not None else None
+            if g.get('wide') and (not q or now - q.get('t', 0) > 10):
+                # a coin outside the list has no quote stream: its best bid / ask from REST (weight 2)
+                r = await self.feed.get('/fapi/v1/ticker/bookTicker', weight=2, symbol=sym)
+                q = dict(bid=float(r['bidPrice']), ask=float(r['askPrice']), t=self.feed.now())
+                if 0 < q['bid'] <= q['ask']:
+                    self.feed.quotes[sym] = q
             if not q or not 0 < q['bid'] <= q['ask']:
                 self.cascade.done(sym, 'нет котировки')
                 return
@@ -1563,6 +1572,9 @@ class Engine:
                         why += ' + реал'
                 except Exception as exc:
                     self.real.error(exc)
+            if g.get('wide') and (p or '+ реал' in why):
+                why += ' (монета вне списка 100)'
+                await self.follow_held()       # quotes and minutes of the coin while the trade is open (stop, timer)
             self.cascade.done(sym, why, drop_pct=g['drop_pct'], cascade=g['cascade'])
         except Exception as exc:
             self.errors['cascade'] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
@@ -2087,6 +2099,8 @@ class Engine:
                 self.errors['features'] = 'процессы признаков: ' + type(exc).__name__ + ': ' + str(exc)[:120]
         tasks = [self.universe_loop(), self.fill_history(), self.clockwork(), self.trainer_loop(), self.flusher(),
                  self.status_loop(), self.real.loop(), self.gap_repair()]
+        if self.wide is not None:
+            tasks.append(self.wide.loop())
         await asyncio.gather(*tasks)
 
     # ------------------------------------------------------------------ status
@@ -2127,7 +2141,8 @@ class Engine:
                     storm=dict(title=pump.STORM_TITLE, account=pump.STORM_ACCOUNT,
                                atr1m_pct=self.settings.storm_atr1m_pct) if self.pump is not None and self.settings.storm_on() else None,
                     wick=self.wick.status() if self.wick is not None else None,
-                    cascade=self.cascade.status() if self.cascade is not None else None,
+                    cascade=dict(self.cascade.status(), wide=self.wide.status() if self.wide is not None else None)
+                    if self.cascade is not None else None,
                     accounts=accounts,
                     real=dict(connected=self.real.client is not None, armed=self.real.armed, note=self.real.note,
                               positions=len(self.real.state['positions']), settings=self.real.limits.model_dump()), last_round=self.last_round, last_exit=self.last_exit, limit_stats=self.misses.status(),
