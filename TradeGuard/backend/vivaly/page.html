@@ -269,10 +269,10 @@ function pumpNote(s,id,exit){
 }
 // owner 3.11 23:21 PC: does real follow strategy k now (as Engine.real_strategy: a choice that does not run falls back to «Шорт пампа»)
 const RUNS=(s,k)=>k==='scalp'?!!s.scalp&&!AIOFF(s):!!s[k];
-function realFollows(s,k){const R=s.real||{},st=(R.settings||{}).strategy||'scalp';if(st==='auto')return RUNS(s,k);
+function realFollows(s,k){const R=s.real||{},st=(R.settings||{}).strategy||'scalp';if(st==='auto')return RUNS(s,k)&&!(k==='cascade'&&!(s.settings||{}).cascade_in_auto);
   const eff=RUNS(s,st)?st:RUNS(s,'pump')?'pump':['scalp','storm','wick','cascade'].find(x=>RUNS(s,x));return eff===k;}
 const realNote=(s,k)=>{const R=s.real||{},st=(R.settings||{}).strategy,f=realFollows(s,k);
-  return {head:f?(R.armed?'входит':'входил бы'):'не входит',tail:f?(st==='auto'?'выбран «Авто»':'выбрана эта стратегия')+(R.armed?'':'; реальная торговля сейчас выключена'):'во вкладке «Реальная торговля» выбрана другая стратегия'};};
+  return {head:f?(R.armed?'входит':'входил бы'):'не входит',tail:f?(st==='auto'?'выбран «Авто»':'выбрана эта стратегия')+(R.armed?'':'; реальная торговля сейчас выключена'):(k==='cascade'&&st==='auto'?'«Авто» эту стратегию не берёт (не прошла проверку на 2024–2025); реал входит, только если выбрать её саму':'во вкладке «Реальная торговля» выбрана другая стратегия')};};
 const S_NAME={storm:'«Шорт буря»',pump:'«Шорт пампа»',wick:'«Шпильки»',cascade:'«Каскадный лонг»'},S_ACC={storm:'T',pump:'H',wick:'W',cascade:'L'};
 // overview: every strategy in one table, in the order «Авто» takes them
 function stratNote(s,id,exit){

@@ -494,6 +494,9 @@ class Settings(BaseModel):
     cascade_small_drop_pct: float = Field(5.0, ge=0)
     # owner 4.11 PC: the rule also on every other USDT perpetual with a 24 h turnover from this (cascade_wide.py), not only
     # on the list of 100 coins (turnover from 10 M): ticks, turnover from 2 M: 659 cascade trades a year +5.9 % vs 325
+    # owner 4.11 PC: out-of-sample check 01.2024-10.2025 (587 coins incl. delisted, ticks): 2024 -0.02 %, 2025 -0.46 % a
+    # trade -> real «Авто» does not take cascade trades; paper L keeps counting them (poisk_2026-11-04/otchet.md)
+    cascade_in_auto: bool = False
     cascade_wide: bool = True
     cascade_wide_min_turnover_usdt: float = Field(2e6, ge=0)
     cascade_window_min: int = Field(30, ge=1)         # other coins' dumps counted in the minutes before

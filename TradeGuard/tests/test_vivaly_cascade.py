@@ -150,12 +150,15 @@ def test_paper_stop_at_minus_8_5_fits_10x():
     assert closed and closed[0]['reason'] in ('STOP', 'SL')
 
 
-def test_real_auto_includes_the_cascade_long():
+def test_real_auto_leaves_the_cascade_long_out_unless_asked():
     s = Settings()
     eng = SimpleNamespace(settings=s, pump=object(), wick=object(), cascade=object(),
                           real=SimpleNamespace(limits=RealSettings(strategy='auto')))
     eng.real_strategy = lambda: Engine.real_strategy(eng)
     assert Engine.real_rules(eng) == ['storm', 'pump', 'wick', 'cascade']
+    assert not Engine.real_follows(eng, 'cascade')          # owner 4.11: failed 2024-2025, not in «Авто»
+    assert Engine.real_follows(eng, 'pump')
+    eng.settings = Settings(cascade_in_auto=True)
     assert Engine.real_follows(eng, 'cascade')
     eng.real.limits = RealSettings(strategy='pump')
     assert not Engine.real_follows(eng, 'cascade')

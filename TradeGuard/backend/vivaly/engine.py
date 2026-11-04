@@ -127,7 +127,13 @@ def real_strategy(eng):
 def real_follows(eng, name):
     """True when real takes the signals of strategy `name` ('auto' takes every running one)."""
     st = real_strategy(eng)
-    return name in real_rules(eng) if st == 'auto' else st == name
+    if st == 'auto':
+        # owner 4.11 PC: «Каскадный лонг» failed the 2024 / 01-10.2025 check (ticks: -0.02 % and -0.46 % a trade), so 'auto'
+        # leaves it out unless cascade_in_auto; real still takes it when the owner picks 'cascade' itself
+        if name == 'cascade' and not getattr(eng.settings, 'cascade_in_auto', True):
+            return False
+        return name in real_rules(eng)
+    return st == name
 
 class Engine:
     pump = None           # «Шорт пампа» (set in __init__ when on); a bare Engine of the tests has none
