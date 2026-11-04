@@ -541,7 +541,8 @@ class Recorder:
             self.movers.save(OUT / 'dynamic.json')
             if set(slots) != set(before):
                 gone = [s for s in before if s not in slots]
-                self.log(f'dynamic: {", ".join(f"{s} ({self.movers.why.get(s, "")})" for s in slots)}; out: {", ".join(gone) or "-"}')
+                names = ', '.join('%s (%s)' % (s, self.movers.why.get(s, '')) for s in slots)   # Python 3.11 too (research VM)
+                self.log(f'dynamic: {names}; out: {", ".join(gone) or "-"}')
                 for s in gone:
                     self.sampler.books.pop(s, None)
                     self.sampler.flow.pop(s, None)
