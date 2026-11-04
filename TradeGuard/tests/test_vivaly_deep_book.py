@@ -157,3 +157,18 @@ def test_free_slots_are_filled_only_with_listed_perps():
         m.on_ticker([tick('AUSDT', 5 + 0.01 * (k % 2), 1e8), tick('XSTOCKUSDT', 5 + 0.03 * (k % 2), 1e8),
                      tick('BUSDT', 5 + 0.02 * (k % 2), 1e8)], t0 + k)
     assert m.pick(t0 + 31 * 60) == ['BUSDT', 'AUSDT']
+
+
+def test_non_latin_symbols_are_never_dynamic(tmp_path):
+    """4.11 night on the PC: 龙虾USDT took a slot and its snapshot request failed every 10 s (UnicodeEncodeError)."""
+    m = db.Movers(fixed=[], n=3)
+    t0 = 1_800_000_000.0
+    for k in range(31 * 60):
+        w = 1 + (0.02 if (k // 30) % 2 else -0.02)
+        m.on_ticker([tick('龙虾USDT', 10 * w, 1e8), tick('AUSDT', 10 * w, 1e8)], t0 + k)
+    assert m.pick(t0 + 31 * 60) == ['AUSDT']
+    p = tmp_path / 'dynamic.json'
+    p.write_text('{"held": {"龙虾USDT": %f, "AUSDT": %f}}' % (t0, t0), encoding='utf8')
+    m2 = db.Movers(fixed=[], n=3)
+    m2.load(p, t0 + 60)
+    assert m2.slots == ['AUSDT']

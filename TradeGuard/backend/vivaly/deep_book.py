@@ -38,6 +38,7 @@ import shutil
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
 from pathlib import Path
 import numpy as np
@@ -116,7 +117,9 @@ class Movers:
     def on_ticker(self, data, now):
         for d in data if isinstance(data, list) else [data]:
             s = d.get('s', '')
-            if not s.endswith('USDT') or s in self.fixed:
+            # 4.11 night: Binance lists a perp with Chinese letters (龙虾USDT); its REST snapshot failed every 10 s and
+            # held up the other coins' snapshots. Only plain Latin names are recorded.
+            if not s.endswith('USDT') or s in self.fixed or not s.isascii():
                 continue
             c, q = float(d['c']), float(d.get('q') or 0)
             m = int(now // 60)
@@ -183,7 +186,8 @@ class Movers:
             got = json.loads(path.read_text(encoding='utf8'))
         except (OSError, ValueError):
             return
-        self.held = {s: float(t) for s, t in (got.get('held') or {}).items() if now - float(t) <= self.hold_s and s not in self.fixed}
+        self.held = {s: float(t) for s, t in (got.get('held') or {}).items()
+                     if now - float(t) <= self.hold_s and s not in self.fixed and s.isascii()}
         self.why = {s: w for s, w in (got.get('why') or {}).items() if s in self.held}
         self.slots = sorted(self.held, key=lambda s: -self.held[s])[:self.n]
 
@@ -407,7 +411,7 @@ class Writer:
 
 
 def fetch_snapshot(symbol):
-    req = urllib.request.Request(REST.format(symbol), headers={'User-Agent': 'vivaly-deep-book'})
+    req = urllib.request.Request(REST.format(urllib.parse.quote(symbol)), headers={'User-Agent': 'vivaly-deep-book'})
     with urllib.request.urlopen(req, timeout=20) as r:
         return json.loads(r.read().decode())
 
