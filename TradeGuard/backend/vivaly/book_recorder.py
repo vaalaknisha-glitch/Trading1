@@ -11,6 +11,13 @@ The coin list is the bot's `universe.json` (re-read every 10 minutes). The watch
 process alive through `recorder.lock`; `status.json` next to the data shows what is going on. Nothing here is used by
 the trading bot; the owner's research reads the files later. Recording stops by itself under DISK_MIN_GB free.
 
+Where the day files go (owner 4.11.2026: «записи на диск E, VivaBook»): `data/vivaly/recordings.json` = {"dir": "E:\\VivaBook"}
+puts them in `<dir>/book/<COIN>/` (the full book recorder: `<dir>/deep_book_15/`); without the file they stay in
+`data/vivaly/book/` as before. The lock, status.json and recorder.log always stay in `data/vivaly/book/` on C, so the watchdog
+sees the recorder even when the other drive is gone. A missing folder (or a broken recordings.json) pauses the recording
+with a warning in health.json; it never falls back to C and never creates the folder itself. Research reads the place with
+`data_root()` / `path_of()`.
+
 Safeguards (1.11 evening check): a file cut in the middle of a row (power cut, process killed while writing) is cut back
 to whole rows before the next append, so later rows of that day stay readable; days left uncompressed because the recorder
 was not running at midnight are gzipped at the next start; an existing .gz is never overwritten (a second part gets its
@@ -29,7 +36,8 @@ from pathlib import Path
 import numpy as np
 from .config import HOME
 
-OUT = HOME / 'book'
+OUT = HOME / 'book'               # lock, status.json, recorder.log (always on C)
+SETTING = HOME / 'recordings.json'
 LEVELS = 10
 DTYPE = np.dtype([('t', '<f8'), ('mid', '<f8'), ('bid_bps', '<f4', LEVELS), ('bid_usdt', '<f4', LEVELS),
                   ('ask_bps', '<f4', LEVELS), ('ask_usdt', '<f4', LEVELS), ('buy_usdt', '<f4'), ('sell_usdt', '<f4'),
@@ -59,12 +67,55 @@ def universe():
         return []
 
 
+def data_root(setting=None):
+    """The folder that holds the recordings: `dir` of recordings.json, HOME without the file, None when the file is broken."""
+    setting = setting or SETTING
+    if not setting.exists():
+        return HOME
+    try:
+        d = json.loads(setting.read_text(encoding='utf-8-sig')).get('dir')
+    except (OSError, ValueError, AttributeError):
+        return None
+    return Path(d) if isinstance(d, str) and d.strip() else None
+
+
+def storage_problem(root, min_gb=None):
+    """None when rows can be written under `root`, else the reason in Russian for status.json / health.json."""
+    min_gb = DISK_MIN_GB if min_gb is None else min_gb
+    if root is None:
+        return 'испорчен файл настройки recordings.json'
+    if root != HOME and not root.is_dir():
+        return f'нет папки записей {root}'
+    try:
+        free = shutil.disk_usage(root).free / 1e9
+    except OSError:
+        return f'нет доступа к папке записей {root}'
+    if free < min_gb:
+        return f'мало места на диске ({free:.0f} ГБ)'
+    return None
+
+
+def free_gb(root):
+    try:
+        return round(shutil.disk_usage(root).free / 1e9, 1)
+    except (OSError, TypeError):
+        return None
+
+
 def day_of(t):
     return time.strftime('%Y-%m-%d', time.gmtime(t))
 
 
+def book_dir(root=...):
+    """Where the per-second day files are: `<recordings dir>/book`, OUT without recordings.json, None if it is broken."""
+    root = data_root() if root is ... else root
+    if root is None:
+        return None
+    return OUT if root == HOME else root / 'book'
+
+
 def path_of(symbol, day):
-    return OUT / symbol / f'{day}.f32'
+    return (book_dir() or OUT) / symbol / f'{day}.f32'
 
 
 def read(path):
@@ -84,10 +135,10 @@ def free_gz(f):
     return gz
 
 
-def compress_day(day, log=None):
+def compress_day(day, log=None, out=None):
     """Gzips every coin file of `day` (yesterday's at day change); a file is replaced only after its .gz is complete."""
     n = 0
-    for f in sorted(OUT.glob(f'*/{day}.f32')):
+    for f in sorted((out or OUT).glob(f'*/{day}.f32')):
         gz = free_gz(f)
         try:
             with f.open('rb') as src, gzip.open(gz.with_suffix('.tmp'), 'wb', compresslevel=6) as dst:
@@ -101,10 +152,10 @@ def compress_day(day, log=None):
     return n
 
 
-def compress_old(today, log=None):
+def compress_old(today, log=None, out=None):
     """Gzips the plain files of every day before `today` (the recorder was not running at that midnight)."""
-    days = sorted({f.stem for f in OUT.glob('*/*.f32') if f.stem < today})
-    return {d: compress_day(d, log) for d in days}
+    days = sorted({f.stem for f in (out or OUT).glob('*/*.f32') if f.stem < today})
+    return {d: compress_day(d, log, out) for d in days}
 
 
 def whole_rows(path, log=None):
@@ -238,7 +289,10 @@ class Writer:
 
 class Recorder:
     def __init__(self):
-        self.sampler, self.writer = Sampler(), Writer(log=self.log)
+        self.root = data_root()                       # read once: a new place needs a restart (the watchdog does it)
+        self.data = book_dir(self.root)
+        self.sampler, self.writer = Sampler(), Writer(out=self.data or OUT, log=self.log)
+        self.pause_reason = None
         self.symbols, self.symbols_at, self.last_t = [], 0.0, 0.0
         self.progress_at = time.time()     # last time rows were written (or nothing was expected)
         self.ws_state, self.errors, self.changed = {}, {}, {}
@@ -339,18 +393,28 @@ class Recorder:
             self.refresh_symbols()
             if self.disk_low():
                 self.sampler.flow.clear()
+                self.writer.buffer.clear()
                 continue
             for s in self.symbols:
                 r = self.sampler.row(s, t)
                 if r is not None:
                     self.writer.add(s, r)
-            if self.writer.flush() or not self.symbols:
-                self.progress_at = time.time()
+            try:
+                if self.writer.flush() or not self.symbols:
+                    self.progress_at = time.time()
+            except OSError as exc:                # the drive went away in the middle of a write: pause, keep running
+                self.writer.buffer.clear()
+                self.errors['write'] = f'{type(exc).__name__}: {str(exc)[:160]}'
+                self.log(f'write: {self.errors["write"]}')
+                continue
             day = day_of(t)
             if day != self.day:
                 old, self.day = self.day, day
-                self.writer.flush(force=True)
-                threading.Thread(target=lambda: self.log(f'compressed {old}: {compress_day(old, self.log)} files'),
+                try:
+                    self.writer.flush(force=True)
+                except OSError:
+                    self.writer.buffer.clear()
+                threading.Thread(target=lambda: self.log(f'compressed {old}: {compress_day(old, self.log, self.writer.out)} files'),
                                  daemon=True).start()
 
     def stall_guard(self):
@@ -367,15 +431,16 @@ class Recorder:
                 os._exit(3)
 
     def disk_low(self):
-        free = shutil.disk_usage(OUT).free / 1e9
-        low = free < DISK_MIN_GB
-        if low and not self.paused:
+        """True while nothing can be written: too little free space, or the recordings folder is not there (4.11)."""
+        why = storage_problem(self.root)
+        if why and not self.paused:
             self.paused = time.time()
-            self.log(f'paused: {free:.0f} GB free on disk (< {DISK_MIN_GB})')
-        elif not low and self.paused:
+            self.log(f'paused: {why}')
+        elif not why and self.paused:
             self.paused = None
-            self.log('resumed: disk ok')
-        return low
+            self.log('resumed: storage ok')
+        self.pause_reason = why
+        return bool(why)
 
     async def status_loop(self):
         last = dict(self.sampler.counts)
@@ -388,8 +453,8 @@ class Recorder:
             status = dict(t=time.time(), started=self.started, pid=os.getpid(), coins=len(self.symbols), fresh_books=fresh,
                           last_write=self.progress_at,
                           per_second=rate, totals=c, written=self.writer.written, ws=dict(self.ws_state),
-                          errors=dict(self.errors), paused=self.paused, day=self.day,
-                          disk_free_gb=round(shutil.disk_usage(OUT).free / 1e9, 1))
+                          errors=dict(self.errors), paused=self.paused, paused_reason=self.pause_reason, day=self.day,
+                          data_dir=str(self.data) if self.data else None, disk_free_gb=free_gb(self.root))
             tmp = OUT / 'status.tmp'
             try:
                 tmp.write_text(json.dumps(status), encoding='utf8')
@@ -401,10 +466,12 @@ class Recorder:
         self.refresh_symbols()
         parts = max(1, -(-max(len(self.symbols), 1) // STREAMS_PER_CONNECTION) + 1)   # one spare for list growth
         tasks = [self.stream(kind, part) for kind in ('depth', 'trades') for part in range(parts)]
-        self.log(f'start: {len(self.symbols)} coins, {len(tasks)} connections')
+        self.log(f'start: {len(self.symbols)} coins, {len(tasks)} connections, files in {self.data}')
         today = self.day
-        threading.Thread(target=lambda: [self.log(f'compressed {d} (left from before the start): {n} files')
-                                         for d, n in compress_old(today, self.log).items()], daemon=True).start()
+        if not storage_problem(self.root):
+            threading.Thread(target=lambda: [self.log(f'compressed {d} (left from before the start): {n} files')
+                                             for d, n in compress_old(today, self.log, self.writer.out).items()],
+                             daemon=True).start()
         threading.Thread(target=self.stall_guard, daemon=True).start()
         await asyncio.gather(*tasks, self.sample_loop(), self.status_loop())
 

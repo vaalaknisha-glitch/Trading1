@@ -27,7 +27,9 @@ SKIP_DIRS = {
     '_research/binance_all',
     'TradeGuard/data/vivaly/book',          # per-second order book (owner 1.11): raw research data, ~0.5 GB a day
     'TradeGuard/data/vivaly/deep_book',     # full order book of 25 coins (owner 3.11): raw research data, ~0.5 GB a day
+    'TradeGuard/data/vivaly/deep_book_15',  # full order book ±15 % of 50 coins (owner 4.11), if recordings.json is not set
 }
+# Owner 4.11: with data/vivaly/recordings.json the recordings live on another drive (E:\VivaBook), outside this backup.
 SKIP_FILES = set()
 BARS = 'TradeGuard/data/vivaly/bars/'
 BARS_FROM = '2026-10-25'          # older day files come from the Binance archive again (see the top)

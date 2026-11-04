@@ -185,6 +185,9 @@ def test_watchdog_reports_a_book_recorder_that_writes_nothing(tmp_path, monkeypa
     assert "50 из 100" in rh.book_state(now)
     st.write_text(json.dumps(dict(t=now - 5, paused=now - 60, disk_free_gb=12.0)), encoding="utf-8")
     assert "паузе" in rh.book_state(now)
+    # 4.11: the recorder says why it paused (recordings folder on E: missing)
+    st.write_text(json.dumps(dict(t=now - 5, paused=now - 60, paused_reason="нет папки записей E:\\VivaBook")), encoding="utf-8")
+    assert "нет папки записей" in rh.book_state(now)
     # 3.11: the full book recorder is checked from its own status.json
     deep = tmp_path / "deep.json"
     deep.write_text(json.dumps(dict(t=now - 5, last_write=now - 5, coins=25, fresh_books=25)), encoding="utf-8")
