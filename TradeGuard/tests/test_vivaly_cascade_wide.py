@@ -63,14 +63,14 @@ def engine(s, feed, paper=None):
 
 
 def test_settings_on_by_default():
-    s = Settings()
+    s = Settings(cascade=True)
     assert s.cascade_wide and s.cascade_wide_min_turnover_usdt == 2e6
 
 
 def test_refresh_picks_other_coins_from_2m_and_loads_their_minutes():
     t, x = dump_coin()
     feed = FakeFeed(float(t[-1]) + 61, minutes={'AUSDT': rest_rows(t, x)})
-    eng = engine(Settings(), feed)
+    eng = engine(Settings(cascade=True), feed)
     w = cascade_wide.Wide(eng)
     asyncio.run(w.refresh())
     assert w.symbols == ['AUSDT', 'BUSDT']            # not the list coin, not < 2 M, not a coin no longer trading
@@ -94,7 +94,7 @@ def test_minutes_keep_the_grid_and_the_last_ring():
 
 def test_a_wide_coin_dump_in_a_cascade_enters_and_counts_for_others():
     async def go():
-        s = Settings()
+        s = Settings(cascade=True)
         t, x = dump_coin()
         t2, x2 = dump_coin(start=START + 600)
         feed = FakeFeed(float(t[-1]) + 61)
@@ -117,7 +117,7 @@ def test_a_wide_coin_dump_in_a_cascade_enters_and_counts_for_others():
 
 def test_enter_cascade_on_a_wide_coin_takes_a_rest_quote_and_follows_it():
     async def go():
-        s = Settings()
+        s = Settings(cascade=True)
         feed = FakeFeed(1000.0)
         paper = Paper(Store(':memory:'), s)
         eng = engine(s, feed, paper)
@@ -134,7 +134,7 @@ def test_enter_cascade_on_a_wide_coin_takes_a_rest_quote_and_follows_it():
 
 def test_stream_message_is_a_closed_minute_only():
     feed = FakeFeed(10_000.0)
-    eng = engine(Settings(), feed)
+    eng = engine(Settings(cascade=True), feed)
     w = cascade_wide.Wide(eng)
     k = dict(s='AUSDT', t=600000, T=659999, o='1', h='2', l='0.5', c='1.5', v='10', q='15', n=3, V='5', Q='7', x=False)
     w.message(dict(k=k))
