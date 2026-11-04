@@ -30,7 +30,7 @@ def test_storm_stop_is_three_atr_above_the_peak():
 
 
 def test_storm_runs_without_the_pump_short():
-    s = Settings(pump=False)
+    s = Settings(pump=False, storm=True)
     assert s.storm_on() and not s.pump_on()
     eng = SimpleNamespace(settings=s, pump=object(), wick=object(), real=SimpleNamespace(limits=RealSettings(strategy='auto')))
     rules = Engine.real_rules(eng)
@@ -39,7 +39,7 @@ def test_storm_runs_without_the_pump_short():
 
 
 def setup(swing=0.012, pump_on=True, strategy='storm'):
-    s = Settings(pump=pump_on)
+    s = Settings(pump=pump_on, storm=True)    # set here: #288 turns both off by default
     store = Store(':memory:')
     paper = Paper(store, s)
     live = pump.Live(store, s)
