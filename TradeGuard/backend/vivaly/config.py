@@ -468,9 +468,22 @@ class Settings(BaseModel):
     storm_leverage: int = Field(5, ge=1, le=20)
     storm_positions: int = Field(10, ge=1, le=10)
     storm_share_pct: float = Field(10.0, gt=0, le=100)
+    # Owner 4.11 ~11:56 PC (card «Да, с проверкой 30 мин»): «Шорт буря» exits on its own rules, paper T and real alike.
+    # Stop = peak + storm_stop_atr x ATR (twice the «Шорт пампа» 1.5), take storm_rr x that stop (= 3 x the pump stop: the
+    # same price as before), timer storm_hold_min, and at minute storm_check_min a trade still against us (the price above
+    # the fill for the short) is closed at market (CHECK_30). Ticks, short counted as 1 - exit/entry
+    # (sokrashchenie_ubytkov_2026-11-04/otchet_2.md): 11.2025-10.2026 +0.08 -> +0.33 % a trade, 11.2024-10.2025 -0.10 ->
+    # +0.26 %, all four half-years positive, mean loss -6 % (without the 30-minute check -10 %). The bounds of the pump stop
+    # (pump_min_stop_pct, scalp_skip_stop_pct) still pick the trades, as in the check. Real enters these trades at
+    # min(owner's leverage, storm_leverage): the wider stop (up to ~16 %) must stay inside the liquidation.
+    storm_stop_atr: float = Field(3.0, gt=0)
+    storm_rr: float = Field(1.5, gt=0)
+    storm_hold_min: int = Field(1440, ge=5)
+    storm_check_min: int = Field(30, ge=0)            # 0 = no check
 
     def storm_on(self) -> bool:
-        return self.storm and self.pump_on()
+        # owner 4.11: «Шорт буря» runs on its own flag (the «Шорт пампа» signal is watched for it even with pump=False)
+        return self.storm and self.scalp()
 
     def storm_account(self) -> Account:
         return Account(name='T', margin=self.storm_deposit * self.storm_share_pct / 100, leverage=self.storm_leverage,

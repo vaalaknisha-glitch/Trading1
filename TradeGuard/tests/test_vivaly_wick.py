@@ -115,7 +115,7 @@ def test_wick_trade_closes_on_its_timer():
 
 
 def test_real_strategy_choice():
-    s = Settings()
+    s = Settings(pump=True)          # owner 4.11: real takes «Шорт пампа» only while it is on (the pump watcher may run for «Буря»)
     assert RealSettings(strategy='wick').strategy == 'wick'
     eng = SimpleNamespace(settings=s, pump=object(), wick=object(), real=SimpleNamespace(limits=RealSettings(strategy='wick')))
     assert Engine.real_strategy(eng) == 'wick'

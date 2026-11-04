@@ -733,8 +733,8 @@ const rLim=p=>{const g=(p.decision||{}).strategy,S=(viv||{}).settings||{};return
 const rMin=p=>{const m=Math.max(0,Math.floor((Date.now()/1000-((p.decision||{}).t||p.opened))/60)),l=rLim(p);return m+(l?' из '+l:'');};
 const PH_RULE='Сверху — что открыло сделку: правило «Контр-пробой» (и оценка оценщика, если он есть). Снизу — как закрывается: стоп или время';
 const PH_AI='Сверху — версия ИИ входа, которая открыла сделку, и её цель. Снизу — цель ИИ выхода, которая ведёт сделку (у закрытой — которая вела её до закрытия). Наведите — подробнее';
-const RRS=r=>RREASON[r]||(/^TIME_(\d+)$/.test(r||'')?`время: ${r.slice(5)} мин`:r);   // owner 3.11: TIME_480 / TIME_30 were shown as code
-const RREASON={PLAN_RESET:'старт плана: старая сделка закрыта',TAKE_BE:'тейк в безубыток (5-я минута)',MIN5:'5-я минута: глубоко против',LOCK:'стоп +0,07 %',SPIKE:'рывок',TIME_240:'240 минут',STOP:'стоп',EXCHANGE_CLOSE:'закрыта не ботом',BREAKEVEN:'безубыток',TRAIL:'трейлинг',AI_EXIT:'ИИ выхода',TAKE:'тейк',TIME:'лимит времени',MANUAL_CLOSE:'вашей кнопкой',MODEL_CHANGE:'смена модели',TIME_60:'60 минут',PROTECTION_FAILURE:'биржа не подтвердила стоп',LIQUIDATION:'ликвидация'};
+const RRS=r=>RREASON[r]||(/^TIME_(\d+)$/.test(r||'')?`время: ${r.slice(5)} мин`:/^CHECK_(\d+)$/.test(r||'')?`${r.slice(6)}-я минута: в минусе`:r);   // owner 3.11: TIME_480 / TIME_30 were shown as code
+const RREASON={CHECK_30:'30-я минута: в минусе',TIME_1440:'24 часа',PLAN_RESET:'старт плана: старая сделка закрыта',TAKE_BE:'тейк в безубыток (5-я минута)',MIN5:'5-я минута: глубоко против',LOCK:'стоп +0,07 %',SPIKE:'рывок',TIME_240:'240 минут',STOP:'стоп',EXCHANGE_CLOSE:'закрыта не ботом',BREAKEVEN:'безубыток',TRAIL:'трейлинг',AI_EXIT:'ИИ выхода',TAKE:'тейк',TIME:'лимит времени',MANUAL_CLOSE:'вашей кнопкой',MODEL_CHANGE:'смена модели',TIME_60:'60 минут',PROTECTION_FAILURE:'биржа не подтвердила стоп',LIQUIDATION:'ликвидация'};
 const rMg=v=>v==null?'—':num(v,Math.abs(v-Math.round(v))<0.005?0:2);   // «20 × 10x», not «20,00 × 10x»
 const coin=s=>esc(String(s||'').replace(/USDT$/,''));
 const sideTag=s=>`<span class="tag ${s==='LONG'?'long':'short'}">${s==='LONG'?'лонг':'шорт'}</span>`;
@@ -858,7 +858,7 @@ $('#rcSave').onclick=()=>{const v={margin_usdt:+$('#rcMargin').value,leverage:Ma
   rPost('/settings',v,'Параметры сохранены.').then(ok=>{if(ok){rFilled=false;renderReal();}});};
 loadReal(); setInterval(()=>{if(!document.hidden&&(tabOn('real')||tabOn('sum')))loadReal();},5000);
 booted=true;
-const NOW_REASONS=['STOP','AI_EXIT','SPIKE','TAKE','TAKE_BE','MIN5','BREAKEVEN','LOCK','TRAIL','TIME_240','MANUAL_CLOSE','EXCHANGE_CLOSE','LIQUIDATION','PROTECTION_FAILURE'];  // what «Скальп 15» closes by since 30.10
+const NOW_REASONS=['STOP','AI_EXIT','SPIKE','TAKE','TAKE_BE','MIN5','BREAKEVEN','LOCK','TRAIL','TIME_240','MANUAL_CLOSE','EXCHANGE_CLOSE','LIQUIDATION','PROTECTION_FAILURE','CHECK_30','TIME_1440'];  // what «Скальп 15» closes by since 30.10
 const CHART_COLORS={up:'ok',down:'bad',acc:'accent'},CHART_REASON=RREASON;
 // + : chart of a trade under its row (Binance USDT-M candles, loaded by this window directly from Binance).
 // Works like the Binance chart (owner 27.10): wheel = zoom at the cursor, drag = move (up/down too once prices were stretched), drag the price scale = stretch prices,
