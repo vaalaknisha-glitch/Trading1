@@ -33,7 +33,7 @@ def dump_coin(n=400, crash=True, start=START):
 
 
 def test_settings_and_account():
-    s = Settings()
+    s = Settings(cascade=True)
     assert s.cascade_on() and (s.cascade_atr1m_pct, s.cascade_drop_pct, s.cascade_window_min, s.cascade_n,
                                 s.cascade_stop_pct, s.cascade_hold_min) == (1.234, 9.56, 30, 1, 8.5, 60)
     a = s.cascade_account()
@@ -44,7 +44,7 @@ def test_settings_and_account():
 
 
 def test_only_a_dump_at_the_storm_start_after_another_dump_fires():
-    s = Settings()
+    s = Settings(cascade=True)
     live = cascade.Live(Store(':memory:'), s)
     t, x = dump_coin()
     end = int(t[-1])
@@ -73,7 +73,7 @@ def small_coin(start, close=93.0):
 
 def test_a_smaller_fall_enters_only_inside_a_cascade_and_starts_none():
     """Owner 4.11 01:23 PC: inside a cascade a fall from cascade_small_drop_pct (5 %) at the storm start enters too."""
-    s = Settings()
+    s = Settings(cascade=True)
     assert s.cascade_small_drop_pct == 5.0
     live = cascade.Live(Store(':memory:'), s)
     t0, x0 = small_coin(START - 3600)
@@ -88,7 +88,7 @@ def test_a_smaller_fall_enters_only_inside_a_cascade_and_starts_none():
     assert live.minute('CUSDT', int(t3[-1]), t3, x3) is None
     t4, x4 = dump_coin(start=START + 32 * 60)                        # A is 32 min back, B only a smaller fall: lone
     assert live.minute('DUSDT', int(t4[-1]), t4, x4) is None
-    off = Settings(cascade_small_drop_pct=0)
+    off = Settings(cascade=True, cascade_small_drop_pct=0)
     live2 = cascade.Live(Store(':memory:'), off)
     live2.minute('AUSDT', int(t[-1]), t, x)
     assert live2.minute('BUSDT', int(t2[-1]), t2, x2) is None        # 0 = off
@@ -110,7 +110,7 @@ def engine(s, store, paper, quotes, strategy='cascade', armed=False):
 
 
 def test_engine_enters_paper_l_at_market_without_a_take_and_closes_on_the_timer():
-    s = Settings()
+    s = Settings(cascade=True)
     store = Store(':memory:')
     paper = Paper(store, s)
     quotes = {'XUSDT': dict(bid=88.0, ask=88.02, t=1000)}
@@ -139,7 +139,7 @@ def test_engine_enters_paper_l_at_market_without_a_take_and_closes_on_the_timer(
 
 
 def test_paper_stop_at_minus_8_5_fits_10x():
-    s = Settings()
+    s = Settings(cascade=True)
     paper = Paper(Store(':memory:'), s)
     d = dict(target='scalp15', strategy='cascade', market=True, no_take=True, t=0, share_pct=10.0)
     p = paper.open('L', 'XUSDT', 'LONG', 100.0, 100.01, s.cascade_stop_pct, 0, d)
@@ -151,16 +151,25 @@ def test_paper_stop_at_minus_8_5_fits_10x():
 
 
 def test_real_auto_leaves_the_cascade_long_out_unless_asked():
-    s = Settings()
+    s = Settings(cascade=True)
     eng = SimpleNamespace(settings=s, pump=object(), wick=object(), cascade=object(),
                           real=SimpleNamespace(limits=RealSettings(strategy='auto')))
     eng.real_strategy = lambda: Engine.real_strategy(eng)
     assert Engine.real_rules(eng) == ['storm', 'pump', 'wick', 'cascade']
     assert not Engine.real_follows(eng, 'cascade')          # owner 4.11: failed 2024-2025, not in «Авто»
     assert Engine.real_follows(eng, 'pump')
-    eng.settings = Settings(cascade_in_auto=True)
+    eng.settings = Settings(cascade=True, cascade_in_auto=True)
     assert Engine.real_follows(eng, 'cascade')
     eng.real.limits = RealSettings(strategy='pump')
     assert not Engine.real_follows(eng, 'cascade')
     eng.real.limits = RealSettings(strategy='cascade')
     assert Engine.real_strategy(eng) == 'cascade' and Engine.real_follows(eng, 'cascade')
+
+
+def test_cascade_long_is_mothballed_by_default():
+    # owner 4.11 PC: failed the 2024 / 01-10.2025 check -> off (paper L, real and «Авто»); cascade=True brings it back
+    s = Settings()
+    assert not s.cascade_on()
+    eng = SimpleNamespace(settings=s, pump=object(), wick=object(), cascade=None,
+                          real=SimpleNamespace(limits=RealSettings(strategy='auto')))
+    assert 'cascade' not in Engine.real_rules(eng)

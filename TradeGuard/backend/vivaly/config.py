@@ -485,7 +485,10 @@ class Settings(BaseModel):
     # 100 USDT, up to 10 trades, 10 % each. Owner 4.11 00:54 PC: 10x with stop -8.5 % (the -18 % stop fits only up to 5x),
     # paper and real alike: +3.9 % of the price per trade, 16 % stopped, 100 -> 681 USDT a year, drawdown -83 % (5x/-18 %
     # would give 100 -> 1354, -35 %). Real enters these trades at min(owner's leverage, cascade_leverage).
-    cascade: bool = True
+    # owner 4.11 ~04:10 PC (card «Выключить совсем»): MOTHBALLED. Out-of-sample check 01.2024-10.2025 (587 coins incl.
+    # delisted, Binance ticks, stop -8.5 %): 2024 -0.02 %, 01-10.2025 -0.46 % a trade; the +3.6 % of 11.2025-10.2026 was luck
+    # with the crash days (poisk_2026-11-04/otchet.md). True brings it back (paper L, real choice 'cascade', «Авто»).
+    cascade: bool = False
     cascade_atr1m_pct: float = Field(1.234, gt=0)
     cascade_drop_pct: float = Field(9.56, gt=0)       # the fall over the last 60 min, % of the price
     # owner 4.11 01:23 PC: inside a cascade (another coin's >= cascade_drop_pct dump in the window) a smaller fall from
