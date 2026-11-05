@@ -10,7 +10,7 @@ Paper L (100 USDT, 10 trades of 10 %, 60 min): owner 4.11 00:54 PC chose 10x wit
 100 -> 681 USDT over the year, drawdown -83 % (5x with stop -18 % would give 100 -> 1354, -35 %).
 
 - Every closed minute of a coin of the list (engine.on_minute): the storm START = ATR(14) of its 1-minute candles (Wilder,
-  pump.atr1m_pct) >= cascade_atr1m_pct % at this minute and below it at the minute before; counted once per
+  atr1m_pct below) >= cascade_atr1m_pct % at this minute and below it at the minute before; counted once per
   cascade_cooldown_min per coin.
 - Dump: the close of the minute is >= cascade_drop_pct % below the close 60 minutes earlier. Every dump is remembered.
 - Cascade: at least cascade_n OTHER coins dumped in the cascade_window_min minutes before this minute -> LONG at market
@@ -26,7 +26,6 @@ import time
 import numpy as np
 
 from .bars import C
-from .pump import atr1m_pct
 
 TITLE = 'Каскадный лонг'
 ACCOUNT = 'L'
@@ -41,6 +40,36 @@ def close_at(t, x, when):
     c = float(x[i, C['close']])
     return c if np.isfinite(c) and c > 0 else None
 
+
+def atr1m_pct(t, x, end, count=300):
+    """ATR(14) of the 1-minute candles up to the minute that opened at `end` (that minute
+    included), Wilder smoothing like the year check (pandas ewm alpha 1/14, adjust=False, over the last `count` minutes),
+    % of that minute's close. A missing minute counts as a flat one at the last close (as in the check). None when the
+    minute is unknown. (Owner 5.11 20:10 PC: moved here from pump.py, which was removed with «Шорт пампа» / «Шорт буря».)"""
+    i1 = int(np.searchsorted(t, end, side='right'))
+    if i1 == 0 or t[i1 - 1] != end:
+        return None
+    m = x[max(0, i1 - count):i1]
+    h, l, c = m[:, C['high']].astype(float), m[:, C['low']].astype(float), m[:, C['close']].astype(float)
+    ok = np.isfinite(c)
+    if not ok[-1]:
+        return None
+    c = c.copy()
+    for k in range(len(c)):                        # forward fill the closes; a missing minute = flat at the last close
+        if not np.isfinite(c[k]):
+            c[k] = c[k - 1] if k else np.nan
+    h = np.where(np.isfinite(h) & ok, h, c)
+    l = np.where(np.isfinite(l) & ok, l, c)
+    pc = np.r_[np.nan, c[:-1]]
+    tr = np.fmax(h - l, np.fmax(np.abs(h - pc), np.abs(l - pc)))
+    atr = None
+    for v in tr:
+        if not np.isfinite(v):
+            continue
+        atr = v if atr is None else atr + (v - atr) / 14
+    if atr is None or not c[-1] > 0:
+        return None
+    return float(atr / c[-1] * 100)
 
 class Live:
     def __init__(self, store, settings):

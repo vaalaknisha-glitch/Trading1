@@ -68,7 +68,7 @@ def setup(p, s):
         p['take_pct'] = None
         return p
     step = float(p['stop_pct']) / s.scalp_stop_atr15
-    rr = (p.get('decision') or {}).get('rr') or s.scalp_rr     # owner 3.11: «Шорт пампа» brings its own (pump_rr)
+    rr = (p.get('decision') or {}).get('rr') or s.scalp_rr     # a rule may bring its own
     if rr:                               # owner 2.11 «1 к 3»: the take at scalp_rr x the stop, no ladder
         p.update(step_pct=round(step, 4), take_pct=round(rr * float(p['stop_pct']), 4), ladder=False, rung=0)
         return p

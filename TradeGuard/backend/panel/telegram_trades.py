@@ -46,12 +46,12 @@ REASONS = {"STOP": "Стоп", "TRAIL_STOP": "Подтянутый стоп", "T
 
 
 def reason_text(code):
-    """Close reason in words; a strategy timer of any length (TIME_480 «Шорт пампа», TIME_30 «Шпильки», owner 3.11)."""
+    """Close reason in words; a strategy timer of any length (TIME_30 «Шпильки», owner 3.11)."""
     if code in REASONS:
         return REASONS[code]
     if code and code.startswith("TIME_") and code[5:].isdigit():
         return f"{code[5:]} минут"
-    if code and code.startswith("CHECK_") and code[6:].isdigit():   # owner 4.11 «Шорт буря»: closed at minute 30 in minus
+    if code and code.startswith("CHECK_") and code[6:].isdigit():   # owner 4.11: a rule's check at minute N closed it in minus
         return f"{code[6:]}-я минута: в минусе"
     return code or "—"
 

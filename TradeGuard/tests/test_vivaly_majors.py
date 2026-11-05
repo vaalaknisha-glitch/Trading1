@@ -69,7 +69,7 @@ def make_engine(s, store, paper, live, quotes, armed=False, strategy='majors', e
     real = SimpleNamespace(armed=armed, limits=RealSettings(strategy=strategy), free_slots=lambda: 1,
                            state=dict(positions={}, intents=intents if intents is not None else {}), enter=enter,
                            error=lambda e: None)
-    eng = SimpleNamespace(settings=s, paper=paper, majors=live, wick=None, ladder=None, pump=None, cascade=None, premium=None,
+    eng = SimpleNamespace(settings=s, paper=paper, majors=live, wick=None, ladder=None, cascade=None, premium=None,
                           real=real, errors={}, model=None, store=store, universe=[],
                           feed=SimpleNamespace(quotes=quotes, now=lambda: quotes[SYM]['t']), rings={})
     return eng

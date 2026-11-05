@@ -13,7 +13,7 @@ from .config import HOME, ROOT, STOP_GRID_PCT, Settings, liquidation_distance
 from .feed import Feed
 from .paper import Paper, Store
 from .real import Real
-from . import cascade, cascade_wide, contra, features, krupnye, labels, ladder, lesenka, limits, premium, procs, pump, rowpool, scalp, scalp_year, spot, spotopen, train, universe, wick
+from . import cascade, cascade_wide, contra, features, krupnye, labels, ladder, lesenka, limits, premium, procs, rowpool, scalp, scalp_year, spot, spotopen, train, universe, wick
 
 # owner 29.10: while this file exists the bot starts no training and opens no new trades (saves the PC while the entry /
 # exit AI are reworked); exits of open positions and data recording go on. Resume-Vivaly.bat deletes it.
@@ -107,9 +107,8 @@ def real_rules(eng):
     """The strategies that run now and real can follow: the entry AI unless conserved, then every rule that is on.
     owner 3.11 12:36 PC: a new strategy is added here once and then appears in 'auto' and in the panel choice."""
     out = [] if eng.settings.ai_off() else ['scalp']
-    out += [k for k, on in (('storm', getattr(eng, 'pump', None) is not None and eng.settings.storm_on()),
-                            ('pump', getattr(eng, 'pump', None) is not None and eng.settings.pump_on()),   # owner 4.11: «Буря» may run alone
-                            ('wick', getattr(eng, 'wick', None) is not None),
+    # owner 5.11 20:10 PC: «Шорт пампа» (H) and «Шорт буря» (T) were removed completely
+    out += [k for k, on in (('wick', getattr(eng, 'wick', None) is not None),
                             ('ladder', getattr(eng, 'ladder', None) is not None),     # owner 5.11 «Лесенка Шпилек»
                             ('cascade', getattr(eng, 'cascade', None) is not None),     # owner 4.11 00:43 PC
                             ('premium', getattr(eng, 'premium', None) is not None),     # owner 5.11 «Шорт дисконт→премиум»
@@ -120,13 +119,13 @@ def real_rules(eng):
 
 def real_strategy(eng):
     """Which strategy real follows (the owner's choice in the panel): 'auto' (every strategy that runs), 'scalp' (the
-    entry AI), 'pump', 'wick', 'storm' (owner 3.11 21:41 PC «Шорт буря») or 'cascade' (00:43 PC «Каскадный лонг»), 'premium' (5.11 «Шорт дисконт→премиум»), 'ladder' (5.11 «Лесенка Шпилек»), 'spotopen' (5.11 «Шорт при открытии спота»), 'majors' (5.11 «Шпильки на крупных монетах»). A choice that does not run now falls back to
-    'pump', else any rule that runs."""
+    entry AI), 'wick', 'cascade' (00:43 PC «Каскадный лонг»), 'premium' (5.11 «Шорт дисконт→премиум»), 'ladder' (5.11 «Лесенка Шпилек»), 'spotopen' (5.11 «Шорт при открытии спота»), 'majors' (5.11 «Шпильки на крупных монетах»). A choice that does not run now
+    (owner 5.11 20:10 PC: also a saved «Шорт пампа» / «Шорт буря», both removed) falls back to 'auto'."""
     st = getattr(getattr(eng.real, 'limits', None), 'strategy', 'scalp')
     rules = real_rules(eng)
     if st == 'auto' or st in rules:
         return st
-    return 'pump' if 'pump' in rules else rules[0] if rules else 'none'
+    return 'auto' if rules else 'none'
 
 
 def real_follows(eng, name):
@@ -147,7 +146,6 @@ def real_follows(eng, name):
     return st == name
 
 class Engine:
-    pump = None           # «Шорт пампа» (set in __init__ when on); a bare Engine of the tests has none
     cascade = None        # «Каскадный лонг» (set in __init__ when on)
     wide = None           # «Каскадный лонг» on the coins outside the list (cascade_wide.py)
     wick = None           # «Шпильки» (set in __init__ when on)
@@ -209,10 +207,6 @@ class Engine:
         self.contra = contra.Live(self.store, self.settings) if self.settings.contra() else None
         if self.contra is not None:
             self.real.adopt_target = contra.TARGET
-        # owner 3.11: «Шорт пампа» (pump.py, replaced «Нож») beside the entry AI, paper account H; real follows it on
-        # RealSettings.strategy
-        # owner 4.11: the signal is watched for «Шорт буря» too, also when «Шорт пампа» itself is off
-        self.pump = pump.Live(self.store, self.settings) if (self.settings.pump_on() or self.settings.storm_on()) else None
         # owner 3.11: «Шпильки» (wick.py): LONG limit deep below the price during a crash, paper account W; real on
         # RealSettings.strategy; the Binance price floors of the coins come with the coin list (feed.candidates)
         self.wick = wick.Live(self.store, self.settings) if self.settings.wick_on() else None
@@ -258,8 +252,6 @@ class Engine:
         for trade in self.paper.tick(s, bid, ask, now):
             self.store.event('CLOSE', trade)
         self.real.on_quote(s, bid, ask, now)
-        if self.pump is not None and s in self.pump.pending:
-            self.pump.quote(s, ask)
         if self.ladder is not None:                      # owner 5.11: first, so in «Авто» real takes the coin as the ladder
             self.quote_ladder(s, bid, now)
         if self.wick is not None:
@@ -288,10 +280,6 @@ class Engine:
             g = self.cascade.minute(s, t, tt, xx)
             if g and now - (t + 60) < 120:              # only a fresh minute opens a trade (not a backfill)
                 asyncio.get_running_loop().create_task(self.enter_cascade(g, now))
-        if self.pump is not None and s in self.pump.pending:
-            g = self.pump.minute(s, row[C['high']], row[C['close']], t, now)
-            if g:
-                asyncio.get_running_loop().create_task(self.enter_pump(g, now))
 
     def on_funding(self, s, rate, mark, when):
         self.paper.funding(s, rate, mark, when)
@@ -1486,7 +1474,7 @@ class Engine:
         return bool(d * (mid - before) / base * 100 >= s.scalp_spike_stop * p['stop_pct']
                     and d * (mid / base - 1) - s.round_trip_cost() > 0)
 
-    # ------------------------------------------------------------------ «Шорт пампа» (owner 3.11, pump.py)
+    # ------------------------------------------------------------------ which strategy real follows
     def real_rules(self):
         return real_rules(self)
 
@@ -1495,85 +1483,6 @@ class Engine:
 
     def real_follows(self, name):
         return real_follows(self, name)
-
-    def scan_pump(self, boundary):
-        """Every minute: at a 15-minute boundary the closed candle of every coin of the list is checked; a coin whose last
-        minute came late is checked a minute later (the same candle)."""
-        end = boundary - boundary % pump.TF
-        if boundary - end > MINUTE:
-            return
-        coins = [c for c in self.universe if c in self.rings and self.rings[c].last is not None
-                 and self.rings[c].last >= end - MINUTE]
-        self.pump.scan(self.rings, coins, end)
-
-    async def enter_pump(self, g, now):
-        """A minute closed far enough below the peak (pump.Live.minute): SHORT on paper H at market and, when the owner
-        picked «Шорт пампа» for real and real is on, on Binance with the owner's real settings. Stop = peak + pump_stop_atr
-        x ATR from the fill; take pump_rr x the stop (resting limit); timer pump_hold_min."""
-        s, sym = self.settings, g['symbol']
-        try:
-            q = self.feed.quotes.get(sym) if getattr(self, 'feed', None) is not None else None
-            if not q or not 0 < q['bid'] <= q['ask']:
-                self.pump.done(sym, 'нет котировки')
-                return
-            bid, ask = q['bid'], q['ask']
-            fill = bid * (1 - s.slippage)
-            stop_pct = self.pump.stop_pct(g, fill)
-            if stop_pct < s.pump_min_stop_pct or (s.scalp_skip_stop_pct is not None and stop_pct > s.scalp_skip_stop_pct):
-                self.pump.done(sym, f'стоп {stop_pct:.2f} % вне границ')
-                return
-            decision = dict(target=scalp.TARGET, strategy='pump', market=True, rr=s.pump_rr, t=now, model=None,
-                            version='правило', recipe='pump', stop_pct=stop_pct, expected_pct=None,
-                            peak=g['peak'], atr_pct=round(g['atr'] * 100, 3), body_pct=g['body'], vol_x=g['vol_x'],
-                            signal_t=g['t'])
-            # owner 3.11 21:41 PC «Шорт буря»: the same entry on paper T when the coin is stormy (1-minute ATR at the entry
-            # minute >= storm_atr1m_pct %); real takes it first when it follows «Шорт буря» (also in «Авто»)
-            storm = None
-            rings = getattr(self, 'rings', None) or {}
-            if s.storm_on() and sym in rings:
-                t_, x_ = rings[sym].peek()
-                a1 = pump.atr1m_pct(t_, x_, g['minute']) if 'minute' in g else None
-                decision['atr1m_pct'] = round(a1, 3) if a1 is not None else None
-                if a1 is not None and a1 >= s.storm_atr1m_pct:
-                    # owner 4.11 ~11:56 PC: its own exit, paper T and real alike: stop storm_stop_atr x ATR above the peak,
-                    # take storm_rr x it (the pump take price), timer storm_hold_min, check at minute storm_check_min;
-                    # real at min(owner's leverage, storm_leverage) so the wider stop stays inside the liquidation
-                    storm = dict(decision, strategy='storm', recipe='storm', share_pct=s.storm_share_pct, rr=s.storm_rr,
-                                 stop_pct=self.pump.storm_stop_pct(g, fill), hold_min=s.storm_hold_min,
-                                 check_min=s.storm_check_min, max_leverage=s.storm_leverage)
-            why, p = '', None
-            if s.pump_on():                    # owner 4.11: «Шорт пампа» may be off while «Шорт буря» runs
-                p = self.paper.open(pump.ACCOUNT, sym, 'SHORT', bid, ask, stop_pct, now, dict(decision))
-                why = 'вход' if p else {'already open': 'сделка уже открыта', 'max positions': 'нет свободного места',
-                                        'coin pause after a close': 'пауза монеты'}.get(
-                    self.paper.can_open(pump.ACCOUNT, sym, stop_pct, now) or '', 'бумага не открыла')
-            real_done = False
-            if storm is not None:
-                sp = storm['stop_pct']
-                pt = self.paper.open(pump.STORM_ACCOUNT, sym, 'SHORT', bid, ask, sp, now, dict(storm))
-                why += (' · ' if why else '') + 'буря: ' + ('вход' if pt else {'already open': 'сделка уже открыта',
-                                                                              'max positions': 'нет свободного места',
-                                                                              'coin pause after a close': 'пауза монеты'}.get(
-                    self.paper.can_open(pump.STORM_ACCOUNT, sym, sp, now) or '', 'нет свободного депозита'))
-                if self.real.armed and real_follows(self, 'storm') and self.real.free_slots() > 0:
-                    try:
-                        if await self.real.enter(sym, 'SHORT', sp, dict(storm)):
-                            why += ' + реал'
-                            real_done = True
-                    except Exception as exc:
-                        self.real.error(exc)
-            elif not s.pump_on():
-                why = 'буря: монета не бурная'
-            if s.pump_on() and not real_done and self.real.armed and real_follows(self, 'pump') and self.real.free_slots() > 0:
-                try:
-                    if await self.real.enter(sym, 'SHORT', stop_pct, dict(decision)):
-                        why += ' + реал'
-                except Exception as exc:
-                    self.real.error(exc)
-            self.pump.done(sym, why)
-        except Exception as exc:
-            self.errors['pump'] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
-            self.pump.done(sym, 'ошибка')
 
     # ------------------------------------------------------------------ «Шпильки» (owner 3.11, wick.py)
     def quote_wick(self, sym, bid, now):
@@ -2160,19 +2069,21 @@ class Engine:
                 base = (p.get('fair_entry') or p['entry']) if account != 'REAL' else p['entry']
                 mid = (q['bid'] + q['ask']) / 2
                 hold, reason = None, None
-                # owner 3.11 «Шорт пампа»: only its stop, its take and its timer (a «Нож» trade still open: its 240 min)
-                ruled = d0.get('strategy') in ('pump', 'knife', 'wick', 'storm', 'cascade', 'premium', 'ladder', 'spotopen', 'majors')   # owner 3.11 «Шпильки», «Шорт буря», «Каскадный лонг» alike
+                # rule trades: only their stop, their take and their timer. owner 5.11 20:10 PC: «Шорт пампа» / «Шорт буря»
+                # (and the old «Нож») are removed; a real trade of theirs still open finishes on the stop, take and timer
+                # it was opened with (pump 480 min, storm its hold_min), nothing opens them any more
+                ruled = d0.get('strategy') in ('pump', 'knife', 'wick', 'storm', 'cascade', 'premium', 'ladder', 'spotopen', 'majors')
                 spike = self.spike_close(p, age, mid, base, d) if not ruled else False
                 deep = self.min5_rule(account, p, q, age) if not ruled else None
-                limit = ({'pump': self.settings.pump_hold_min, 'storm': self.settings.pump_hold_min,
+                limit = ({'pump': 480, 'storm': 480,
                           'wick': self.settings.wick_hold_min, 'cascade': self.settings.cascade_hold_min,
                           'premium': self.settings.premium_hold_min, 'spotopen': self.settings.spotopen_hold_min,
                           'ladder': self.settings.ladder_hold_min,
                           'majors': self.settings.majors_hold_min}.get(d0.get('strategy'), 240)
                          if ruled else self.settings.scalp_time_limit_min)
-                if ruled and d0.get('hold_min'):         # owner 4.11 «Шорт буря»: the timer the trade was opened with
+                if ruled and d0.get('hold_min'):         # owner 4.11: the timer the trade was opened with
                     limit = int(d0['hold_min'])
-                # owner 4.11 ~11:56 PC «Шорт буря»: once, at minute check_min, a trade still against us is closed (paper and
+                # owner 4.11 ~11:56 PC: once, at minute check_min, a trade still against us is closed (paper and
                 # real alike; a trade seen first more than 5 minutes late, e.g. after a restart, is not checked any more)
                 check = int(d0.get('check_min') or 0)
                 checked = False
@@ -2185,7 +2096,7 @@ class Engine:
                     reason = f'CHECK_{check}'
                 elif deep:                               # owner 1.11: deep against us at minute 5
                     reason = 'MIN5'
-                elif ruled or not self.settings.scalp_exit_ai:    # owner 2.11 «1 к 3» / 3.11 «Шорт пампа»: only the stop, the take and the time limit
+                elif ruled or not self.settings.scalp_exit_ai:    # owner 2.11 «1 к 3» / rules: only the stop, the take and the time limit
                     pass
                 elif m['exit'] is None and age >= 60:    # no exit AI yet
                     reason = 'TIME_60'
@@ -2325,12 +2236,6 @@ class Engine:
                 asyncio.get_running_loop().create_task(self.scan_premium(boundary))   # REST of ~250 coins: not in the minute
             if self.spotopen is not None:
                 asyncio.get_running_loop().create_task(self.scan_spotopen(boundary))  # spot REST: not in the minute
-            if self.pump is not None:
-                try:
-                    self.scan_pump(boundary)
-                    self.errors.pop('pump', None)
-                except Exception as exc:
-                    self.errors['pump'] = type(exc).__name__ + ': ' + str(exc)[:160]
             every = MINUTE if self.settings.contra() else \
                 self.settings.scalp_decision_every_s if self.settings.scalp() else self.settings.decision_every_s
             if boundary % every == 0 and not self.settings.ai_off():     # owner 3.11: «1 к 3» conserved, no AI entries
@@ -2558,9 +2463,6 @@ class Engine:
                                title=scalp.TITLE, pick=self.scalp_pick, days=list(self.settings.scalp_days),
                                launch=self.store.get('scalp_launch')) if self.settings.scalp() else None,
                     contra=self.contra.status() if self.contra is not None else None,
-                    pump=self.pump.status() if self.pump is not None else None,
-                    storm=dict(title=pump.STORM_TITLE, account=pump.STORM_ACCOUNT,
-                               atr1m_pct=self.settings.storm_atr1m_pct) if self.pump is not None and self.settings.storm_on() else None,
                     wick=self.wick.status() if self.wick is not None else None,
                     premium=self.premium.status() if self.premium is not None else None,
                     spotopen=self.spotopen.status() if self.spotopen is not None else None,

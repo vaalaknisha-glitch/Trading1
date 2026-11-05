@@ -91,14 +91,8 @@ class Paper:
         if settings.scalp():
             for a in settings.scalp_accounts():               # owner 28.10: every «Скальп 15» version on its own account
                 self.accounts[a.name] = a
-        if settings.pump_on():                                 # owner 3.11: paper account H of «Шорт пампа» (pump.py)
-            a = settings.pump_account()
-            self.accounts[a.name] = a
         if settings.wick_on():                                 # owner 3.11: paper account W of «Шпильки» (wick.py)
             a = settings.wick_account()
-            self.accounts[a.name] = a
-        if settings.storm_on():                                # owner 3.11 21:41 PC: paper account T of «Шорт буря»
-            a = settings.storm_account()
             self.accounts[a.name] = a
         if settings.cascade_on():                              # owner 4.11 00:43 PC: paper account L of «Каскадный лонг»
             a = settings.cascade_account()
@@ -154,7 +148,7 @@ class Paper:
 
     def deposit(self, account):
         """The account's deposit for the summary: «Шпильки» (W, owner 3.11) = wick_deposit + every result since the plan's
-        start (owner 3.11 21:41 PC: «Шорт буря», T, alike); the other accounts = the margin of their next trade (one trade =
+        start; the other accounts = the margin of their next trade (one trade =
         the whole deposit)."""
         start = self.start(account)
         if start is not None:
@@ -163,10 +157,9 @@ class Paper:
         return self.margin(account)
 
     def start(self, account):
-        """Starting deposit of an account that splits its deposit into shares: «Шпильки» (W), «Шорт буря» (T, owner 3.11
-        21:41 PC) and «Каскадный лонг» (L, owner 4.11 00:43 PC); None for the accounts where one trade = the whole deposit."""
+        """Starting deposit of an account that splits its deposit into shares: «Шпильки» (W) and «Каскадный лонг» (L, owner 4.11 00:43 PC); None for the accounts where one trade = the whole deposit."""
         s = self.settings
-        return {'W': s.wick_deposit, 'T': s.storm_deposit, 'L': s.cascade_deposit}.get(account)
+        return {'W': s.wick_deposit, 'L': s.cascade_deposit}.get(account)
 
     def stake(self, account, decision):
         """Margin of a new trade. «Шпильки» (W, owner 3.11 15:20 PC): decision['share_pct'] % of the W deposit, never more
@@ -231,7 +224,7 @@ class Paper:
                  best=(bid + ask) / 2, worst=entry, entry_fee=entry * qty * s.taker_fee, funding=0.0, last_quote=now,
                  decision=decision, unrealized=-entry * qty * s.taker_fee, fair_entry=(bid + ask) / 2)
         dec = decision or {}
-        if laddered(p) and (s.scalp_limit_entry or dec.get('limit_price')) and not dec.get('market'):    # owner 3.11: «Шорт пампа» enters at market
+        if laddered(p) and (s.scalp_limit_entry or dec.get('limit_price')) and not dec.get('market'):    # a rule may enter at market (decision['market'])
             # owner 1.11 stage 1c: a limit at the best price of our side, living scalp_limit_entry_s; maker fee, no slippage
             # owner 3.11 «Шпильки»: the rule brings its own price far below the bid and its own lifetime
             limit = float(dec['limit_price']) if dec.get('limit_price') else bid if d == 1 else ask
