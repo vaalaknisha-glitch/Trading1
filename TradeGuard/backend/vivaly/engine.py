@@ -13,7 +13,7 @@ from .config import HOME, ROOT, STOP_GRID_PCT, Settings, liquidation_distance
 from .feed import Feed
 from .paper import Paper, Store
 from .real import Real
-from . import cascade, cascade_wide, contra, features, krupnye, labels, ladder, lesenka, limits, premium, procs, rowpool, scalp, scalp_year, spot, spotopen, train, universe, wick
+from . import cascade, cascade_wide, contra, features, funding_short, krupnye, labels, ladder, lesenka, limits, premium, procs, rowpool, scalp, scalp_year, spot, spotopen, train, universe, wick
 
 # owner 29.10: while this file exists the bot starts no training and opens no new trades (saves the PC while the entry /
 # exit AI are reworked); exits of open positions and data recording go on. Resume-Vivaly.bat deletes it.
@@ -113,13 +113,14 @@ def real_rules(eng):
                             ('cascade', getattr(eng, 'cascade', None) is not None),     # owner 4.11 00:43 PC
                             ('premium', getattr(eng, 'premium', None) is not None),     # owner 5.11 «Шорт дисконт→премиум»
                             ('spotopen', getattr(eng, 'spotopen', None) is not None),     # owner 5.11 «Шорт при открытии спота»
-                            ('majors', getattr(eng, 'majors', None) is not None)) if on]     # owner 5.11 «Шпильки на крупных монетах»
+                            ('majors', getattr(eng, 'majors', None) is not None),     # owner 5.11 «Шпильки на крупных монетах»
+                            ('fundshort', getattr(eng, 'fundshort', None) is not None)) if on]     # owner 5.11 «Шорт после фандинга»
     return out
 
 
 def real_strategy(eng):
     """Which strategy real follows (the owner's choice in the panel): 'auto' (every strategy that runs), 'scalp' (the
-    entry AI), 'wick', 'cascade' (00:43 PC «Каскадный лонг»), 'premium' (5.11 «Шорт дисконт→премиум»), 'ladder' (5.11 «Лесенка Шпилек»), 'spotopen' (5.11 «Шорт при открытии спота»), 'majors' (5.11 «Шпильки на крупных монетах»). A choice that does not run now
+    entry AI), 'wick', 'cascade' (00:43 PC «Каскадный лонг»), 'premium' (5.11 «Шорт дисконт→премиум»), 'ladder' (5.11 «Лесенка Шпилек»), 'spotopen' (5.11 «Шорт при открытии спота»), 'majors' (5.11 «Шпильки на крупных монетах»), 'fundshort' (5.11 «Шорт после фандинга»). A choice that does not run now
     (owner 5.11 20:10 PC: also a saved «Шорт пампа» / «Шорт буря», both removed) falls back to 'auto'."""
     st = getattr(getattr(eng.real, 'limits', None), 'strategy', 'scalp')
     rules = real_rules(eng)
@@ -142,6 +143,8 @@ def real_follows(eng, name):
             return False
         if name == 'majors' and not getattr(eng.settings, 'majors_in_auto', True):       # owner 5.11: in «Авто» by default
             return False
+        if name == 'fundshort' and not getattr(eng.settings, 'funding_in_auto', True):   # owner 5.11: in «Авто» by default
+            return False
         return name in real_rules(eng)
     return st == name
 
@@ -153,6 +156,7 @@ class Engine:
     spotopen = None       # owner 5.11 «Шорт при открытии спота» (set in __init__ when on)
     ladder = None         # owner 5.11 «Лесенка Шпилек» (lesenka.py, set in __init__ when on)
     majors = None         # owner 5.11 «Шпильки на крупных монетах» (krupnye.py, set in __init__ when on)
+    fundshort = None      # owner 5.11 «Шорт после фандинга» (funding_short.py, set in __init__ when on)
     spot = None           # owner 5.11 «Шпильки + фильтр»: live spot trades (spot.py)
 
     def __init__(self):
@@ -231,6 +235,10 @@ class Engine:
         # (the feed watches them even outside the list of 100), take +4 %, exit after 60 min; paper account M, real on
         # RealSettings.strategy ('majors' or 'auto')
         self.majors = krupnye.Live(self.store, self.settings) if self.settings.majors_on() else None
+        # owner 5.11 20:08 PC «Шорт после фандинга» (funding_short.py): predicted funding <= -1 % on a coin of the list ->
+        # SHORT by a timer so the order reaches Binance ~0.1 s after the settlement, exit after 5 min; paper G, real on
+        # RealSettings.strategy ('fundshort' or 'auto')
+        self.fundshort = funding_short.Live(self.store, self.settings) if self.settings.funding_on() else None
         if self.majors is not None:
             self.majors.floors = self.feed.floors
         # owner 4.11 00:43 PC: «Каскадный лонг» (cascade.py): LONG at market on a dump at the storm start during a crash
@@ -1798,6 +1806,101 @@ class Engine:
             self.errors['majors'] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
             self.majors.done(sym, 'ошибка')
 
+    # ------------------------------------------------------------------ «Шорт после фандинга» (owner 5.11, funding_short.py)
+    async def server_ms(self):
+        """Binance serverTime (ms), one round trip on the feed's open connection (clock of «Шорт после фандинга»)."""
+        await self.feed.weight.take(1)
+        r = await self.feed.client.get('/fapi/v1/time')
+        r.raise_for_status()
+        return r.json()['serverTime']
+
+    async def fundshort_loop(self):
+        while True:
+            try:
+                await self.fundshort_round()
+                self.errors.pop('fundshort', None)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                self.errors['fundshort'] = type(exc).__name__ + ': ' + str(exc)[:160]
+                await asyncio.sleep(30)
+
+    async def fundshort_round(self):
+        """One settlement: wait until SYNC_BEFORE_S before it, measure the Binance clock, read the predicted rates
+        funding_decide_s before it and enter the coin with the most negative rate <= funding_rate_max (enter_fundshort)."""
+        f, s = self.fundshort, self.settings
+        now = self.feed.now()
+        universe = set(self.universe)
+        f.look(self.feed.mark, universe, now)
+        settle = f.next_settlement(self.feed.mark, universe, now)
+        f.next_t = settle
+        if settle is None:
+            await asyncio.sleep(30)
+            return
+        lead = settle - now
+        if lead > funding_short.SYNC_BEFORE_S + 5:
+            await asyncio.sleep(min(lead - funding_short.SYNC_BEFORE_S, 300))
+            return
+        if lead < s.funding_decide_s + 1:              # too close (a start right before it): the next one
+            await asyncio.sleep(lead + 2)
+            return
+        await f.sync(self.server_ms)
+        await asyncio.sleep(max(0.0, f.local(settle - s.funding_decide_s) - time.time()))
+        got = f.candidates(self.feed.mark, set(self.universe), settle, f.server_now())
+        f.look(self.feed.mark, set(self.universe), f.server_now())
+        if got:
+            await self.enter_fundshort(got[0], settle, others=[g['symbol'] for g in got[1:]])
+        await asyncio.sleep(max(0.0, f.local(settle) + 2 - time.time()))
+
+    async def enter_fundshort(self, g, settle, others=()):
+        """Predicted funding <= funding_rate_max: SHORT so the order reaches Binance funding_arrive_s after the settlement.
+        Real (when the owner picked «Шорт после фандинга» or «Авто» and real is on): Real.enter prepares at once and sends
+        the market order at decision['send_at'] (no entry when more than funding_late_s late). Paper G: at the live bid
+        funding_paper_lag_s after the arrival. No take, no stop of the rule (emergency stop just before the liquidation),
+        exit at market funding_hold_min after the entry; paper and real alike."""
+        f, s, sym = self.fundshort, self.settings, g['symbol']
+        kw = dict(rate=g['rate'], settle=settle, others=list(others)[:5])
+        if PAUSE.exists():
+            f.done(sym, 'пауза владельца (pause.flag): без входа', **kw)
+            return
+        try:
+            arrive = settle + s.funding_arrive_s
+            stop = s.ladder_stop_pct(s.funding_leverage)        # paper G: ~8.8 % at 10x
+            decision = dict(target=scalp.TARGET, strategy=funding_short.STRATEGY, market=True, no_take=True, t=arrive,
+                            model=None, version='правило', recipe='fundshort', stop_pct=stop, expected_pct=None,
+                            rate=g['rate'], settle_t=settle, hold_min=s.funding_hold_min, max_leverage=s.funding_leverage,
+                            stop_before_liq=True, send_at=f.send_at(settle), late_s=s.funding_late_s,
+                            one_way_ms=round((f.one_way or 0) * 1000))
+            real_task = None
+            if self.real.armed and real_follows(self, 'fundshort') and self.real.free_slots() > 0 \
+                    and sym not in self.real.state['positions']:
+                real_task = asyncio.get_running_loop().create_task(self.real.enter(sym, 'SHORT', stop, dict(decision)))
+            await asyncio.sleep(max(0.0, f.local(arrive + s.funding_paper_lag_s) - time.time()))
+            q = self.feed.quotes.get(sym)
+            now = self.feed.now()
+            p = None
+            if q and 0 < q['bid'] <= q['ask'] and now - q.get('t', 0) <= 10:
+                p = self.paper.open(funding_short.ACCOUNT, sym, 'SHORT', q['bid'], q['ask'], stop, now, dict(decision))
+                why = 'вход' if p else {'already open': 'сделка уже открыта', 'max positions': 'нет свободного места',
+                                        'coin pause after a close': 'пауза монеты', 'stop beyond liquidation': 'стоп дальше ликвидации'}.get(
+                    self.paper.can_open(funding_short.ACCOUNT, sym, stop, now) or '', 'нет свободного депозита')
+            else:
+                why = 'нет котировки'
+            if real_task is not None:
+                try:
+                    if await real_task:
+                        why += ' + реал'
+                    else:
+                        last = (self.real.skipped or [{}])[-1]
+                        if last.get('symbol') == sym:
+                            why += ' · реал: ' + str(last.get('reason'))
+                except Exception as exc:
+                    self.real.error(exc)
+            f.done(sym, why, **kw)
+        except Exception as exc:
+            self.errors['fundshort'] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
+            f.done(sym, 'ошибка', **kw)
+
     # ------------------------------------------------------------------ «Шорт дисконт→премиум» (owner 5.11, premium.py)
     async def scan_premium(self, boundary):
         """At an hour boundary: the premium index of every coin with the turnover (premium.Live.scan); each signal enters."""
@@ -2072,14 +2175,15 @@ class Engine:
                 # rule trades: only their stop, their take and their timer. owner 5.11 20:10 PC: «Шорт пампа» / «Шорт буря»
                 # (and the old «Нож») are removed; owner 5.11 20:45 PC (card «Закрыть по рынку»): a trade of theirs still
                 # open (real; paper H / T are dropped at the start) is closed at market at the first exit check (REMOVED)
-                ruled = d0.get('strategy') in ('pump', 'knife', 'wick', 'storm', 'cascade', 'premium', 'ladder', 'spotopen', 'majors')
+                ruled = d0.get('strategy') in ('pump', 'knife', 'wick', 'storm', 'cascade', 'premium', 'ladder', 'spotopen', 'majors', 'fundshort')
                 spike = self.spike_close(p, age, mid, base, d) if not ruled else False
                 deep = self.min5_rule(account, p, q, age) if not ruled else None
                 limit = ({'pump': 480, 'storm': 480,
                           'wick': self.settings.wick_hold_min, 'cascade': self.settings.cascade_hold_min,
                           'premium': self.settings.premium_hold_min, 'spotopen': self.settings.spotopen_hold_min,
                           'ladder': self.settings.ladder_hold_min,
-                          'majors': self.settings.majors_hold_min}.get(d0.get('strategy'), 240)
+                          'majors': self.settings.majors_hold_min,
+                          'fundshort': self.settings.funding_hold_min}.get(d0.get('strategy'), 240)
                          if ruled else self.settings.scalp_time_limit_min)
                 if ruled and d0.get('hold_min'):         # owner 4.11: the timer the trade was opened with
                     limit = int(d0['hold_min'])
@@ -2427,6 +2531,8 @@ class Engine:
                 self.errors['features'] = 'процессы признаков: ' + type(exc).__name__ + ': ' + str(exc)[:120]
         tasks = [self.universe_loop(), self.fill_history(), self.clockwork(), self.trainer_loop(), self.flusher(),
                  self.status_loop(), self.real.loop(), self.gap_repair()]
+        if self.fundshort is not None:
+            tasks.append(self.fundshort_loop())
         if self.wide is not None:
             tasks.append(self.wide.loop())
         await asyncio.gather(*tasks)
@@ -2470,6 +2576,7 @@ class Engine:
                     spotopen=self.spotopen.status() if self.spotopen is not None else None,
                     ladder=self.ladder.status() if self.ladder is not None else None,
                     majors=self.majors.status(self.feed.quotes) if self.majors is not None else None,
+                    fundshort=self.fundshort.status() if self.fundshort is not None else None,
                     cascade=dict(self.cascade.status(), wide=self.wide.status() if self.wide is not None else None)
                     if self.cascade is not None else None,
                     accounts=accounts,
