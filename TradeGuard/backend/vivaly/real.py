@@ -160,17 +160,34 @@ class Real:
         if self.store.get('entries_on'):
             self.store.set('entries_on', False)
 
-    async def withdraw_limits(self):
-        """Owner 1.11 stage 1c: waiting limit entries are cancelled now (what filled is booked and managed as a trade)."""
+    async def withdraw_limits(self, only=None, quiet=False):
+        """Owner 1.11 stage 1c: waiting limit entries are cancelled now (what filled is booked and managed as a trade).
+        only: just these intents (owner 5.11 «Шпильки + фильтр»); quiet: not counted as a missed limit (limits.Misses).
+        Returns how many were withdrawn."""
         if not self.client:
-            return
+            return 0
+        n = 0
         for cid, it in list(self.state['intents'].items()):
-            if it.get('limit'):
+            if it.get('limit') and (only is None or cid in only):
                 it['expires'] = 0
+                if quiet and self.misses is not None and self.misses.shadows.pop(cid, None) is not None:
+                    self.misses.save()
                 try:
                     await self.resolve(cid)
+                    n += 1
                 except LiveError as exc:
                     self.store.event('REAL_LIMIT_WATCH', dict(symbol=it['symbol'], error=str(exc)[:200]))
+        return n
+
+    async def withdraw_wick(self, cids):
+        """Owner 5.11 «Шпильки + фильтр»: the «Шпильки» limit of a coin whose spot fell as deep is cancelled now."""
+        async with self.lock:
+            cids = [c for c in cids if c in self.state['intents']]
+            if not cids:
+                return 0
+            for c in cids:
+                self.store.event('REAL_LIMIT_SPOT_WITHDRAW', dict(symbol=self.state['intents'][c]['symbol'], cid=c))
+            return await self.withdraw_limits(only=set(cids), quiet=True)
 
     def managed_note(self):
         n = len(self.state['positions'])
