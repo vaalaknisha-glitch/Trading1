@@ -96,7 +96,8 @@ class RealSettings(BaseModel):
     # owner 4.11 00:43 PC: 'cascade' = «Каскадный лонг» (paper account L, cascade.py)
     # owner 5.11: 'premium' = «Шорт дисконт→премиум» (paper account D, premium.py)
     # owner 5.11: 'ladder' = «Лесенка Шпилек» (paper account Y, lesenka.py)
-    strategy: Literal['auto', 'scalp', 'pump', 'wick', 'storm', 'cascade', 'premium', 'ladder'] = 'scalp'
+    # owner 5.11: 'spotopen' = «Шорт при открытии спота» (paper account Z, spotopen.py)
+    strategy: Literal['auto', 'scalp', 'pump', 'wick', 'storm', 'cascade', 'premium', 'ladder', 'spotopen'] = 'scalp'
 
     @field_validator('strategy', mode='before')
     @classmethod
@@ -545,6 +546,9 @@ class Real:
         if isinstance(decision, dict) and decision.get('stop_before_liq'):
             # owner 5.11 «Лесенка Шпилек»: no stop of the rule, only the emergency stop just before this coin's liquidation
             stop_pct = self.settings.ladder_stop_pct(lev, mmr)
+        elif isinstance(decision, dict) and decision.get('stop_cap_liq'):
+            # owner 5.11 «Шорт при открытии спота»: the rule's stop (+15 %), but never beyond this coin's liquidation
+            stop_pct = min(stop_pct, self.settings.ladder_stop_pct(lev, mmr))
         if not self.stop_ok(stop_pct, mmr, lev):
             raise Skip('STOP_BEYOND_LIQUIDATION')
         self.available = float(account['availableBalance'])
