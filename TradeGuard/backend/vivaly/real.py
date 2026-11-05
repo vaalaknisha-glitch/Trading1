@@ -67,7 +67,8 @@ TEXT = {'BELOW_EXCHANGE_MINIMUM': 'объём меньше биржевого м
         'SYMBOL_UNAVAILABLE': 'монета не торгуется', 'COIN_PAUSED': 'пауза по монете: 15 мин после любой сделки',
         'EXCHANGE_NOTIONAL_LIMIT': 'объём выше биржевого предела для этого плеча',
         'ORDER_REJECTED': 'биржа отклонила ордер входа, монета пропущена на 15 мин',
-        'LIMIT_WAITING': 'лимитный вход не выставлен: цена ушла'}
+        'LIMIT_WAITING': 'лимитный вход не выставлен: цена ушла',
+        'COIN_BUSY': 'по монете уже стоит заявка бота'}
 
 
 class Skip(Exception):
@@ -94,7 +95,8 @@ class RealSettings(BaseModel):
     # owner 3.11 21:41 PC: 'storm' = «Шорт буря» (paper account T: «Шорт пампа» only on stormy coins)
     # owner 4.11 00:43 PC: 'cascade' = «Каскадный лонг» (paper account L, cascade.py)
     # owner 5.11: 'premium' = «Шорт дисконт→премиум» (paper account D, premium.py)
-    strategy: Literal['auto', 'scalp', 'pump', 'wick', 'storm', 'cascade', 'premium'] = 'scalp'
+    # owner 5.11: 'ladder' = «Лесенка Шпилек» (paper account Y, lesenka.py)
+    strategy: Literal['auto', 'scalp', 'pump', 'wick', 'storm', 'cascade', 'premium', 'ladder'] = 'scalp'
 
     @field_validator('strategy', mode='before')
     @classmethod
@@ -453,6 +455,10 @@ class Real:
             try:
                 if self.state['pauses'].get(symbol, 0) > time.time():
                     raise Skip('COIN_PAUSED')
+                # owner 5.11: one coin = one position on Binance (one-way); a coin with an order of the bot waiting (e.g. the
+                # rungs of «Лесенка Шпилек») gets no second entry, its fill would merge into a position the bot books once
+                if any(it.get('symbol') == symbol for it in self.state['intents'].values()):
+                    raise Skip('COIN_BUSY')
                 await self.open(symbol, side, stop_pct, decision)
                 return symbol in self.state['positions']
             except Skip as s:
@@ -464,6 +470,36 @@ class Real:
                 self.skipped.append(dict(t=time.time(), symbol=symbol, side=side, reason=TEXT.get(s.code, s.code)))
                 self.skipped = self.skipped[-50:]
                 return False
+
+    async def enter_ladder(self, symbol, rungs, decision, parts):
+        """Owner 5.11 «Лесенка Шпилек»: the rungs (dict(pct, level)) as post-only limit BUYs at once, each with the owner's
+        sum / parts (the rung's share, like paper Y) and the owner's leverage; one free slot is enough for the ladder.
+        The rungs of a coin merge into one position (add_rung). Returns how many rungs went out."""
+        async with self.lock:
+            if not self.armed or not self.client or self.free_slots() <= 0 or symbol in self.state['positions']:
+                return 0
+            n, why = 0, None
+            if self.state['pauses'].get(symbol, 0) > time.time():
+                why = 'COIN_PAUSED'
+            elif any(it.get('symbol') == symbol for it in self.state['intents'].values()):
+                why = 'COIN_BUSY'
+            else:
+                for r in rungs:
+                    try:
+                        await self.open(symbol, 'LONG', decision.get('stop_pct') or 1.0,
+                                        dict(decision, limit_price=r['level'], rung_pct=r['pct'], margin_x=1 / max(1, parts),
+                                             stop_before_liq=True))
+                        n += 1
+                    except Skip as s:
+                        why = s.code
+                        if s.code in ('ORDER_REJECTED', 'LEVERAGE_NOT_CONFIRMED', 'EXCHANGE_NOTIONAL_LIMIT'):
+                            self.prepared.pop(symbol, None)
+                        if s.code in ('NOT_ENOUGH_BALANCE', 'LEVERAGE_NOT_CONFIRMED', 'SYMBOL_UNAVAILABLE', 'ORDER_REJECTED'):
+                            break
+            if why:
+                self.skipped.append(dict(t=time.time(), symbol=symbol, side='LONG', reason=TEXT.get(why, why)))
+                self.skipped = self.skipped[-50:]
+            return n
 
     async def open(self, symbol, side, stop_pct, decision):
         """Owner 29.10: the entry must go out right after the signal. The quote, the margin tier, the balance and the
@@ -483,6 +519,9 @@ class Real:
             lev = max(1, min(lev, int(cap)))
         # owner 3.11 15:20 PC «Шпильки»: in a cascade the owner's margin times decision['size_x'] (at most the free balance)
         size_x = float(decision.get('size_x') or 1) if isinstance(decision, dict) else 1.0
+        # owner 5.11 «Лесенка Шпилек»: a rung takes its share of the owner's sum (margin_x = 1 / number of rungs)
+        if isinstance(decision, dict) and decision.get('margin_x'):
+            margin = margin * min(1.0, float(decision['margin_x']))
         base = margin
         margin = margin * max(1.0, size_x)
         notional = margin * lev
@@ -503,6 +542,9 @@ class Real:
         price = float(own) if limit and own else (bid if side == 'LONG' else ask) if limit else (ask if side == 'LONG' else bid)
         if own and limit and (price >= bid if side == 'LONG' else price <= ask):
             raise Skip('LIMIT_WAITING')       # the price is already at the order: post-only would be refused
+        if isinstance(decision, dict) and decision.get('stop_before_liq'):
+            # owner 5.11 «Лесенка Шпилек»: no stop of the rule, only the emergency stop just before this coin's liquidation
+            stop_pct = self.settings.ladder_stop_pct(lev, mmr)
         if not self.stop_ok(stop_pct, mmr, lev):
             raise Skip('STOP_BEYOND_LIQUIDATION')
         self.available = float(account['availableBalance'])
@@ -679,7 +721,39 @@ class Real:
             return None
         if it['kind'] == 'entry' and it['symbol'] not in self.state['positions']:
             await self.book_entry(it['symbol'], r, it['ctx'])
+        elif it['kind'] == 'entry' and ((it['ctx'].get('decision') or {}).get('rung_pct') is not None):
+            await self.add_rung(it['symbol'], r, it['ctx'])       # owner 5.11 «Лесенка Шпилек»: one more rung filled
         return r
+
+    async def add_rung(self, symbol, r, ctx):
+        """Owner 5.11 «Лесенка Шпилек»: a further rung filled into the coin's position (Binance one-way: one position):
+        size, average entry and margin grow, the emergency stop follows the new average (same % as the first rung)."""
+        p = self.state['positions'].get(symbol)
+        if not p or p.get('closing') or ((p.get('decision') or {}).get('strategy') != 'ladder'):
+            self.store.event('REAL_LADDER_RUNG_LOST', dict(symbol=symbol, qty=r.get('executedQty')))
+            return
+        price = float(r.get('avgPrice') or 0)
+        if price <= 0:
+            price = await self.fill_price(symbol, r, ctx.get('position_side', 'BOTH'))
+        q_old, q_new = float(p['qty']), float(r['executedQty'])
+        entry = (p['entry'] * q_old + price * q_new) / (q_old + q_new)
+        dist = p['stop_pct'] / 100
+        p.update(qty=quantize(q_old + q_new, p['step']), entry=entry, margin=round(p['margin'] + ctx['margin'], 6),
+                 stop=entry * (1 - dist), initial_stop=entry * (1 - dist), be_stop=entry * (1 + self.settings.round_trip_cost()),
+                 worst=min(p.get('worst', price), price))
+        p.setdefault('rungs', [(p['decision'] or {}).get('rung_pct')]).append((ctx.get('decision') or {}).get('rung_pct'))
+        p.pop('exchange_stop', None)          # protect() places the stop for the new size and price
+        self.save()
+        self.store.event('REAL_LADDER_RUNG', dict(symbol=symbol, price=price, qty=r['executedQty'], entry=entry, total=p['qty']))
+        for attempt in (1, 2):
+            try:
+                await self.protect(p)
+                return
+            except LiveError as exc:
+                self.store.event('REAL_PROTECTION_FAILURE', dict(symbol=symbol, attempt=attempt, error=str(exc)))
+        self.disarm()
+        self.note = f'Биржа не подтвердила стоп по {symbol}: сделка закрыта, новые входы остановлены'
+        await self.close_position(symbol, 'PROTECTION_FAILURE')
 
     async def book_entry(self, symbol, r, ctx):
         if symbol in self.state['positions']:
@@ -1038,6 +1112,15 @@ class Real:
                 await self.close_position(sym, p.get('close_reason') or 'AI_EXIT')
                 continue
             expected = float(p['qty']) * (1 if p['side'] == 'LONG' else -1)
+            if any(it.get('symbol') == sym for it in self.state['intents'].values()):
+                # owner 5.11 «Лесенка Шпилек»: a rung of this coin is still waiting; one that filled just now is booked by
+                # its own watch (add_rung), not taken for a change by hand
+                p['unrealized'] = float(row.get('unRealizedProfit', 0))
+                if p.get('guard') not in algos:
+                    p.pop('exchange_stop', None)
+                    p.pop('guard', None)
+                await self.protect(p)
+                continue
             takes = laddered(p) and self.settings.scalp_limit_take and ladder.has_take(p)
             open_ = None
             if takes:

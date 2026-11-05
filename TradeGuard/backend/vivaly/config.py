@@ -598,6 +598,47 @@ class Settings(BaseModel):
         return Account(name='W', margin=self.wick_deposit * self.wick_share_pct / 100, leverage=self.wick_leverage,
                        max_positions=self.wick_positions)
 
+    # Owner 5.11 ~12:36 PC «Лесенка Шпилек» (lesenka.py): the «Шпильки» trigger, but three resting LONG limits at once,
+    # ladder_levels % below the close of the last minute, each with the spot filter of #293 (the rung -L % is not placed /
+    # withdrawn once spot fell L - ladder_spot_gap_pct % below its own close of that minute); coins up >= ladder_skip_rise_pct
+    # % over the 24 h before are skipped. Exit at market ladder_hold_min after the first fill, no take, no stop of the
+    # rule. Ticks 11.2023-10.2026, 687 coins of the bot's list incl. delisted, 1x, rungs -6/-8/-10, 60 min: +6.34 % of the
+    # price per trade, ~35 trades a month (last year ~20), all six half-years positive (lesenka_shpilek_2026-11-05/otchet.md).
+    # On Binance the rungs of one coin are one position (one-way mode), so paper books them alike: one trade per coin, each
+    # filled rung adds its share (deposit / number of rungs) at its price, the entry is the average.
+    # Paper Y (owner 5.11: «100 USDT, 10x, одна сделка», chosen knowingly against the 1x advice): 100 USDT, 10x, 1 trade.
+    # No stop of the rule; with leverage the position must not reach liquidation, so an emergency stop lies just before it:
+    # ladder_stop_pct(leverage, maintenance) (10x paper: ~8.8 % below the average entry; 1x: ladder_stop_max_pct, in effect none).
+    ladder: bool = True
+    ladder_trigger_pct: float = Field(3.0, gt=0)      # the bid fell x % below the last minute's close -> the rungs go out
+    ladder_levels: list[float] = [6.0, 8.0, 10.0]     # resting BUY limits x % below the last minute's close
+    ladder_spot_gap_pct: float = Field(2.0, ge=0)     # rung -L % withdrawn once spot fell L - x %
+    ladder_skip_rise_pct: float = Field(15.0, ge=0)   # coin up >= x % over the 24 h before the reference minute: skipped (0 = off)
+    ladder_hold_min: int = Field(60, ge=5)            # exit at market x min after the first fill
+    ladder_cooldown_min: int = Field(60, ge=0)        # no new ladder on the coin for x min after a fill
+    ladder_stop_max_pct: float = Field(90.0, gt=0)    # emergency stop at 1x (in effect no stop)
+    ladder_liq_gap_pct: float = Field(0.5, ge=0)      # with leverage: the emergency stop x % (of the price) before liquidation
+    ladder_deposit: float = Field(100.0, gt=0)
+    ladder_leverage: int = Field(10, ge=1, le=20)
+    ladder_positions: int = Field(1, ge=1, le=10)
+
+    def ladder_on(self) -> bool:
+        return self.ladder and self.scalp() and bool(self.ladder_levels)
+
+    def ladder_account(self) -> Account:
+        return Account(name='Y', margin=self.ladder_deposit / self.ladder_positions, leverage=self.ladder_leverage,
+                       max_positions=self.ladder_positions)
+
+    def ladder_stop_pct(self, leverage: float, maintenance: float | None = None) -> float:
+        """Owner 5.11 «Лесенка Шпилек» has no stop; the emergency stop (% below the average entry) lies just before the
+        liquidation: liquidation distance - round trip costs - ladder_liq_gap_pct, at most ladder_stop_max_pct (1x).
+        Paper with Settings.maintenance_margin, real with the coin's own maintenance rate (Binance bracket)."""
+        if leverage <= 1:
+            return self.ladder_stop_max_pct
+        mm = self.maintenance_margin if maintenance is None else maintenance
+        pct = (liquidation_distance(leverage, mm) - self.round_trip_cost()) * 100 - self.ladder_liq_gap_pct
+        return round(max(0.5, min(self.ladder_stop_max_pct, pct)), 4)
+
     def contra(self) -> bool:
         return self.entry_mode == 'contra'
 
