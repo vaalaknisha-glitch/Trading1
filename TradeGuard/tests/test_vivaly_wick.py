@@ -16,8 +16,30 @@ def test_settings_and_account():
     assert (s.wick_trigger_pct, s.wick_depth_pct, s.wick_take_pct, s.wick_stop_pct, s.wick_hold_min, s.wick_cooldown_min) == \
         (3.0, 8.0, 12.0, 20.0, 30, 60)
     a = s.wick_account()
-    assert s.wick_on() and a.name == 'W' and a.margin == 5 and a.leverage == 3 and a.max_positions == 10
+    assert s.wick_on() and a.name == 'W' and a.margin == 5 and a.leverage == 10 and a.max_positions == 10
     assert 'W' in Paper(Store(':memory:'), s).accounts
+
+
+def test_wick_stop_capped_before_liquidation():
+    s = Settings()
+    assert s.wick_stop(10) == s.ladder_stop_pct(10) and 8.0 < s.wick_stop(10) < 9.5
+    assert s.wick_stop(3) == 20.0 and s.wick_stop(1) == 20.0
+    assert s.wick_stop(10, 0.02) < s.wick_stop(10)                # real: the coin's own maintenance rate
+
+
+def test_paper_w_crash_hits_the_capped_stop_not_liquidation():
+    s = Settings()
+    store = Store(':memory:')
+    paper = Paper(store, s)
+    live = wick.Live(store, s)
+    live.minute('XUSDT', 600, 100.0)
+    eng = engine(s, store, paper, live, {'XUSDT': dict(bid=96.9, ask=96.95, t=665)})
+    asyncio.run(Engine.enter_wick(eng, live.quote('XUSDT', 96.9, 665), 665))
+    assert 'XUSDT' in paper.positions['W']
+    paper.tick('XUSDT', 91.9, 92.0, 680)
+    closed = paper.tick('XUSDT', 92.0 * 0.90, 92.0 * 0.90 + 0.01, 700)   # -10 %: beyond the capped stop
+    assert closed and closed[0]['reason'] != 'TAKE' and closed[0]['pnl'] < 0
+    assert closed[0]['exit'] >= 92.0 * (1 - s.wick_stop(10) / 100) * 0.9
 
 
 def test_trigger_once_per_minute_and_floor_and_cooldown():
@@ -64,7 +86,9 @@ def test_paper_w_waits_at_the_deep_limit_then_takes_or_times_out():
     asyncio.run(Engine.enter_wick(eng, g, 665))
     p = paper.positions['W']['XUSDT']
     assert p['pending'] and np.isclose(p['limit'], 92.0) and p['side'] == 'LONG' and not eng.errors
-    assert np.isclose(p['take_pct'], 12.0) and np.isclose(p['stop_pct'], 20.0)
+    # owner 5.11 20:12 PC: W at 10x -> stop capped just before liquidation, the take stays +12 % of the fill
+    assert np.isclose(p['take_pct'], 12.0) and np.isclose(p['stop_pct'], s.ladder_stop_pct(10)) and p['stop_pct'] < 9.5
+    assert p['decision']['stop_cap_liq'] and p['decision']['fixed_take_pct'] == 12.0
     assert paper.tick('XUSDT', 95.0, 95.1, 670) == [] and paper.positions['W']['XUSDT']['pending']
     paper.tick('XUSDT', 91.9, 92.0, 680)                           # the crash pierces the order
     p = paper.positions['W']['XUSDT']

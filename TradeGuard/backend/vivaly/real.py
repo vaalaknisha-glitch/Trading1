@@ -550,6 +550,7 @@ class Real:
             stop_pct = (self.settings.majors_stop_pct if decision.get('strategy') == 'majors' else self.settings.ladder_stop_pct)(lev, mmr)
         elif isinstance(decision, dict) and decision.get('stop_cap_liq'):
             # owner 5.11 «Шорт при открытии спота»: the rule's stop (+15 %), but never beyond this coin's liquidation
+            # owner 5.11 20:12 PC «Шпильки + фильтр» at 10x alike: −20 %, but never beyond this coin's liquidation
             stop_pct = min(stop_pct, self.settings.ladder_stop_pct(lev, mmr))
         if not self.stop_ok(stop_pct, mmr, lev):
             raise Skip('STOP_BEYOND_LIQUIDATION')
