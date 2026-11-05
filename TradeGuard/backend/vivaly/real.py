@@ -68,7 +68,8 @@ TEXT = {'BELOW_EXCHANGE_MINIMUM': 'объём меньше биржевого м
         'EXCHANGE_NOTIONAL_LIMIT': 'объём выше биржевого предела для этого плеча',
         'ORDER_REJECTED': 'биржа отклонила ордер входа, монета пропущена на 15 мин',
         'LIMIT_WAITING': 'лимитный вход не выставлен: цена ушла',
-        'COIN_BUSY': 'по монете уже стоит заявка бота'}
+        'COIN_BUSY': 'по монете уже стоит заявка бота',
+        'TOO_LATE': 'опоздали к расчёту фандинга: ордер ушёл бы позже окна'}
 
 
 class Skip(Exception):
@@ -98,7 +99,8 @@ class RealSettings(BaseModel):
     # owner 5.11: 'ladder' = «Лесенка Шпилек» (paper account Y, lesenka.py)
     # owner 5.11: 'spotopen' = «Шорт при открытии спота» (paper account Z, spotopen.py)
     # owner 5.11 16:08 PC: 'majors' = «Шпильки на крупных монетах» (paper account M, krupnye.py)
-    strategy: Literal['auto', 'scalp', 'wick', 'cascade', 'premium', 'ladder', 'spotopen', 'majors'] = 'scalp'
+    # owner 5.11: 'fundshort' = «Шорт после фандинга» (paper account G, funding_short.py)
+    strategy: Literal['auto', 'scalp', 'wick', 'cascade', 'premium', 'ladder', 'spotopen', 'majors', 'fundshort'] = 'scalp'
 
     @field_validator('strategy', mode='before')
     @classmethod
@@ -570,6 +572,17 @@ class Real:
             raise Skip('BELOW_EXCHANGE_MINIMUM')
         if float(qty) * price > max_notional:
             raise Skip('EXCHANGE_NOTIONAL_LIMIT')
+        # owner 5.11 «Шорт после фандинга»: the order leaves at decision['send_at'] (PC time) so it reaches Binance right
+        # after the funding settlement, never before it (then we would pay the funding); too late -> no entry
+        send_at = decision.get('send_at') if isinstance(decision, dict) else None
+        if send_at:
+            wait = float(send_at) - time.time()
+            if wait < -float(decision.get('late_s') or 0.15):
+                raise Skip('TOO_LATE')
+            if wait > 0:
+                await asyncio.sleep(max(0.0, wait - 0.03))
+            while time.time() < float(send_at):     # the event loop may wake up to a timer tick early (Windows ~16 ms)
+                await asyncio.sleep(0)
         # owner 29.10: what the bot saw when it sent the order (slippage and delay of every real entry)
         sent = time.time()
         quote = dict(bid=bid, ask=ask, t=round(sent, 3), prep_s=round(sent - started, 3),

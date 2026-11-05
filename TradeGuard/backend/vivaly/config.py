@@ -667,6 +667,36 @@ class Settings(BaseModel):
         pct = (liquidation_distance(leverage, mm) - self.round_trip_cost()) * 100 - self.majors_liq_gap_pct
         return round(max(0.5, min(self.majors_stop_max_pct, pct)), 4)
 
+    # Owner 5.11 20:08 PC «Шорт после фандинга» (funding_short.py): when a coin of the bot's list of 100 has a predicted
+    # funding rate <= funding_rate_max (-1 %: shorts pay longs) seconds before the settlement, SHORT it right AFTER the
+    # settlement (the order reaches Binance funding_arrive_s after the mark, never before: before it we would pay the
+    # funding) and exit at market funding_hold_min later; no stop of the rule, only the emergency stop just before the
+    # liquidation (ladder_stop_pct, ~8.8 % at 10x). Check 05.11 (fanding_short_2026-11-05 and fanding_zaderzhka_2026-11-05):
+    # Binance ticks 04-10.2026, bot list, rate <= -1 %, 0.2 % costs, 1x: ~46 trades a month, +1.52 % a trade with the entry
+    # 0.15 s after the mark, +0.89 % at 0.3 s, ~+0.5 % at 0.5 s (the edge is gone by ~0.35 s), every month positive at
+    # 0.15 s; worst trade -43 % (squeeze) -> the emergency stop. Owner's PC measured 05.11: order one way ~0.13 s, so the
+    # order is sent by a timer on the Binance clock (Live.sync), not after the markPrice stream shows the settlement (that
+    # comes 1.2-2 s late). Paper G (owner: 100 USDT, 10x, one trade) enters at the live bid funding_paper_lag_s after the
+    # arrival (the quote stream reaches the PC ~0.2 s after Binance). Real on its choice 'fundshort' and in «Авто».
+    fundshort: bool = True
+    funding_rate_max: float = Field(-0.01, lt=0)        # predicted rate at most this (fraction: -0.01 = -1 %)
+    funding_decide_s: float = Field(2.5, gt=0.5, le=20)  # the rate is read x s before the settlement
+    funding_arrive_s: float = Field(0.10, ge=0.03, le=1)  # the order reaches Binance x s after the settlement
+    funding_late_s: float = Field(0.15, ge=0, le=2)     # real: the order would leave more than x s late -> no entry
+    funding_paper_lag_s: float = Field(0.2, ge=0, le=2)  # paper takes the live bid x s after the arrival (stream delay)
+    funding_hold_min: int = Field(5, ge=1)              # exit at market x min after the entry
+    funding_in_auto: bool = True
+    funding_deposit: float = Field(100.0, gt=0)
+    funding_leverage: int = Field(10, ge=1, le=20)
+    funding_positions: int = Field(1, ge=1, le=10)
+
+    def funding_on(self) -> bool:
+        return self.fundshort and self.scalp()
+
+    def funding_account(self) -> Account:
+        return Account(name='G', margin=self.funding_deposit / self.funding_positions, leverage=self.funding_leverage,
+                       max_positions=self.funding_positions)
+
     def contra(self) -> bool:
         return self.entry_mode == 'contra'
 

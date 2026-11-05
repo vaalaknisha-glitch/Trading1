@@ -109,6 +109,9 @@ class Paper:
         if settings.majors_on():                               # owner 5.11 «Шпильки на крупных монетах»: paper account M
             a = settings.majors_account()
             self.accounts[a.name] = a
+        if settings.funding_on():                              # owner 5.11 «Шорт после фандинга»: paper account G
+            a = settings.funding_account()
+            self.accounts[a.name] = a
         if settings.contra():                                  # owner 1.11: paper accounts K and K2 of «Контр-пробой»
             self.accounts = {a.name: a for a in settings.contra_accounts()}
         self.positions = store.get('positions', {name: {} for name in self.accounts})
