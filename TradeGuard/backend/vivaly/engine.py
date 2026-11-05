@@ -13,7 +13,7 @@ from .config import HOME, ROOT, STOP_GRID_PCT, Settings, liquidation_distance
 from .feed import Feed
 from .paper import Paper, Store
 from .real import Real
-from . import cascade, cascade_wide, contra, features, labels, ladder, lesenka, limits, premium, procs, pump, rowpool, scalp, scalp_year, spot, spotopen, train, universe, wick
+from . import cascade, cascade_wide, contra, features, krupnye, labels, ladder, lesenka, limits, premium, procs, pump, rowpool, scalp, scalp_year, spot, spotopen, train, universe, wick
 
 # owner 29.10: while this file exists the bot starts no training and opens no new trades (saves the PC while the entry /
 # exit AI are reworked); exits of open positions and data recording go on. Resume-Vivaly.bat deletes it.
@@ -113,13 +113,14 @@ def real_rules(eng):
                             ('ladder', getattr(eng, 'ladder', None) is not None),     # owner 5.11 «Лесенка Шпилек»
                             ('cascade', getattr(eng, 'cascade', None) is not None),     # owner 4.11 00:43 PC
                             ('premium', getattr(eng, 'premium', None) is not None),     # owner 5.11 «Шорт дисконт→премиум»
-                            ('spotopen', getattr(eng, 'spotopen', None) is not None)) if on]     # owner 5.11 «Шорт при открытии спота»
+                            ('spotopen', getattr(eng, 'spotopen', None) is not None),     # owner 5.11 «Шорт при открытии спота»
+                            ('majors', getattr(eng, 'majors', None) is not None)) if on]     # owner 5.11 «Шпильки на крупных монетах»
     return out
 
 
 def real_strategy(eng):
     """Which strategy real follows (the owner's choice in the panel): 'auto' (every strategy that runs), 'scalp' (the
-    entry AI), 'pump', 'wick', 'storm' (owner 3.11 21:41 PC «Шорт буря») or 'cascade' (00:43 PC «Каскадный лонг»), 'premium' (5.11 «Шорт дисконт→премиум»), 'ladder' (5.11 «Лесенка Шпилек»), 'spotopen' (5.11 «Шорт при открытии спота»). A choice that does not run now falls back to
+    entry AI), 'pump', 'wick', 'storm' (owner 3.11 21:41 PC «Шорт буря») or 'cascade' (00:43 PC «Каскадный лонг»), 'premium' (5.11 «Шорт дисконт→премиум»), 'ladder' (5.11 «Лесенка Шпилек»), 'spotopen' (5.11 «Шорт при открытии спота»), 'majors' (5.11 «Шпильки на крупных монетах»). A choice that does not run now falls back to
     'pump', else any rule that runs."""
     st = getattr(getattr(eng.real, 'limits', None), 'strategy', 'scalp')
     rules = real_rules(eng)
@@ -140,6 +141,8 @@ def real_follows(eng, name):
             return False
         if name == 'spotopen' and not getattr(eng.settings, 'spotopen_in_auto', True):   # owner 5.11: in «Авто» by default
             return False
+        if name == 'majors' and not getattr(eng.settings, 'majors_in_auto', True):       # owner 5.11: in «Авто» by default
+            return False
         return name in real_rules(eng)
     return st == name
 
@@ -151,6 +154,7 @@ class Engine:
     premium = None        # owner 5.11 «Шорт дисконт→премиум» (set in __init__ when on)
     spotopen = None       # owner 5.11 «Шорт при открытии спота» (set in __init__ when on)
     ladder = None         # owner 5.11 «Лесенка Шпилек» (lesenka.py, set in __init__ when on)
+    majors = None         # owner 5.11 «Шпильки на крупных монетах» (krupnye.py, set in __init__ when on)
     spot = None           # owner 5.11 «Шпильки + фильтр»: live spot trades (spot.py)
 
     def __init__(self):
@@ -229,6 +233,12 @@ class Engine:
                 self.spot = spot.Spot(on_trade=self.spot_trade)
             self.ladder.spot = self.spot
         self.spot_withdrawing: set = set()
+        # owner 5.11 16:08 PC «Шпильки на крупных монетах» (krupnye.py): a LONG limit -4 % on a fixed list of 10 large coins
+        # (the feed watches them even outside the list of 100), take +4 %, exit after 60 min; paper account M, real on
+        # RealSettings.strategy ('majors' or 'auto')
+        self.majors = krupnye.Live(self.store, self.settings) if self.settings.majors_on() else None
+        if self.majors is not None:
+            self.majors.floors = self.feed.floors
         # owner 4.11 00:43 PC: «Каскадный лонг» (cascade.py): LONG at market on a dump at the storm start during a crash
         # cascade, paper account L; real on RealSettings.strategy
         self.cascade = cascade.Live(self.store, self.settings) if self.settings.cascade_on() else None
@@ -254,6 +264,8 @@ class Engine:
             self.quote_ladder(s, bid, now)
         if self.wick is not None:
             self.quote_wick(s, bid, now)
+        if self.majors is not None:
+            self.quote_majors(s, bid, now)
         if self.misses.shadows:
             self.misses.quote(s, bid, ask, now)
 
@@ -269,6 +281,8 @@ class Engine:
             self.wick.minute(s, t, row[C['close']])
         if self.ladder is not None:
             self.ladder.minute(s, t, row[C['close']])
+        if self.majors is not None:
+            self.majors.minute(s, t, row[C['close']])
         if self.cascade is not None and ring is not None and (not self.universe or s in self.universe):
             tt, xx = ring.peek()
             g = self.cascade.minute(s, t, tt, xx)
@@ -338,8 +352,12 @@ class Engine:
                 self.ready.discard(sym)          # loaded for training only: reload with its live minutes
         self.universe = picked
         self.members = universe.members(history, first, today)
-        await self.feed.subscribe(list(dict.fromkeys(picked + sorted(self.paper.open_symbols() | set(self.real.state['positions'])))))
+        await self.feed.subscribe(list(dict.fromkeys(picked + Engine.extra_coins(self) + sorted(self.paper.open_symbols() | set(self.real.state['positions'])))))
         await self.spot_follow()
+
+    def extra_coins(self):
+        """Owner 5.11 «Шпильки на крупных монетах»: coins the feed watches outside the list of 100 (its fixed list)."""
+        return list(self.settings.majors_coins) if getattr(self, 'majors', None) is not None else []
 
     async def spot_follow(self):
         """Owner 5.11 «Шпильки + фильтр»: the spot pairs of the coins the feed watches."""
@@ -353,7 +371,7 @@ class Engine:
         """A real position taken over (owner 29.10) on a coin outside the list: quotes for it at once, not at the next
         day's list; fill_history loads its history like any held coin."""
         held = sorted(self.paper.open_symbols() | set(self.real.state['positions']))
-        await self.feed.subscribe(list(dict.fromkeys(self.universe + held)))
+        await self.feed.subscribe(list(dict.fromkeys(self.universe + Engine.extra_coins(self) + held)))
         if getattr(self, 'spot', None) is not None:
             await self.spot_follow()
 
@@ -1818,6 +1836,55 @@ class Engine:
             self.errors['spotopen'] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
             self.spotopen.done(sym, 'ошибка', **kw)
 
+    # ------------------------------------------------------------------ «Шпильки на крупных монетах» (owner 5.11, krupnye.py)
+    def quote_majors(self, sym, bid, now):
+        """Every live quote of a coin of its list: a fill of M starts the coin's cooldown; a drop of majors_trigger_pct %
+        below the last minute sends the limit order (enter_majors). A coin with a trade of M (open or waiting) gets none."""
+        if sym not in self.settings.majors_coins:
+            return
+        m = self.paper.positions.get(krupnye.ACCOUNT, {}).get(sym)
+        if m and not m.get('pending') and self.majors.filled.get(sym, 0) < m['opened']:
+            self.majors.fill(sym, m['opened'])
+        g = self.majors.quote(sym, bid, now, busy=m is not None)
+        if g:
+            asyncio.get_running_loop().create_task(self.enter_majors(g, now))
+
+    async def enter_majors(self, g, now):
+        """The price dropped (krupnye.Live.quote): a limit BUY majors_depth_pct % below the last minute on paper M and, when
+        the owner picked «Шпильки на крупных монетах» (or «Авто») for real and real is on, on Binance (post-only, the owner's
+        sum and leverage), living until the end of the next minute. Take +majors_take_pct % of the fill (resting limit),
+        timer majors_hold_min from the fill, no stop of the rule: only the emergency stop just before the liquidation."""
+        s, sym = self.settings, g['symbol']
+        try:
+            q = self.feed.quotes.get(sym) if getattr(self, 'feed', None) is not None else None
+            if not q or not 0 < q['bid'] <= q['ask']:
+                self.majors.done(sym, 'нет котировки')
+                return
+            bid, ask = q['bid'], q['ask']
+            stop_pct = s.majors_stop_pct(s.majors_leverage)
+            decision = dict(target=scalp.TARGET, strategy=krupnye.STRATEGY, t=now, model=None, version='правило', recipe='majors',
+                            expected_pct=None, stop_pct=stop_pct, fixed_take_pct=s.majors_take_pct, take_pct=s.majors_take_pct,
+                            hold_min=s.majors_hold_min, limit_price=g['level'], limit_s=g['limit_s'], ref=g['ref'],
+                            ref_t=g['t'], trigger_bid=g['trigger_bid'], depth_pct=s.majors_depth_pct, stop_before_liq=True)
+            p = self.paper.open(krupnye.ACCOUNT, sym, 'LONG', bid, ask, stop_pct, now, dict(decision))
+            if p:
+                self.majors.count('placed', now)
+            why = f'заявка −{s.majors_depth_pct:g} %' if p else {'already open': 'сделка уже открыта', 'max positions': 'нет свободного места',
+                                                                 'coin pause after a close': 'пауза монеты'}.get(
+                self.paper.can_open(krupnye.ACCOUNT, sym, stop_pct, now) or '', 'бумага не открыла')
+            if self.real.armed and real_follows(self, 'majors') and self.real.free_slots() > 0:
+                try:
+                    ok = await self.real.enter(sym, 'LONG', stop_pct, dict(decision))
+                    if ok or any(it.get('symbol') == sym and ((it.get('ctx') or {}).get('decision') or {}).get('strategy') == krupnye.STRATEGY
+                                 for it in (self.real.state or {}).get('intents', {}).values()):
+                        why += ' + реал'
+                except Exception as exc:
+                    self.real.error(exc)
+            self.majors.done(sym, why)
+        except Exception as exc:
+            self.errors['majors'] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
+            self.majors.done(sym, 'ошибка')
+
     # ------------------------------------------------------------------ «Шорт дисконт→премиум» (owner 5.11, premium.py)
     async def scan_premium(self, boundary):
         """At an hour boundary: the premium index of every coin with the turnover (premium.Live.scan); each signal enters."""
@@ -2084,19 +2151,20 @@ class Engine:
                     continue
                 # owner 3.11 «Шпильки»: its timer counts from the fill of the limit, not from the order
                 # owner 5.11 «Лесенка Шпилек» alike: from the first filled rung
-                age = round(((boundary or now) - (p['opened'] if d0.get('strategy') in ('wick', 'ladder') else d0.get('t') or p['opened'])) / 60)
+                age = round(((boundary or now) - (p['opened'] if d0.get('strategy') in ('wick', 'ladder', 'majors') else d0.get('t') or p['opened'])) / 60)
                 d = 1 if p['side'] == 'LONG' else -1
                 base = (p.get('fair_entry') or p['entry']) if account != 'REAL' else p['entry']
                 mid = (q['bid'] + q['ask']) / 2
                 hold, reason = None, None
                 # owner 3.11 «Шорт пампа»: only its stop, its take and its timer (a «Нож» trade still open: its 240 min)
-                ruled = d0.get('strategy') in ('pump', 'knife', 'wick', 'storm', 'cascade', 'premium', 'ladder', 'spotopen')   # owner 3.11 «Шпильки», «Шорт буря», «Каскадный лонг» alike
+                ruled = d0.get('strategy') in ('pump', 'knife', 'wick', 'storm', 'cascade', 'premium', 'ladder', 'spotopen', 'majors')   # owner 3.11 «Шпильки», «Шорт буря», «Каскадный лонг» alike
                 spike = self.spike_close(p, age, mid, base, d) if not ruled else False
                 deep = self.min5_rule(account, p, q, age) if not ruled else None
                 limit = ({'pump': self.settings.pump_hold_min, 'storm': self.settings.pump_hold_min,
                           'wick': self.settings.wick_hold_min, 'cascade': self.settings.cascade_hold_min,
                           'premium': self.settings.premium_hold_min, 'spotopen': self.settings.spotopen_hold_min,
-                          'ladder': self.settings.ladder_hold_min}.get(d0.get('strategy'), 240)
+                          'ladder': self.settings.ladder_hold_min,
+                          'majors': self.settings.majors_hold_min}.get(d0.get('strategy'), 240)
                          if ruled else self.settings.scalp_time_limit_min)
                 if ruled and d0.get('hold_min'):         # owner 4.11 «Шорт буря»: the timer the trade was opened with
                     limit = int(d0['hold_min'])
@@ -2493,6 +2561,7 @@ class Engine:
                     premium=self.premium.status() if self.premium is not None else None,
                     spotopen=self.spotopen.status() if self.spotopen is not None else None,
                     ladder=self.ladder.status() if self.ladder is not None else None,
+                    majors=self.majors.status(self.feed.quotes) if self.majors is not None else None,
                     cascade=dict(self.cascade.status(), wide=self.wide.status() if self.wide is not None else None)
                     if self.cascade is not None else None,
                     accounts=accounts,

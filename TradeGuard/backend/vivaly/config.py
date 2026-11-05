@@ -670,6 +670,48 @@ class Settings(BaseModel):
         """The stop of «Шорт при открытии спота»: spotopen_stop_pct, but never beyond the liquidation (ladder_stop_pct)."""
         return round(min(self.spotopen_stop_pct, self.ladder_stop_pct(leverage, maintenance)), 4)
 
+    # Owner 5.11 16:08 PC «Шпильки на крупных монетах» (krupnye.py): the «Шпильки» idea on a FIXED list of 10 large coins
+    # (most of them are not in the bot's list of 100): when the bid falls majors_trigger_pct % below the close of the last
+    # minute, a resting LONG limit majors_depth_pct % below that close goes out (post-only, lives to the end of the next
+    # minute); take +majors_take_pct % of the fill as a resting limit, exit at market majors_hold_min after the fill, no stop
+    # of the rule. Coins whose PERCENT_PRICE floor does not allow the order are skipped (BTC/ETH/SOL mostly).
+    # Ticks 2021-10.2026 (shpilki_krupnye_2026-11-05/otchet.md), 1x: -4 % +1.90 % a trade, all 12 half-years positive, but
+    # ~3 trades a month in 2025-26; candles 11.2023-10.2026 (recheck 05.11): -4 % +1.87 %, 5.4 a month.
+    # Paper M (owner 5.11: «100 USDT, 10 плечо, одна сделка»): 100 USDT, 10x, 1 trade. On the history a quarter of the trades
+    # went 10 % below the entry within the hour, so at 10x the emergency stop just before the liquidation
+    # (majors_stop_pct, ~-8.8 %) closes them: the recheck gives +1.33 % a trade at 1x with that stop and a 10x account of the
+    # whole deposit ruined. The owner chose 10x knowingly; real uses the owner's own leverage and sum.
+    majors: bool = True
+    majors_coins: list[str] = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'XRPUSDT', 'DOGEUSDT', 'ADAUSDT', 'LINKUSDT',
+                               'LTCUSDT', 'AVAXUSDT']
+    majors_trigger_pct: float = Field(2.0, gt=0)      # the bid fell x % below the last minute's close -> the order goes out
+    majors_depth_pct: float = Field(4.0, gt=0)        # limit BUY x % below the last minute's close
+    majors_take_pct: float = Field(4.0, gt=0)         # take (resting limit order), % of the fill
+    majors_hold_min: int = Field(60, ge=5)            # exit at market x min after the fill
+    majors_cooldown_min: int = Field(60, ge=0)        # no new order on the coin for x min after a fill
+    majors_stop_max_pct: float = Field(90.0, gt=0)    # emergency stop at 1x (in effect no stop)
+    majors_liq_gap_pct: float = Field(0.5, ge=0)      # with leverage: the emergency stop x % (of the price) before liquidation
+    majors_in_auto: bool = True
+    majors_deposit: float = Field(100.0, gt=0)
+    majors_leverage: int = Field(10, ge=1, le=20)
+    majors_positions: int = Field(1, ge=1, le=10)
+
+    def majors_on(self) -> bool:
+        return self.majors and self.scalp() and bool(self.majors_coins)
+
+    def majors_account(self) -> Account:
+        return Account(name='M', margin=self.majors_deposit / self.majors_positions, leverage=self.majors_leverage,
+                       max_positions=self.majors_positions)
+
+    def majors_stop_pct(self, leverage: float, maintenance: float | None = None) -> float:
+        """Owner 5.11 «Шпильки на крупных монетах» has no stop; the emergency stop (% below the entry) lies just before
+        the liquidation, like ladder_stop_pct: paper with Settings.maintenance_margin, real with the coin's own rate."""
+        if leverage <= 1:
+            return self.majors_stop_max_pct
+        mm = self.maintenance_margin if maintenance is None else maintenance
+        pct = (liquidation_distance(leverage, mm) - self.round_trip_cost()) * 100 - self.majors_liq_gap_pct
+        return round(max(0.5, min(self.majors_stop_max_pct, pct)), 4)
+
     def contra(self) -> bool:
         return self.entry_mode == 'contra'
 

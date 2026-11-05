@@ -97,7 +97,8 @@ class RealSettings(BaseModel):
     # owner 5.11: 'premium' = «Шорт дисконт→премиум» (paper account D, premium.py)
     # owner 5.11: 'ladder' = «Лесенка Шпилек» (paper account Y, lesenka.py)
     # owner 5.11: 'spotopen' = «Шорт при открытии спота» (paper account Z, spotopen.py)
-    strategy: Literal['auto', 'scalp', 'pump', 'wick', 'storm', 'cascade', 'premium', 'ladder', 'spotopen'] = 'scalp'
+    # owner 5.11 16:08 PC: 'majors' = «Шпильки на крупных монетах» (paper account M, krupnye.py)
+    strategy: Literal['auto', 'scalp', 'pump', 'wick', 'storm', 'cascade', 'premium', 'ladder', 'spotopen', 'majors'] = 'scalp'
 
     @field_validator('strategy', mode='before')
     @classmethod
@@ -545,7 +546,8 @@ class Real:
             raise Skip('LIMIT_WAITING')       # the price is already at the order: post-only would be refused
         if isinstance(decision, dict) and decision.get('stop_before_liq'):
             # owner 5.11 «Лесенка Шпилек»: no stop of the rule, only the emergency stop just before this coin's liquidation
-            stop_pct = self.settings.ladder_stop_pct(lev, mmr)
+            # owner 5.11 «Шпильки на крупных монетах» alike, with its own gap (Settings.majors_stop_pct)
+            stop_pct = (self.settings.majors_stop_pct if decision.get('strategy') == 'majors' else self.settings.ladder_stop_pct)(lev, mmr)
         elif isinstance(decision, dict) and decision.get('stop_cap_liq'):
             # owner 5.11 «Шорт при открытии спота»: the rule's stop (+15 %), but never beyond this coin's liquidation
             stop_pct = min(stop_pct, self.settings.ladder_stop_pct(lev, mmr))

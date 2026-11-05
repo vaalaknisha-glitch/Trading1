@@ -60,6 +60,10 @@ def setup(p, s):
     if (p.get('decision') or {}).get('trail_pct'):     # a «Нож» trade still open when it was removed (3.11): no take, trailing
         p.update(take_pct=None, ladder=False, rung=0)
         return p
+    fixed = (p.get('decision') or {}).get('fixed_take_pct')
+    if fixed and p.get('entry'):                       # owner 5.11 «Шпильки на крупных монетах»: take +x % of the fill,
+        p.update(take_pct=round(float(fixed), 4), ladder=False, rung=0)   # whatever its (emergency) stop
+        return p
     if (s.scalp_take_min_pct is None and not s.scalp_rr and not (p.get('decision') or {}).get('rr')) or not p.get('stop_pct') or not p.get('entry'):
         p['take_pct'] = None
         return p
