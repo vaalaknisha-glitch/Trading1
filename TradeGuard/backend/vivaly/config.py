@@ -569,9 +569,13 @@ class Settings(BaseModel):
     wick_stop_pct: float = Field(20.0, gt=0)          # emergency stop on the exchange, % of the fill
     wick_hold_min: int = Field(30, ge=5)              # timer
     wick_cooldown_min: int = Field(60, ge=0)          # no new order on the coin for x min after a fill
-    # paper W: up to 10 trades at once, 100 USDT split in ten, 3x (the 20 % emergency stop must stay inside liquidation)
+    # paper W: up to 10 trades at once, 100 USDT split in ten. Owner 5.11 20:12 PC: «плечо шпилек W ... на 10x» (real holds
+    # 10 USDT for a test, the owner accepts losing it). At 10x the 20 % emergency stop lies beyond liquidation, so the stop is
+    # min(wick_stop_pct, ladder_stop_pct(leverage, maintenance)) (wick_stop): 10x paper ~8.8 %, real with the coin's own
+    # bracket, 3x and below 20 %. The take stays +wick_take_pct % of the fill (decision['fixed_take_pct']), not rr x stop.
+    # Ticks (shpilki_vyhod_be_2026-11-05): at 10x ~35-40 % of the trades hit that stop, still positive overall.
     wick_deposit: float = Field(100.0, gt=0)
-    wick_leverage: int = Field(3, ge=1, le=20)
+    wick_leverage: int = Field(10, ge=1, le=20)
     wick_positions: int = Field(10, ge=1, le=10)
     # owner 3.11 15:20 PC (card «Да, отдельный PR»): stake by cascade. A trade takes wick_share_pct % of the W deposit
     # (deposit = wick_deposit + every result of W), wick_cascade_share_pct % when at least wick_cascade_n OTHER coins
@@ -593,6 +597,11 @@ class Settings(BaseModel):
 
     def wick_on(self) -> bool:
         return self.wick and self.scalp()
+
+    def wick_stop(self, leverage: float, maintenance: float | None = None) -> float:
+        """The emergency stop of «Шпильки + фильтр»: wick_stop_pct, but never beyond the liquidation (ladder_stop_pct),
+        like spotopen_stop. Paper with Settings.maintenance_margin, real with the coin's own rate."""
+        return round(min(self.wick_stop_pct, self.ladder_stop_pct(leverage, maintenance)), 4)
 
     def wick_account(self) -> Account:
         return Account(name='W', margin=self.wick_deposit * self.wick_share_pct / 100, leverage=self.wick_leverage,

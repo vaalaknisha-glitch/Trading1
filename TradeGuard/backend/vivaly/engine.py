@@ -1636,20 +1636,24 @@ class Engine:
                 self.wick.done(sym, 'нет котировки')
                 return
             bid, ask = q['bid'], q['ask']
+            # owner 5.11 20:12 PC: W at 10x -> the 20 % stop is capped just before liquidation (paper here, real in Real.open
+            # with the coin's own bracket, stop_cap_liq); the take stays +wick_take_pct % of the fill (fixed_take_pct)
+            stop = s.wick_stop(s.wick_leverage)
             decision = dict(target=scalp.TARGET, strategy='wick', rr=round(s.wick_take_pct / s.wick_stop_pct, 6), t=now,
                             model=None, version='правило', recipe='wick', stop_pct=s.wick_stop_pct, expected_pct=None,
                             limit_price=g['level'], limit_s=g['limit_s'], ref=g['ref'], trigger_bid=g['trigger_bid'],
                             ref_t=g['t'], spot_pct=g.get('spot_pct'), spot_filter=getattr(self, 'spot', None) is not None,
-                            depth_pct=s.wick_depth_pct, take_pct=s.wick_take_pct,
+                            depth_pct=s.wick_depth_pct, take_pct=s.wick_take_pct, fixed_take_pct=s.wick_take_pct,
+                            stop_cap_liq=True,
                             cascade=g.get('cascade', 0), share_pct=g.get('share_pct', s.wick_share_pct),
                             # real: the owner's margin times cascade / ordinary share (owner 3.11 15:20 PC)
                             size_x=round(g.get('share_pct', s.wick_share_pct) / s.wick_share_pct, 4))
-            p = self.paper.open(wick.ACCOUNT, sym, 'LONG', bid, ask, s.wick_stop_pct, now, dict(decision))
+            p = self.paper.open(wick.ACCOUNT, sym, 'LONG', bid, ask, stop, now, dict(decision, stop_pct=stop))
             if p and getattr(self, 'spot', None) is not None:
                 self.wick.count('placed', now)
             why = 'заявка' if p else {'already open': 'сделка уже открыта', 'max positions': 'нет свободного места',
                                       'coin pause after a close': 'пауза монеты', 'stop beyond liquidation': 'стоп дальше ликвидации'}.get(
-                self.paper.can_open(wick.ACCOUNT, sym, s.wick_stop_pct, now) or '', 'бумага не открыла')
+                self.paper.can_open(wick.ACCOUNT, sym, stop, now) or '', 'бумага не открыла')
             if self.real.armed and real_follows(self, 'wick') and self.real.free_slots() > 0:
                 try:
                     if await self.real.enter(sym, 'LONG', s.wick_stop_pct, dict(decision)):

@@ -1062,3 +1062,20 @@ def test_cascade_long_caps_its_own_leverage(setup):
         assert ('POST', '/fapi/v1/leverage', {'symbol': 'ABCUSDT', 'leverage': 10}) in fake.calls
         assert ('POST', '/fapi/v1/leverage', {'symbol': 'ABCUSDT', 'leverage': 20}) not in fake.calls
     run(go())
+
+
+def test_wick_at_10x_caps_the_20_pct_stop_before_liquidation(setup):
+    """Owner 5.11 20:12 PC «Шпильки W на 10x»: −20 % is beyond liquidation at 10x; with stop_cap_liq the trade opens with
+    the emergency stop just before this coin's liquidation instead of being skipped."""
+    r, fake = setup
+
+    async def go():
+        await r.configure(dict(margin_usdt=10, leverage=10, active_bots=3))
+        await r.connect('k', 's')
+        await r.arm(True)
+        assert not await r.enter('ABCUSDT', 'LONG', 20.0, dict(strategy='wick'))
+        assert r.skipped[-1]['reason'] == real_mod.TEXT['STOP_BEYOND_LIQUIDATION']
+        assert await r.enter('ABCUSDT', 'LONG', 20.0, dict(strategy='wick', stop_cap_liq=True))
+        p = r.state['positions']['ABCUSDT']
+        assert 5 < p['stop_pct'] < 9.5 and r.stop_ok(p['stop_pct'], 0.004, 10)
+    run(go())
