@@ -2070,8 +2070,8 @@ class Engine:
                 mid = (q['bid'] + q['ask']) / 2
                 hold, reason = None, None
                 # rule trades: only their stop, their take and their timer. owner 5.11 20:10 PC: «Шорт пампа» / «Шорт буря»
-                # (and the old «Нож») are removed; a real trade of theirs still open finishes on the stop, take and timer
-                # it was opened with (pump 480 min, storm its hold_min), nothing opens them any more
+                # (and the old «Нож») are removed; owner 5.11 20:45 PC (card «Закрыть по рынку»): a trade of theirs still
+                # open (real; paper H / T are dropped at the start) is closed at market at the first exit check (REMOVED)
                 ruled = d0.get('strategy') in ('pump', 'knife', 'wick', 'storm', 'cascade', 'premium', 'ladder', 'spotopen', 'majors')
                 spike = self.spike_close(p, age, mid, base, d) if not ruled else False
                 deep = self.min5_rule(account, p, q, age) if not ruled else None
@@ -2090,7 +2090,9 @@ class Engine:
                 if check and age >= check and not p.get('checked'):
                     p['checked'] = True
                     checked = age < check + 5 and d * (mid / base - 1) < 0
-                if limit and age >= limit:               # owner 31.10: whatever the exit AI says, paper and real alike
+                if d0.get('strategy') in ('pump', 'storm', 'knife'):
+                    reason = 'REMOVED'
+                elif limit and age >= limit:             # owner 31.10: whatever the exit AI says, paper and real alike
                     reason = f'TIME_{limit}'
                 elif checked:
                     reason = f'CHECK_{check}'
