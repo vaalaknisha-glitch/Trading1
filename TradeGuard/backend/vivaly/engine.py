@@ -13,7 +13,7 @@ from .config import HOME, ROOT, STOP_GRID_PCT, Settings, liquidation_distance
 from .feed import Feed
 from .paper import Paper, Store
 from .real import Real
-from . import cascade, cascade_wide, contra, features, labels, ladder, lesenka, limits, premium, procs, pump, rowpool, scalp, scalp_year, spot, train, universe, wick
+from . import cascade, cascade_wide, contra, features, labels, ladder, lesenka, limits, premium, procs, pump, rowpool, scalp, scalp_year, spot, spotopen, train, universe, wick
 
 # owner 29.10: while this file exists the bot starts no training and opens no new trades (saves the PC while the entry /
 # exit AI are reworked); exits of open positions and data recording go on. Resume-Vivaly.bat deletes it.
@@ -112,13 +112,14 @@ def real_rules(eng):
                             ('wick', getattr(eng, 'wick', None) is not None),
                             ('ladder', getattr(eng, 'ladder', None) is not None),     # owner 5.11 «Лесенка Шпилек»
                             ('cascade', getattr(eng, 'cascade', None) is not None),     # owner 4.11 00:43 PC
-                            ('premium', getattr(eng, 'premium', None) is not None)) if on]     # owner 5.11 «Шорт дисконт→премиум»
+                            ('premium', getattr(eng, 'premium', None) is not None),     # owner 5.11 «Шорт дисконт→премиум»
+                            ('spotopen', getattr(eng, 'spotopen', None) is not None)) if on]     # owner 5.11 «Шорт при открытии спота»
     return out
 
 
 def real_strategy(eng):
     """Which strategy real follows (the owner's choice in the panel): 'auto' (every strategy that runs), 'scalp' (the
-    entry AI), 'pump', 'wick', 'storm' (owner 3.11 21:41 PC «Шорт буря») or 'cascade' (00:43 PC «Каскадный лонг»), 'premium' (5.11 «Шорт дисконт→премиум»), 'ladder' (5.11 «Лесенка Шпилек»). A choice that does not run now falls back to
+    entry AI), 'pump', 'wick', 'storm' (owner 3.11 21:41 PC «Шорт буря») or 'cascade' (00:43 PC «Каскадный лонг»), 'premium' (5.11 «Шорт дисконт→премиум»), 'ladder' (5.11 «Лесенка Шпилек»), 'spotopen' (5.11 «Шорт при открытии спота»). A choice that does not run now falls back to
     'pump', else any rule that runs."""
     st = getattr(getattr(eng.real, 'limits', None), 'strategy', 'scalp')
     rules = real_rules(eng)
@@ -137,6 +138,8 @@ def real_follows(eng, name):
             return False
         if name == 'premium' and not getattr(eng.settings, 'premium_in_auto', True):     # owner 5.11: in «Авто» by default
             return False
+        if name == 'spotopen' and not getattr(eng.settings, 'spotopen_in_auto', True):   # owner 5.11: in «Авто» by default
+            return False
         return name in real_rules(eng)
     return st == name
 
@@ -146,6 +149,7 @@ class Engine:
     wide = None           # «Каскадный лонг» on the coins outside the list (cascade_wide.py)
     wick = None           # «Шпильки» (set in __init__ when on)
     premium = None        # owner 5.11 «Шорт дисконт→премиум» (set in __init__ when on)
+    spotopen = None       # owner 5.11 «Шорт при открытии спота» (set in __init__ when on)
     ladder = None         # owner 5.11 «Лесенка Шпилек» (lesenka.py, set in __init__ when on)
     spot = None           # owner 5.11 «Шпильки + фильтр»: live spot trades (spot.py)
 
@@ -233,6 +237,9 @@ class Engine:
         # owner 5.11 12:36 PC «Шорт дисконт→премиум» (premium.py): SHORT when a coin's premium index flips from a day of
         # discount to premium, every USDT perpetual with the turnover, once an hour from REST; paper D, real on its choice
         self.premium = premium.Live(self.store, self.settings) if self.settings.premium_on() else None
+        # owner 5.11 16:08 PC «Шорт при открытии спота» (spotopen.py): Binance opens the spot pair of a perpetual 7+ days old
+        # -> SHORT the perpetual 5 min later for 60 min; spot price list once a minute; paper Z, real on its choice
+        self.spotopen = spotopen.Live(self.store, self.settings) if self.settings.spotopen_on() else None
 
     # ------------------------------------------------------------------ callbacks from the feed
     def on_quote(self, s, bid, ask, now):
@@ -1755,6 +1762,62 @@ class Engine:
             self.errors['ladder'] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
             self.ladder.done(sym, 'ошибка')
 
+    # ------------------------------------------------------------------ «Шорт при открытии спота» (owner 5.11, spotopen.py)
+    async def scan_spotopen(self, boundary):
+        """Every minute: new Binance spot pairs of the perpetuals (spotopen.Live.minute); an entry due enters."""
+        try:
+            got = await self.spotopen.minute(boundary, self.feed.candidates)
+            self.errors.pop('spotopen', None)
+        except Exception as exc:
+            self.errors['spotopen'] = type(exc).__name__ + ': ' + str(exc)[:160]
+            return
+        for g in got:
+            await self.enter_spotopen(g, self.feed.now())
+
+    async def enter_spotopen(self, g, now):
+        """Spot opened spotopen_delay_min ago (spotopen.Live.minute): SHORT at market on paper Z and, when the owner picked
+        «Шорт при открытии спота» for real (or «Авто») and real is on, on Binance with the owner's real settings (leverage
+        at most spotopen_leverage). Stop spotopen_stop_pct %, never beyond liquidation; timer spotopen_hold_min; no take."""
+        s, sym = self.settings, g['symbol']
+        kw = dict(spot=g.get('spot'), open_t=g.get('open_t'))
+        if PAUSE.exists():
+            self.spotopen.done(sym, 'пауза владельца (pause.flag): без входа', **kw)
+            return
+        try:
+            q = self.feed.quotes.get(sym)
+            if not q or now - q.get('t', 0) > 10:
+                # a coin outside the list has no quote stream: its best bid / ask from REST (weight 2)
+                r = await self.feed.get('/fapi/v1/ticker/bookTicker', weight=2, symbol=sym)
+                q = dict(bid=float(r['bidPrice']), ask=float(r['askPrice']), t=self.feed.now())
+                if 0 < q['bid'] <= q['ask']:
+                    self.feed.quotes[sym] = q
+            if not q or not 0 < q['bid'] <= q['ask']:
+                self.spotopen.done(sym, 'нет котировки', **kw)
+                return
+            bid, ask = q['bid'], q['ask']
+            stop = s.spotopen_stop(s.spotopen_leverage)          # paper Z: 15 %, at 10x just before liquidation (~8.8 %)
+            decision = dict(target=scalp.TARGET, strategy=spotopen.STRATEGY, market=True, no_take=True, t=now, model=None,
+                            version='правило', recipe='spotopen', stop_pct=s.spotopen_stop_pct, expected_pct=None,
+                            spot=g.get('spot'), spot_open_t=g.get('open_t'), perp_days=g.get('perp_days'),
+                            hold_min=s.spotopen_hold_min, max_leverage=s.spotopen_leverage, stop_cap_liq=True)
+            p = self.paper.open(spotopen.ACCOUNT, sym, 'SHORT', bid, ask, stop, now, dict(decision, stop_pct=stop))
+            why = 'вход' if p else {'already open': 'сделка уже открыта', 'max positions': 'нет свободного места',
+                                    'coin pause after a close': 'пауза монеты', 'stop beyond liquidation': 'стоп дальше ликвидации'}.get(
+                self.paper.can_open(spotopen.ACCOUNT, sym, stop, now) or '', 'нет свободного депозита')
+            if self.real.armed and real_follows(self, 'spotopen') and self.real.free_slots() > 0:
+                try:
+                    if await self.real.enter(sym, 'SHORT', s.spotopen_stop_pct, dict(decision)):
+                        why += ' + реал'
+                except Exception as exc:
+                    self.real.error(exc)
+            if (p or '+ реал' in why) and sym not in self.universe:
+                why += ' (монета вне списка 100)'
+                await self.follow_held()       # quotes and minutes of the coin while the trade is open (stop, timer)
+            self.spotopen.done(sym, why, **kw)
+        except Exception as exc:
+            self.errors['spotopen'] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
+            self.spotopen.done(sym, 'ошибка', **kw)
+
     # ------------------------------------------------------------------ «Шорт дисконт→премиум» (owner 5.11, premium.py)
     async def scan_premium(self, boundary):
         """At an hour boundary: the premium index of every coin with the turnover (premium.Live.scan); each signal enters."""
@@ -2027,12 +2090,12 @@ class Engine:
                 mid = (q['bid'] + q['ask']) / 2
                 hold, reason = None, None
                 # owner 3.11 «Шорт пампа»: only its stop, its take and its timer (a «Нож» trade still open: its 240 min)
-                ruled = d0.get('strategy') in ('pump', 'knife', 'wick', 'storm', 'cascade', 'premium', 'ladder')   # owner 3.11 «Шпильки», «Шорт буря», «Каскадный лонг» alike
+                ruled = d0.get('strategy') in ('pump', 'knife', 'wick', 'storm', 'cascade', 'premium', 'ladder', 'spotopen')   # owner 3.11 «Шпильки», «Шорт буря», «Каскадный лонг» alike
                 spike = self.spike_close(p, age, mid, base, d) if not ruled else False
                 deep = self.min5_rule(account, p, q, age) if not ruled else None
                 limit = ({'pump': self.settings.pump_hold_min, 'storm': self.settings.pump_hold_min,
                           'wick': self.settings.wick_hold_min, 'cascade': self.settings.cascade_hold_min,
-                          'premium': self.settings.premium_hold_min,
+                          'premium': self.settings.premium_hold_min, 'spotopen': self.settings.spotopen_hold_min,
                           'ladder': self.settings.ladder_hold_min}.get(d0.get('strategy'), 240)
                          if ruled else self.settings.scalp_time_limit_min)
                 if ruled and d0.get('hold_min'):         # owner 4.11 «Шорт буря»: the timer the trade was opened with
@@ -2188,6 +2251,8 @@ class Engine:
                 self.errors['exit'] = type(exc).__name__ + ': ' + str(exc)[:160]
             if self.premium is not None and boundary % premium.HOUR == 0:
                 asyncio.get_running_loop().create_task(self.scan_premium(boundary))   # REST of ~250 coins: not in the minute
+            if self.spotopen is not None:
+                asyncio.get_running_loop().create_task(self.scan_spotopen(boundary))  # spot REST: not in the minute
             if self.pump is not None:
                 try:
                     self.scan_pump(boundary)
@@ -2426,6 +2491,7 @@ class Engine:
                                atr1m_pct=self.settings.storm_atr1m_pct) if self.pump is not None and self.settings.storm_on() else None,
                     wick=self.wick.status() if self.wick is not None else None,
                     premium=self.premium.status() if self.premium is not None else None,
+                    spotopen=self.spotopen.status() if self.spotopen is not None else None,
                     ladder=self.ladder.status() if self.ladder is not None else None,
                     cascade=dict(self.cascade.status(), wide=self.wide.status() if self.wide is not None else None)
                     if self.cascade is not None else None,

@@ -109,6 +109,9 @@ class Paper:
         if settings.ladder_on():                               # owner 5.11 «Лесенка Шпилек»: paper account Y (lesenka.py)
             a = settings.ladder_account()
             self.accounts[a.name] = a
+        if settings.spotopen_on():                             # owner 5.11 «Шорт при открытии спота»: paper account Z
+            a = settings.spotopen_account()
+            self.accounts[a.name] = a
         if settings.contra():                                  # owner 1.11: paper accounts K and K2 of «Контр-пробой»
             self.accounts = {a.name: a for a in settings.contra_accounts()}
         self.positions = store.get('positions', {name: {} for name in self.accounts})

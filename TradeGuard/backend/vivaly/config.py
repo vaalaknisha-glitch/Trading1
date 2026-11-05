@@ -639,6 +639,37 @@ class Settings(BaseModel):
         pct = (liquidation_distance(leverage, mm) - self.round_trip_cost()) * 100 - self.ladder_liq_gap_pct
         return round(max(0.5, min(self.ladder_stop_max_pct, pct)), 4)
 
+    # Owner 5.11 «Шорт при открытии спота» (spotopen.py): Binance opens the USDT SPOT pair of a coin whose USDT-M perpetual
+    # has traded for spotopen_min_perp_days+ days -> SHORT the perpetual at market spotopen_delay_min after the spot open,
+    # exit at market spotopen_hold_min later, stop spotopen_stop_pct % above the entry. Check 05.11
+    # (spot_listing_short_2026-11-05/otchet.md): 53 events 11.2023-10.2026 incl. delisted, Binance ticks, 0.2 % costs, 1x:
+    # +4.7 % of the price a trade, 81 % winners, ~1.5 trades a month; every half-year positive; squeezes up to +61 % in the
+    # hour (SAPIEN) -> the check advised 1x-1.5x. Owner 5.11 16:08 PC: paper Z = 100 USDT, 10x, one trade (like Y / D),
+    # real on its choice 'spotopen' and in «Авто». At 10x the +15 % stop lies beyond liquidation, so the stop is
+    # min(spotopen_stop_pct, ladder_stop_pct(leverage, maintenance)) (10x paper ~8.8 %, real with the coin's own bracket;
+    # 1x: 15 %). Entry no later than spotopen_late_min after the spot open (a restart in between; +60 min has no edge).
+    spotopen: bool = True
+    spotopen_min_perp_days: int = Field(7, ge=0)      # the perpetual traded at least x days before the spot open
+    spotopen_delay_min: int = Field(5, ge=0)          # SHORT x min after the spot open
+    spotopen_late_min: int = Field(15, ge=1)          # later than x min after the spot open: no entry
+    spotopen_hold_min: int = Field(60, ge=1)          # exit at market x min after the entry
+    spotopen_stop_pct: float = Field(15.0, gt=0)      # stop x % above the entry (capped just before liquidation)
+    spotopen_in_auto: bool = True
+    spotopen_deposit: float = Field(100.0, gt=0)
+    spotopen_leverage: int = Field(10, ge=1, le=20)
+    spotopen_positions: int = Field(1, ge=1, le=10)
+
+    def spotopen_on(self) -> bool:
+        return self.spotopen and self.scalp()
+
+    def spotopen_account(self) -> Account:
+        return Account(name='Z', margin=self.spotopen_deposit / self.spotopen_positions, leverage=self.spotopen_leverage,
+                       max_positions=self.spotopen_positions)
+
+    def spotopen_stop(self, leverage: float, maintenance: float | None = None) -> float:
+        """The stop of «Шорт при открытии спота»: spotopen_stop_pct, but never beyond the liquidation (ladder_stop_pct)."""
+        return round(min(self.spotopen_stop_pct, self.ladder_stop_pct(leverage, maintenance)), 4)
+
     def contra(self) -> bool:
         return self.entry_mode == 'contra'
 
