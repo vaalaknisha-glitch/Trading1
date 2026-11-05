@@ -103,6 +103,9 @@ class Paper:
         if settings.cascade_on():                              # owner 4.11 00:43 PC: paper account L of «Каскадный лонг»
             a = settings.cascade_account()
             self.accounts[a.name] = a
+        if settings.premium_on():                              # owner 5.11: paper account D of «Шорт дисконт→премиум»
+            a = settings.premium_account()
+            self.accounts[a.name] = a
         if settings.contra():                                  # owner 1.11: paper accounts K and K2 of «Контр-пробой»
             self.accounts = {a.name: a for a in settings.contra_accounts()}
         self.positions = store.get('positions', {name: {} for name in self.accounts})

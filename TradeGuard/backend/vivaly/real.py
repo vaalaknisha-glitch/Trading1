@@ -93,7 +93,8 @@ class RealSettings(BaseModel):
     # new strategies join 'auto' by themselves (Engine.real_rules)
     # owner 3.11 21:41 PC: 'storm' = «Шорт буря» (paper account T: «Шорт пампа» only on stormy coins)
     # owner 4.11 00:43 PC: 'cascade' = «Каскадный лонг» (paper account L, cascade.py)
-    strategy: Literal['auto', 'scalp', 'pump', 'wick', 'storm', 'cascade'] = 'scalp'
+    # owner 5.11: 'premium' = «Шорт дисконт→премиум» (paper account D, premium.py)
+    strategy: Literal['auto', 'scalp', 'pump', 'wick', 'storm', 'cascade', 'premium'] = 'scalp'
 
     @field_validator('strategy', mode='before')
     @classmethod
