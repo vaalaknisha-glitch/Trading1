@@ -13,7 +13,7 @@ from .config import HOME, ROOT, STOP_GRID_PCT, Settings, liquidation_distance
 from .feed import Feed
 from .paper import Paper, Store
 from .real import Real
-from . import cascade, cascade_wide, contra, features, labels, ladder, limits, procs, pump, rowpool, scalp, scalp_year, train, universe, wick
+from . import cascade, cascade_wide, contra, features, labels, ladder, limits, procs, pump, rowpool, scalp, scalp_year, spot, train, universe, wick
 
 # owner 29.10: while this file exists the bot starts no training and opens no new trades (saves the PC while the entry /
 # exit AI are reworked); exits of open positions and data recording go on. Resume-Vivaly.bat deletes it.
@@ -141,6 +141,7 @@ class Engine:
     cascade = None        # «Каскадный лонг» (set in __init__ when on)
     wide = None           # «Каскадный лонг» on the coins outside the list (cascade_wide.py)
     wick = None           # «Шпильки» (set in __init__ when on)
+    spot = None           # owner 5.11 «Шпильки + фильтр»: live spot trades (spot.py)
 
     def __init__(self):
         HOME.mkdir(parents=True, exist_ok=True)
@@ -203,6 +204,12 @@ class Engine:
         self.wick = wick.Live(self.store, self.settings) if self.settings.wick_on() else None
         if self.wick is not None:
             self.wick.floors = self.feed.floors
+            # owner 5.11 03:30 PC «Шпильки + фильтр»: spot of the same coin (only coins with spot; the order is withdrawn
+            # once spot falls almost as deep as the futures), paper W and real alike
+            if self.settings.wick_spot:
+                self.spot = spot.Spot(on_trade=self.wick_spot_check)
+                self.wick.spot = self.spot
+        self.spot_withdrawing: set = set()
         # owner 4.11 00:43 PC: «Каскадный лонг» (cascade.py): LONG at market on a dump at the storm start during a crash
         # cascade, paper account L; real on RealSettings.strategy
         self.cascade = cascade.Live(self.store, self.settings) if self.settings.cascade_on() else None
@@ -211,6 +218,8 @@ class Engine:
 
     # ------------------------------------------------------------------ callbacks from the feed
     def on_quote(self, s, bid, ask, now):
+        if getattr(self, 'spot', None) is not None and self.wick is not None:
+            self.wick_spot_check(s, now)                 # owner 5.11: before the paper fill of this quote
         for trade in self.paper.tick(s, bid, ask, now):
             self.store.event('CLOSE', trade)
         self.real.on_quote(s, bid, ask, now)
@@ -301,12 +310,23 @@ class Engine:
         self.universe = picked
         self.members = universe.members(history, first, today)
         await self.feed.subscribe(list(dict.fromkeys(picked + sorted(self.paper.open_symbols() | set(self.real.state['positions'])))))
+        await self.spot_follow()
+
+    async def spot_follow(self):
+        """Owner 5.11 «Шпильки + фильтр»: the spot pairs of the coins the feed watches."""
+        if self.spot is not None:
+            try:
+                await self.spot.watch(list(self.universe or self.feed.symbols))
+            except Exception as exc:
+                self.errors['spot'] = f'{type(exc).__name__}: {str(exc)[:120]}'
 
     async def follow_held(self):
         """A real position taken over (owner 29.10) on a coin outside the list: quotes for it at once, not at the next
         day's list; fill_history loads its history like any held coin."""
         held = sorted(self.paper.open_symbols() | set(self.real.state['positions']))
         await self.feed.subscribe(list(dict.fromkeys(self.universe + held)))
+        if getattr(self, 'spot', None) is not None:
+            await self.spot_follow()
 
     def adopt_stop_pct(self, sym):
         """«Скальп 15» stop % of a coin now (scalp_stop_atr15 x ATR15 within scalp_stop_min_pct..scalp_stop_max_pct;
@@ -1521,6 +1541,43 @@ class Engine:
         if g:
             asyncio.get_running_loop().create_task(self.enter_wick(g, now))
 
+    def wick_spot_check(self, sym, now):
+        """Owner 5.11 «Шпильки + фильтр»: a waiting «Шпильки» order (paper W and real) is withdrawn once spot of the coin
+        fell wick_depth_pct - wick_spot_gap_pct % below its close of the reference minute (every futures quote and every
+        spot trade of the coin)."""
+        if self.wick is None:
+            return
+        w = self.paper.positions.get(wick.ACCOUNT, {}).get(sym)
+        w = w if w and w.get('pending') else None
+        real = [cid for cid, it in self.real.state.get('intents', {}).items()
+                if it.get('limit') and it.get('symbol') == sym
+                and ((it.get('ctx') or {}).get('decision') or {}).get('strategy') == 'wick'] if self.real.state else []
+        if w is None and not real:
+            return
+        dec = (w or {}).get('decision') or ((self.real.state['intents'][real[0]].get('ctx') or {}).get('decision') or {})
+        t = dec.get('ref_t')
+        if t is None:
+            return
+        d = self.wick.spot_veto(sym, t)
+        if d is None:
+            return
+        if w is not None:
+            self.paper.withdraw(wick.ACCOUNT, sym, now, 'SPOT_FILTER', spot_pct=round(-d, 2))
+            self.wick.count('withdrawn', now)
+            self.wick.note(sym, f'спот упал так же (−{d:.1f} %) — заявка снята', spot_pct=round(-d, 2))
+        if real and sym not in self.spot_withdrawing:
+            self.spot_withdrawing.add(sym)
+            asyncio.get_running_loop().create_task(self.withdraw_wick_real(sym, real, d))
+
+    async def withdraw_wick_real(self, sym, cids, d):
+        try:
+            if await self.real.withdraw_wick(cids):
+                self.wick.note(sym, f'реал: спот упал так же (−{d:.1f} %) — заявка снята', spot_pct=round(-d, 2))
+        except Exception as exc:
+            self.real.error(exc)
+        finally:
+            self.spot_withdrawing.discard(sym)
+
     async def enter_wick(self, g, now):
         """The price dropped (wick.Live.quote): a limit BUY wick_depth_pct % below the last minute on paper W and, when the
         owner picked «Шпильки» for real and real is on, on Binance (post-only, the owner's real settings), both living until
@@ -1535,11 +1592,14 @@ class Engine:
             decision = dict(target=scalp.TARGET, strategy='wick', rr=round(s.wick_take_pct / s.wick_stop_pct, 6), t=now,
                             model=None, version='правило', recipe='wick', stop_pct=s.wick_stop_pct, expected_pct=None,
                             limit_price=g['level'], limit_s=g['limit_s'], ref=g['ref'], trigger_bid=g['trigger_bid'],
+                            ref_t=g['t'], spot_pct=g.get('spot_pct'), spot_filter=getattr(self, 'spot', None) is not None,
                             depth_pct=s.wick_depth_pct, take_pct=s.wick_take_pct,
                             cascade=g.get('cascade', 0), share_pct=g.get('share_pct', s.wick_share_pct),
                             # real: the owner's margin times cascade / ordinary share (owner 3.11 15:20 PC)
                             size_x=round(g.get('share_pct', s.wick_share_pct) / s.wick_share_pct, 4))
             p = self.paper.open(wick.ACCOUNT, sym, 'LONG', bid, ask, s.wick_stop_pct, now, dict(decision))
+            if p and getattr(self, 'spot', None) is not None:
+                self.wick.count('placed', now)
             why = 'заявка' if p else {'already open': 'сделка уже открыта', 'max positions': 'нет свободного места',
                                       'coin pause after a close': 'пауза монеты', 'stop beyond liquidation': 'стоп дальше ликвидации'}.get(
                 self.paper.can_open(wick.ACCOUNT, sym, s.wick_stop_pct, now) or '', 'бумага не открыла')

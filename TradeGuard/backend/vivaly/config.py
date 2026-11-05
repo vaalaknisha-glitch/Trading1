@@ -557,6 +557,12 @@ class Settings(BaseModel):
     wick_cascade_share_pct: float = Field(30.0, gt=0, le=100)
     wick_cascade_n: int = Field(3, ge=1)
     wick_cascade_min: int = Field(30, ge=1)
+    # owner 5.11 03:30 PC «Шпильки + фильтр» (spot.py): the order goes out only on a coin with a Binance spot pair, and is
+    # withdrawn once spot falls wick_depth_pct - wick_spot_gap_pct % (6 %) below its own close of the reference minute
+    # (the futures must fall at least 2 % more than spot). Ticks 11.2024-10.2026, 1x: +2.57 % per trade, ~1.4 a day,
+    # against +0.94 % and ~5.8 a day without it; all 4 half-years better. Paper W and real alike.
+    wick_spot: bool = True
+    wick_spot_gap_pct: float = Field(2.0, ge=0)
 
     def wick_on(self) -> bool:
         return self.wick and self.scalp()

@@ -349,6 +349,20 @@ class Paper:
                 closed.append(self.close(account, symbol, q[0] if p['side'] == 'LONG' else q[1], reason, now, pause=pause))
         return closed
 
+    def withdraw(self, account, symbol, now, reason, **info):
+        """Owner 5.11 «Шпильки + фильтр»: a waiting limit entry withdrawn by a rule (not a miss: limits.Misses forgets it)."""
+        p = self.positions.get(account, {}).get(symbol)
+        if not p or not p.get('pending'):
+            return None
+        self.positions[account].pop(symbol)
+        if self.misses is not None:
+            if self.misses.shadows.pop(f"{account}:{symbol}:{p['placed']}", None) is not None:
+                self.misses.save()
+        self.store.event('LIMIT_WITHDRAWN', dict(account=account, symbol=symbol, side=p['side'], limit=p['limit'],
+                                                  placed=p['placed'], t=now, reason=reason, decision=p.get('decision'), **info))
+        self.save()
+        return p
+
     def pending(self, account, symbol, p, bid, ask, now):
         """Owner 1.11 stage 1c: a waiting limit entry is filled once the price trades at or past it (a long's limit at the bid:
         the ask comes down to it or the bid goes below it), else withdrawn at its expiry (a miss, limits.Misses)."""
