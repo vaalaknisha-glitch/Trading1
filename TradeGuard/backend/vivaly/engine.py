@@ -13,7 +13,7 @@ from .config import HOME, ROOT, STOP_GRID_PCT, Settings, liquidation_distance
 from .feed import Feed
 from .paper import Paper, Store
 from .real import Real
-from . import cascade, cascade_wide, contra, features, labels, ladder, limits, premium, procs, pump, rowpool, scalp, scalp_year, spot, train, universe, wick
+from . import cascade, cascade_wide, contra, features, labels, ladder, lesenka, limits, premium, procs, pump, rowpool, scalp, scalp_year, spot, train, universe, wick
 
 # owner 29.10: while this file exists the bot starts no training and opens no new trades (saves the PC while the entry /
 # exit AI are reworked); exits of open positions and data recording go on. Resume-Vivaly.bat deletes it.
@@ -110,6 +110,7 @@ def real_rules(eng):
     out += [k for k, on in (('storm', getattr(eng, 'pump', None) is not None and eng.settings.storm_on()),
                             ('pump', getattr(eng, 'pump', None) is not None and eng.settings.pump_on()),   # owner 4.11: «Буря» may run alone
                             ('wick', getattr(eng, 'wick', None) is not None),
+                            ('ladder', getattr(eng, 'ladder', None) is not None),     # owner 5.11 «Лесенка Шпилек»
                             ('cascade', getattr(eng, 'cascade', None) is not None),     # owner 4.11 00:43 PC
                             ('premium', getattr(eng, 'premium', None) is not None)) if on]     # owner 5.11 «Шорт дисконт→премиум»
     return out
@@ -117,7 +118,7 @@ def real_rules(eng):
 
 def real_strategy(eng):
     """Which strategy real follows (the owner's choice in the panel): 'auto' (every strategy that runs), 'scalp' (the
-    entry AI), 'pump', 'wick', 'storm' (owner 3.11 21:41 PC «Шорт буря») or 'cascade' (00:43 PC «Каскадный лонг»), 'premium' (5.11 «Шорт дисконт→премиум»). A choice that does not run now falls back to
+    entry AI), 'pump', 'wick', 'storm' (owner 3.11 21:41 PC «Шорт буря») or 'cascade' (00:43 PC «Каскадный лонг»), 'premium' (5.11 «Шорт дисконт→премиум»), 'ladder' (5.11 «Лесенка Шпилек»). A choice that does not run now falls back to
     'pump', else any rule that runs."""
     st = getattr(getattr(eng.real, 'limits', None), 'strategy', 'scalp')
     rules = real_rules(eng)
@@ -145,6 +146,7 @@ class Engine:
     wide = None           # «Каскадный лонг» on the coins outside the list (cascade_wide.py)
     wick = None           # «Шпильки» (set in __init__ when on)
     premium = None        # owner 5.11 «Шорт дисконт→премиум» (set in __init__ when on)
+    ladder = None         # owner 5.11 «Лесенка Шпилек» (lesenka.py, set in __init__ when on)
     spot = None           # owner 5.11 «Шпильки + фильтр»: live spot trades (spot.py)
 
     def __init__(self):
@@ -211,8 +213,17 @@ class Engine:
             # owner 5.11 03:30 PC «Шпильки + фильтр»: spot of the same coin (only coins with spot; the order is withdrawn
             # once spot falls almost as deep as the futures), paper W and real alike
             if self.settings.wick_spot:
-                self.spot = spot.Spot(on_trade=self.wick_spot_check)
+                self.spot = spot.Spot(on_trade=self.spot_trade)
                 self.wick.spot = self.spot
+        # owner 5.11 «Лесенка Шпилек» (lesenka.py): three resting limits -6/-8/-10 % on the «Шпильки» trigger, the spot
+        # filter on every rung, exit after 60 min; paper account Y, real on RealSettings.strategy ('ladder' or 'auto')
+        self.ladder = lesenka.Live(self.store, self.settings) if self.settings.ladder_on() else None
+        if self.ladder is not None:
+            self.ladder.floors = self.feed.floors
+            self.ladder.rise = self.rise_24h
+            if self.spot is None:
+                self.spot = spot.Spot(on_trade=self.spot_trade)
+            self.ladder.spot = self.spot
         self.spot_withdrawing: set = set()
         # owner 4.11 00:43 PC: «Каскадный лонг» (cascade.py): LONG at market on a dump at the storm start during a crash
         # cascade, paper account L; real on RealSettings.strategy
@@ -225,13 +236,15 @@ class Engine:
 
     # ------------------------------------------------------------------ callbacks from the feed
     def on_quote(self, s, bid, ask, now):
-        if getattr(self, 'spot', None) is not None and self.wick is not None:
-            self.wick_spot_check(s, now)                 # owner 5.11: before the paper fill of this quote
+        if getattr(self, 'spot', None) is not None:
+            self.spot_trade(s, now)                      # owner 5.11: spot filters before the paper fill of this quote
         for trade in self.paper.tick(s, bid, ask, now):
             self.store.event('CLOSE', trade)
         self.real.on_quote(s, bid, ask, now)
         if self.pump is not None and s in self.pump.pending:
             self.pump.quote(s, ask)
+        if self.ladder is not None:                      # owner 5.11: first, so in «Авто» real takes the coin as the ladder
+            self.quote_ladder(s, bid, now)
         if self.wick is not None:
             self.quote_wick(s, bid, now)
         if self.misses.shadows:
@@ -247,6 +260,8 @@ class Engine:
             self.store.event('CLOSE', trade)
         if self.wick is not None:
             self.wick.minute(s, t, row[C['close']])
+        if self.ladder is not None:
+            self.ladder.minute(s, t, row[C['close']])
         if self.cascade is not None and ring is not None and (not self.universe or s in self.universe):
             tt, xx = ring.peek()
             g = self.cascade.minute(s, t, tt, xx)
@@ -1623,6 +1638,123 @@ class Engine:
             self.errors['wick'] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
             self.wick.done(sym, 'ошибка')
 
+    # ------------------------------------------------------------------ «Лесенка Шпилек» (owner 5.11, lesenka.py)
+    def spot_trade(self, sym, now):
+        """Every futures quote and every spot trade of a coin: the spot filters of «Шпильки + фильтр» and «Лесенка Шпилек»."""
+        if self.wick is not None and self.wick.spot is not None:
+            self.wick_spot_check(sym, now)
+        if self.ladder is not None:
+            self.ladder_spot_check(sym, now)
+
+    def rise_24h(self, sym, t):
+        """Owner 5.11 «Лесенка Шпилек»: % change of the coin's close of minute t against the close 1440 minutes earlier
+        (the research's c[i-1] / c[i-1441] - 1), None when the ring does not hold both."""
+        ring = self.rings.get(sym)
+        if ring is None or not ring.n:
+            return None
+        last = ring.last
+        out = []
+        for tt in (t, t - 1440 * 60):
+            i = ring.n - 1 - (last - tt) // 60
+            if not 0 <= i < ring.n or int(ring.t[i]) != tt:
+                return None
+            out.append(float(ring.x[i, C['close']]))
+        now_c, then = out
+        if not (np.isfinite(now_c) and np.isfinite(then) and then > 0):
+            return None
+        return (now_c / then - 1) * 100
+
+    def quote_ladder(self, sym, bid, now):
+        """Every live quote: a fill of Y starts the coin's cooldown; a drop of ladder_trigger_pct % below the last minute
+        sends the rungs (enter_ladder). A coin with a trade of Y (open or waiting) gets no new ladder."""
+        if self.universe and sym not in self.universe:
+            return
+        y = self.paper.positions.get(lesenka.ACCOUNT, {}).get(sym)
+        if y and not y.get('pending') and self.ladder.filled.get(sym, 0) < y['opened']:
+            self.ladder.fill(sym, y['opened'])
+        busy = y is not None or any(it.get('symbol') == sym and ((it.get('ctx') or {}).get('decision') or {}).get('strategy') == 'ladder'
+                                    for it in (self.real.state or {}).get('intents', {}).values())
+        g = self.ladder.quote(sym, bid, now, busy=busy)
+        if g:
+            asyncio.get_running_loop().create_task(self.enter_ladder(g, now))
+
+    def ladder_spot_check(self, sym, now):
+        """Spot filter per rung (paper Y and real alike): a waiting rung -L % is withdrawn once spot fell
+        L - ladder_spot_gap_pct % below its close of the reference minute."""
+        y = self.paper.positions.get(lesenka.ACCOUNT, {}).get(sym)
+        waiting = [r['pct'] for r in (y or {}).get('rungs') or [] if r['state'] == 'wait']
+        real = {cid: it for cid, it in self.real.state.get('intents', {}).items()
+                if it.get('limit') and it.get('symbol') == sym
+                and ((it.get('ctx') or {}).get('decision') or {}).get('strategy') == 'ladder'} if self.real.state else {}
+        if not waiting and not real:
+            return
+        dec = (y or {}).get('decision') or ((next(iter(real.values())).get('ctx') or {}).get('decision') or {})
+        t = dec.get('ref_t')
+        if t is None:
+            return
+        pcts = sorted(set(waiting) | {((it.get('ctx') or {}).get('decision') or {}).get('rung_pct') for it in real.values()} - {None})
+        hit, d = self.ladder.veto(sym, t, pcts)
+        if not hit:
+            return
+        if waiting:
+            out = lesenka.paper_withdraw(self.paper, sym, set(hit), now, spot_pct=round(-d, 2))
+            if out:
+                self.ladder.count('withdrawn', now, len(out))
+                self.ladder.note(sym, f"спот упал (−{d:.1f} %) — сняты ступени " + ', '.join(f"−{r['pct']:g} %" for r in out),
+                                 spot_pct=round(-d, 2))
+        cids = [cid for cid, it in real.items() if ((it.get('ctx') or {}).get('decision') or {}).get('rung_pct') in hit]
+        key = 'ladder:' + sym
+        if cids and key not in self.spot_withdrawing:
+            self.spot_withdrawing.add(key)
+            asyncio.get_running_loop().create_task(self.withdraw_ladder_real(sym, key, cids, d))
+
+    async def withdraw_ladder_real(self, sym, key, cids, d):
+        try:
+            if await self.real.withdraw_wick(cids):
+                self.ladder.note(sym, f'реал: спот упал (−{d:.1f} %) — ступени сняты', spot_pct=round(-d, 2))
+        except Exception as exc:
+            self.real.error(exc)
+        finally:
+            self.spot_withdrawing.discard(key)
+
+    async def enter_ladder(self, g, now):
+        """The price dropped (lesenka.Live.quote): the rungs as limit BUYs on paper Y and, when the owner picked «Лесенка
+        Шпилек» (or «Авто») for real and real is on, on Binance (post-only, the owner's sum split into the rungs, the owner's
+        leverage), all living until the end of the minute. No take, no stop of the rule (only the emergency stop before the
+        liquidation), exit at market ladder_hold_min after the first fill."""
+        s, sym = self.settings, g['symbol']
+        try:
+            q = self.feed.quotes.get(sym) if getattr(self, 'feed', None) is not None else None
+            if not q or not 0 < q['bid'] <= q['ask']:
+                self.ladder.done(sym, 'нет котировки')
+                return
+            bid, ask = q['bid'], q['ask']
+            decision = dict(target=scalp.TARGET, strategy=lesenka.STRATEGY, t=now, model=None, version='правило', recipe='ladder',
+                            expected_pct=None, no_take=True, hold_min=s.ladder_hold_min, ref=g['ref'], ref_t=g['t'],
+                            trigger_bid=g['trigger_bid'], limit_s=g['limit_s'], spot_pct=g.get('spot_pct'),
+                            rise_pct=g.get('rise_pct'), levels=[r['pct'] for r in g['rungs']], vetoed=g.get('vetoed') or [],
+                            stop_pct=s.ladder_stop_pct(s.ladder_leverage))
+            p = lesenka.paper_open(self.paper, sym, bid, ask, now, g, dict(decision))
+            if p:
+                self.ladder.count('placed', now, len(g['rungs']))
+            levels = ', '.join(f"−{r['pct']:g} %" for r in g['rungs'])
+            why = f'заявки {levels}' if p else {'already open': 'сделка уже открыта', 'max positions': 'нет свободного места',
+                                                'coin pause after a close': 'пауза монеты'}.get(
+                self.paper.can_open(lesenka.ACCOUNT, sym, decision['stop_pct'], now) or '', 'бумага не открыла')
+            if g.get('vetoed'):
+                why += ' · спот снял ' + ', '.join(f'−{x:g} %' for x in g['vetoed'])
+            if self.real.armed and real_follows(self, 'ladder') and self.real.free_slots() > 0:
+                try:
+                    n = await self.real.enter_ladder(sym, g['rungs'], dict(decision), len(s.ladder_levels))
+                    if n:
+                        why += f' + реал ({n})'
+                except Exception as exc:
+                    self.real.error(exc)
+            self.ladder.done(sym, why)
+        except Exception as exc:
+            self.errors['ladder'] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
+            self.ladder.done(sym, 'ошибка')
+
     # ------------------------------------------------------------------ «Шорт дисконт→премиум» (owner 5.11, premium.py)
     async def scan_premium(self, boundary):
         """At an hour boundary: the premium index of every coin with the turnover (premium.Live.scan); each signal enters."""
@@ -1888,18 +2020,20 @@ class Engine:
                     self.store.event('CLOSE', trade)
                     continue
                 # owner 3.11 «Шпильки»: its timer counts from the fill of the limit, not from the order
-                age = round(((boundary or now) - (p['opened'] if d0.get('strategy') == 'wick' else d0.get('t') or p['opened'])) / 60)
+                # owner 5.11 «Лесенка Шпилек» alike: from the first filled rung
+                age = round(((boundary or now) - (p['opened'] if d0.get('strategy') in ('wick', 'ladder') else d0.get('t') or p['opened'])) / 60)
                 d = 1 if p['side'] == 'LONG' else -1
                 base = (p.get('fair_entry') or p['entry']) if account != 'REAL' else p['entry']
                 mid = (q['bid'] + q['ask']) / 2
                 hold, reason = None, None
                 # owner 3.11 «Шорт пампа»: only its stop, its take and its timer (a «Нож» trade still open: its 240 min)
-                ruled = d0.get('strategy') in ('pump', 'knife', 'wick', 'storm', 'cascade', 'premium')   # owner 3.11 «Шпильки», «Шорт буря», «Каскадный лонг» alike
+                ruled = d0.get('strategy') in ('pump', 'knife', 'wick', 'storm', 'cascade', 'premium', 'ladder')   # owner 3.11 «Шпильки», «Шорт буря», «Каскадный лонг» alike
                 spike = self.spike_close(p, age, mid, base, d) if not ruled else False
                 deep = self.min5_rule(account, p, q, age) if not ruled else None
                 limit = ({'pump': self.settings.pump_hold_min, 'storm': self.settings.pump_hold_min,
                           'wick': self.settings.wick_hold_min, 'cascade': self.settings.cascade_hold_min,
-                          'premium': self.settings.premium_hold_min}.get(d0.get('strategy'), 240)
+                          'premium': self.settings.premium_hold_min,
+                          'ladder': self.settings.ladder_hold_min}.get(d0.get('strategy'), 240)
                          if ruled else self.settings.scalp_time_limit_min)
                 if ruled and d0.get('hold_min'):         # owner 4.11 «Шорт буря»: the timer the trade was opened with
                     limit = int(d0['hold_min'])
@@ -2292,6 +2426,7 @@ class Engine:
                                atr1m_pct=self.settings.storm_atr1m_pct) if self.pump is not None and self.settings.storm_on() else None,
                     wick=self.wick.status() if self.wick is not None else None,
                     premium=self.premium.status() if self.premium is not None else None,
+                    ladder=self.ladder.status() if self.ladder is not None else None,
                     cascade=dict(self.cascade.status(), wide=self.wide.status() if self.wide is not None else None)
                     if self.cascade is not None else None,
                     accounts=accounts,

@@ -6,7 +6,7 @@ import sqlite3
 import threading
 import time
 from .config import HOME, Account, Settings, liquidation_distance
-from . import ladder
+from . import ladder, lesenka
 
 
 def stop_reason(p):
@@ -105,6 +105,9 @@ class Paper:
             self.accounts[a.name] = a
         if settings.premium_on():                              # owner 5.11: paper account D of «Шорт дисконт→премиум»
             a = settings.premium_account()
+            self.accounts[a.name] = a
+        if settings.ladder_on():                               # owner 5.11 «Лесенка Шпилек»: paper account Y (lesenka.py)
+            a = settings.ladder_account()
             self.accounts[a.name] = a
         if settings.contra():                                  # owner 1.11: paper accounts K and K2 of «Контр-пробой»
             self.accounts = {a.name: a for a in settings.contra_accounts()}
@@ -252,7 +255,11 @@ class Paper:
             d = 1 if p['side'] == 'LONG' else -1
             price = bid if d == 1 else ask
             p['last_quote'] = now
-            if p.get('pending'):                 # owner 1.11 stage 1c: the limit entry waits
+            if p.get('rungs') is not None:       # owner 5.11 «Лесенка Шпилек»: its rungs fill / lapse (lesenka.py)
+                lesenka.paper_rungs(self, account, symbol, p, bid, ask, now)
+                if book.get(symbol) is not p or p.get('pending'):
+                    continue
+            elif p.get('pending'):               # owner 1.11 stage 1c: the limit entry waits
                 self.pending(account, symbol, p, bid, ask, now)
                 continue
             if d * (price - p['stop']) <= 0:
