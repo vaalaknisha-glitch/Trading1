@@ -13,7 +13,7 @@ from .config import HOME, ROOT, STOP_GRID_PCT, Settings, liquidation_distance
 from .feed import Feed
 from .paper import Paper, Store
 from .real import Real
-from . import cascade, cascade_wide, contra, features, labels, ladder, limits, procs, pump, rowpool, scalp, scalp_year, spot, train, universe, wick
+from . import cascade, cascade_wide, contra, features, labels, ladder, limits, premium, procs, pump, rowpool, scalp, scalp_year, spot, train, universe, wick
 
 # owner 29.10: while this file exists the bot starts no training and opens no new trades (saves the PC while the entry /
 # exit AI are reworked); exits of open positions and data recording go on. Resume-Vivaly.bat deletes it.
@@ -110,13 +110,14 @@ def real_rules(eng):
     out += [k for k, on in (('storm', getattr(eng, 'pump', None) is not None and eng.settings.storm_on()),
                             ('pump', getattr(eng, 'pump', None) is not None and eng.settings.pump_on()),   # owner 4.11: «Буря» may run alone
                             ('wick', getattr(eng, 'wick', None) is not None),
-                            ('cascade', getattr(eng, 'cascade', None) is not None)) if on]     # owner 4.11 00:43 PC
+                            ('cascade', getattr(eng, 'cascade', None) is not None),     # owner 4.11 00:43 PC
+                            ('premium', getattr(eng, 'premium', None) is not None)) if on]     # owner 5.11 «Шорт дисконт→премиум»
     return out
 
 
 def real_strategy(eng):
     """Which strategy real follows (the owner's choice in the panel): 'auto' (every strategy that runs), 'scalp' (the
-    entry AI), 'pump', 'wick', 'storm' (owner 3.11 21:41 PC «Шорт буря») or 'cascade' (00:43 PC «Каскадный лонг»). A choice that does not run now falls back to
+    entry AI), 'pump', 'wick', 'storm' (owner 3.11 21:41 PC «Шорт буря») or 'cascade' (00:43 PC «Каскадный лонг»), 'premium' (5.11 «Шорт дисконт→премиум»). A choice that does not run now falls back to
     'pump', else any rule that runs."""
     st = getattr(getattr(eng.real, 'limits', None), 'strategy', 'scalp')
     rules = real_rules(eng)
@@ -133,6 +134,8 @@ def real_follows(eng, name):
         # leaves it out unless cascade_in_auto; real still takes it when the owner picks 'cascade' itself
         if name == 'cascade' and not getattr(eng.settings, 'cascade_in_auto', True):
             return False
+        if name == 'premium' and not getattr(eng.settings, 'premium_in_auto', True):     # owner 5.11: in «Авто» by default
+            return False
         return name in real_rules(eng)
     return st == name
 
@@ -141,6 +144,7 @@ class Engine:
     cascade = None        # «Каскадный лонг» (set in __init__ when on)
     wide = None           # «Каскадный лонг» on the coins outside the list (cascade_wide.py)
     wick = None           # «Шпильки» (set in __init__ when on)
+    premium = None        # owner 5.11 «Шорт дисконт→премиум» (set in __init__ when on)
     spot = None           # owner 5.11 «Шпильки + фильтр»: live spot trades (spot.py)
 
     def __init__(self):
@@ -215,6 +219,9 @@ class Engine:
         self.cascade = cascade.Live(self.store, self.settings) if self.settings.cascade_on() else None
         # owner 4.11 PC: the same rule on every other coin with a 24 h turnover from cascade_wide_min_turnover_usdt
         self.wide = cascade_wide.Wide(self) if self.cascade is not None and self.settings.cascade_wide else None
+        # owner 5.11 12:36 PC «Шорт дисконт→премиум» (premium.py): SHORT when a coin's premium index flips from a day of
+        # discount to premium, every USDT perpetual with the turnover, once an hour from REST; paper D, real on its choice
+        self.premium = premium.Live(self.store, self.settings) if self.settings.premium_on() else None
 
     # ------------------------------------------------------------------ callbacks from the feed
     def on_quote(self, s, bid, ask, now):
@@ -1616,6 +1623,57 @@ class Engine:
             self.errors['wick'] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
             self.wick.done(sym, 'ошибка')
 
+    # ------------------------------------------------------------------ «Шорт дисконт→премиум» (owner 5.11, premium.py)
+    async def scan_premium(self, boundary):
+        """At an hour boundary: the premium index of every coin with the turnover (premium.Live.scan); each signal enters."""
+        try:
+            got = await self.premium.scan(self.feed, boundary)
+            self.errors.pop('premium', None)
+        except Exception as exc:
+            self.errors['premium'] = type(exc).__name__ + ': ' + str(exc)[:160]
+            return
+        for g in got:
+            await self.enter_premium(g, self.feed.now())
+
+    async def enter_premium(self, g, now):
+        """A premium flip (premium.Live.scan): SHORT at market on paper D and, when the owner picked «Шорт дисконт→премиум»
+        for real (or «Авто») and real is on, on Binance with the owner's real settings (leverage at most premium_leverage).
+        Stop premium_stop_pct %, timer premium_hold_min, no take."""
+        s, sym = self.settings, g['symbol']
+        try:
+            q = self.feed.quotes.get(sym)
+            if not q or now - q.get('t', 0) > 10:
+                # a coin outside the list has no quote stream: its best bid / ask from REST (weight 2)
+                r = await self.feed.get('/fapi/v1/ticker/bookTicker', weight=2, symbol=sym)
+                q = dict(bid=float(r['bidPrice']), ask=float(r['askPrice']), t=self.feed.now())
+                if 0 < q['bid'] <= q['ask']:
+                    self.feed.quotes[sym] = q
+            if not q or not 0 < q['bid'] <= q['ask']:
+                self.premium.done(sym, 'нет котировки')
+                return
+            bid, ask = q['bid'], q['ask']
+            decision = dict(target=scalp.TARGET, strategy='premium', market=True, no_take=True, t=now, model=None,
+                            version='правило', recipe='premium', stop_pct=s.premium_stop_pct, expected_pct=None,
+                            prev_mean_pct=g['prev_mean_pct'], premium_pct=g['premium_pct'], signal_t=g['hour'],
+                            turnover=round(g.get('turnover') or 0), max_leverage=s.premium_leverage)
+            p = self.paper.open(premium.ACCOUNT, sym, 'SHORT', bid, ask, s.premium_stop_pct, now, dict(decision))
+            why = 'вход' if p else {'already open': 'сделка уже открыта', 'max positions': 'нет свободного места',
+                                    'coin pause after a close': 'пауза монеты', 'stop beyond liquidation': 'стоп дальше ликвидации'}.get(
+                self.paper.can_open(premium.ACCOUNT, sym, s.premium_stop_pct, now) or '', 'нет свободного депозита')
+            if self.real.armed and real_follows(self, 'premium') and self.real.free_slots() > 0:
+                try:
+                    if await self.real.enter(sym, 'SHORT', s.premium_stop_pct, dict(decision)):
+                        why += ' + реал'
+                except Exception as exc:
+                    self.real.error(exc)
+            if (p or '+ реал' in why) and sym not in self.universe:
+                why += ' (монета вне списка 100)'
+                await self.follow_held()       # quotes and minutes of the coin while the trade is open (stop, timer)
+            self.premium.done(sym, why, prev_mean_pct=g['prev_mean_pct'], premium_pct=g['premium_pct'])
+        except Exception as exc:
+            self.errors['premium'] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
+            self.premium.done(sym, 'ошибка')
+
     # ------------------------------------------------------------------ «Каскадный лонг» (owner 4.11 00:43 PC, cascade.py)
     async def enter_cascade(self, g, now):
         """A coin dumped at its storm start during a cascade (cascade.Live.minute): LONG at market on paper L and, when the
@@ -1836,11 +1894,12 @@ class Engine:
                 mid = (q['bid'] + q['ask']) / 2
                 hold, reason = None, None
                 # owner 3.11 «Шорт пампа»: only its stop, its take and its timer (a «Нож» trade still open: its 240 min)
-                ruled = d0.get('strategy') in ('pump', 'knife', 'wick', 'storm', 'cascade')   # owner 3.11 «Шпильки», «Шорт буря», «Каскадный лонг» alike
+                ruled = d0.get('strategy') in ('pump', 'knife', 'wick', 'storm', 'cascade', 'premium')   # owner 3.11 «Шпильки», «Шорт буря», «Каскадный лонг» alike
                 spike = self.spike_close(p, age, mid, base, d) if not ruled else False
                 deep = self.min5_rule(account, p, q, age) if not ruled else None
                 limit = ({'pump': self.settings.pump_hold_min, 'storm': self.settings.pump_hold_min,
-                          'wick': self.settings.wick_hold_min, 'cascade': self.settings.cascade_hold_min}.get(d0.get('strategy'), 240)
+                          'wick': self.settings.wick_hold_min, 'cascade': self.settings.cascade_hold_min,
+                          'premium': self.settings.premium_hold_min}.get(d0.get('strategy'), 240)
                          if ruled else self.settings.scalp_time_limit_min)
                 if ruled and d0.get('hold_min'):         # owner 4.11 «Шорт буря»: the timer the trade was opened with
                     limit = int(d0['hold_min'])
@@ -1993,6 +2052,8 @@ class Engine:
                 self.errors.pop('exit', None)      # 28.10: a passing round clears an old error (it hung on after a restart)
             except Exception as exc:
                 self.errors['exit'] = type(exc).__name__ + ': ' + str(exc)[:160]
+            if self.premium is not None and boundary % premium.HOUR == 0:
+                asyncio.get_running_loop().create_task(self.scan_premium(boundary))   # REST of ~250 coins: not in the minute
             if self.pump is not None:
                 try:
                     self.scan_pump(boundary)
@@ -2230,6 +2291,7 @@ class Engine:
                     storm=dict(title=pump.STORM_TITLE, account=pump.STORM_ACCOUNT,
                                atr1m_pct=self.settings.storm_atr1m_pct) if self.pump is not None and self.settings.storm_on() else None,
                     wick=self.wick.status() if self.wick is not None else None,
+                    premium=self.premium.status() if self.premium is not None else None,
                     cascade=dict(self.cascade.status(), wide=self.wide.status() if self.wide is not None else None)
                     if self.cascade is not None else None,
                     accounts=accounts,
