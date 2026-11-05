@@ -42,7 +42,8 @@ MAX_ATTEMPTS = 8   # retries 20 s, 40 s, 80 s ... (~1.5 h in all), then the trad
 REASONS = {"STOP": "Стоп", "TRAIL_STOP": "Подтянутый стоп", "TARGET": "Цель", "LEARNED_EXIT": "Выход ИИ",
            "TIME_60": "60 минут", "TAKE_BE": "Тейк в безубыток", "MIN5": "5-я минута", "LOCK": "Стоп +0,07 %", "TIME_240": "240 минут", "SPIKE": "Рывок", "EXCHANGE_EXIT": "Стоп на бирже", "MANUAL_CLOSE": "Закрыта кнопкой", "MODEL_CHANGE": "Смена модели", "EXCHANGE_CLOSE": "Закрыта не ботом",
            "PROTECTION_FAILURE": "Стоп не подтверждён", "AI_EXIT": "Выход ИИ", "BREAKEVEN": "Безубыток", "TRAIL": "Трейлинг",
-           "TAKE": "Тейк", "TIME": "Лимит времени"}
+           "TAKE": "Тейк", "TIME": "Лимит времени",
+           "REMOVED": "Стратегия удалена"}   # owner 5.11 20:45 PC: «Шорт пампа» / «Шорт буря» closed at market
 
 
 def reason_text(code):

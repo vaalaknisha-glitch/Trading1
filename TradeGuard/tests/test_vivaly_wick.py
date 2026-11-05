@@ -214,3 +214,30 @@ def test_cascade_stake():
     assert np.isclose(paper.stake('W', dict(share_pct=30.0)), 5.0)
     paper.positions['W']['ZUSDT'] = dict(margin=4.5)
     assert paper.stake('W', dict(share_pct=5.0)) < 1                  # nothing left: no trade
+
+
+def test_removed_pump_and_storm_trades_close_at_market():
+    """Owner 5.11 20:45 PC (card «Закрыть по рынку»): a trade of the removed «Шорт пампа» / «Шорт буря» still open is
+    closed at market at the first exit check (reason REMOVED), whatever its age."""
+    s = Settings()
+    store = Store(':memory:')
+    paper = Paper(store, s)
+    quotes = {'XUSDT': dict(bid=100.0, ask=100.05, t=1000)}
+    eng = engine(s, store, paper, wick.Live(store, s), quotes)
+    for strategy in ('pump', 'storm', 'wick'):
+        paper.positions['W']['XUSDT'] = dict(symbol='XUSDT', side='SHORT', entry=100.0, opened=990, stop_pct=5.0,
+                                              best=100.0, worst=100.0, margin=10.0, qty=1.0, leverage=10,
+                                              decision=dict(target='scalp15', strategy=strategy, t=990))
+        paper.since = lambda account: None
+        paper.old_rules = lambda account, p: False
+        closed = []
+        paper.close = lambda account, sym, price, reason, now: closed.append(reason) or paper.positions[account].pop(sym)
+        eng.mark_exit = lambda x: None
+        eng.load_model = lambda: None
+        eng.exits_scalp = lambda b=None: Engine.exits_scalp(eng, b)
+        for k in ('spike_close', 'min5_rule', 'market_row', 'close_real'):
+            setattr(eng, k, lambda *a, **kw: None)
+        eng.pool = None
+        asyncio.run(Engine.exits(eng, 1000))
+        assert closed == (['REMOVED'] if strategy != 'wick' else [])
+        paper.positions['W'].pop('XUSDT', None)
