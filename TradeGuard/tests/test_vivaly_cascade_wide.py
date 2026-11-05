@@ -51,7 +51,7 @@ def engine(s, feed, paper=None):
     real = SimpleNamespace(armed=False, limits=RealSettings(strategy='cascade'), free_slots=lambda: 1, state=dict(positions={}),
                            error=lambda exc: None)
     eng = SimpleNamespace(settings=s, feed=feed, universe=['LISTUSDT'], cascade=cascade.Live(store, s), real=real,
-                          paper=paper or Paper(Store(':memory:'), s), errors={}, store=store, pump=None, wick=None)
+                          paper=paper or Paper(Store(':memory:'), s), errors={}, store=store, wick=None)
     eng.real_strategy = lambda: Engine.real_strategy(eng)
     eng.follow_held = lambda: Engine.follow_held(eng)
     eng.entered = []

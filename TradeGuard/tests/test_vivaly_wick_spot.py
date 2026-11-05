@@ -85,7 +85,7 @@ def engine(s, store, paper, live, quotes, sp, intents=None, withdrawn=None):
         return len(cids)
     real = SimpleNamespace(armed=False, limits=RealSettings(strategy='wick'), free_slots=lambda: 1,
                            state=dict(positions={}, intents=intents or {}), withdraw_wick=withdraw_wick, error=lambda e: None)
-    eng = SimpleNamespace(settings=s, paper=paper, wick=live, pump=None, real=real, errors={}, model=None, store=store,
+    eng = SimpleNamespace(settings=s, paper=paper, wick=live, real=real, errors={}, model=None, store=store,
                           universe=[], spot=sp, spot_withdrawing=set(),
                           feed=SimpleNamespace(quotes=quotes, now=lambda: quotes['XUSDT']['t']), rings={})
     eng.real_strategy = lambda: Engine.real_strategy(eng)

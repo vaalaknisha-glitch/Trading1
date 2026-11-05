@@ -90,7 +90,7 @@ def engine(s, store, paper, quotes, strategy='premium', armed=False):
         return True
     real = SimpleNamespace(armed=armed, limits=RealSettings(strategy=strategy), free_slots=lambda: 1, state=dict(positions={}),
                            enter=enter, error=lambda exc: None)
-    eng = SimpleNamespace(settings=s, paper=paper, premium=premium.Live(store, s), pump=None, wick=None, cascade=None,
+    eng = SimpleNamespace(settings=s, paper=paper, premium=premium.Live(store, s), wick=None, cascade=None,
                           real=real, errors={}, model=None, store=store, universe=['XUSDT'],
                           feed=SimpleNamespace(quotes=quotes, now=lambda: quotes['XUSDT']['t']), rings={})
     return eng, entered
@@ -139,7 +139,7 @@ def test_paper_stop_at_plus_8():
 
 def test_real_auto_takes_it_and_the_owner_can_pick_it():
     s = Settings()
-    eng = SimpleNamespace(settings=s, pump=object(), wick=object(), cascade=None, premium=object(),
+    eng = SimpleNamespace(settings=s, wick=object(), cascade=None, premium=object(),
                           real=SimpleNamespace(limits=RealSettings(strategy='auto')))
     assert 'premium' in Engine.real_rules(eng)
     assert Engine.real_follows(eng, 'premium')
@@ -147,7 +147,7 @@ def test_real_auto_takes_it_and_the_owner_can_pick_it():
     assert not Engine.real_follows(eng, 'premium')
     eng.real.limits = RealSettings(strategy='premium')
     assert Engine.real_strategy(eng) == 'premium' and Engine.real_follows(eng, 'premium')
-    eng.real.limits = RealSettings(strategy='pump')
+    eng.real.limits = RealSettings(strategy='wick')
     assert not Engine.real_follows(eng, 'premium')
     eng.premium = None
     assert 'premium' not in Engine.real_rules(eng)

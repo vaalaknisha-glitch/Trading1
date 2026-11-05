@@ -67,7 +67,7 @@ def test_trigger_once_per_minute_and_floor_and_cooldown():
 
 def engine(s, store, paper, live, quotes, strategy='wick'):
     real = SimpleNamespace(armed=False, limits=RealSettings(strategy=strategy), free_slots=lambda: 1, state=dict(positions={}))
-    eng = SimpleNamespace(settings=s, paper=paper, wick=live, pump=None, real=real, errors={}, model=None, store=store,
+    eng = SimpleNamespace(settings=s, paper=paper, wick=live, real=real, errors={}, model=None, store=store,
                           universe=[], feed=SimpleNamespace(quotes=quotes, now=lambda: quotes['XUSDT']['t']), rings={})
     eng.real_strategy = lambda: Engine.real_strategy(eng)
     eng.enter_wick = lambda g, now: Engine.enter_wick(eng, g, now)
@@ -139,15 +139,25 @@ def test_wick_trade_closes_on_its_timer():
 
 
 def test_real_strategy_choice():
-    s = Settings(pump=True)          # owner 4.11: real takes «Шорт пампа» only while it is on (the pump watcher may run for «Буря»)
+    s = Settings()
     assert RealSettings(strategy='wick').strategy == 'wick'
-    eng = SimpleNamespace(settings=s, pump=object(), wick=object(), real=SimpleNamespace(limits=RealSettings(strategy='wick')))
+    eng = SimpleNamespace(settings=s, wick=object(), ladder=object(), real=SimpleNamespace(limits=RealSettings(strategy='wick')))
     assert Engine.real_strategy(eng) == 'wick'
-    eng.real.limits = RealSettings(strategy='pump')
-    assert Engine.real_strategy(eng) == 'pump'
+    # owner 5.11 20:10 PC: «Шорт пампа» / «Шорт буря» (and the old «Нож») removed: a saved choice of them becomes «Авто»
+    for gone in ('pump', 'storm', 'knife'):
+        assert RealSettings(strategy=gone).strategy == 'auto'
     eng.wick = None
-    eng.real.limits = RealSettings(strategy='wick')
-    assert Engine.real_strategy(eng) == 'pump'                    # «Шпильки» off: a rule that runs
+    assert Engine.real_strategy(eng) == 'auto'                    # «Шпильки» off: «Авто» (every rule that runs)
+    eng.ladder = None
+    assert Engine.real_strategy(eng) == 'none'
+
+
+def test_pump_and_storm_are_gone():
+    # owner 5.11 20:10 PC: «Шорт пампа» (H) and «Шорт буря» (T) removed: no paper accounts, not in «Авто»
+    paper = Paper(Store(':memory:'), Settings())
+    assert 'H' not in paper.accounts and 'T' not in paper.accounts
+    assert not hasattr(Settings(), 'pump_on') and not hasattr(Settings(), 'storm_on')
+    assert Settings(pump=True, storm=True, pump_rr=3).wick_on() == Settings().wick_on()     # old saved settings ignored
 
 
 def test_take_from_rr():
@@ -160,19 +170,19 @@ def test_take_from_rr():
 def test_real_auto_follows_every_running_strategy():
     """Owner 3.11 12:36 PC: «Авто» in real takes the signals of every strategy that runs; a single choice takes only it."""
     s = Settings()                                                 # the entry AI is conserved (scalp_ai = False)
-    eng = SimpleNamespace(settings=s, pump=object(), wick=object(), real=SimpleNamespace(limits=RealSettings(strategy='auto')))
+    eng = SimpleNamespace(settings=s, wick=object(), ladder=object(), real=SimpleNamespace(limits=RealSettings(strategy='auto')))
     eng.real_strategy = lambda: Engine.real_strategy(eng)
-    assert Engine.real_rules(eng) == ['storm', 'pump', 'wick']          # owner 3.11 21:41 PC: «Шорт буря» first (no cascade here)
+    assert Engine.real_rules(eng) == ['wick', 'ladder']    # owner 5.11 20:10 PC: «Шорт пампа» / «Шорт буря» removed
     assert Engine.real_strategy(eng) == 'auto'
-    assert [Engine.real_follows(eng, k) for k in ('scalp', 'pump', 'wick')] == [False, True, True]
+    assert [Engine.real_follows(eng, k) for k in ('scalp', 'pump', 'storm', 'wick', 'ladder')] == [False, False, False, True, True]
     eng.real.limits = RealSettings(strategy='wick')
-    assert [Engine.real_follows(eng, k) for k in ('scalp', 'pump', 'wick')] == [False, False, True]
+    assert [Engine.real_follows(eng, k) for k in ('scalp', 'wick', 'ladder')] == [False, True, False]
     eng.wick = None
     eng.real.limits = RealSettings(strategy='auto')
-    assert [Engine.real_follows(eng, k) for k in ('scalp', 'pump', 'wick')] == [False, True, False]
+    assert [Engine.real_follows(eng, k) for k in ('scalp', 'wick', 'ladder')] == [False, False, True]
     s2 = s.model_copy(update=dict(scalp_ai=True))
     eng.settings = s2
-    assert Engine.real_follows(eng, 'scalp') and Engine.real_follows(eng, 'pump')
+    assert Engine.real_follows(eng, 'scalp') and Engine.real_follows(eng, 'ladder')
 
 
 def test_cascade_stake():

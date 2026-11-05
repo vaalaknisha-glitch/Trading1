@@ -108,7 +108,7 @@ def engine(s, store, paper, quotes, strategy='spotopen', armed=False):
         return True
     real = SimpleNamespace(armed=armed, limits=RealSettings(strategy=strategy), free_slots=lambda: 1, state=dict(positions={}),
                            enter=enter, error=lambda exc: None)
-    eng = SimpleNamespace(settings=s, paper=paper, spotopen=spotopen.Live(store, s), pump=None, wick=None, cascade=None,
+    eng = SimpleNamespace(settings=s, paper=paper, spotopen=spotopen.Live(store, s), wick=None, cascade=None,
                           premium=None, ladder=None, real=real, errors={}, model=None, store=store, universe=['XUSDT'],
                           feed=SimpleNamespace(quotes=quotes, now=lambda: quotes['XUSDT']['t']), rings={})
     return eng, entered
@@ -159,7 +159,7 @@ def test_paper_squeeze_hits_the_stop_before_liquidation():
 
 def test_real_auto_takes_it_and_the_owner_can_pick_it():
     s = Settings()
-    eng = SimpleNamespace(settings=s, pump=object(), wick=object(), cascade=None, premium=None, ladder=None,
+    eng = SimpleNamespace(settings=s, wick=object(), cascade=None, premium=None, ladder=None,
                           spotopen=object(), real=SimpleNamespace(limits=RealSettings(strategy='auto')))
     assert 'spotopen' in Engine.real_rules(eng)
     assert Engine.real_follows(eng, 'spotopen')

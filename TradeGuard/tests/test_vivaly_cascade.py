@@ -4,6 +4,7 @@ import asyncio
 from types import SimpleNamespace
 
 import numpy as np
+import pandas as pd
 
 from backend.vivaly import cascade, ladder
 from backend.vivaly.bars import COLS, C
@@ -102,7 +103,7 @@ def engine(s, store, paper, quotes, strategy='cascade', armed=False):
         return True
     real = SimpleNamespace(armed=armed, limits=RealSettings(strategy=strategy), free_slots=lambda: 1, state=dict(positions={}),
                            enter=enter, error=lambda exc: None)
-    eng = SimpleNamespace(settings=s, paper=paper, cascade=cascade.Live(store, s), pump=None, wick=None, real=real,
+    eng = SimpleNamespace(settings=s, paper=paper, cascade=cascade.Live(store, s), wick=None, real=real,
                           errors={}, model=None, store=store, universe=[],
                           feed=SimpleNamespace(quotes=quotes, now=lambda: quotes['XUSDT']['t']), rings={})
     eng.real_strategy = lambda: Engine.real_strategy(eng)
@@ -152,15 +153,15 @@ def test_paper_stop_at_minus_8_5_fits_10x():
 
 def test_real_auto_leaves_the_cascade_long_out_unless_asked():
     s = Settings(cascade=True)
-    eng = SimpleNamespace(settings=s, pump=object(), wick=object(), cascade=object(),
+    eng = SimpleNamespace(settings=s, wick=object(), cascade=object(),
                           real=SimpleNamespace(limits=RealSettings(strategy='auto')))
     eng.real_strategy = lambda: Engine.real_strategy(eng)
-    assert Engine.real_rules(eng) == ['storm', 'pump', 'wick', 'cascade']
+    assert Engine.real_rules(eng) == ['wick', 'cascade']    # owner 5.11 20:10 PC: «Шорт пампа» / «Шорт буря» removed
     assert not Engine.real_follows(eng, 'cascade')          # owner 4.11: failed 2024-2025, not in «Авто»
-    assert Engine.real_follows(eng, 'pump')
+    assert Engine.real_follows(eng, 'wick')
     eng.settings = Settings(cascade=True, cascade_in_auto=True)
     assert Engine.real_follows(eng, 'cascade')
-    eng.real.limits = RealSettings(strategy='pump')
+    eng.real.limits = RealSettings(strategy='wick')
     assert not Engine.real_follows(eng, 'cascade')
     eng.real.limits = RealSettings(strategy='cascade')
     assert Engine.real_strategy(eng) == 'cascade' and Engine.real_follows(eng, 'cascade')
@@ -170,6 +171,41 @@ def test_cascade_long_is_mothballed_by_default():
     # owner 4.11 PC: failed the 2024 / 01-10.2025 check -> off (paper L, real and «Авто»); cascade=True brings it back
     s = Settings()
     assert not s.cascade_on()
-    eng = SimpleNamespace(settings=s, pump=object(), wick=object(), cascade=None,
+    eng = SimpleNamespace(settings=s, wick=object(), cascade=None,
                           real=SimpleNamespace(limits=RealSettings(strategy='auto')))
     assert 'cascade' not in Engine.real_rules(eng)
+
+
+# owner 5.11 20:10 PC: atr1m_pct moved from pump.py (removed with «Шорт пампа» / «Шорт буря») to cascade.py
+def atr_ring(n=400, start=1_800_000_000 - 1_800_000_000 % 900, swing=0.002, seed=1):
+    rng = np.random.default_rng(seed)
+    t = start + 60 * np.arange(n)
+    x = np.full((n, len(COLS)), np.nan)
+    c = 100 * np.cumprod(1 + rng.normal(0, swing, n))
+    o = np.r_[100, c[:-1]]
+    x[:, C['open']], x[:, C['close']] = o, c
+    x[:, C['high']] = np.maximum(o, c) * (1 + rng.uniform(0, swing, n))
+    x[:, C['low']] = np.minimum(o, c) * (1 - rng.uniform(0, swing, n))
+    x[:, C['quote_volume']] = 1000.0
+    return t, x
+
+
+def year_check_atr(t, x, end):
+    """The year check's way (vyhod_zatuh_2026-11-03/ind.py): pandas, missing minutes flat at the last close."""
+    df = pd.DataFrame(x[:, [C['open'], C['high'], C['low'], C['close']]], columns=list('ohlc'))
+    df['c'] = df['c'].ffill()
+    for k in 'ohl':
+        df[k] = df[k].fillna(df['c'])
+    h, l, c = df.h, df.l, df.c
+    tr = pd.concat([h - l, (h - c.shift()).abs(), (l - c.shift()).abs()], axis=1).max(axis=1)
+    atr = tr.ewm(alpha=1 / 14, adjust=False).mean()
+    i = int(np.searchsorted(t, end))
+    return float(atr.iloc[i] / c.iloc[i] * 100)
+
+
+def test_atr1m_matches_the_year_check():
+    t, x = atr_ring(300)
+    x[100:103, :4] = np.nan                       # a gap of three minutes
+    for end in (t[150], t[-1]):
+        assert np.isclose(cascade.atr1m_pct(t, x, end), year_check_atr(t, x, end), rtol=1e-9)
+    assert cascade.atr1m_pct(t, x, t[-1] + 60) is None      # the minute is not there yet

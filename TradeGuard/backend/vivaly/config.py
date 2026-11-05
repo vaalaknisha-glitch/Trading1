@@ -150,7 +150,7 @@ class Settings(BaseModel):
     # entry_mode 'contra' brings the rule back.
     entry_mode: Literal['contra', 'scalp15', 'goals'] = 'scalp15'
     # Owner 3.11 (06:38 PC): «1 к 3» (the entry AI, paper O7 and its real entries) is conserved: it lost the deposit. False =
-    # the entry AI does not load, train or trade; only «Шорт пампа» trades (paper H and real). Its code, models and
+    # the entry AI does not load, train or trade; only the rules trade (paper and real). Its code, models and
     # trades stay; True brings it back.
     scalp_ai: bool = False
     # Owner 2.11 (13:15 PC), strategy «1 к 3»: the trade is the stop (scalp_stop_atr15 = 1 x ATR15) and a take at scalp_rr x
@@ -431,63 +431,9 @@ class Settings(BaseModel):
     contra_train_every_s: int = Field(86400, ge=3600)
     contra_history_days: int = Field(16, ge=9)
 
-    # Owner 3.11 «Шорт пампа» (pump.py, replaces «Нож»): SHORT after a pump candle, beside the entry AI, paper account H; real
-    # follows it only when the owner picks it (RealSettings.strategy). Year check on Binance ticks: ~30 signals a day,
-    # +0.125 % of the price per trade after costs, 10/12 months (nozhi_2026-11-03/poisk_30_v_den.md). Runs with entry_mode 'scalp15'.
-    pump: bool = True
-    pump_body_atr: float = Field(2.0, gt=0)           # 15-minute candle body >= x ATR(14)
-    pump_vol_x: float = Field(2.0, gt=0)              # quote volume >= x mean of the 48 candles before
-    pump_min_atr_pct: float = Field(0.7, ge=0)        # only coins whose ATR(14) of 15-minute candles is >= x % of the price
-    pump_wait_min: int = Field(60, ge=5)              # how long a signal waits for the pullback
-    pump_entry_atr: float = Field(0.4, gt=0)          # entry: a closed minute x ATR below the peak
-    pump_stop_atr: float = Field(1.5, gt=0)           # stop: peak + x ATR
-    pump_min_stop_pct: float = Field(0.2, gt=0)
-    pump_rr: float = Field(3.0, gt=0)                 # take (resting limit order) at x the stop
-    pump_hold_min: int = Field(480, ge=5)             # timer
-    # owner 3.11 05:30 PC (card «1 сделка, 100 USDT × 10x»): paper H = one trade at a time, 100 USDT, 10x, profit reinvested
-    pump_deposit: float = Field(100.0, gt=0)
-    pump_leverage: int = Field(10, ge=1, le=20)
-    pump_positions: int = Field(1, ge=1, le=10)
-
-    def pump_on(self) -> bool:
-        return self.pump and self.scalp()
-
-    def pump_account(self) -> Account:
-        return Account(name='H', margin=self.pump_deposit / self.pump_positions, leverage=self.pump_leverage,
-                       max_positions=self.pump_positions)
-
-    # Owner 3.11 21:41 PC «Шорт буря»: the «Шорт пампа» signal, entry, stop, take and timer, taken only when the coin is
-    # stormy: ATR(14) of its 1-minute candles (Wilder, at the entry minute) >= storm_atr1m_pct % of the price. Year check
-    # 11.2025-10.2026 on Binance ticks (vyhod_zatuh_2026-11-03/tiki_proverka.txt): threshold = 90th percentile of the first
-    # half; +0.72 % of the price per trade (ticks = 1-minute candles), +0.63 % with funding, both halves positive, 11/13
-    # months; the bot's 100 coins +0.49 % with funding, ~3 trades a day. Wins only 37 %, stops ~5 %: many small trades.
-    # Paper T: 100 USDT, up to 10 trades at once, 10 % of the deposit each (profit and loss go on), 5x.
-    storm: bool = True
-    storm_atr1m_pct: float = Field(1.234, gt=0)
-    storm_deposit: float = Field(100.0, gt=0)
-    storm_leverage: int = Field(5, ge=1, le=20)
-    storm_positions: int = Field(10, ge=1, le=10)
-    storm_share_pct: float = Field(10.0, gt=0, le=100)
-    # Owner 4.11 ~11:56 PC (card «Да, с проверкой 30 мин»): «Шорт буря» exits on its own rules, paper T and real alike.
-    # Stop = peak + storm_stop_atr x ATR (twice the «Шорт пампа» 1.5), take storm_rr x that stop (= 3 x the pump stop: the
-    # same price as before), timer storm_hold_min, and at minute storm_check_min a trade still against us (the price above
-    # the fill for the short) is closed at market (CHECK_30). Ticks, short counted as 1 - exit/entry
-    # (sokrashchenie_ubytkov_2026-11-04/otchet_2.md): 11.2025-10.2026 +0.08 -> +0.33 % a trade, 11.2024-10.2025 -0.10 ->
-    # +0.26 %, all four half-years positive, mean loss -6 % (without the 30-minute check -10 %). The bounds of the pump stop
-    # (pump_min_stop_pct, scalp_skip_stop_pct) still pick the trades, as in the check. Real enters these trades at
-    # min(owner's leverage, storm_leverage): the wider stop (up to ~16 %) must stay inside the liquidation.
-    storm_stop_atr: float = Field(3.0, gt=0)
-    storm_rr: float = Field(1.5, gt=0)
-    storm_hold_min: int = Field(1440, ge=5)
-    storm_check_min: int = Field(30, ge=0)            # 0 = no check
-
-    def storm_on(self) -> bool:
-        # owner 4.11: «Шорт буря» runs on its own flag (the «Шорт пампа» signal is watched for it even with pump=False)
-        return self.storm and self.scalp()
-
-    def storm_account(self) -> Account:
-        return Account(name='T', margin=self.storm_deposit * self.storm_share_pct / 100, leverage=self.storm_leverage,
-                       max_positions=self.storm_positions)
+    # Owner 5.11 20:10 PC: «Шорт пампа» (pump.py, paper H) and «Шорт буря» (paper T) were removed completely: no scanner,
+    # no entry, no exit, no paper account, no real. Their old saved settings (pump_*, storm_*) are ignored.
+    # scalp_skip_stop_pct below is the AI's (entry AI «1 к 3»).
 
     # Owner 4.11 00:43 PC «Каскадный лонг» (cascade.py): LONG at market when a coin turns stormy (its 1-minute ATR(14)
     # crosses cascade_atr1m_pct %, once per cascade_cooldown_min) after falling >= cascade_drop_pct % in the last hour, and
@@ -744,7 +690,7 @@ class Settings(BaseModel):
         return self.entry_mode == 'scalp15'
 
     def ai_off(self) -> bool:
-        """Owner 3.11: the entry AI («1 к 3») conserved, only the rule «Шорт пампа» trades."""
+        """Owner 3.11: the entry AI («1 к 3») conserved, only the rules trade."""
         return self.scalp() and not self.scalp_ai
 
     def scalp_accounts(self) -> list[Account]:

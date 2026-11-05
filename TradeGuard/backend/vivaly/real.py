@@ -87,23 +87,23 @@ class RealSettings(BaseModel):
     # owner 1.11: which «Контр-пробой» variant real follows: 'base' = every signal (like paper K), 'spike' = only signals
     # with the run before the entry (like paper K2, Settings.contra_min_spike_pct)
     entry_variant: Literal['base', 'spike'] = 'base'
-    # owner 3.11: which strategy real follows: 'scalp' = the entry AI («1 к 3»), 'pump' = «Шорт пампа» (paper account H).
-    # «Нож» was removed 3.11; the owner chose (card 05:30 PC) that a saved 'knife' becomes 'pump'.
+    # owner 3.11: which strategy real follows: 'scalp' = the entry AI («1 к 3»).
+    # owner 5.11 20:10 PC: «Шорт пампа» ('pump', paper H) and «Шорт буря» ('storm', paper T) were removed completely; a saved
+    # 'pump' / 'storm' (or the older 'knife', «Нож») becomes 'auto'.
     # owner 3.11: 'wick' = «Шпильки» (paper account W, wick.py)
     # owner 3.11 12:36 PC: 'auto' = real follows every strategy that runs (each signal of any rule, while slots are free);
     # new strategies join 'auto' by themselves (Engine.real_rules)
-    # owner 3.11 21:41 PC: 'storm' = «Шорт буря» (paper account T: «Шорт пампа» only on stormy coins)
     # owner 4.11 00:43 PC: 'cascade' = «Каскадный лонг» (paper account L, cascade.py)
     # owner 5.11: 'premium' = «Шорт дисконт→премиум» (paper account D, premium.py)
     # owner 5.11: 'ladder' = «Лесенка Шпилек» (paper account Y, lesenka.py)
     # owner 5.11: 'spotopen' = «Шорт при открытии спота» (paper account Z, spotopen.py)
     # owner 5.11 16:08 PC: 'majors' = «Шпильки на крупных монетах» (paper account M, krupnye.py)
-    strategy: Literal['auto', 'scalp', 'pump', 'wick', 'storm', 'cascade', 'premium', 'ladder', 'spotopen', 'majors'] = 'scalp'
+    strategy: Literal['auto', 'scalp', 'wick', 'cascade', 'premium', 'ladder', 'spotopen', 'majors'] = 'scalp'
 
     @field_validator('strategy', mode='before')
     @classmethod
-    def _knife_removed(cls, v):
-        return 'pump' if v == 'knife' else v
+    def _removed(cls, v):
+        return 'auto' if v in ('knife', 'pump', 'storm') else v
 
 
 class Real:
@@ -540,7 +540,7 @@ class Real:
             raise Skip('SYMBOL_UNAVAILABLE')
         own = decision.get('limit_price') if isinstance(decision, dict) else None    # owner 3.11 «Шпильки»: its own price
         limit = isinstance(decision, dict) and laddered(dict(decision=decision)) and \
-            (self.settings.scalp_limit_entry or bool(own)) and not decision.get('market')   # owner 3.11: «Шорт пампа» enters at market
+            (self.settings.scalp_limit_entry or bool(own)) and not decision.get('market')   # a rule may enter at market (decision['market'])
         price = float(own) if limit and own else (bid if side == 'LONG' else ask) if limit else (ask if side == 'LONG' else bid)
         if own and limit and (price >= bid if side == 'LONG' else price <= ask):
             raise Skip('LIMIT_WAITING')       # the price is already at the order: post-only would be refused

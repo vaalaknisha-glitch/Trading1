@@ -103,7 +103,7 @@ def make_engine(s, store, paper, lv, quotes, intents=None, withdrawn=None, armed
     real = SimpleNamespace(armed=armed, limits=RealSettings(strategy=strategy), free_slots=lambda: 1,
                            state=dict(positions={}, intents=intents or {}), withdraw_wick=withdraw_wick,
                            enter_ladder=enter_ladder, error=lambda e: None)
-    eng = SimpleNamespace(settings=s, paper=paper, ladder=lv, wick=None, pump=None, cascade=None, real=real, errors={},
+    eng = SimpleNamespace(settings=s, paper=paper, ladder=lv, wick=None, cascade=None, real=real, errors={},
                           model=None, store=store, universe=[], spot=lv.spot, spot_withdrawing=set(),
                           feed=SimpleNamespace(quotes=quotes, now=lambda: quotes['XUSDT']['t']), rings={})
     eng.withdraw_ladder_real = lambda sym, key, cids, d: Engine.withdraw_ladder_real(eng, sym, key, cids, d)
