@@ -17,6 +17,7 @@ Watchdog (owner's decision 15.10.2026), every 2 minutes; writes data/control/hea
     fresh (rows written in the last 5 min, fresh books for 80 % of the coins), else a warning in health.json. A recorder
     with nothing written for 10 min ends itself, so the next check starts it again.
   - full order book recorder (owner 3.11.2026, backend/vivaly/deep_book.py, 4.11: 37 fixed + 13 dynamic coins): the same way, «deep» in health.json.
+  - book depth ±0.2…5 % of every bot coin every 30 s (owner 6.11.2026, backend/vivaly/book_depth.py): the same way, «depth».
   - at most 3 automatic starts per service per hour.
   - free disk space < 30 GB -> log line.
   - once a day after 04:00 -> scripts/backup_project.py (zip without large databases, last 5 kept).
@@ -120,10 +121,14 @@ SERVICES: dict[str, tuple[Path, str, str]] = {  # name: (lock file held by the r
     # full order book (owner 3.11.2026, research only: big resting orders; 4.11: 50 coins ±15 %): backend/vivaly/deep_book.py
     # 4.11: the lock and status.json stay on C even when the day files go to E:\VivaBook (data/vivaly/recordings.json)
     "deep": (ROOT / "data" / "vivaly" / "deep_book" / "recorder.lock", "TradeGuard-Deep-Book", "backend.vivaly.deep_book"),
+    # book depth ±0.2…5 % of every bot coin every 30 s, archive bookDepth format (owner 6.11.2026): backend/vivaly/book_depth.py
+    "depth": (ROOT / "data" / "vivaly" / "book_depth" / "recorder.lock", "TradeGuard-Book-Depth", "backend.vivaly.book_depth"),
 }
 # The Bybit flow recorder ("flow") was here; owner 30.10.2026 switched it off, 1.11.2026 removed it (the bot trades Binance).
 BOOK_STATUS = ROOT / "data" / "vivaly" / "book" / "status.json"
 DEEP_STATUS = ROOT / "data" / "vivaly" / "deep_book" / "status.json"
+DEPTH_STATUS = ROOT / "data" / "vivaly" / "book_depth" / "status.json"
+STATUS_OF = {"book": "BOOK_STATUS", "deep": "DEEP_STATUS", "depth": "DEPTH_STATUS"}   # looked up when used (tests patch them)
 BOOK_STALE_S = 300           # the recorder rewrites status.json every 10 s and writes rows every 10 s
 
 
@@ -279,7 +284,7 @@ class Watchdog:
     def service(self, name: str) -> None:
         lock, task, module = SERVICES[name]
         if not lock_free(lock):
-            self.note(name, book_state() if name == "book" else book_state(path=DEEP_STATUS) if name == "deep" else "ok")
+            self.note(name, book_state(path=globals()[STATUS_OF[name]]) if name in STATUS_OF else "ok")
             return
         if not self.may_start(name):
             return

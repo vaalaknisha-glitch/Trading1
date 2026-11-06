@@ -504,6 +504,8 @@ function renderSum(){
     ...(h.book!=null?[tile(h.book==='ok'||/started/.test(h.book),'Запись стакана',h.book==='ok'?'пишет':/started/.test(h.book)?'запущена':/ВНИМАНИЕ/.test(h.book)?'есть сбой':'не идёт',(/ВНИМАНИЕ/.test(h.book)?h.book.replace('ВНИМАНИЕ: ','')+'. ':'')+'Стакан 100 монет раз в секунду в data\\vivaly\\book, только для исследования; сторож поднимает запись, если она упала или зависла')]:[]),
     // owner 3.11: full order book of 25 coins (big resting orders), reported by the watchdog as health.deep
     ...(h.deep!=null?[tile(h.deep==='ok'||/started/.test(h.deep),'Полный стакан',h.deep==='ok'?'пишет':/started/.test(h.deep)?'запущена':/ВНИМАНИЕ/.test(h.deep)?'есть сбой':'не идёт',(/ВНИМАНИЕ/.test(h.deep)?h.deep.replace('ВНИМАНИЕ: ','')+'. ':'')+'Весь стакан 25 монет (крупные заявки ±3 %) раз в секунду в data\\vivaly\\deep_book, только для исследования')]:[]),
+    // owner 6.11: book depth ±0.2…5 % of every bot coin every 30 s (archive bookDepth format), reported by the watchdog as health.depth
+    ...(h.depth!=null?[tile(h.depth==='ok'||/started/.test(h.depth),'Глубина стакана',h.depth==='ok'?'пишет':/started/.test(h.depth)?'запущена':/ВНИМАНИЕ/.test(h.depth)?'есть сбой':'не идёт',(/ВНИМАНИЕ/.test(h.depth)?h.depth.replace('ВНИМАНИЕ: ','')+'. ':'')+'Сумма заявок ±0,2/1/2/3/4/5 % всех монет бота раз в 30 с (как архив Binance bookDepth) в папке записей book_depth, для исследования и будущего правила «стакан поредел»')]:[]),
   ].join('');
   $('#sumAiGo').dataset.go='aiin'; $('#sumAiH').textContent=C?'Стратегия «Контр-пробой»':AOFF(v)?'Стратегии':'ИИ и обучение'; $('#sumSetH').textContent=C?'Параметры правила':AOFF(v)?'Параметры стратегий':'Настройки сканера';
   if(C){renderSumContra(v,R,set,C);renderSumReal(R);trPauseBtn(v.training||{});return;}
@@ -599,7 +601,7 @@ $('#trPause').onclick=async()=>{
 
 // ---- Служебное: журнал помощника ----
 let logLines=[];
-const SVC={scanner:'модуль реальной торговли',panel:'пульт',vivaly:'сканер',vivaly_status:'статус сканера',training:'обучение ИИ',capitulation:'«Капитуляция» (удалена)',flow:'запись рыночных данных',book:'запись стакана Binance',deep:'запись полного стакана',disk:'диск'};
+const SVC={scanner:'модуль реальной торговли',panel:'пульт',vivaly:'сканер',vivaly_status:'статус сканера',training:'обучение ИИ',capitulation:'«Капитуляция» (удалена)',flow:'запись рыночных данных',book:'запись стакана Binance',deep:'запись полного стакана',depth:'запись глубины стакана',disk:'диск'};
 const ACT={'vivaly.restart':'Перезапуск сканера','multi_market.restart':'Перезапуск модуля реальной торговли','multi_market.stop':'Остановка модуля реальной торговли','multi_market.start':'Запуск модуля реальной торговли','capitulation.restart':'Перезапуск «Капитуляции»','rotation.update':'Обновление ротации'};
 function logParse(l){const m=/^(\d{4})-(\d\d)-(\d\d) (\d\d:\d\d:\d\d) (.*)$/.exec(l);if(!m)return {t:'',ev:'',st:'',det:l,ok:false};
   const t=`${m[3]}.${m[2]}.${m[1]} ${m[4]}`,x=m[5];let r;
