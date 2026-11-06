@@ -487,6 +487,9 @@ class Real:
                     self.save()
                 self.skipped.append(dict(t=time.time(), symbol=symbol, side=side, reason=TEXT.get(s.code, s.code)))
                 self.skipped = self.skipped[-50:]
+                # owner 6.11 13:44 PC: every skip in the journal too (the list above lives only until a restart)
+                self.store.event('REAL_SKIP', dict(symbol=symbol, side=side, code=s.code, reason=TEXT.get(s.code, s.code),
+                                                   strategy=decision.get('strategy') if isinstance(decision, dict) else None))
                 return False
 
     async def enter_ladder(self, symbol, rungs, decision, parts):
@@ -528,6 +531,8 @@ class Real:
             if why:
                 self.skipped.append(dict(t=time.time(), symbol=symbol, side='LONG', reason=TEXT.get(why, why)))
                 self.skipped = self.skipped[-50:]
+                self.store.event('REAL_SKIP', dict(symbol=symbol, side='LONG', code=why, reason=TEXT.get(why, why),
+                                                   strategy='ladder', placed=n))
             return n
 
     async def open(self, symbol, side, stop_pct, decision):
@@ -570,7 +575,19 @@ class Real:
             (self.settings.scalp_limit_entry or bool(own)) and not decision.get('market')   # a rule may enter at market (decision['market'])
         price = float(own) if limit and own else (bid if side == 'LONG' else ask) if limit else (ask if side == 'LONG' else bid)
         if own and limit and (price >= bid if side == 'LONG' else price <= ask):
-            raise Skip('LIMIT_WAITING')       # the price is already at the order: post-only would be refused
+            if not decision.get('reprice'):
+                raise Skip('LIMIT_WAITING')       # the price is already at the order: post-only would be refused
+            # owner 6.11 13:44 PC «Уровни v5т»: the price moved past the order while it was prepared (BEAT 6.11 12:22 PC:
+            # +0.02 % in ~0.5 s, paper V filled, real skipped): the order goes at the best price of our side instead (still
+            # post-only, maker); the take stays at the zone's target decision['tg'] (its % from the new price)
+            price = bid if side == 'LONG' else ask
+            tg = decision.get('tg')
+            if tg:
+                d = 1 if side == 'LONG' else -1
+                pct = round(d * (float(tg) / price - 1) * 100, 4)
+                decision = dict(decision, limit_price=price, fixed_take_pct=pct, take_pct=pct)
+            else:
+                decision = dict(decision, limit_price=price)
         if isinstance(decision, dict) and decision.get('stop_before_liq'):
             # owner 5.11 «Лесенка Шпилек»: no stop of the rule, only the emergency stop just before this coin's liquidation
             # owner 5.11 «Шпильки на крупных монетах» alike, with its own gap (Settings.majors_stop_pct)

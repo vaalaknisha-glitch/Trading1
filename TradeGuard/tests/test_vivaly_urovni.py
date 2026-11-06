@@ -323,3 +323,40 @@ def test_real_urovni_limit_stop_before_liquidation_and_take(fake_real, lev):
         takes = [x['params'] for x in fake.orders.values() if x['params'].get('side') == 'SELL']
         assert takes and abs(float(takes[0]['price']) - 100.8) < 0.011
     asyncio.run(go())
+
+
+def test_real_urovni_limit_past_the_price_goes_at_the_best_price_not_skipped(fake_real):
+    """Owner 6.11 13:44 PC (BEAT 12:22 PC): the price moved past the order while real prepared it -> post-only at the best
+    price of our side (bid of a long), the take stays at the zone's target; other strategies still skip, in the journal."""
+    r, fake = fake_real
+
+    async def go():
+        await r.connect('k', 's')
+        await r.configure(dict(margin_usdt=20, leverage=10, active_bots=1, strategy='urovni'))
+        await r.arm(True)
+        dec = dict(target='scalp15', strategy='urovni', t=time.time(), hold_min=43200, fixed_take_pct=5.0, take_pct=5.0,
+                   limit_price=100.5, limit_s=21600, stop_cap_liq=True, stop_pct=8.0, zlo=95.0, zhi=101.0, atr=0.01,
+                   tg=105.0, reprice=True)
+        assert not await r.enter('ABCUSDT', 'LONG', 8.0, dec)
+        ((cid, it),) = r.state['intents'].items()
+        o = fake.orders[cid]['params']
+        assert (float(o['price']), o['timeInForce'], o['side']) == (100.0, 'GTX', 'BUY')     # the bid, not 100.5
+        assert np.isclose(it['ctx']['decision']['fixed_take_pct'], 5.0)                     # 105 / 100 - 1
+        assert not r.store.db.execute("select 1 from events where kind='REAL_SKIP'").fetchall()
+    asyncio.run(go())
+
+
+def test_real_skip_without_reprice_is_in_the_journal(fake_real):
+    r, fake = fake_real
+
+    async def go():
+        await r.connect('k', 's')
+        await r.configure(dict(margin_usdt=20, leverage=10, active_bots=1, strategy='wick'))
+        await r.arm(True)
+        dec = dict(target='scalp15', strategy='wick', t=time.time(), limit_price=100.5, limit_s=45, stop_cap_liq=True,
+                   stop_pct=8.0, fixed_take_pct=12.0)
+        assert not await r.enter('ABCUSDT', 'LONG', 8.0, dec)
+        assert not r.state['intents']
+        rows = r.store.db.execute("select body from events where kind='REAL_SKIP'").fetchall()
+        assert rows and '"code": "LIMIT_WAITING"' in rows[-1][0] and '"strategy": "wick"' in rows[-1][0]
+    asyncio.run(go())
