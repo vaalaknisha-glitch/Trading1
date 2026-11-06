@@ -97,9 +97,6 @@ class Paper:
         if settings.cascade_on():                              # owner 4.11 00:43 PC: paper account L of «Каскадный лонг»
             a = settings.cascade_account()
             self.accounts[a.name] = a
-        if settings.premium_on():                              # owner 5.11: paper account D of «Шорт дисконт→премиум»
-            a = settings.premium_account()
-            self.accounts[a.name] = a
         if settings.ladder_on():                               # owner 5.11 «Лесенка Шпилек»: paper account Y (lesenka.py)
             a = settings.ladder_account()
             self.accounts[a.name] = a

@@ -144,7 +144,8 @@ def test_real_strategy_choice():
     eng = SimpleNamespace(settings=s, wick=object(), ladder=object(), real=SimpleNamespace(limits=RealSettings(strategy='wick')))
     assert Engine.real_strategy(eng) == 'wick'
     # owner 5.11 20:10 PC: «Шорт пампа» / «Шорт буря» (and the old «Нож») removed: a saved choice of them becomes «Авто»
-    for gone in ('pump', 'storm', 'knife'):
+    # owner 6.11 03:57 PC: «Шорт дисконт→премиум» removed too
+    for gone in ('pump', 'storm', 'knife', 'premium'):
         assert RealSettings(strategy=gone).strategy == 'auto'
     eng.wick = None
     assert Engine.real_strategy(eng) == 'auto'                    # «Шпильки» off: «Авто» (every rule that runs)
@@ -158,6 +159,16 @@ def test_pump_and_storm_are_gone():
     assert 'H' not in paper.accounts and 'T' not in paper.accounts
     assert not hasattr(Settings(), 'pump_on') and not hasattr(Settings(), 'storm_on')
     assert Settings(pump=True, storm=True, pump_rr=3).wick_on() == Settings().wick_on()     # old saved settings ignored
+
+
+def test_premium_is_gone():
+    # owner 6.11 03:57 PC: «Шорт дисконт→премиум» (D) removed: no paper account, no settings, not in «Авто»
+    paper = Paper(Store(':memory:'), Settings())
+    assert 'D' not in paper.accounts
+    assert not hasattr(Settings(), 'premium_on') and not hasattr(Settings(), 'premium_account')
+    assert Settings(premium=True, premium_stop_pct=8).wick_on() == Settings().wick_on()   # old saved settings ignored
+    eng = SimpleNamespace(settings=Settings(), wick=object(), premium=object(), real=SimpleNamespace(limits=RealSettings(strategy='auto')))
+    assert 'premium' not in Engine.real_rules(eng) and not Engine.real_follows(eng, 'premium')
 
 
 def test_take_from_rr():

@@ -95,19 +95,19 @@ class RealSettings(BaseModel):
     # owner 3.11 12:36 PC: 'auto' = real follows every strategy that runs (each signal of any rule, while slots are free);
     # new strategies join 'auto' by themselves (Engine.real_rules)
     # owner 4.11 00:43 PC: 'cascade' = «Каскадный лонг» (paper account L, cascade.py)
-    # owner 5.11: 'premium' = «Шорт дисконт→премиум» (paper account D, premium.py)
+    # owner 6.11 03:57 PC: «Шорт дисконт→премиум» ('premium', paper D) was removed completely; a saved 'premium' becomes 'auto'
     # owner 5.11: 'ladder' = «Лесенка Шпилек» (paper account Y, lesenka.py)
     # owner 5.11: 'spotopen' = «Шорт при открытии спота» (paper account Z, spotopen.py)
     # owner 5.11 16:08 PC: 'majors' = «Шпильки на крупных монетах» (paper account M, krupnye.py)
     # owner 5.11: 'fundshort' = «Шорт после фандинга» (paper account G, funding_short.py)
     # owner 06.11 04:02 PC: 'some' = real follows only the strategies ticked in the panel (`strategies`), any number of them
-    strategy: Literal['auto', 'some', 'scalp', 'wick', 'cascade', 'premium', 'ladder', 'spotopen', 'majors', 'fundshort'] = 'scalp'
+    strategy: Literal['auto', 'some', 'scalp', 'wick', 'cascade', 'ladder', 'spotopen', 'majors', 'fundshort'] = 'scalp'
     strategies: list[str] = Field(default_factory=list, max_length=20)
 
     @field_validator('strategy', mode='before')
     @classmethod
     def _removed(cls, v):
-        return 'auto' if v in ('knife', 'pump', 'storm') else v
+        return 'auto' if v in ('knife', 'pump', 'storm', 'premium') else v
 
     @field_validator('strategies', mode='before')
     @classmethod
