@@ -702,6 +702,26 @@ class Settings(BaseModel):
         """The hard stop of «Уровни v5т»: urovni_stop_pct, never beyond the liquidation (ladder_stop_pct)."""
         return round(min(self.urovni_stop_pct, self.ladder_stop_pct(leverage, maintenance)), 4)
 
+    # Owner 6.11 16:35 PC «Уровни v5т + стакан» (urovni.py BookFilter): the same setups as «Уровни v5т», taken only when
+    # the ±1 % book on the side the price has to go to thinned over the 5 minutes before the signal and / or the top
+    # traders cut their long/short ratio over the hour before the touch (urovni_st_mode: 'any' either, 'both', 'book').
+    # Tick check 06.11 (stakan_tiki_2026-11-06/otchet.md), no leverage: 'any' 3.3 a day +0.56 %, 'both' 1.1 a day +0.88 %,
+    # 'book' 2.2 a day +0.66 % (all v5т on ticks +0.40 %). Paper X like V (100 USDT, 10x, one trade), the same exits;
+    # real only on its own tick. Needs the book recorder «depth» (book_depth.py, PR #308) running.
+    urovni_st: bool = True
+    urovni_st_mode: Literal['any', 'both', 'book'] = 'any'
+    urovni_st_in_auto: bool = False                    # owner rule: real takes it only when ticked
+    urovni_st_deposit: float = Field(100.0, gt=0)
+    urovni_st_leverage: int = Field(10, ge=1, le=20)
+    urovni_st_positions: int = Field(1, ge=1, le=10)
+
+    def urovni_st_on(self) -> bool:
+        return self.urovni_st and self.urovni_on()
+
+    def urovni_st_account(self) -> Account:
+        return Account(name='X', margin=self.urovni_st_deposit / self.urovni_st_positions, leverage=self.urovni_st_leverage,
+                       max_positions=self.urovni_st_positions)
+
     def contra(self) -> bool:
         return self.entry_mode == 'contra'
 

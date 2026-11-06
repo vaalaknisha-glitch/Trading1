@@ -116,7 +116,8 @@ def real_rules(eng):
                             ('spotopen', getattr(eng, 'spotopen', None) is not None),     # owner 5.11 «Шорт при открытии спота»
                             ('majors', getattr(eng, 'majors', None) is not None),     # owner 5.11 «Шпильки на крупных монетах»
                             ('fundshort', getattr(eng, 'fundshort', None) is not None),     # owner 5.11 «Шорт после фандинга»
-                            ('urovni', getattr(eng, 'urovni', None) is not None)) if on]     # owner 6.11 «Уровни v5т»
+                            ('urovni', getattr(eng, 'urovni', None) is not None),     # owner 6.11 «Уровни v5т»
+                            ('urovni_st', getattr(eng, 'urovni_st', None) is not None)) if on]   # owner 6.11 «+ стакан»
     return out
 
 
@@ -157,6 +158,8 @@ def real_follows(eng, name):
             return False
         if name == 'urovni' and not getattr(eng.settings, 'urovni_in_auto', False):      # owner 6.11: only when ticked
             return False
+        if name == 'urovni_st' and not getattr(eng.settings, 'urovni_st_in_auto', False):  # owner 6.11: only when ticked
+            return False
         return name in real_rules(eng)
     return st == name
 
@@ -169,6 +172,7 @@ class Engine:
     majors = None         # owner 5.11 «Шпильки на крупных монетах» (krupnye.py, set in __init__ when on)
     fundshort = None      # owner 5.11 «Шорт после фандинга» (funding_short.py, set in __init__ when on)
     urovni = None         # owner 6.11 «Уровни v5т» (urovni.py, set in __init__ when on)
+    urovni_st = None      # owner 6.11 16:35 PC «Уровни v5т + стакан» (urovni.BookFilter, set in __init__ when on)
     spot = None           # owner 5.11 «Шпильки + фильтр»: live spot trades (spot.py)
 
     def __init__(self):
@@ -254,6 +258,9 @@ class Engine:
         # owner 6.11 05:52 PC «Уровни v5т» (urovni.py): zones of the 4h / 1d (1h) pivots, a resting limit inside the zone or a
         # market entry on the 5-minute confirmation, take at the next zone; paper V, real on its tick
         self.urovni = urovni.Live(self.store, self.settings) if self.settings.urovni_on() else None
+        # owner 6.11 16:35 PC «Уровни v5т + стакан»: the same setups, only when the ±1 % book (book_depth.py) / the top
+        # traders agree; paper X, real on its own tick
+        self.urovni_st = urovni.BookFilter(self.store, self.settings) if self.settings.urovni_st_on() else None
         if self.majors is not None:
             self.majors.floors = self.feed.floors
         # owner 4.11 00:43 PC: «Каскадный лонг» (cascade.py): LONG at market on a dump at the storm start during a crash
@@ -1839,6 +1846,8 @@ class Engine:
             u.took(s, g['t'])                    # one setup per coin per 6 h, whether a trade opens or not (the check)
             if now - (t + 60) < 120:             # only a fresh minute opens a trade (not a backfill)
                 asyncio.get_running_loop().create_task(self.enter_urovni(g, now))
+                if self.urovni_st is not None:   # owner 6.11 16:35 PC: the same setup through the book filter (account X)
+                    asyncio.get_running_loop().create_task(self.enter_urovni_st(g, now))
             else:
                 u.note(s, 'сигнал на старой минуте: пропуск')
 
@@ -1868,11 +1877,49 @@ class Engine:
         finally:
             u.loading.discard(sym)
 
-    async def enter_urovni(self, g, now):
+    async def enter_urovni_st(self, g, now):
+        """Owner 6.11 16:35 PC «Уровни v5т + стакан»: the setup g of «Уровни v5т» is taken on account X only when the ±1 %
+        book on the side the price has to go to thinned over the 5 minutes before the signal minute (the recorder «depth»,
+        book_depth.py) and / or the top traders' long/short position ratio fell over the hour before the touch (Binance
+        REST, asked only now), as Settings.urovni_st_mode says. Same entry and exits as «Уровни v5т»."""
+        f, sym = self.urovni_st, g['symbol']
+        side = 'LONG' if g['d'] == 1 else 'SHORT'
+        try:
+            from . import book_depth
+            opp = 1.0 if g['d'] == 1 else -1.0
+            sig = int(g['t'])
+            seconds = max(900, now - sig * 60 + 600)
+            data = await asyncio.to_thread(book_depth.recent, sym, seconds, now)
+            t_, v_, _ = data.get(opp, ([], [], []))
+            boch = urovni.book_change((t_, v_), sig)
+            lsr, touch = None, sig - int(g.get('wait') or 0)
+            try:
+                rows = await self.feed.get('/futures/data/topLongShortPositionRatio', weight=0, symbol=sym, period='5m',
+                                           limit=min(500, 20 + max(0, (int(now // 60) - touch) // 5)))
+                lsr = urovni.lsr_change(rows, touch)
+            except Exception as exc:
+                f.note(sym, f'лонг/шорт топ-трейдеров: {type(exc).__name__}', side=side)
+            mode = self.settings.urovni_st_mode
+            ok = urovni.book_pass(boch, lsr, mode)
+            g = dict(g, book5=None if boch is None else round(boch, 4), lsr60=None if lsr is None else round(lsr, 5),
+                     st_mode=mode)
+            f.count('pass' if ok else 'skip', now)
+            if not ok:
+                f.note(sym, 'фильтр не пройден', side=side, book5=g['book5'], lsr60=g['lsr60'], mode=mode)
+                f.save()
+                return
+            await self.enter_urovni(g, now, st=True)
+        except Exception as exc:
+            self.errors['urovni_st'] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
+            f.note(sym, 'ошибка')
+            f.save()
+
+    async def enter_urovni(self, g, now, st=False):
         """A setup of «Уровни v5т» (urovni.Live.minute): 'c0' -> a resting limit 10 % inside the zone for 6 h (fills only
         0.05 % through it); 'h1' (confirmed) -> at market. Take = the next zone (resting limit), the hard stop -8 % (never
         beyond the liquidation), exits in urovni_exit. Paper V; real when the owner ticked «Уровни v5т» and real is on."""
-        s, sym, u = self.settings, g['symbol'], self.urovni
+        s, sym, u = self.settings, g['symbol'], (self.urovni_st if st else self.urovni)
+        acc, strat = (urovni.ACCOUNT_ST, urovni.STRATEGY_ST) if st else (urovni.ACCOUNT, urovni.STRATEGY)
         side = 'LONG' if g['d'] == 1 else 'SHORT'
         try:
             q = self.feed.quotes.get(sym) if getattr(self, 'feed', None) is not None else None
@@ -1889,24 +1936,26 @@ class Engine:
             if take < 2:
                 u.note(sym, 'тейк ближе 2 % от цены входа', side=side)
                 return
-            dec = dict(target=scalp.TARGET, strategy=urovni.STRATEGY, t=now, model=None, version='правило', recipe='urovni',
+            dec = dict(target=scalp.TARGET, strategy=strat, t=now, model=None, version='правило', recipe='urovni',
                        expected_pct=None, stop_pct=s.urovni_stop(s.urovni_leverage), stop_cap_liq=True,
                        fixed_take_pct=round(take, 4), take_pct=round(take, 4), hold_min=s.urovni_hold_min,
                        cfg=g['cfg'], kind=g['kind'], signal_t=g['t'] * 60, zlo=g['zlo'], zhi=g['zhi'], tg=g['tg'],
                        atr=g['atr'], w=g['w'], touch14=g.get('touch14'), vr=round(float(g.get('vr') or 0), 3),
                        zw=round(float(g.get('zw') or 0), 3), signal_price=g['ep'])
+            if st:                                   # owner 6.11 «Уровни v5т + стакан»: the filter's numbers
+                dec.update(book5=g.get('book5'), lsr60=g.get('lsr60'), st_mode=g.get('st_mode'))
             if limit:
                 dec.update(limit_price=price, limit_s=s.urovni_limit_min * 60, fill_through=s.urovni_fill_through_pct / 100)
             else:
                 dec['market'] = True
-            p = self.paper.open(urovni.ACCOUNT, sym, side, bid, ask, dec['stop_pct'], now, dict(dec))
+            p = self.paper.open(acc, sym, side, bid, ask, dec['stop_pct'], now, dict(dec))
             if p:
                 u.count('placed', now)
             why = ('лимитка в зоне' if limit else 'вход по рынку') if p else \
                 {'already open': 'сделка уже открыта', 'max positions': 'нет свободного места',
                  'coin pause after a close': 'пауза монеты'}.get(
-                    self.paper.can_open(urovni.ACCOUNT, sym, dec['stop_pct'], now) or '', 'бумага не открыла')
-            if self.real.armed and real_follows(self, urovni.STRATEGY) and self.real.free_slots() > 0:
+                    self.paper.can_open(acc, sym, dec['stop_pct'], now) or '', 'бумага не открыла')
+            if self.real.armed and real_follows(self, strat) and self.real.free_slots() > 0:
                 rd = dict(dec)
                 if limit:                            # post-only: strictly behind the best price of our side
                     rp = min(price, bid * (1 - 0.0002)) if d == 1 else max(price, ask * (1 + 0.0002))
@@ -1915,15 +1964,16 @@ class Engine:
                               reprice=True)   # owner 6.11 13:44 PC: the price moved -> at the best price, no skip
                 try:
                     ok = await self.real.enter(sym, side, dec['stop_pct'], rd)
-                    if ok or any(it.get('symbol') == sym and ((it.get('ctx') or {}).get('decision') or {}).get('strategy') == urovni.STRATEGY
+                    if ok or any(it.get('symbol') == sym and ((it.get('ctx') or {}).get('decision') or {}).get('strategy') == strat
                                  for it in (self.real.state or {}).get('intents', {}).values()):
                         why += ' + реал'
                 except Exception as exc:
                     self.real.error(exc)
-            u.note(sym, why, side=side, cfg=g['cfg'], price=round(price, 8), take_pct=round(take, 2))
+            u.note(sym, why, side=side, cfg=g['cfg'], price=round(price, 8), take_pct=round(take, 2),
+                   **({'book5': g.get('book5'), 'lsr60': g.get('lsr60')} if st else {}))
             u.save()
         except Exception as exc:
-            self.errors['urovni'] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
+            self.errors['urovni_st' if st else 'urovni'] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
             u.note(sym, 'ошибка')
 
     # ------------------------------------------------------------------ «Шорт после фандинга» (owner 5.11, funding_short.py)
@@ -2236,7 +2286,7 @@ class Engine:
                     continue
                 # owner 3.11 «Шпильки»: its timer counts from the fill of the limit, not from the order
                 # owner 5.11 «Лесенка Шпилек» alike: from the first filled rung
-                age = round(((boundary or now) - (p['opened'] if d0.get('strategy') in ('wick', 'ladder', 'majors', 'urovni') else d0.get('t') or p['opened'])) / 60)
+                age = round(((boundary or now) - (p['opened'] if d0.get('strategy') in ('wick', 'ladder', 'majors', 'urovni', 'urovni_st') else d0.get('t') or p['opened'])) / 60)
                 d = 1 if p['side'] == 'LONG' else -1
                 base = (p.get('fair_entry') or p['entry']) if account != 'REAL' else p['entry']
                 mid = (q['bid'] + q['ask']) / 2
@@ -2246,7 +2296,8 @@ class Engine:
                 # open (real; paper H / T are dropped at the start) is closed at market at the first exit check (REMOVED).
                 # owner 6.11 03:57 PC: «Шорт дисконт→премиум» (D) removed too; a real trade of it still open finishes on
                 # the stop and the 720-minute timer it was opened with (paper D is dropped at the start)
-                ruled = d0.get('strategy') in ('pump', 'knife', 'wick', 'storm', 'cascade', 'premium', 'ladder', 'spotopen', 'majors', 'fundshort', 'urovni')
+                ruled = d0.get('strategy') in ('pump', 'knife', 'wick', 'storm', 'cascade', 'premium', 'ladder', 'spotopen', 'majors', 'fundshort', 'urovni',
+                                             'urovni_st')
                 spike = self.spike_close(p, age, mid, base, d) if not ruled else False
                 deep = self.min5_rule(account, p, q, age) if not ruled else None
                 limit = ({'pump': 480, 'storm': 480,
@@ -2255,7 +2306,8 @@ class Engine:
                           'ladder': self.settings.ladder_hold_min,
                           'majors': self.settings.majors_hold_min,
                           'fundshort': self.settings.funding_hold_min,
-                          'urovni': self.settings.urovni_hold_min}.get(d0.get('strategy'), 240)
+                          'urovni': self.settings.urovni_hold_min,
+                          'urovni_st': self.settings.urovni_hold_min}.get(d0.get('strategy'), 240)
                          if ruled else self.settings.scalp_time_limit_min)
                 if ruled and d0.get('hold_min'):         # owner 4.11: the timer the trade was opened with
                     limit = int(d0['hold_min'])
@@ -2274,7 +2326,7 @@ class Engine:
                     reason = f'CHECK_{check}'
                 elif deep:                               # owner 1.11: deep against us at minute 5
                     reason = 'MIN5'
-                elif d0.get('strategy') == urovni.STRATEGY:   # owner 6.11 «Уровни v5т»: zone break / 8 h rule
+                elif d0.get('strategy') in (urovni.STRATEGY, urovni.STRATEGY_ST):   # owner 6.11 «Уровни v5т» (+ стакан): zone break / 8 h rule
                     reason = self.urovni_exit(account, sym, p, d, age, boundary, mid)
                 elif ruled or not self.settings.scalp_exit_ai:    # owner 2.11 «1 к 3» / rules: only the stop, the take and the time limit
                     pass
@@ -2681,6 +2733,7 @@ class Engine:
                     majors=self.majors.status(self.feed.quotes) if self.majors is not None else None,
                     fundshort=self.fundshort.status() if self.fundshort is not None else None,
                     urovni=self.urovni.status() if self.urovni is not None else None,
+                    urovni_st=self.urovni_st.status() if self.urovni_st is not None else None,
                     cascade=dict(self.cascade.status(), wide=self.wide.status() if self.wide is not None else None)
                     if self.cascade is not None else None,
                     accounts=accounts,

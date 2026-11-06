@@ -112,6 +112,9 @@ class Paper:
         if settings.urovni_on():                               # owner 6.11 «Уровни v5т»: paper account V
             a = settings.urovni_account()
             self.accounts[a.name] = a
+        if settings.urovni_st_on():                            # owner 6.11 16:35 PC «Уровни v5т + стакан»: paper account X
+            a = settings.urovni_st_account()
+            self.accounts[a.name] = a
         if settings.contra():                                  # owner 1.11: paper accounts K and K2 of «Контр-пробой»
             self.accounts = {a.name: a for a in settings.contra_accounts()}
         self.positions = store.get('positions', {name: {} for name in self.accounts})
