@@ -101,7 +101,8 @@ class RealSettings(BaseModel):
     # owner 5.11 16:08 PC: 'majors' = «Шпильки на крупных монетах» (paper account M, krupnye.py)
     # owner 5.11: 'fundshort' = «Шорт после фандинга» (paper account G, funding_short.py)
     # owner 06.11 04:02 PC: 'some' = real follows only the strategies ticked in the panel (`strategies`), any number of them
-    strategy: Literal['auto', 'some', 'scalp', 'wick', 'cascade', 'ladder', 'spotopen', 'majors', 'fundshort'] = 'scalp'
+    # owner 6.11 05:52 PC: 'urovni' = «Уровни v5т» (paper account V, urovni.py)
+    strategy: Literal['auto', 'some', 'scalp', 'wick', 'cascade', 'ladder', 'spotopen', 'majors', 'fundshort', 'urovni'] = 'scalp'
     strategies: list[str] = Field(default_factory=list, max_length=20)
 
     @field_validator('strategy', mode='before')
@@ -855,7 +856,7 @@ class Real:
         except LiveError as exc:
             if exc.code == -5022:                 # the price is already past the take: take it at market
                 self.store.event('REAL_TAKE_AT_MARKET', dict(symbol=p['symbol'], take=level))
-                await self.close_position(p['symbol'], 'TAKE_BE' if p.get('take_be') else 'TAKE')
+                await self.close_position(p['symbol'], ladder.take_reason(p))
                 return
             self.store.event('REAL_TAKE_FAILURE', dict(symbol=p['symbol'], error=str(exc)[:200]))
             return
@@ -1358,7 +1359,7 @@ class Real:
         qty = sum(float(r['qty']) for r in exits)
         exit_price = sum(float(r['price']) * float(r['qty']) for r in exits) / qty if qty else None
         took = p.get('take_order_id') is not None and any(r['orderId'] == p['take_order_id'] for r in exits)
-        reason = p.get('close_reason') or (('TAKE_BE' if p.get('take_be') else 'TAKE') if took else self.closed_by(p, exit_price))
+        reason = p.get('close_reason') or (ladder.take_reason(p) if took else self.closed_by(p, exit_price))
         pnl = gross - fees + funding
         d = 1 if p['side'] == 'LONG' else -1
         trade = {k: v for k, v in p.items() if k not in ('closing', 'flat_seen')}

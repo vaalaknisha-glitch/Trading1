@@ -44,6 +44,12 @@ def take_price(p, s):
     return p['entry'] * (1 + d * p['take_pct'] / 100)
 
 
+def take_reason(p):
+    """Reason of a filled take: TAKE, TAKE_BE (minute-5 break-even take) or ZERO_8H (owner 6.11 «Уровни v5т»: after 8 h
+    a trade not yet +0.15 % rests its exit at the entry +0.05 %)."""
+    return 'ZERO_8H' if p.get('u_zero') else 'TAKE_BE' if p.get('take_be') else 'TAKE'
+
+
 def has_take(p):
     """Does the trade have a take? The minimum take (no ladder) always; a ladder trade only after minute 5 moved its take
     to break-even (take_be). Owner 1.11 21:41 PC: a ladder trade's own take is off, the trailing stop takes the profit."""
@@ -92,7 +98,7 @@ def update(p, price, s, now):
     entry = p['entry']
     tp = p['take_price'] = take_price(p, s)
     if has_take(p) and (d * (price - tp) > 0 if s.scalp_limit_take else d * (price - tp) >= 0):   # a limit fills once past it
-        return ('TAKE_BE' if p.get('take_be') else 'TAKE'), None
+        return take_reason(p), None
     if not p.get('ladder'):
         return None, None
     best = max(d * (p['best'] / entry - 1), d * (price / entry - 1)) * 100

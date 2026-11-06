@@ -43,7 +43,9 @@ REASONS = {"STOP": "Стоп", "TRAIL_STOP": "Подтянутый стоп", "T
            "TIME_60": "60 минут", "TAKE_BE": "Тейк в безубыток", "MIN5": "5-я минута", "LOCK": "Стоп +0,07 %", "TIME_240": "240 минут", "SPIKE": "Рывок", "EXCHANGE_EXIT": "Стоп на бирже", "MANUAL_CLOSE": "Закрыта кнопкой", "MODEL_CHANGE": "Смена модели", "EXCHANGE_CLOSE": "Закрыта не ботом",
            "PROTECTION_FAILURE": "Стоп не подтверждён", "AI_EXIT": "Выход ИИ", "BREAKEVEN": "Безубыток", "TRAIL": "Трейлинг",
            "TAKE": "Тейк", "TIME": "Лимит времени",
-           "REMOVED": "Стратегия удалена"}   # owner 5.11 20:45 PC: «Шорт пампа» / «Шорт буря» closed at market
+           "REMOVED": "Стратегия удалена",
+           "ZONE_BREAK": "Пробой зоны", "BE_8H": "8 ч: безубыток", "ZERO_8H": "8 ч: выход в +0,05 %",   # owner 6.11 «Уровни v5т»
+           "TIME_43200": "30 дней"}   # owner 5.11 20:45 PC: «Шорт пампа» / «Шорт буря» closed at market
 
 
 def reason_text(code):
