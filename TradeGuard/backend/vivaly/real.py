@@ -100,12 +100,25 @@ class RealSettings(BaseModel):
     # owner 5.11: 'spotopen' = «Шорт при открытии спота» (paper account Z, spotopen.py)
     # owner 5.11 16:08 PC: 'majors' = «Шпильки на крупных монетах» (paper account M, krupnye.py)
     # owner 5.11: 'fundshort' = «Шорт после фандинга» (paper account G, funding_short.py)
-    strategy: Literal['auto', 'scalp', 'wick', 'cascade', 'premium', 'ladder', 'spotopen', 'majors', 'fundshort'] = 'scalp'
+    # owner 06.11 04:02 PC: 'some' = real follows only the strategies ticked in the panel (`strategies`), any number of them
+    strategy: Literal['auto', 'some', 'scalp', 'wick', 'cascade', 'premium', 'ladder', 'spotopen', 'majors', 'fundshort'] = 'scalp'
+    strategies: list[str] = Field(default_factory=list, max_length=20)
 
     @field_validator('strategy', mode='before')
     @classmethod
     def _removed(cls, v):
         return 'auto' if v in ('knife', 'pump', 'storm') else v
+
+    @field_validator('strategies', mode='before')
+    @classmethod
+    def _names(cls, v):
+        # names only (letters / digits / _), each once, in the order ticked; a removed strategy simply never runs
+        out = []
+        for x in v or []:
+            x = str(x)[:20]
+            if x.replace('_', '').isalnum() and x not in out:
+                out.append(x)
+        return out
 
 
 class Real:
