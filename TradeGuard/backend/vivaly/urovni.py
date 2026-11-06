@@ -481,3 +481,87 @@ class Live:
                     watch=[dict(symbol=w['symbol'], side='LONG' if w['d'] == 1 else 'SHORT', until=w['until'] * 60)
                            for w in self.watch][-10:],
                     checked=self.checked, recent=self.recent[-20:], today=self.stats.get(time.strftime('%Y-%m-%d'), {}))
+
+
+# ---------------------------------------------------------------------- «Уровни v5т + стакан» (owner 6.11 16:35 PC)
+# The same setups as «Уровни v5т», taken only when the order book / the top traders agree (thread «Проверить зацепку
+# стакана на тиках», /mnt/project-files/trading/stakan_tiki_2026-11-06/otchet.md). Check on TICKS (Binance aggTrades,
+# the limit placed 1 s after the close of the signal minute, fills only 0.05 % through), 11.2024-11.2026, the bot's list,
+# fees, no leverage, unlimited parallel trades:
+#   all v5т                                   4.4 a day  +0.40 % a trade   random zones -0.15
+#   'book'  book thinned (BOOK_THR)            2.2 a day  +0.66            random -0.09   year 1 +0.72, year 2 +0.58
+#   'any'   book thinned OR top traders cut    3.3 a day  +0.56            random -0.08   year 1 +0.69, year 2 +0.39
+#   'both'  book thinned AND top traders cut   1.1 a day  +0.88            random -0.12   year 1 +0.87, year 2 +0.88
+# The thresholds are the medians of year 1 (11.2024-10.2025); year 2 was the check ahead.
+TITLE_ST = 'Уровни v5т + стакан'
+ACCOUNT_ST = 'X'
+STRATEGY_ST = 'urovni_st'
+BOOK_MIN = 5                   # the book now vs BOOK_MIN minutes before the signal minute
+BOOK_THR = -0.0311             # log(notional now / then) of the ±1 % book on the side the price has to go to: <= -> thinned
+LSR_THR = -0.00242             # top traders' long/short position ratio, now / 60 min before - 1: <= -> they cut longs
+MODES = ('any', 'both', 'book')
+
+
+def book_change(series, signal_min, mins=BOOK_MIN, stale_s=180):
+    """series = (t[], notional[]) of the ±1 % side the price has to go to (book_depth.recent), oldest first.
+    log(last snapshot before the signal minute / last snapshot before the signal minute - mins), like the check
+    (Binance archive bookDepth, snapshots strictly before the signal minute). None without both snapshots."""
+    t, v = np.asarray(series[0], float), np.asarray(series[1], float)
+    end = signal_min * MIN
+    now_i = np.nonzero(t < end)[0]
+    old_i = np.nonzero(t < end - mins * MIN)[0]
+    if not len(now_i) or not len(old_i):
+        return None
+    a, b = now_i[-1], old_i[-1]
+    if end - t[a] > stale_s or (end - mins * MIN) - t[b] > stale_s or a == b or v[a] <= 0 or v[b] <= 0:
+        return None
+    return float(math.log(v[a] / v[b]))
+
+
+def lsr_change(rows, touch_min, back=12):
+    """rows = Binance /futures/data/topLongShortPositionRatio (period 5m): the ratio known at the touch minute (a 5-minute
+    row counts from its timestamp + 5 min, like the check's archive «metrics» create_time + 5) / the ratio `back` rows
+    (60 min) before - 1. None when fewer rows."""
+    pts = sorted((int(r['timestamp']) // 60000, float(r['longShortRatio'])) for r in rows or []
+                 if r.get('timestamp') is not None and r.get('longShortRatio') not in (None, ''))
+    v = [x for m, x in pts if m + 5 <= touch_min]
+    if len(v) <= back or v[-1 - back] <= 0:
+        return None
+    return v[-1] / v[-1 - back] - 1
+
+
+def book_pass(boch, lsr, mode):
+    """The owner's choice of the filter: 'any' (either), 'both', 'book' (the book alone). Missing data = not passed."""
+    bk = boch is not None and boch <= BOOK_THR
+    ls = lsr is not None and lsr <= LSR_THR
+    return (bk and ls) if mode == 'both' else bk if mode == 'book' else (bk or ls)
+
+
+class BookFilter:
+    """Journal of «Уровни v5т + стакан» (paper account X): every setup of «Уровни v5т» with its book / top-trader numbers
+    and whether it passed."""
+
+    def __init__(self, store, settings):
+        self.store, self.settings = store, settings
+        self.recent = store.get('urovni_st_recent', []) or []
+        self.stats = store.get('urovni_st_stats', {}) or {}
+
+    def note(self, sym, what, **kw):
+        self.recent.append(dict(t=round(time.time()), symbol=sym, what=what, **kw))
+        self.recent = self.recent[-60:]
+
+    def count(self, what, now=None):
+        day = time.strftime('%Y-%m-%d', time.localtime(now or time.time()))
+        d = self.stats.setdefault(day, {})
+        d[what] = d.get(what, 0) + 1
+        for k in sorted(self.stats)[:-7]:
+            del self.stats[k]
+
+    def save(self):
+        self.store.set('urovni_st_recent', self.recent[-60:])
+        self.store.set('urovni_st_stats', self.stats)
+
+    def status(self):
+        return dict(title=TITLE_ST, account=ACCOUNT_ST, mode=self.settings.urovni_st_mode, book_thr=BOOK_THR,
+                    lsr_thr=LSR_THR, book_min=BOOK_MIN, recent=self.recent[-20:],
+                    today=self.stats.get(time.strftime('%Y-%m-%d'), {}))
