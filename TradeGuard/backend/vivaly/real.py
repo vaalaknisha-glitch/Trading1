@@ -502,18 +502,29 @@ class Real:
             elif any(it.get('symbol') == symbol for it in self.state['intents'].values()):
                 why = 'COIN_BUSY'
             else:
-                for r in rungs:
-                    try:
-                        await self.open(symbol, 'LONG', decision.get('stop_pct') or 1.0,
-                                        dict(decision, limit_price=r['level'], rung_pct=r['pct'], margin_x=1 / max(1, parts),
-                                             stop_before_liq=True))
-                        n += 1
-                    except Skip as s:
-                        why = s.code
-                        if s.code in ('ORDER_REJECTED', 'LEVERAGE_NOT_CONFIRMED', 'EXCHANGE_NOTIONAL_LIMIT'):
+                # owner 6.11 06:13 PC: all rungs go out at the same time (one by one they reached Binance at +0.9/+1.4/+1.9 s
+                # after the signal, AERO 6.11 03:14 PC); the coin's margin mode + leverage are set once before them
+                try:
+                    await self.prepare(symbol, self.limits.leverage)
+                except Skip as s:
+                    why = s.code
+                    self.prepared.pop(symbol, None)
+                    rungs = []
+                got = await asyncio.gather(*[
+                    self.open(symbol, 'LONG', decision.get('stop_pct') or 1.0,
+                              dict(decision, limit_price=r['level'], rung_pct=r['pct'], margin_x=1 / max(1, parts),
+                                   stop_before_liq=True))
+                    for r in rungs], return_exceptions=True)
+                for x in got:
+                    if isinstance(x, Skip):
+                        why = x.code
+                        if x.code in ('ORDER_REJECTED', 'LEVERAGE_NOT_CONFIRMED', 'EXCHANGE_NOTIONAL_LIMIT'):
                             self.prepared.pop(symbol, None)
-                        if s.code in ('NOT_ENOUGH_BALANCE', 'LEVERAGE_NOT_CONFIRMED', 'SYMBOL_UNAVAILABLE', 'ORDER_REJECTED'):
-                            break
+                    elif not isinstance(x, BaseException):
+                        n += 1
+                for x in got:                    # anything but a skip is raised as before (after counting the rest)
+                    if isinstance(x, BaseException) and not isinstance(x, Skip):
+                        raise x
             if why:
                 self.skipped.append(dict(t=time.time(), symbol=symbol, side='LONG', reason=TEXT.get(why, why)))
                 self.skipped = self.skipped[-50:]
