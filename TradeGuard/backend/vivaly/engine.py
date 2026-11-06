@@ -1911,7 +1911,8 @@ class Engine:
                 if limit:                            # post-only: strictly behind the best price of our side
                     rp = min(price, bid * (1 - 0.0002)) if d == 1 else max(price, ask * (1 + 0.0002))
                     rd.update(limit_price=rp, fixed_take_pct=round(d * (g['tg'] / rp - 1) * 100, 4),
-                              take_pct=round(d * (g['tg'] / rp - 1) * 100, 4))
+                              take_pct=round(d * (g['tg'] / rp - 1) * 100, 4),
+                              reprice=True)   # owner 6.11 13:44 PC: the price moved -> at the best price, no skip
                 try:
                     ok = await self.real.enter(sym, side, dec['stop_pct'], rd)
                     if ok or any(it.get('symbol') == sym and ((it.get('ctx') or {}).get('decision') or {}).get('strategy') == urovni.STRATEGY
