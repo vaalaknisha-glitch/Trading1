@@ -109,6 +109,9 @@ class Paper:
         if settings.funding_on():                              # owner 5.11 «Шорт после фандинга»: paper account G
             a = settings.funding_account()
             self.accounts[a.name] = a
+        if settings.urovni_on():                               # owner 6.11 «Уровни v5т»: paper account V
+            a = settings.urovni_account()
+            self.accounts[a.name] = a
         if settings.contra():                                  # owner 1.11: paper accounts K and K2 of «Контр-пробой»
             self.accounts = {a.name: a for a in settings.contra_accounts()}
         self.positions = store.get('positions', {name: {} for name in self.accounts})
@@ -377,7 +380,12 @@ class Paper:
         the ask comes down to it or the bid goes below it), else withdrawn at its expiry (a miss, limits.Misses)."""
         d = 1 if p['side'] == 'LONG' else -1
         lim = p['limit']
-        hit = (bid < lim or ask <= lim) if d == 1 else (ask > lim or bid >= lim)
+        # owner 6.11 «Уровни v5т»: like its check, the limit fills only once the price traded decision['fill_through'] past it
+        thr = float((p.get('decision') or {}).get('fill_through') or 0)
+        if thr:
+            hit = bid <= lim * (1 - thr) if d == 1 else ask >= lim * (1 + thr)
+        else:
+            hit = (bid < lim or ask <= lim) if d == 1 else (ask > lim or bid >= lim)
         key = f"{account}:{symbol}:{p['placed']}"
         if hit:
             p.update(pending=False, opened=now, best=lim, worst=lim, fair_entry=lim)

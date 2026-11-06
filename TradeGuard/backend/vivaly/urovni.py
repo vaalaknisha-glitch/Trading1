@@ -1,0 +1,483 @@
+"""Owner 6.11 05:52 PC «Уровни v5т» (thread «Проверить торговлю от уровней старшего таймфрейма»): trading from the zones
+of the 4h / 1d (and 1h) pivots of the last 60 days; its own paper account V (owner: 100 USDT, 10x, one trade); real
+follows it when the owner ticks it (RealSettings.strategy 'urovni' / 'some') or in «Авто».
+
+Check 06.11 (/mnt/project-files/trading/urovni_htf_2026-11-05/otchet.md parts 15-17, scripts skripty_v5/): Binance 1m
+candles 11.2024-11.2026, the bot's list of 100 day by day, fees and 5-minute checks, no leverage, unlimited parallel
+trades: 4.5 trades a day, +0.62 % a trade; year 1 +0.65, year 2 +0.59; without the 10 best days +0.34; random (shifted)
+zones +0.05. With ONE trade at a time (paper V) ~1.2 trades a day, +0.52 % a trade.
+
+Two zone sets, each walked minute by minute by the check's engine (eng.py run(), entry_close=1):
+- 'c0'  zones of the 4h (k=6, weight 2) and 1d (k=3, weight 3) pivots, weight >= 6, no clean-approach window, any chop;
+        entry = a resting LIMIT 10 % of the zone width inside its near edge, living 6 h (fills only once the price traded
+        0.05 % through it);
+- 'h1'  zones of the 1h (k=12, weight 1) + 4h + 1d pivots, weight >= 3, 12 h clean approach, at most 3 hours in the
+        zone over the week; entry = at MARKET on the first 5-minute close at least 1 ATR beyond the zone's near edge
+        within 6 h (the confirmation).
+A setup (a fresh one-sided touch, then a pull-back of 0.15 ATR from the extreme on a minute close) is taken only when:
+the next zone (the take) exists and lies > 2 % away, the zone is wider than 1.7 %, the price touched the zone at most
+once in the 14 days before (hour blocks, without the last 12 h), the entry is not on the wrong side of the zone, and
+the volume of the hour of the approach is at least the day's hourly mean (owner rule 2: no quiet creeping into the
+level). One trade per coin per 6 h.
+Exit (paper and real alike): take = the next zone (resting limit); the 5-minute close beyond the far edge of the zone by
+1 ATR (at most 5 % from the entry) -> market; 8 h after the fill: in plus -> break-even (a 5-minute close back at
++0.15 % or less -> market), in minus -> a resting exit order at the entry +0.05 %; the hard exchange stop -8 % (never
+beyond the liquidation of the coin at the owner's leverage) so the trade cannot be liquidated."""
+from __future__ import annotations
+
+import math
+import time
+
+import numpy as np
+
+from .bars import C
+
+TITLE = 'Уровни v5т'
+ACCOUNT = 'V'
+STRATEGY = 'urovni'
+HOUR, MIN = 3600, 60
+
+# the check's engine parameters (skripty_v5, eng.run(..., 0.15, 1.5, 1.0, 0.1, 4.0, 0.25, clean, maxov, 0, 0, 1))
+TRAIL, ARM, BRK, MAXW, NEAR = 0.15, 1.5, 1.0, 4.0, 0.25
+LOOKBACK_D, TOLM, MINW = 60, 1.0, 0.5
+CFG = {
+    'c0': dict(tf=(0, 1, 1), wmin=6.0, clean=0, maxov=100, title='4h/1d, лимитка в зоне'),
+    'h1': dict(tf=(1, 1, 1), wmin=3.0, clean=720, maxov=3, title='1h/4h/1d, вход по подтверждению'),
+}
+PIV = ((1, 12, 1.0), (4, 6, 2.0), (24, 3, 3.0))       # (hours a bar, k bars each side, weight) of 1h / 4h / 1d
+
+
+# ---------------------------------------------------------------------- hourly bars and zones
+def hourly(t, x):
+    """Minute rows (open times t in s) -> hourly (H, high, low, close) of the hours that have a price."""
+    c = x[:, C['close']]
+    ok = np.isfinite(c) & np.isfinite(x[:, C['high']]) & np.isfinite(x[:, C['low']])
+    if not ok.any():
+        return np.empty(0, np.int64), np.empty(0), np.empty(0), np.empty(0)
+    t, h, l, c = t[ok], x[ok, C['high']], x[ok, C['low']], c[ok]
+    H = (t // HOUR).astype(np.int64)
+    u, i = np.unique(H, return_index=True)
+    last = np.r_[i[1:] - 1, len(H) - 1]
+    return u, np.maximum.reduceat(h, i), np.minimum.reduceat(l, i), c[last]
+
+
+def merge(old, new):
+    """Hourly arrays of the same minutes from two sources (disk, ring): an hour in both takes the higher high, the lower
+    low and the close of `new` (the ring's first hour is cut at its start, the disk's last one at the ring's start)."""
+    if old is None or not len(old[0]):
+        return new
+    if not len(new[0]):
+        return old
+    H = np.r_[old[0], new[0]]
+    u, inv = np.unique(H, return_inverse=True)
+    hi = np.full(len(u), -np.inf)
+    lo = np.full(len(u), np.inf)
+    np.maximum.at(hi, inv, np.r_[old[1], new[1]])
+    np.minimum.at(lo, inv, np.r_[old[2], new[2]])
+    last = len(H) - 1 - np.unique(H[::-1], return_index=True)[1]     # the later entry (new) of each hour
+    return u, hi, lo, np.r_[old[3], new[3]][last]
+
+
+def group(H, h, l, k, upto):
+    """k-hour bars (epoch aligned, like the check) closed before hour `upto`: g0 and contiguous high / low with NaN holes."""
+    g = H // k
+    keep = (g + 1) * k <= upto
+    g, h, l = g[keep], h[keep], l[keep]
+    if not len(g):
+        return 0, np.empty(0), np.empty(0)
+    u, i = np.unique(g, return_index=True)
+    g0, n = int(u[0]), int(u[-1] - u[0] + 1)
+    oh, ol = np.full(n, np.nan), np.full(n, np.nan)
+    oh[u - g0] = np.maximum.reduceat(h, i)
+    ol[u - g0] = np.minimum.reduceat(l, i)
+    return g0, oh, ol
+
+
+def pivots(h, l, k):
+    """The check's pivots (eng.pivots): bars whose high is above (low below) every non-NaN bar of the k on each side.
+    Returns (price, bar index, known index = i + k + 1) arrays."""
+    n = len(h)
+    if n < 2 * k + 1:
+        return np.empty(0), np.empty(0, np.int64), np.empty(0, np.int64)
+    win = np.lib.stride_tricks.sliding_window_view
+    wh, wl = win(h, 2 * k + 1), win(l, 2 * k + 1)
+    ch, cl = h[k:n - k], l[k:n - k]
+    mask = np.ones(2 * k + 1, bool)
+    mask[k] = False
+    nh, nl = wh[:, mask], wl[:, mask]
+    with np.errstate(invalid='ignore'):
+        hi = np.isfinite(ch) & np.all((nh < ch[:, None]) | np.isnan(nh), axis=1)
+        lo = np.isfinite(ch) & np.all((nl > cl[:, None]) | np.isnan(nl), axis=1)
+    i_hi, i_lo = np.flatnonzero(hi) + k, np.flatnonzero(lo) + k
+    price = np.r_[h[i_hi], l[i_lo]]
+    bar = np.r_[i_hi, i_lo].astype(np.int64)
+    return price, bar, bar + k + 1
+
+
+def atr_at(H, h, l, c, hour):
+    """Mean (high-low)/close of the hours hour-24 .. hour-1 that have a price (the check's ATR); None with < 12 of them."""
+    m = (H >= hour - 24) & (H < hour)
+    if m.sum() < 12:
+        return None
+    return float(np.mean((h[m] - l[m]) / c[m]))
+
+
+def zones(H, h, l, c, hour, cfg):
+    """Zones of `hour` (eng.build_zones): pivots of the bars closed before it, born within LOOKBACK_D days, clustered within
+    TOLM ATR, at least MINW ATR wide, weight >= cfg['wmin']. Returns (atr, zones sorted by price)."""
+    a = atr_at(H, h, l, c, hour)
+    if a is None:
+        return None, []
+    pp, pw = [], []
+    for on, (k_h, k, w) in zip(cfg['tf'], PIV):
+        if not on:
+            continue
+        g0, gh, gl = group(H, h, l, k_h, hour)
+        price, bar, known = pivots(gh, gl, k)
+        pb, pk = (g0 + bar) * k_h, (g0 + known) * k_h
+        keep = (pk <= hour) & (pb >= hour - LOOKBACK_D * 24)
+        pp.append(price[keep])
+        pw.append(np.full(int(keep.sum()), w))
+    if not pp:
+        return a, []
+    pp, pw = np.concatenate(pp), np.concatenate(pw)
+    if not len(pp):
+        return a, []
+    o = np.argsort(pp, kind='stable')
+    pp, pw = pp[o], pw[o]
+    out, st = [], 0
+    for q in range(1, len(pp) + 1):
+        if q == len(pp) or pp[q] - pp[st] > TOLM * a * pp[st]:
+            lo, hi = float(pp[st]), float(pp[q - 1])
+            mid = 0.5 * (lo + hi)
+            if hi - lo < MINW * a * mid:
+                lo, hi = mid * (1 - 0.5 * MINW * a), mid * (1 + 0.5 * MINW * a)
+            w = float(pw[st:q].sum())
+            if w >= cfg['wmin']:
+                out.append(dict(lo=lo, hi=hi, w=w))
+            st = q
+    return a, out
+
+
+# ---------------------------------------------------------------------- the check's minute engine (eng.run, entry_close=1)
+class Track:
+    """One zone set of one coin: the touch / pull-back state machine of eng.run (times in minutes like the check)."""
+
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.pend = 0
+        self.plo = self.phi = self.pw = self.pext = 0.0
+        self.pstart = 0
+        self.pnov = 0
+        self.cool_until = 0
+        self.last_lo = self.last_hi = -1.0
+        self.last_d = 0
+
+    def step(self, tm, h, l, c, a, zs, h1, l1, allowed=True):
+        """The closed minute tm (minutes since epoch) = the LAST row of h / l / c (>= 241 rows); a = the ATR of its hour,
+        zs = the zones of its hour; h1 / l1 = the hourly bars of the 168 hours before it. Returns the entry (dict) when the
+        pull-back closed at this minute, else None."""
+        j = len(c) - 1
+        if j < 240 or a is None or not np.isfinite(c[j]) or not np.isfinite(h[j]) or not np.isfinite(l[j]):
+            return None
+        if self.pend:
+            d = self.pend
+            trig = self.pext * (1 + d * TRAIL * a)
+            newext = (l[j] < self.pext) if d == 1 else (h[j] > self.pext)
+            if newext:
+                self.pext = float(l[j] if d == 1 else h[j])
+                trig = self.pext * (1 + d * TRAIL * a)
+            if (d == 1 and c[j] >= trig) or (d == -1 and c[j] <= trig):
+                ep = float(c[j])
+                tg = None
+                if d == 1:
+                    for z in zs:
+                        if z['lo'] > self.phi and z['lo'] > ep * 1.002:
+                            tg = z['lo']
+                            break
+                else:
+                    for z in reversed(zs):
+                        if z['hi'] < self.plo and z['hi'] < ep * 0.998:
+                            tg = z['hi']
+                            break
+                out = dict(d=d, ep=ep, zlo=self.plo, zhi=self.phi, w=self.pw, atr=a, tg=tg, wait=tm - self.pstart,
+                           nov=self.pnov, t=tm)
+                self.pend = 0
+                self.cool_until = tm + 60
+                self.last_lo, self.last_hi, self.last_d = self.plo, self.phi, d
+                return out
+            if (d == 1 and c[j] < self.plo * (1 - BRK * a)) or (d == -1 and c[j] > self.phi * (1 + BRK * a)) \
+                    or tm - self.pstart > 240:
+                self.pend = 0
+                self.cool_until = tm + 30
+                self.last_lo, self.last_hi, self.last_d = self.plo, self.phi, d
+            return None
+        if tm < self.cool_until or not allowed:
+            return None
+        arm = ARM * a
+        mx, mn = np.nanmax(h[j - 240:j]), np.nanmin(l[j - 240:j])
+        mx30, mn30 = np.nanmax(h[j - 30:j]), np.nanmin(l[j - 30:j])
+        cprev = c[j - 1] if np.isfinite(c[j - 1]) else c[j]
+        clean, maxov = self.cfg['clean'], self.cfg['maxov']
+        best = None
+        for z in zs:
+            lo0, hi0 = z['lo'], z['hi']
+            if (hi0 - lo0) / lo0 > MAXW * a:
+                continue
+            lo, hi = lo0 * (1 - NEAR * a), hi0 * (1 + NEAR * a)
+            cand = 0
+            if l[j] <= hi and mn30 > hi and mx >= hi * (1 + arm) and cprev > hi:
+                if not (self.last_d == 1 and abs(lo - self.last_lo) < 1e-12 * lo + 0.25 * (hi - lo) and tm < self.cool_until + 240):
+                    cand = 1
+            if h[j] >= lo and mx30 < lo and mn <= lo * (1 - arm) and cprev < lo:
+                if not (self.last_d == -1 and abs(lo - self.last_lo) < 0.25 * (hi - lo) and tm < self.cool_until + 240):
+                    cand = -1
+            if not cand:
+                continue
+            if clean:
+                seg = slice(max(j - clean, 0), j)
+                if (cand == 1 and np.nanmin(l[seg]) <= hi) or (cand == -1 and np.nanmax(h[seg]) >= lo):
+                    continue
+            with np.errstate(invalid='ignore'):
+                nov = int(((l1 <= hi0) & (h1 >= lo0)).sum())
+            if nov > maxov:
+                continue
+            best = (z, cand, nov)
+        if best is not None:
+            z, d, nov = best
+            self.pend = d
+            self.plo, self.phi = z['lo'] * (1 - NEAR * a), z['hi'] * (1 + NEAR * a)
+            self.pw = z['w']
+            self.pext = float(l[j] if d == 1 else h[j])
+            self.pstart = tm
+            self.pnov = nov
+        return None
+
+
+def touches(h, l, j, lo, hi):
+    """The check's touch14 (v3more.touches): hour blocks of the 14 days before row j without the last 12 h whose range
+    reaches [lo, hi]; blocks less than 3 h after the previous touching block count as the same touch."""
+    s0, s1 = max(0, j - 14 * 1440), j - 720
+    n, last = 0, -10 ** 9
+    for k in range(s0, s1, 60):
+        mn, mx = np.nanmin(l[k:k + 60]) if np.isfinite(l[k:k + 60]).any() else np.inf, \
+            np.nanmax(h[k:k + 60]) if np.isfinite(h[k:k + 60]).any() else -np.inf
+        if mn <= hi and mx >= lo:
+            if k - last > 180:
+                n += 1
+            last = k
+    return n
+
+
+def approach_volume(v, jt):
+    """vr of the check: quote volume of the hour up to the touch row jt over the mean hourly volume of the day before."""
+    v = np.nan_to_num(v)
+    return float(v[max(0, jt - 60):jt + 1].sum() / (v[max(0, jt - 1440):jt + 1].sum() / 24 + 1e-9))
+
+
+def limit_price(g):
+    """c0: the resting limit 10 % of the zone width inside the near edge (at the entry when the price is already deeper)."""
+    d = g['d']
+    near = g['zhi'] if d == 1 else g['zlo']
+    lim = near - d * 0.1 * (g['zhi'] - g['zlo'])
+    if d * (lim - g['ep']) > 0:
+        lim = g['ep']
+    return lim
+
+
+def break_price(d, far, atr, entry):
+    """The exit level of a 5-minute close: the far edge of the zone + 1 ATR, at most 5 % from the entry."""
+    zb = far - d * atr * entry
+    return max(zb, entry * 0.95) if d == 1 else min(zb, entry * 1.05)
+
+
+# ---------------------------------------------------------------------- the live part
+class Live:
+    def __init__(self, store, settings):
+        self.store, self.settings = store, settings
+        self.hours: dict = {}                     # coin -> hourly (H, h, l, c)
+        self.zone: dict = {}                      # coin -> {cfg: (hour, atr, zones)}
+        self.tracks: dict = {}                    # (coin, cfg) -> Track
+        self.span: dict = {}                      # coin -> first hour with a price (history depth)
+        self.loading: set = set()
+        self.watch = store.get('urovni_watch', []) or []        # 'h1' setups waiting for the confirmation
+        self.taken = store.get('urovni_taken', {}) or {}        # coin -> signal minute of the last trade (6 h rule)
+        self.recent = store.get('urovni_recent', []) or []
+        self.stats = store.get('urovni_stats', {}) or {}
+        self.checked = 0
+        self.seen: dict = {}                      # coin -> last minute stepped
+
+    # ------------------------------------------------------------------ journal
+    def note(self, sym, what, **kw):
+        self.recent.append(dict(t=round(time.time()), symbol=sym, what=what, **kw))
+        self.recent = self.recent[-60:]
+
+    def save(self):
+        self.store.set('urovni_recent', self.recent[-60:])
+        self.store.set('urovni_watch', self.watch[-200:])
+        now_m = time.time() / 60
+        self.store.set('urovni_taken', {k: v for k, v in self.taken.items() if v > now_m - 1440})
+        self.store.set('urovni_stats', self.stats)
+
+    def count(self, what, now=None):
+        day = time.strftime('%Y-%m-%d', time.localtime(now or time.time()))
+        d = self.stats.setdefault(day, {})
+        d[what] = d.get(what, 0) + 1
+        for k in sorted(self.stats)[:-7]:
+            del self.stats[k]
+
+    # ------------------------------------------------------------------ history and zones
+    def need_disk(self, sym):
+        return sym not in self.hours and sym not in self.loading
+
+    def set_disk(self, sym, t, x):
+        self.hours[sym] = hourly(t, x)
+        H = self.hours[sym][0]
+        self.span[sym] = int(H[0]) if len(H) else None
+        self.loading.discard(sym)
+
+    def deep_enough(self, sym, hour):
+        """The check traded a coin only after LOOKBACK_D days of its history."""
+        first = self.span.get(sym)
+        return first is not None and first <= hour - LOOKBACK_D * 24
+
+    def hour(self, sym, hour, tt, xx):
+        """The coin's hourly bars from the ring on top of the disk ones, then the zones of both sets for `hour`."""
+        # the whole ring (21 days): the disk part ends where the ring begins
+        new = hourly(tt, xx) if len(tt) else (np.empty(0, np.int64),) + (np.empty(0),) * 3
+        H = merge(self.hours.get(sym), new)
+        keep = H[0] >= hour - (LOOKBACK_D + 12) * 24
+        self.hours[sym] = tuple(a[keep] for a in H)
+        Hh, h, l, c = self.hours[sym]
+        done = Hh < hour
+        out = {}
+        for name, cfg in CFG.items():
+            a, zs = zones(Hh[done], h[done], l[done], c[done], hour, cfg)
+            out[name] = (hour, a, zs)
+        self.zone[sym] = out
+        return out
+
+    # ------------------------------------------------------------------ every closed minute of a coin of the list
+    def minute(self, sym, t, tt, xx, allowed=True):
+        """The closed minute t (open time, s) = the last row of the ring tt / xx. Steps both zone sets; returns a list of
+        actions: dict(kind='limit' | 'market', ...) for the engine."""
+        n = len(tt)
+        if n < 800 or tt[-1] != t or t <= self.seen.get(sym, 0):     # a minute is stepped once (a late update: not again)
+            return []
+        self.seen[sym] = t
+        self.checked += 1
+        hour = t // HOUR
+        old = self.hours.get(sym)
+        if old is not None and len(old[0]) and old[0][-1] < tt[0] // HOUR - 1:
+            # the coin was out of the list longer than the ring: hours between are missing -> read the disk again
+            self.hours.pop(sym, None)
+            self.zone.pop(sym, None)
+            return []
+        if not self.deep_enough(sym, hour):
+            return []
+        zz = self.zone.get(sym)
+        if not zz or next(iter(zz.values()))[0] != hour:
+            zz = self.hour(sym, hour, tt, xx)
+        h, l, c = xx[:, C['high']], xx[:, C['low']], xx[:, C['close']]
+        Hh, h1, l1, _ = self.hours.get(sym, (np.empty(0),) * 4)
+        week = (Hh >= hour - 168) & (Hh < hour)
+        tm = int(t // MIN)
+        acts = []
+        win = slice(max(0, n - 1500), n)
+        for name, cfg in CFG.items():
+            _, a, zs = zz[name]
+            tr = self.tracks.get((sym, name))
+            if tr is None:
+                tr = self.tracks[(sym, name)] = Track(cfg)
+            g = tr.step(tm, h[win], l[win], c[win], a, zs, h1[week], l1[week], allowed)
+            if g is None:
+                continue
+            g.update(symbol=sym, cfg=name)
+            ok, why = self.passes(g, tt, xx)
+            if not ok:
+                self.count('skip')
+                continue
+            self.count('setup')
+            if name == 'c0':
+                lim = limit_price(g)
+                if g['d'] * (g['tg'] / lim - 1) < 0.02:
+                    continue
+                acts.append(dict(g, kind='limit', limit=lim))
+                self.taken[sym] = int(g['t'])     # at once: a setup of the other set in this minute is the same signal
+            else:
+                self.watch.append(dict(g, until=tm + 360))
+                self.note(sym, f'касание зоны 1h: жду подтверждения 6 ч', side='LONG' if g['d'] == 1 else 'SHORT')
+        acts += self.confirm(sym, tm, float(c[-1]))
+        return acts
+
+    def passes(self, g, tt, xx):
+        """The check's filters of a setup (v5т). Fills g with touch14, zw, tk, vr."""
+        d, ep = g['d'], g['ep']
+        if g['tg'] is None:
+            return False, 'нет следующей зоны'
+        g['tk'] = d * (g['tg'] / ep - 1) * 100
+        g['zw'] = (g['zhi'] / g['zlo'] - 1) * 100
+        if g['tk'] <= 2:
+            return False, 'тейк ближе 2 %'
+        if g['zw'] <= 1.7:
+            return False, 'зона уже 1,7 %'
+        if (d == 1 and ep < g['zlo']) or (d == -1 and ep > g['zhi']):
+            return False, 'вход с неправильной стороны зоны'
+        n = len(tt)
+        j = n - 1
+        h, l = xx[:, C['high']], xx[:, C['low']]
+        a = g['atr']
+        g['touch14'] = touches(h, l, j, g['zlo'] * (1 - 0.25 * a), g['zhi'] * (1 + 0.25 * a))
+        if g['touch14'] > 1:
+            return False, 'зону трогали чаще 1 раза за 14 дней'
+        jt = int(np.searchsorted(tt, (g['t'] - g['wait']) * MIN))
+        g['vr'] = approach_volume(xx[:, C['quote_volume']], min(jt, j))
+        if g['vr'] < 1:
+            return False, 'тихий подход (объём ниже среднего)'
+        if self.taken.get(g['symbol'], -10 ** 9) > g['t'] - 360:
+            return False, 'по монете уже была сделка за 6 ч'
+        return True, None
+
+    def confirm(self, sym, tm, close):
+        """'h1' setups of the coin waiting for the 5-minute close >= 1 ATR beyond the near edge (6 h)."""
+        out, keep, changed = [], [], False
+        for w in self.watch:
+            if w['symbol'] != sym:
+                keep.append(w)
+                continue
+            if tm > w['until'] or not math.isfinite(close):
+                changed = changed or tm > w['until']
+                if tm <= w['until']:
+                    keep.append(w)
+                continue
+            if tm % 5 != 4:                       # the check's 5-minute closes (minute open times ...4)
+                keep.append(w)
+                continue
+            d = w['d']
+            near = w['zhi'] if d == 1 else w['zlo']
+            if d * (close - near) >= 1.0 * w['atr'] * w['ep']:
+                changed = True
+                # one trade per coin per 6 h: a setup taken after this one was set (a 4h/1d limit) wins
+                if d * (w['tg'] / close - 1) >= 0.02 and self.taken.get(sym, -10 ** 9) <= w['t']:
+                    out.append(dict(w, kind='market', price=close))
+                    self.taken[sym] = int(w['t'])
+                continue
+            keep.append(w)
+        if changed:
+            self.watch = keep
+            self.save()
+        return out
+
+    def took(self, sym, signal_t):
+        self.taken[sym] = int(signal_t)
+        self.save()
+
+    # ------------------------------------------------------------------ page
+    def status(self):
+        ready = sum(1 for z in self.zone.values() if any(v[2] for v in z.values()))
+        return dict(title=TITLE, account=ACCOUNT, coins=len(self.hours), ready=ready,
+                    zones={k: sum(len(z[k][2]) for z in self.zone.values() if k in z) for k in CFG},
+                    waiting=sum(1 for tr in self.tracks.values() if tr.pend),
+                    watch=[dict(symbol=w['symbol'], side='LONG' if w['d'] == 1 else 'SHORT', until=w['until'] * 60)
+                           for w in self.watch][-10:],
+                    checked=self.checked, recent=self.recent[-20:], today=self.stats.get(time.strftime('%Y-%m-%d'), {}))

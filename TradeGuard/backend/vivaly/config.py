@@ -670,6 +670,34 @@ class Settings(BaseModel):
         return Account(name='G', margin=self.funding_deposit / self.funding_positions, leverage=self.funding_leverage,
                        max_positions=self.funding_positions)
 
+    # Owner 6.11 05:52 PC «Уровни v5т» (urovni.py): zones of the 4h / 1d (and 1h) pivots of 60 days, a fresh one-sided
+    # touch, a resting limit 10 % inside the zone (4h/1d) or a market entry on the 5-minute confirmation (1h zones), take at
+    # the next zone, exits on the 5-minute closes, 8 h rule, hard stop urovni_stop_pct (never beyond the liquidation).
+    # Check 06.11 (urovni_htf_2026-11-05/otchet.md parts 15-17): 1m candles 11.2024-11.2026, the bot's list, fees, 1x:
+    # 4.5 trades a day +0.62 % a trade with unlimited parallel trades; one trade at a time ~1.2 a day +0.52 %.
+    # Paper V (owner 6.11: «100 USDT, 10 плечо, одна сделка»). Real on its tick (or «Авто»), the owner's sum and leverage.
+    urovni: bool = True
+    urovni_stop_pct: float = Field(8.0, gt=0)          # hard exchange stop x % from the entry (capped before liquidation)
+    urovni_limit_min: int = Field(360, ge=5)           # the resting limit entry lives x min
+    urovni_fill_through_pct: float = Field(0.05, ge=0)  # paper: the limit fills once the price traded x % through it
+    urovni_be_after_min: int = Field(480, ge=5)        # x min after the fill: break-even (in plus) / exit order at the entry
+    urovni_hold_min: int = Field(43200, ge=60)         # the check's last resort: 30 days
+    urovni_in_auto: bool = False                       # owner 6.11: real takes it only when ticked
+    urovni_deposit: float = Field(100.0, gt=0)
+    urovni_leverage: int = Field(10, ge=1, le=20)
+    urovni_positions: int = Field(1, ge=1, le=10)
+
+    def urovni_on(self) -> bool:
+        return self.urovni and self.scalp()
+
+    def urovni_account(self) -> Account:
+        return Account(name='V', margin=self.urovni_deposit / self.urovni_positions, leverage=self.urovni_leverage,
+                       max_positions=self.urovni_positions)
+
+    def urovni_stop(self, leverage: float, maintenance: float | None = None) -> float:
+        """The hard stop of «Уровни v5т»: urovni_stop_pct, never beyond the liquidation (ladder_stop_pct)."""
+        return round(min(self.urovni_stop_pct, self.ladder_stop_pct(leverage, maintenance)), 4)
+
     def contra(self) -> bool:
         return self.entry_mode == 'contra'
 
