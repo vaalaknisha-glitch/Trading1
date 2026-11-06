@@ -478,33 +478,6 @@ class Settings(BaseModel):
         return Account(name='L', margin=self.cascade_deposit * self.cascade_share_pct / 100, leverage=self.cascade_leverage,
                        max_positions=self.cascade_positions)
 
-    # Owner 5.11 «Шорт дисконт→премиум» (premium.py): SHORT at market when a coin's Binance premium index flips from a day
-    # of discount (mean of the 24 hourly closes before <= premium_prev_mean_pct %) to premium (close of the hour >=
-    # premium_flip_pct %), 24 h turnover from premium_min_turnover_usdt (every USDT perpetual, not only the list of 100).
-    # Stop premium_stop_pct %, timer premium_hold_min, no take; one signal per coin per premium_cooldown_h. Check 05.11
-    # (diskont_premium_2026-11-05/otchet.md), 0.2 % commission + funding, 1x: stop 8 % +0.93 % a trade on minutes
-    # 2024-10.2026, ~1 a day, 6/6 half-years positive; the bot's 100 coins only +0.51 %. Owner 5.11 12:36 PC: paper D =
-    # 100 USDT, 10x, one trade at a time (profit reinvested, like H); real on its choice 'premium' and in «Авто». At 10x the
-    # 8 % stop costs ~80 % of the trade's margin. Real enters at min(owner's leverage, premium_leverage).
-    premium: bool = True
-    premium_prev_mean_pct: float = -0.2
-    premium_flip_pct: float = 0.1
-    premium_min_turnover_usdt: float = Field(20e6, ge=0)
-    premium_stop_pct: float = Field(8.0, gt=0)
-    premium_hold_min: int = Field(720, ge=1)
-    premium_cooldown_h: int = Field(24, ge=0)
-    premium_in_auto: bool = True
-    premium_deposit: float = Field(100.0, gt=0)
-    premium_leverage: int = Field(10, ge=1, le=20)
-    premium_positions: int = Field(1, ge=1, le=10)
-
-    def premium_on(self) -> bool:
-        return self.premium and self.scalp()
-
-    def premium_account(self) -> Account:
-        return Account(name='D', margin=self.premium_deposit / self.premium_positions, leverage=self.premium_leverage,
-                       max_positions=self.premium_positions)
-
     # Owner 3.11 «Шпильки» (wick.py): a LONG limit order deep below the price during a crash, beside the entry AI, paper
     # account W; real follows it only when the owner picks it (RealSettings.strategy). Year check on Binance ticks: +1.29 %
     # of the price per trade, both halves positive, ~4-5 trades a day (razgon_200_1000_2026-11-03/zacepka_shpilki.md).
