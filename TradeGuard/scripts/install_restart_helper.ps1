@@ -30,6 +30,12 @@ Register-ScheduledTask -TaskName "TradeGuard-Book-Depth" -Action $depthAction -T
     -Description "Binance order book depth ±0.2-5 % of the bot coins every 30 s (bookDepth format), research" -Force | Out-Null
 Start-ScheduledTask -TaskName "TradeGuard-Book-Depth"
 Write-Host "Запись глубины стакана ±1/±2 % всех монет бота раз в 30 с: задача установлена и запущена."
+# Liquidations of all coins + top-trader / global long-short of all USDT-M coins every 5 min (owner 6.11.2026): own task, the watchdog keeps it alive.
+$liqAction = New-ScheduledTaskAction -Execute $py -Argument "-m backend.vivaly.liq_lsr run" -WorkingDirectory $root
+Register-ScheduledTask -TaskName "TradeGuard-Liq-LSR" -Action $liqAction -Trigger $trigger -Settings $settings `
+    -Description "Binance liquidations of all coins + top-trader long/short of all USDT-M coins, research" -Force | Out-Null
+Start-ScheduledTask -TaskName "TradeGuard-Liq-LSR"
+Write-Host "Запись ликвидаций и лонг/шорт топ-трейдеров всех монет: задача установлена и запущена."
 Start-ScheduledTask -TaskName "TradeGuard Restart Helper"
 Write-Host "Помощник перезапуска установлен и запущен."
 Write-Host "Удалить: Unregister-ScheduledTask -TaskName 'TradeGuard Restart Helper' -Confirm:`$false"
