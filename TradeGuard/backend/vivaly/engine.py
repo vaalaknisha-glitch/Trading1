@@ -124,14 +124,23 @@ def real_strategy(eng):
     (owner 5.11 20:10 PC: also a saved «Шорт пампа» / «Шорт буря», both removed) falls back to 'auto'."""
     st = getattr(getattr(eng.real, 'limits', None), 'strategy', 'scalp')
     rules = real_rules(eng)
+    if st == 'some':        # owner 06.11: only the ticked strategies; none of them runs -> real takes nothing (never «Авто»)
+        return 'some' if set(real_picked(eng)) & set(rules) else 'none'
     if st == 'auto' or st in rules:
         return st
     return 'auto' if rules else 'none'
 
 
+def real_picked(eng):
+    """Owner 06.11 04:02 PC: the strategies ticked for real in the panel (RealSettings.strategies)."""
+    return list(getattr(getattr(eng.real, 'limits', None), 'strategies', None) or [])
+
+
 def real_follows(eng, name):
     """True when real takes the signals of strategy `name` ('auto' takes every running one)."""
     st = real_strategy(eng)
+    if st == 'some':        # owner 06.11: a ticked strategy is taken whatever its «Авто» flag (the owner chose it himself)
+        return name in real_picked(eng) and name in real_rules(eng)
     if st == 'auto':
         # owner 4.11 PC: «Каскадный лонг» failed the 2024 / 01-10.2025 check (ticks: -0.02 % and -0.46 % a trade), so 'auto'
         # leaves it out unless cascade_in_auto; real still takes it when the owner picks 'cascade' itself
