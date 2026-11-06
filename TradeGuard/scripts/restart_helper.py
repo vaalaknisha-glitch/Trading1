@@ -18,6 +18,8 @@ Watchdog (owner's decision 15.10.2026), every 2 minutes; writes data/control/hea
     with nothing written for 10 min ends itself, so the next check starts it again.
   - full order book recorder (owner 3.11.2026, backend/vivaly/deep_book.py, 4.11: 37 fixed + 13 dynamic coins): the same way, «deep» in health.json.
   - book depth ±0.2…5 % of every bot coin every 30 s (owner 6.11.2026, backend/vivaly/book_depth.py): the same way, «depth».
+  - liquidations of all coins + top-trader / global long-short of all USDT-M coins (owner 6.11.2026 22:40 PC,
+    backend/vivaly/liq_lsr.py): the same way, «liq»; also a warning when the liquidations stream is down for 5 min.
   - at most 3 automatic starts per service per hour.
   - free disk space < 30 GB -> log line.
   - once a day after 04:00 -> scripts/backup_project.py (zip without large databases, last 5 kept).
@@ -123,12 +125,15 @@ SERVICES: dict[str, tuple[Path, str, str]] = {  # name: (lock file held by the r
     "deep": (ROOT / "data" / "vivaly" / "deep_book" / "recorder.lock", "TradeGuard-Deep-Book", "backend.vivaly.deep_book"),
     # book depth ±0.2…5 % of every bot coin every 30 s, archive bookDepth format (owner 6.11.2026): backend/vivaly/book_depth.py
     "depth": (ROOT / "data" / "vivaly" / "book_depth" / "recorder.lock", "TradeGuard-Book-Depth", "backend.vivaly.book_depth"),
+    # liquidations of all coins + top-trader / global long-short of all USDT-M coins every 5 min (owner 6.11.2026 22:40 PC)
+    "liq": (ROOT / "data" / "vivaly" / "liq_lsr" / "recorder.lock", "TradeGuard-Liq-LSR", "backend.vivaly.liq_lsr"),
 }
 # The Bybit flow recorder ("flow") was here; owner 30.10.2026 switched it off, 1.11.2026 removed it (the bot trades Binance).
 BOOK_STATUS = ROOT / "data" / "vivaly" / "book" / "status.json"
 DEEP_STATUS = ROOT / "data" / "vivaly" / "deep_book" / "status.json"
 DEPTH_STATUS = ROOT / "data" / "vivaly" / "book_depth" / "status.json"
-STATUS_OF = {"book": "BOOK_STATUS", "deep": "DEEP_STATUS", "depth": "DEPTH_STATUS"}   # looked up when used (tests patch them)
+LIQ_STATUS = ROOT / "data" / "vivaly" / "liq_lsr" / "status.json"
+STATUS_OF = {"book": "BOOK_STATUS", "deep": "DEEP_STATUS", "depth": "DEPTH_STATUS", "liq": "LIQ_STATUS"}   # looked up when used (tests patch them)
 BOOK_STALE_S = 300           # the recorder rewrites status.json every 10 s and writes rows every 10 s
 
 
@@ -153,6 +158,26 @@ def book_state(now: float | None = None, path: Path | None = None) -> str:
     coins, fresh = int(st.get("coins") or 0), int(st.get("fresh_books") or 0)
     if coins and fresh < coins * 0.8:
         return f"ВНИМАНИЕ: свежий стакан только у {fresh} из {coins} монет"
+    return "ok"
+
+
+def liq_state(now: float | None = None, path: Path | None = None) -> str:
+    """«ok» or a warning from the liquidations / long-short recorder's status.json (owner 6.11.2026)."""
+    now = time.time() if now is None else now
+    try:
+        st = json.loads((path or LIQ_STATUS).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "ВНИМАНИЕ: запись ликвидаций запущена, но нет её отчёта status.json"
+    if st.get("paused"):
+        return f"ВНИМАНИЕ: запись ликвидаций на паузе: {st.get('paused_reason') or 'мало места на диске'}"
+    age = now - float(st.get("t") or 0)
+    if age > BOOK_STALE_S:
+        return f"ВНИМАНИЕ: запись ликвидаций не обновляла отчёт {age / 60:.0f} мин (зависла?)"
+    idle = now - float(st.get("last_write") or st.get("t") or 0)
+    if idle > BOOK_STALE_S:
+        return f"ВНИМАНИЕ: запись ликвидаций ничего не пишет {idle / 60:.0f} мин (нет связи с биржей?)"
+    if st.get("liq_ws") != "LIVE" and now - float(st.get("liq_ws_since") or now) > BOOK_STALE_S:
+        return "ВНИМАНИЕ: поток ликвидаций Binance не подключён больше 5 мин"
     return "ok"
 
 
@@ -284,7 +309,8 @@ class Watchdog:
     def service(self, name: str) -> None:
         lock, task, module = SERVICES[name]
         if not lock_free(lock):
-            self.note(name, book_state(path=globals()[STATUS_OF[name]]) if name in STATUS_OF else "ok")
+            state = liq_state if name == "liq" else book_state
+            self.note(name, state(path=globals()[STATUS_OF[name]]) if name in STATUS_OF else "ok")
             return
         if not self.may_start(name):
             return

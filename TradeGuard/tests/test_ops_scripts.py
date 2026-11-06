@@ -162,8 +162,8 @@ def test_watchdog_no_longer_starts_flow_recorder(tmp_path, monkeypatch):
     dog.check()
     # owner 30.10: Bybit recorder off, never started again; owner 1.11: the book recorder is the only service it starts
     assert "flow" not in dog.state
-    # owner 3.11: plus the full order book recorder; 6.11: plus the book depth recorder
-    assert [a[0][3] for a in started if a and a[0][:1] == ["schtasks"]] == ["TradeGuard-Book-Recorder", "TradeGuard-Deep-Book", "TradeGuard-Book-Depth"]
+    # owner 3.11: plus the full order book recorder; 6.11: plus the book depth recorder and the liquidations / long-short one
+    assert [a[0][3] for a in started if a and a[0][:1] == ["schtasks"]] == ["TradeGuard-Book-Recorder", "TradeGuard-Deep-Book", "TradeGuard-Book-Depth", "TradeGuard-Liq-LSR"]
     assert not any("flow_recorder" in " ".join(map(str, a[0])) for a in started)
 
 
