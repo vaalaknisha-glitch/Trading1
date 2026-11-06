@@ -387,6 +387,8 @@ class Paper:
         else:
             hit = (bid < lim or ask <= lim) if d == 1 else (ask > lim or bid >= lim)
         key = f"{account}:{symbol}:{p['placed']}"
+        if hit and now < p['placed'] + self.settings.paper_limit_delay_s:   # owner 6.11: not at Binance yet (as real)
+            return
         if hit:
             p.update(pending=False, opened=now, best=lim, worst=lim, fair_entry=lim)
             self.store.event('OPEN', p)

@@ -342,6 +342,10 @@ class Settings(BaseModel):
     # Take: a resting limit at the take (paper: filled once the price trades past it). False = at market as in stage 1b.
     scalp_limit_entry: bool = True
     scalp_limit_entry_s: int = Field(60, ge=5)
+    # Owner 6.11 06:13 PC: a paper limit (entry or ladder rung) fills only on quotes at least paper_limit_delay_s after it
+    # was placed: a real limit reaches Binance 0.9-1.9 s after the signal (AERO 6.11 03:14 PC: paper Y/W filled within 10 ms
+    # on a sub-second wick, real missed). The ladder research used +1 s alike. 0 = the old instant paper fill.
+    paper_limit_delay_s: float = Field(1.0, ge=0)
     scalp_miss_follow_min: int = Field(15, ge=1)
     scalp_limit_take: bool = True
     # Owner 31.10 (01:45 PC): the held loss in the exit AI's label grows with its size, in % of the price: below 1 % x1, from

@@ -211,8 +211,11 @@ def paper_rungs(paper, account, sym, p, bid, ask, now):
     down to the level or the bid goes below it), else they lapse at the expiry. No rung filled and none waiting: the
     trade is gone (LIMIT_MISS)."""
     changed = False
+    early = now < p['placed'] + paper.settings.paper_limit_delay_s     # owner 6.11: the rungs are not at Binance yet (as real)
     for r in p['rungs']:
         if r['state'] != 'wait':
+            continue
+        if early:
             continue
         if bid < r['level'] or ask <= r['level']:
             _book_fill(paper, p, r, now)
