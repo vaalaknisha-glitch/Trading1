@@ -112,6 +112,9 @@ class Paper:
         if settings.urovni_on():                               # owner 6.11 «Уровни v5т»: paper account V
             a = settings.urovni_account()
             self.accounts[a.name] = a
+        if settings.ema_on():                                  # owner 7.11 «Шорт над EMA100 4ч»: paper account E
+            a = settings.ema_account()
+            self.accounts[a.name] = a
         if settings.urovni_st_on():                            # owner 6.11 16:35 PC «Уровни v5т + стакан»: paper account X
             a = settings.urovni_st_account()
             self.accounts[a.name] = a

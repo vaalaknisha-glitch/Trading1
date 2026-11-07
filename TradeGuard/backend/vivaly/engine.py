@@ -14,7 +14,7 @@ from .config import HOME, ROOT, STOP_GRID_PCT, Settings, liquidation_distance
 from .feed import Feed
 from .paper import Paper, Store
 from .real import Real
-from . import cascade, cascade_wide, contra, features, funding_short, krupnye, urovni, labels, ladder, lesenka, limits, procs, rowpool, scalp, scalp_year, spot, spotopen, train, universe, wick
+from . import cascade, cascade_wide, contra, ema_short, features, funding_short, krupnye, urovni, labels, ladder, lesenka, limits, procs, rowpool, scalp, scalp_year, spot, spotopen, train, universe, wick
 
 # owner 29.10: while this file exists the bot starts no training and opens no new trades (saves the PC while the entry /
 # exit AI are reworked); exits of open positions and data recording go on. Resume-Vivaly.bat deletes it.
@@ -117,7 +117,8 @@ def real_rules(eng):
                             ('majors', getattr(eng, 'majors', None) is not None),     # owner 5.11 «Шпильки на крупных монетах»
                             ('fundshort', getattr(eng, 'fundshort', None) is not None),     # owner 5.11 «Шорт после фандинга»
                             ('urovni', getattr(eng, 'urovni', None) is not None),     # owner 6.11 «Уровни v5т»
-                            ('urovni_st', getattr(eng, 'urovni_st', None) is not None)) if on]   # owner 6.11 «+ стакан»
+                            ('urovni_st', getattr(eng, 'urovni_st', None) is not None),   # owner 6.11 «+ стакан»
+                            ('emashort', getattr(eng, 'emashort', None) is not None)) if on]   # owner 7.11 «Шорт над EMA100 4ч»
     return out
 
 
@@ -160,6 +161,8 @@ def real_follows(eng, name):
             return False
         if name == 'urovni_st' and not getattr(eng.settings, 'urovni_st_in_auto', False):  # owner 6.11: only when ticked
             return False
+        if name == 'emashort' and not getattr(eng.settings, 'ema_in_auto', False):        # owner 7.11: only when ticked
+            return False
         return name in real_rules(eng)
     return st == name
 
@@ -173,6 +176,7 @@ class Engine:
     fundshort = None      # owner 5.11 «Шорт после фандинга» (funding_short.py, set in __init__ when on)
     urovni = None         # owner 6.11 «Уровни v5т» (urovni.py, set in __init__ when on)
     urovni_st = None      # owner 6.11 16:35 PC «Уровни v5т + стакан» (urovni.BookFilter, set in __init__ when on)
+    emashort = None       # owner 7.11 17:41 PC «Шорт над EMA100 4ч» (ema_short.py, set in __init__ when on)
     spot = None           # owner 5.11 «Шпильки + фильтр»: live spot trades (spot.py)
 
     def __init__(self):
@@ -261,6 +265,10 @@ class Engine:
         # owner 6.11 16:35 PC «Уровни v5т + стакан»: the same setups, only when the ±1 % book (book_depth.py) / the top
         # traders agree; paper X, real on its own tick
         self.urovni_st = urovni.BookFilter(self.store, self.settings) if self.settings.urovni_st_on() else None
+        # owner 7.11 17:41 PC «Шорт над EMA100 4ч» (ema_short.py): a 5-minute close 3 % above the live 4h EMA 100, first since
+        # the last touch, the last hour's turnover not above 1.35 x its 14-day average -> SHORT at market, stop 9 % (before
+        # the liquidation), take 5 %; paper E (10 x 100 USDT, 10x), real on its tick
+        self.emashort = ema_short.Live(self.store, self.settings) if self.settings.ema_on() else None
         if self.majors is not None:
             self.majors.floors = self.feed.floors
         # owner 4.11 00:43 PC: «Каскадный лонг» (cascade.py): LONG at market on a dump at the storm start during a crash
@@ -304,6 +312,8 @@ class Engine:
             self.majors.minute(s, t, row[C['close']])
         if self.urovni is not None and ring is not None and (not self.universe or s in self.universe):
             self.minute_urovni(s, t, ring, now)
+        if self.emashort is not None and ring is not None:
+            self.minute_emashort(s, t, row, ring, now)
         if self.cascade is not None and ring is not None and (not self.universe or s in self.universe):
             tt, xx = ring.peek()
             g = self.cascade.minute(s, t, tt, xx)
@@ -1976,6 +1986,100 @@ class Engine:
             self.errors['urovni_st' if st else 'urovni'] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
             u.note(sym, 'ошибка')
 
+    # ------------------------------------------------------------------ «Шорт над EMA100 4ч» (owner 7.11, ema_short.py)
+    def minute_emashort(self, s, t, row, ring, now):
+        """Every closed minute of a coin with a ring: the 4h klines come from Binance once (in the background), then the
+        5-minute / 4h state steps on; a signal on a fresh minute of a coin of the list with a calm last hour opens paper E
+        (and real when ticked)."""
+        e = self.emashort
+        if s not in e.coins:
+            if e.need_history(s, now):
+                e.loading.add(s)
+                asyncio.get_running_loop().create_task(self.load_emashort(s))
+            return
+        try:
+            g = e.step(s, int(t), float(row[C['low']]), float(row[C['close']]))
+        except Exception as exc:
+            self.errors['emashort'] = f'{s}: {type(exc).__name__}: {str(exc)[:120]}'
+            return
+        if not g:
+            return
+        if self.universe and s not in self.universe:
+            return                                   # the check: only coins of the list of that day
+        tt, xx = ring.peek()
+        vr = ema_short.vol_ratio(tt, xx, int(t), C['quote_volume'])
+        g['vr'] = None if vr is None else round(vr, 3)
+        e.count('signal', now)
+        if vr is None or vr > self.settings.ema_vol_ratio_max:
+            e.count('skip_vol', now)
+            e.note(s, 'всплеск объёма: пропуск' if vr is not None else 'мало минут для объёма: пропуск', dev=g['dev'], vr=g['vr'])
+            e.save()
+            return
+        if now - (t + 60) >= 120:                    # only a fresh minute opens a trade (not a backfill)
+            e.note(s, 'сигнал на старой минуте: пропуск', dev=g['dev'])
+            return
+        asyncio.get_running_loop().create_task(self.enter_emashort(g, now))
+
+    async def load_emashort(self, sym):
+        """Binance 4h klines of the coin (1000 = ~166 days, enough for the EMA 100 to settle), then the ring's minutes are
+        replayed so the coin knows whether its current excursion above the EMA has already given its signal."""
+        e = self.emashort
+        try:
+            rows = await self.feed.get('/fapi/v1/klines', weight=5, symbol=sym, interval='4h', limit=1000)
+            ring = self.rings.get(sym)
+            if ring is None or not ring.n:
+                e.failed[sym] = self.feed.now()
+                return
+            tt, xx = ring.peek()                     # no await from here: the next minute continues where this stops
+            e.load(sym, rows, tt, xx, C['close'], C['low'])
+        except Exception as exc:
+            self.errors['emashort'] = f'{sym}: история 4h: {type(exc).__name__}: {str(exc)[:100]}'
+            e.failed[sym] = self.feed.now()
+        finally:
+            e.loading.discard(sym)
+
+    async def enter_emashort(self, g, now):
+        """A signal of «Шорт над EMA100 4ч»: SHORT at market on paper E and, when the owner ticked it for real and real is
+        on, on Binance (the owner's sum and leverage). Stop ema_stop_pct % (never beyond the liquidation), take
+        ema_take_pct % as a resting limit, timer ema_hold_min (30 days: in effect none)."""
+        s, sym, e = self.settings, g['symbol'], self.emashort
+        if PAUSE.exists():
+            e.note(sym, 'пауза владельца (pause.flag): без входа', dev=g['dev'])
+            e.save()
+            return
+        try:
+            q = self.feed.quotes.get(sym) if getattr(self, 'feed', None) is not None else None
+            if not q or not 0 < q['bid'] <= q['ask'] or now - q['t'] > 30:
+                e.note(sym, 'нет котировки', dev=g['dev'])
+                e.save()
+                return
+            bid, ask = q['bid'], q['ask']
+            stop = s.ema_stop(s.ema_leverage)        # paper E: 9 %, at 10x just before the liquidation (~8.8 %)
+            dec = dict(target=scalp.TARGET, strategy=ema_short.STRATEGY, market=True, t=now, model=None, version='правило',
+                       recipe='emashort', expected_pct=None, stop_pct=s.ema_stop_pct, stop_cap_liq=True,
+                       fixed_take_pct=s.ema_take_pct, take_pct=s.ema_take_pct, take_through=s.ema_take_through_pct / 100,
+                       hold_min=s.ema_hold_min, signal_t=g['t'], signal_price=g['close'], ema=round(g['ema'], 8),
+                       dev=g['dev'], vr=g['vr'])
+            p = self.paper.open(ema_short.ACCOUNT, sym, 'SHORT', bid, ask, stop, now, dict(dec, stop_pct=stop))
+            if p:
+                e.count('paper', now)
+            why = 'вход по рынку' if p else {'already open': 'сделка уже открыта', 'max positions': 'нет свободного места',
+                                             'coin pause after a close': 'пауза монеты',
+                                             'stop beyond liquidation': 'стоп дальше ликвидации'}.get(
+                self.paper.can_open(ema_short.ACCOUNT, sym, stop, now) or '', 'нет свободного депозита')
+            if self.real.armed and real_follows(self, ema_short.STRATEGY) and self.real.free_slots() > 0:
+                try:
+                    if await self.real.enter(sym, 'SHORT', s.ema_stop_pct, dict(dec)):
+                        why += ' + реал'
+                except Exception as exc:
+                    self.real.error(exc)
+            e.note(sym, why, dev=g['dev'], vr=g['vr'], price=bid)
+            e.save()
+        except Exception as exc:
+            self.errors['emashort'] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
+            e.note(sym, 'ошибка')
+            e.save()
+
     # ------------------------------------------------------------------ «Шорт после фандинга» (owner 5.11, funding_short.py)
     async def server_ms(self):
         """Binance serverTime (ms), one round trip on the feed's open connection (clock of «Шорт после фандинга»)."""
@@ -2297,7 +2401,7 @@ class Engine:
                 # owner 6.11 03:57 PC: «Шорт дисконт→премиум» (D) removed too; a real trade of it still open finishes on
                 # the stop and the 720-minute timer it was opened with (paper D is dropped at the start)
                 ruled = d0.get('strategy') in ('pump', 'knife', 'wick', 'storm', 'cascade', 'premium', 'ladder', 'spotopen', 'majors', 'fundshort', 'urovni',
-                                             'urovni_st')
+                                             'urovni_st', 'emashort')
                 spike = self.spike_close(p, age, mid, base, d) if not ruled else False
                 deep = self.min5_rule(account, p, q, age) if not ruled else None
                 limit = ({'pump': 480, 'storm': 480,
@@ -2307,7 +2411,8 @@ class Engine:
                           'majors': self.settings.majors_hold_min,
                           'fundshort': self.settings.funding_hold_min,
                           'urovni': self.settings.urovni_hold_min,
-                          'urovni_st': self.settings.urovni_hold_min}.get(d0.get('strategy'), 240)
+                          'urovni_st': self.settings.urovni_hold_min,
+                          'emashort': self.settings.ema_hold_min}.get(d0.get('strategy'), 240)
                          if ruled else self.settings.scalp_time_limit_min)
                 if ruled and d0.get('hold_min'):         # owner 4.11: the timer the trade was opened with
                     limit = int(d0['hold_min'])
@@ -2734,6 +2839,7 @@ class Engine:
                     fundshort=self.fundshort.status() if self.fundshort is not None else None,
                     urovni=self.urovni.status() if self.urovni is not None else None,
                     urovni_st=self.urovni_st.status() if self.urovni_st is not None else None,
+                    emashort=self.emashort.status() if self.emashort is not None else None,
                     cascade=dict(self.cascade.status(), wide=self.wide.status() if self.wide is not None else None)
                     if self.cascade is not None else None,
                     accounts=accounts,
