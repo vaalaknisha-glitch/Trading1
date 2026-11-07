@@ -118,7 +118,9 @@ def real_rules(eng):
                             ('fundshort', getattr(eng, 'fundshort', None) is not None),     # owner 5.11 «Шорт после фандинга»
                             ('urovni', getattr(eng, 'urovni', None) is not None),     # owner 6.11 «Уровни v5т»
                             ('urovni_st', getattr(eng, 'urovni_st', None) is not None),   # owner 6.11 «+ стакан»
-                            ('emashort', getattr(eng, 'emashort', None) is not None)) if on]   # owner 7.11 «Шорт над EMA100 4ч»
+                            ('emashort', getattr(eng, 'emashort', None) is not None),   # owner 7.11 «Шорт над EMA100 4ч»
+                            ('urovni_dv', getattr(eng, 'urovni_dv', None) is not None),        # owner 8.11 «V+»
+                            ('urovni_st_dv', getattr(eng, 'urovni_st_dv', None) is not None)) if on]   # owner 8.11 «X+»
     return out
 
 
@@ -163,6 +165,10 @@ def real_follows(eng, name):
             return False
         if name == 'emashort' and not getattr(eng.settings, 'ema_in_auto', False):        # owner 7.11: only when ticked
             return False
+        if name == 'urovni_dv' and not getattr(eng.settings, 'urovni_dv_in_auto', False):  # owner 8.11 «V+»: only when ticked
+            return False
+        if name == 'urovni_st_dv' and not getattr(eng.settings, 'urovni_st_dv_in_auto', False):  # owner 8.11 «X+»: ticked only
+            return False
         return name in real_rules(eng)
     return st == name
 
@@ -177,6 +183,8 @@ class Engine:
     urovni = None         # owner 6.11 «Уровни v5т» (urovni.py, set in __init__ when on)
     urovni_st = None      # owner 6.11 16:35 PC «Уровни v5т + стакан» (urovni.BookFilter, set in __init__ when on)
     emashort = None       # owner 7.11 17:41 PC «Шорт над EMA100 4ч» (ema_short.py, set in __init__ when on)
+    urovni_dv = None      # owner 8.11 00:23 PC «V+» = «Уровни v5т» + RSI divergence (urovni.DivFilter, paper U)
+    urovni_st_dv = None   # owner 8.11 00:23 PC «X+» = «Уровни v5т + стакан» + RSI divergence (urovni.DivFilter, paper Q)
     spot = None           # owner 5.11 «Шпильки + фильтр»: live spot trades (spot.py)
 
     def __init__(self):
@@ -265,6 +273,11 @@ class Engine:
         # owner 6.11 16:35 PC «Уровни v5т + стакан»: the same setups, only when the ±1 % book (book_depth.py) / the top
         # traders agree; paper X, real on its own tick
         self.urovni_st = urovni.BookFilter(self.store, self.settings) if self.settings.urovni_st_on() else None
+        # owner 8.11 00:23 PC «V+» / «X+»: the same setups (of V / of X) only with an RSI divergence on the 15-minute
+        # candles before the signal; paper U / Q, real on their own ticks
+        self.urovni_dv = urovni.DivFilter(self.store, self.settings, urovni.STRATEGY_DV) if self.settings.urovni_dv_on() else None
+        self.urovni_st_dv = (urovni.DivFilter(self.store, self.settings, urovni.STRATEGY_STDV)
+                             if self.settings.urovni_st_dv_on() else None)
         # owner 7.11 17:41 PC «Шорт над EMA100 4ч» (ema_short.py): a 5-minute close 3 % above the live 4h EMA 100, first since
         # the last touch, the last hour's turnover not above 1.35 x its 14-day average -> SHORT at market, stop 9 % (before
         # the liquidation), take 5 %; paper E (10 x 100 USDT, 10x), real on its tick
@@ -1852,11 +1865,22 @@ class Engine:
         except Exception as exc:
             self.errors['urovni'] = f'{s}: {type(exc).__name__}: {str(exc)[:120]}'
             return
+        dv, sdv = getattr(self, 'urovni_dv', None), getattr(self, 'urovni_st_dv', None)   # owner 8.11 «V+» / «X+»
         for g in acts:
             u.took(s, g['t'])                    # one setup per coin per 6 h, whether a trade opens or not (the check)
             if now - (t + 60) < 120:             # only a fresh minute opens a trade (not a backfill)
                 asyncio.get_running_loop().create_task(self.enter_urovni(g, now))
-                if self.urovni_st is not None:   # owner 6.11 16:35 PC: the same setup through the book filter (account X)
+                if dv is not None or sdv is not None:
+                    g = self.urovni_div(g, tt, xx)     # owner 8.11 «V+» / «X+»: the RSI divergence at the signal minute
+                if dv is not None:   # owner 8.11 00:23 PC: the same setup with the divergence (account U)
+                    dv.count('div' if g.get('div15') else 'skip', now)
+                    if g.get('div15'):
+                        asyncio.get_running_loop().create_task(self.enter_urovni(g, now, var='dv'))
+                    else:
+                        dv.note(s, 'нет дивергенции RSI 15м', side='LONG' if g['d'] == 1 else 'SHORT', rsi15=g.get('rsi15'))
+                        dv.save()
+                if self.urovni_st is not None or sdv is not None:
+                    # owner 6.11 16:35 PC: the same setup through the book filter (account X; owner 8.11: X+ = Q)
                     asyncio.get_running_loop().create_task(self.enter_urovni_st(g, now))
             else:
                 u.note(s, 'сигнал на старой минуте: пропуск')
@@ -1887,12 +1911,23 @@ class Engine:
         finally:
             u.loading.discard(sym)
 
+    def urovni_div(self, g, tt, xx):
+        """Owner 8.11 00:23 PC «V+» / «X+»: the setup g with its RSI divergence flag (div15) and RSI (rsi15) of the
+        15-minute candles closed by the end of the signal minute g['t'] (the ring of the coin)."""
+        try:
+            hit, r = urovni.div_at(tt, xx, int(g['t']), int(g['d']))
+        except Exception as exc:
+            self.errors['urovni_dv'] = f"{g.get('symbol')}: {type(exc).__name__}: {str(exc)[:120]}"
+            hit, r = None, None
+        return dict(g, div15=bool(hit), rsi15=None if r is None else round(r, 2))
+
     async def enter_urovni_st(self, g, now):
         """Owner 6.11 16:35 PC «Уровни v5т + стакан»: the setup g of «Уровни v5т» is taken on account X only when the ±1 %
         book on the side the price has to go to thinned over the 5 minutes before the signal minute (the recorder «depth»,
         book_depth.py) and / or the top traders' long/short position ratio fell over the hour before the touch (Binance
         REST, asked only now), as Settings.urovni_st_mode says. Same entry and exits as «Уровни v5т»."""
-        f, sym = self.urovni_st, g['symbol']
+        f, sym = self.urovni_st, g['symbol']   # f = None when only «X+» runs
+        sdv = getattr(self, 'urovni_st_dv', None)   # owner 8.11 «X+» (paper Q)
         side = 'LONG' if g['d'] == 1 else 'SHORT'
         try:
             from . import book_depth
@@ -1908,28 +1943,50 @@ class Engine:
                                            limit=min(500, 20 + max(0, (int(now // 60) - touch) // 5)))
                 lsr = urovni.lsr_change(rows, touch)
             except Exception as exc:
-                f.note(sym, f'лонг/шорт топ-трейдеров: {type(exc).__name__}', side=side)
+                (f or sdv).note(sym, f'лонг/шорт топ-трейдеров: {type(exc).__name__}', side=side)
             mode = self.settings.urovni_st_mode
             ok = urovni.book_pass(boch, lsr, mode)
             g = dict(g, book5=None if boch is None else round(boch, 4), lsr60=None if lsr is None else round(lsr, 5),
                      st_mode=mode)
-            f.count('pass' if ok else 'skip', now)
+            if f is not None:
+                f.count('pass' if ok else 'skip', now)
             if not ok:
-                f.note(sym, 'фильтр не пройден', side=side, book5=g['book5'], lsr60=g['lsr60'], mode=mode)
-                f.save()
+                if sdv is not None:
+                    sdv.count('skip', now)
+                for jr in (f, sdv):
+                    if jr is not None:
+                        jr.note(sym, 'фильтр не пройден', side=side, book5=g['book5'], lsr60=g['lsr60'], mode=mode)
+                        jr.save()
                 return
-            await self.enter_urovni(g, now, st=True)
+            if f is not None:
+                await self.enter_urovni(g, now, var='st')
+            if sdv is not None:    # owner 8.11 00:23 PC «X+»: the book filter passed + the RSI divergence
+                if g.get('div15'):
+                    sdv.count('div', now)
+                    await self.enter_urovni(g, now, var='st_dv')
+                else:
+                    sdv.count('skip', now)
+                    sdv.note(sym, 'стакан прошёл, нет дивергенции RSI 15м', side=side, rsi15=g.get('rsi15'))
+                    sdv.save()
         except Exception as exc:
             self.errors['urovni_st'] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
-            f.note(sym, 'ошибка')
-            f.save()
+            for jr in (f, sdv):
+                if jr is not None:
+                    jr.note(sym, 'ошибка')
+                    jr.save()
 
-    async def enter_urovni(self, g, now, st=False):
+    async def enter_urovni(self, g, now, var=''):
         """A setup of «Уровни v5т» (urovni.Live.minute): 'c0' -> a resting limit 10 % inside the zone for 6 h (fills only
         0.05 % through it); 'h1' (confirmed) -> at market. Take = the next zone (resting limit), the hard stop -8 % (never
-        beyond the liquidation), exits in urovni_exit. Paper V; real when the owner ticked «Уровни v5т» and real is on."""
-        s, sym, u = self.settings, g['symbol'], (self.urovni_st if st else self.urovni)
-        acc, strat = (urovni.ACCOUNT_ST, urovni.STRATEGY_ST) if st else (urovni.ACCOUNT, urovni.STRATEGY)
+        beyond the liquidation), exits in urovni_exit. Paper V; real when the owner ticked «Уровни v5т» and real is on.
+        var: '' V, 'st' X («+ стакан»), owner 8.11: 'dv' U («V+»), 'st_dv' Q («X+») — the same entry, own account."""
+        s, sym = self.settings, g['symbol']
+        attr, acc, strat = {'': ('urovni', urovni.ACCOUNT, urovni.STRATEGY),
+                            'st': ('urovni_st', urovni.ACCOUNT_ST, urovni.STRATEGY_ST),
+                            'dv': ('urovni_dv', urovni.ACCOUNT_DV, urovni.STRATEGY_DV),
+                            'st_dv': ('urovni_st_dv', urovni.ACCOUNT_STDV, urovni.STRATEGY_STDV)}[var]
+        u = getattr(self, attr)
+        st = var in ('st', 'st_dv')
         side = 'LONG' if g['d'] == 1 else 'SHORT'
         try:
             q = self.feed.quotes.get(sym) if getattr(self, 'feed', None) is not None else None
@@ -1954,6 +2011,8 @@ class Engine:
                        zw=round(float(g.get('zw') or 0), 3), signal_price=g['ep'])
             if st:                                   # owner 6.11 «Уровни v5т + стакан»: the filter's numbers
                 dec.update(book5=g.get('book5'), lsr60=g.get('lsr60'), st_mode=g.get('st_mode'))
+            if var in ('dv', 'st_dv'):               # owner 8.11 «V+» / «X+»: the divergence
+                dec.update(div15=g.get('div15'), rsi15=g.get('rsi15'))
             if limit:
                 dec.update(limit_price=price, limit_s=s.urovni_limit_min * 60, fill_through=s.urovni_fill_through_pct / 100)
             else:
@@ -1980,10 +2039,11 @@ class Engine:
                 except Exception as exc:
                     self.real.error(exc)
             u.note(sym, why, side=side, cfg=g['cfg'], price=round(price, 8), take_pct=round(take, 2),
-                   **({'book5': g.get('book5'), 'lsr60': g.get('lsr60')} if st else {}))
+                   **({'book5': g.get('book5'), 'lsr60': g.get('lsr60')} if st else {}),
+                   **({'rsi15': g.get('rsi15')} if var in ('dv', 'st_dv') else {}))
             u.save()
         except Exception as exc:
-            self.errors['urovni_st' if st else 'urovni'] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
+            self.errors[strat] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
             u.note(sym, 'ошибка')
 
     # ------------------------------------------------------------------ «Шорт над EMA100 4ч» (owner 7.11, ema_short.py)
@@ -2391,7 +2451,7 @@ class Engine:
                     continue
                 # owner 3.11 «Шпильки»: its timer counts from the fill of the limit, not from the order
                 # owner 5.11 «Лесенка Шпилек» alike: from the first filled rung
-                age = round(((boundary or now) - (p['opened'] if d0.get('strategy') in ('wick', 'ladder', 'majors', 'urovni', 'urovni_st') else d0.get('t') or p['opened'])) / 60)
+                age = round(((boundary or now) - (p['opened'] if d0.get('strategy') in ('wick', 'ladder', 'majors') + urovni.STRATEGIES else d0.get('t') or p['opened'])) / 60)
                 d = 1 if p['side'] == 'LONG' else -1
                 base = (p.get('fair_entry') or p['entry']) if account != 'REAL' else p['entry']
                 mid = (q['bid'] + q['ask']) / 2
@@ -2402,7 +2462,7 @@ class Engine:
                 # owner 6.11 03:57 PC: «Шорт дисконт→премиум» (D) removed too; a real trade of it still open finishes on
                 # the stop and the 720-minute timer it was opened with (paper D is dropped at the start)
                 ruled = d0.get('strategy') in ('pump', 'knife', 'wick', 'storm', 'cascade', 'premium', 'ladder', 'spotopen', 'majors', 'fundshort', 'urovni',
-                                             'urovni_st', 'emashort')
+                                             'urovni_st', 'emashort', 'urovni_dv', 'urovni_st_dv')
                 spike = self.spike_close(p, age, mid, base, d) if not ruled else False
                 deep = self.min5_rule(account, p, q, age) if not ruled else None
                 limit = ({'pump': 480, 'storm': 480,
@@ -2413,6 +2473,8 @@ class Engine:
                           'fundshort': self.settings.funding_hold_min,
                           'urovni': self.settings.urovni_hold_min,
                           'urovni_st': self.settings.urovni_hold_min,
+                          'urovni_dv': self.settings.urovni_hold_min,       # owner 8.11 «V+»
+                          'urovni_st_dv': self.settings.urovni_hold_min,    # owner 8.11 «X+»
                           'emashort': self.settings.ema_hold_min}.get(d0.get('strategy'), 240)
                          if ruled else self.settings.scalp_time_limit_min)
                 if ruled and d0.get('hold_min'):         # owner 4.11: the timer the trade was opened with
@@ -2432,7 +2494,7 @@ class Engine:
                     reason = f'CHECK_{check}'
                 elif deep:                               # owner 1.11: deep against us at minute 5
                     reason = 'MIN5'
-                elif d0.get('strategy') in (urovni.STRATEGY, urovni.STRATEGY_ST):   # owner 6.11 «Уровни v5т» (+ стакан): zone break / 8 h rule
+                elif d0.get('strategy') in urovni.STRATEGIES:   # owner 6.11 «Уровни v5т» (+ стакан; 8.11 V+ / X+): zone break / 8 h rule
                     reason = self.urovni_exit(account, sym, p, d, age, boundary, mid)
                 elif ruled or not self.settings.scalp_exit_ai:    # owner 2.11 «1 к 3» / rules: only the stop, the take and the time limit
                     pass
@@ -2840,6 +2902,8 @@ class Engine:
                     fundshort=self.fundshort.status() if self.fundshort is not None else None,
                     urovni=self.urovni.status() if self.urovni is not None else None,
                     urovni_st=self.urovni_st.status() if self.urovni_st is not None else None,
+                    urovni_dv=self.urovni_dv.status() if self.urovni_dv is not None else None,
+                    urovni_st_dv=self.urovni_st_dv.status() if self.urovni_st_dv is not None else None,
                     emashort=self.emashort.status() if self.emashort is not None else None,
                     cascade=dict(self.cascade.status(), wide=self.wide.status() if self.wide is not None else None)
                     if self.cascade is not None else None,
