@@ -565,3 +565,134 @@ class BookFilter:
         return dict(title=TITLE_ST, account=ACCOUNT_ST, mode=self.settings.urovni_st_mode, book_thr=BOOK_THR,
                     lsr_thr=LSR_THR, book_min=BOOK_MIN, recent=self.recent[-20:],
                     today=self.stats.get(time.strftime('%Y-%m-%d'), {}))
+
+
+# ---------------------------------------------------------------------- «V+» / «X+»: + RSI divergence (owner 8.11 00:23 PC)
+# Thread «Проверить дивергенцию RSI как фильтр уровней» (/mnt/project-files/trading/rsi_div_urovni_2026-11-08/otchet.md):
+# the setups of «Уровни v5т» (V) and «Уровни v5т + стакан» (X) taken only when RSI 14 of the 15-minute candles showed a
+# divergence on any of the last DIV_K closed candles before the signal minute (code of the indicators thread, sig_rsidiv:
+# long = the candle's low below the lowest low of the DIV_W candles before it while RSI is above its lowest of those
+# candles and below 45; short mirrored, RSI above 55). Ticks, 11.2024-11.2026, the bot's list, fees, no leverage,
+# unlimited parallel trades (the check's verdict: WEAK, permutation p ~0.1 a year; a paper test, not proven):
+#   V  + divergence  2.4 a day  +0.59 % a trade (year 1 +0.69, year 2 +0.47, 07-11.2026 +0.57)   V without it +0.17
+#   X ('any') + div  1.8 a day  +0.79 % (+0.99 / +0.53)                                          X without it +0.28
+#   X ('book') + div 1.2 a day  +1.07 % (+1.17 / +0.92)                                          X without it +0.16
+DIV_TF, DIV_W, DIV_K, DIV_N = 15, 40, 6, 14
+TITLE_DV, ACCOUNT_DV, STRATEGY_DV = 'Уровни v5т + дивергенция (V+)', 'U', 'urovni_dv'
+TITLE_STDV, ACCOUNT_STDV, STRATEGY_STDV = 'Уровни v5т + стакан + дивергенция (X+)', 'Q', 'urovni_st_dv'
+STRATEGIES = (STRATEGY, STRATEGY_ST, STRATEGY_DV, STRATEGY_STDV)      # one entry and the same exits (urovni_exit)
+
+
+def _wilder(x, n):
+    out = np.full(len(x), np.nan)
+    if len(x) <= n:
+        return out
+    a = float(np.nanmean(x[1:n + 1]))
+    out[n] = a
+    for i in range(n + 1, len(x)):
+        a = (a * (n - 1) + x[i]) / n
+        out[i] = a
+    return out
+
+
+def rsi(c, n=DIV_N):
+    """RSI with Wilder's smoothing, like the check (indikatory skripty/ind.py rsi)."""
+    d = np.diff(c, prepend=np.nan)
+    up, dn = np.where(d > 0, d, 0.0), np.where(d < 0, -d, 0.0)
+    au, ad = _wilder(up, n), _wilder(dn, n)
+    with np.errstate(divide='ignore', invalid='ignore'):
+        return 100 - 100 / (1 + au / ad)
+
+
+def bars15(tt, xx, upto_min, tf=DIV_TF):
+    """Epoch-aligned tf-minute candles (high, low, close) closed by the end of minute upto_min (minutes since epoch),
+    from the minute rows tt (open times, s) / xx; a candle without a price takes the close before it (h = l = c), like
+    the check's forward-filled minutes. Returns (h, l, c) oldest first."""
+    m = (np.asarray(tt, np.int64) // MIN)
+    c = xx[:, C['close']].astype(float)
+    ok = np.isfinite(c) & (m <= upto_min)
+    if not ok.any():
+        return np.empty(0), np.empty(0), np.empty(0)
+    m, c = m[ok], c[ok]
+    h = np.where(np.isfinite(xx[ok, C['high']]), xx[ok, C['high']], c).astype(float)
+    l = np.where(np.isfinite(xx[ok, C['low']]), xx[ok, C['low']], c).astype(float)
+    b = m // tf
+    last = (upto_min + 1) // tf                  # candles with id < last are closed
+    keep = b < last
+    if not keep.any():
+        return np.empty(0), np.empty(0), np.empty(0)
+    b, h, l, c = b[keep], h[keep], l[keep], c[keep]
+    u, i = np.unique(b, return_index=True)
+    hi, lo = np.maximum.reduceat(h, i), np.minimum.reduceat(l, i)
+    cl = c[np.r_[i[1:] - 1, len(c) - 1]]
+    n = int(u[-1] - u[0] + 1)
+    H, L, Cc = np.full(n, np.nan), np.full(n, np.nan), np.full(n, np.nan)
+    H[u - u[0]], L[u - u[0]], Cc[u - u[0]] = hi, lo, cl
+    Cc = pd_ffill(Cc)
+    H = np.where(np.isfinite(H), H, Cc)
+    L = np.where(np.isfinite(L), L, Cc)
+    return H, L, Cc
+
+
+def pd_ffill(x):
+    idx = np.where(np.isfinite(x), np.arange(len(x)), 0)
+    np.maximum.accumulate(idx, out=idx)
+    return x[idx]
+
+
+def divergence(h, l, c, d, w=DIV_W, k=DIV_K):
+    """True when the RSI divergence of side d (1 long / -1 short) is on any of the last k candles (the newest = closed
+    last); None with too few candles. Also returns the RSI of the last candle."""
+    n = len(c)
+    if n < w + DIV_N + k + 1:
+        return None, None
+    r = rsi(c)
+    hit = False
+    for j in range(n - k, n):
+        pl, ph = np.min(l[j - w:j]), np.max(h[j - w:j])
+        rw = r[j - w:j]
+        if not np.isfinite(r[j]) or not np.isfinite(rw).all():
+            continue
+        if d == 1 and l[j] < pl and r[j] > rw.min() and r[j] < 45:
+            hit = True
+        if d == -1 and h[j] > ph and r[j] < rw.max() and r[j] > 55:
+            hit = True
+    return hit, (float(r[-1]) if np.isfinite(r[-1]) else None)
+
+
+def div_at(tt, xx, signal_min, d):
+    """The divergence flag of a setup: the 15-minute candles closed by the end of the signal minute (the ring)."""
+    h, l, c = bars15(tt, xx, int(signal_min))
+    return divergence(h, l, c, d)
+
+
+class DivFilter:
+    """Journal of «V+» (paper U) or «X+» (paper Q): every setup of the base strategy with its divergence flag."""
+
+    def __init__(self, store, settings, key):
+        self.store, self.settings, self.key = store, settings, key
+        self.title, self.account = (TITLE_DV, ACCOUNT_DV) if key == STRATEGY_DV else (TITLE_STDV, ACCOUNT_STDV)
+        self.recent = store.get(f'{key}_recent', []) or []
+        self.stats = store.get(f'{key}_stats', {}) or {}
+
+    def note(self, sym, what, **kw):
+        self.recent.append(dict(t=round(time.time()), symbol=sym, what=what, **kw))
+        self.recent = self.recent[-60:]
+
+    def count(self, what, now=None):
+        day = time.strftime('%Y-%m-%d', time.localtime(now or time.time()))
+        d = self.stats.setdefault(day, {})
+        d[what] = d.get(what, 0) + 1
+        for k in sorted(self.stats)[:-7]:
+            del self.stats[k]
+
+    def save(self):
+        self.store.set(f'{self.key}_recent', self.recent[-60:])
+        self.store.set(f'{self.key}_stats', self.stats)
+
+    def status(self):
+        out = dict(title=self.title, account=self.account, tf=DIV_TF, w=DIV_W, k=DIV_K, recent=self.recent[-20:],
+                   today=self.stats.get(time.strftime('%Y-%m-%d'), {}))
+        if self.key == STRATEGY_STDV:
+            out['mode'] = self.settings.urovni_st_mode
+        return out

@@ -65,7 +65,7 @@ def setup(monkeypatch, thinned, lsr_down, strategy='urovni_st', armed=False, ent
     quotes = {SYM: dict(bid=101.3, ask=101.32, t=now)}
     eng = make_engine(s, store, paper, u, quotes, armed=armed, strategy=strategy, entered=entered if entered is not None else [])
     eng.urovni_st = urovni.BookFilter(store, s)
-    eng.enter_urovni = lambda g, now, st=False: Engine.enter_urovni(eng, g, now, st)
+    eng.enter_urovni = lambda g, now, var='': Engine.enter_urovni(eng, g, now, var)
     sig = int(g['t'])
     bt = np.arange((sig - 30) * 60, sig * 60, 30.0)
     bv = np.where(bt >= (sig - 3) * 60, 70.0 if thinned else 130.0, 100.0)

@@ -722,6 +722,37 @@ class Settings(BaseModel):
         return Account(name='X', margin=self.urovni_st_deposit / self.urovni_st_positions, leverage=self.urovni_st_leverage,
                        max_positions=self.urovni_st_positions)
 
+    # Owner 8.11 00:23 PC «V+» / «X+» (urovni.py DivFilter): the setups of «Уровни v5т» (V) and «Уровни v5т + стакан» (X)
+    # taken only when RSI 14 of the 15-minute candles showed a divergence on one of the 6 candles before the signal
+    # (thread «Проверить дивергенцию RSI как фильтр уровней», rsi_div_urovni_2026-11-08/otchet.md; verdict WEAK, a paper
+    # test). Ticks, no leverage: V + divergence 2.4 a day +0.59 % (V without it +0.17 %), X ('any') + divergence 1.8 a day
+    # +0.79 % (without it +0.28 %). Paper U (V+) and Q (X+) like V / X (100 USDT, 10x, one trade), the same exits; real
+    # only on their own ticks.
+    urovni_dv: bool = True
+    urovni_dv_in_auto: bool = False                    # owner rule: real takes it only when ticked
+    urovni_dv_deposit: float = Field(100.0, gt=0)
+    urovni_dv_leverage: int = Field(10, ge=1, le=20)
+    urovni_dv_positions: int = Field(1, ge=1, le=10)
+    urovni_st_dv: bool = True
+    urovni_st_dv_in_auto: bool = False                 # owner rule: real takes it only when ticked
+    urovni_st_dv_deposit: float = Field(100.0, gt=0)
+    urovni_st_dv_leverage: int = Field(10, ge=1, le=20)
+    urovni_st_dv_positions: int = Field(1, ge=1, le=10)
+
+    def urovni_dv_on(self) -> bool:
+        return self.urovni_dv and self.urovni_on()
+
+    def urovni_st_dv_on(self) -> bool:
+        return self.urovni_st_dv and self.urovni_on()
+
+    def urovni_dv_account(self) -> Account:
+        return Account(name='U', margin=self.urovni_dv_deposit / self.urovni_dv_positions, leverage=self.urovni_dv_leverage,
+                       max_positions=self.urovni_dv_positions)
+
+    def urovni_st_dv_account(self) -> Account:
+        return Account(name='Q', margin=self.urovni_st_dv_deposit / self.urovni_st_dv_positions,
+                       leverage=self.urovni_st_dv_leverage, max_positions=self.urovni_st_dv_positions)
+
     # Owner 7.11 17:41 PC «Шорт над EMA100 4ч» (ema_short.py): a 5-minute close >= ema_dev_pct % above the live EMA ema_n of
     # the 4h closes, the first since the price last touched the EMA, with the last hour's turnover at most
     # ema_vol_ratio_max x the coin's average hourly turnover of 14 days -> SHORT at market, stop ema_stop_pct % (never
