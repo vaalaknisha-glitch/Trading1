@@ -203,3 +203,18 @@ def test_minute_hook_skips_calm_check_and_coins_outside_the_list():
             Engine.minute_emashort(eng, SYM, int(t2[i]), x2[i], eng.rings[SYM], now)
     asyncio.run(run())
     assert calls == [] and e.stats and list(e.stats.values())[0].get('skip_vol') == 1
+
+
+def test_stake_is_a_tenth_of_the_deposit_not_deposit_plus_all_results():
+    s, eng, paper, now, _ = opened()
+    paper.reinvest_since = now - 3600                                               # the bot runs with reinvest on
+    assert paper.start('E') == 1000.0 and np.isclose(paper.deposit('E'), 1000.0)
+    p = paper.positions['E'][SYM]
+    assert np.isclose(p['margin'], 100.0)
+    closed = paper.tick(SYM, p['entry'] * 0.94, p['entry'] * 0.9401, now + 60)    # the take: about +50 USDT at 10x
+    assert closed and closed[0]['pnl'] > 40
+    dep = paper.deposit('E')
+    assert 1040 < dep < 1050
+    eng.feed.quotes[SYM] = dict(bid=103.5, ask=103.52, t=now + 300)
+    asyncio.run(Engine.enter_emashort(eng, dict(symbol=SYM, t=now, close=103.5, ema=100.0, dev=3.5, vr=0.9), now + 300))
+    assert np.isclose(paper.positions['E'][SYM]['margin'], dep / 10, atol=0.01)        # 1/10, not 100 + the result

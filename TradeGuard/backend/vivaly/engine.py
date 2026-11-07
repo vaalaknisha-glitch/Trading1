@@ -2058,7 +2058,8 @@ class Engine:
             dec = dict(target=scalp.TARGET, strategy=ema_short.STRATEGY, market=True, t=now, model=None, version='правило',
                        recipe='emashort', expected_pct=None, stop_pct=s.ema_stop_pct, stop_cap_liq=True,
                        fixed_take_pct=s.ema_take_pct, take_pct=s.ema_take_pct, take_through=s.ema_take_through_pct / 100,
-                       hold_min=s.ema_hold_min, signal_t=g['t'], signal_price=g['close'], ema=round(g['ema'], 8),
+                       hold_min=s.ema_hold_min, share_pct=round(100 / s.ema_positions, 4),   # paper E: 1/10 of its deposit
+                       signal_t=g['t'], signal_price=g['close'], ema=round(g['ema'], 8),
                        dev=g['dev'], vr=g['vr'])
             p = self.paper.open(ema_short.ACCOUNT, sym, 'SHORT', bid, ask, stop, now, dict(dec, stop_pct=stop))
             if p:

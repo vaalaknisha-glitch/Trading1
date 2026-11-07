@@ -168,7 +168,8 @@ class Paper:
     def start(self, account):
         """Starting deposit of an account that splits its deposit into shares: «Шпильки» (W) and «Каскадный лонг» (L, owner 4.11 00:43 PC); None for the accounts where one trade = the whole deposit."""
         s = self.settings
-        return {'W': s.wick_deposit, 'L': s.cascade_deposit}.get(account)
+        # owner 7.11 «Шорт над EMA100 4ч» (E): 10 trades at once, each 1/10 of the deposit (not deposit + all results each)
+        return {'W': s.wick_deposit, 'L': s.cascade_deposit, 'E': s.ema_deposit}.get(account)
 
     def stake(self, account, decision):
         """Margin of a new trade. «Шпильки» (W, owner 3.11 15:20 PC): decision['share_pct'] % of the W deposit, never more
