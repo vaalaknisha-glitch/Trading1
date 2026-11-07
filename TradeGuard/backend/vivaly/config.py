@@ -722,6 +722,38 @@ class Settings(BaseModel):
         return Account(name='X', margin=self.urovni_st_deposit / self.urovni_st_positions, leverage=self.urovni_st_leverage,
                        max_positions=self.urovni_st_positions)
 
+    # Owner 7.11 17:41 PC «Шорт над EMA100 4ч» (ema_short.py): a 5-minute close >= ema_dev_pct % above the live EMA ema_n of
+    # the 4h closes, the first since the price last touched the EMA, with the last hour's turnover at most
+    # ema_vol_ratio_max x the coin's average hourly turnover of 14 days -> SHORT at market, stop ema_stop_pct % (never
+    # beyond the liquidation: ~8.8 % at 10x), take ema_take_pct % (a resting limit; paper fills it only ema_take_through_pct
+    # through, like the check), no timer (ema_hold_min = 30 days, the last resort). Check 07.11
+    # (vozvrat_ema4h_2026-11-07/otchet.md), 1m candles 11.2024-10.2026, fees, 1x: the bot's list ~11 trades a day,
+    # +0.18 % a trade in year 1 and +0.31 % in year 2 (random entry -0.14 % / -0.30 %); all coins with 10M+ turnover ~15 a
+    # day, +0.47 % / +0.45 %. Owner 7.11: paper E = 10 trades x 100 USDT, 10x; real only on its tick, the owner's sum.
+    emashort: bool = True
+    ema_n: int = Field(100, ge=10, le=500)             # EMA length (4h bars)
+    ema_dev_pct: float = Field(3.0, gt=0)              # the 5-minute close at least x % above the live EMA
+    ema_vol_ratio_max: float = Field(1.35, gt=0)       # last hour's turnover / the average hourly one of 14 days, at most
+    ema_stop_pct: float = Field(9.0, gt=0)             # stop x % above the entry (capped just before the liquidation)
+    ema_take_pct: float = Field(5.0, gt=0)             # take x % below the entry (resting limit)
+    ema_take_through_pct: float = Field(0.05, ge=0)    # paper: the take fills once the price traded x % through it
+    ema_hold_min: int = Field(43200, ge=60)            # no timer in the check: 30 days, the last resort
+    ema_in_auto: bool = False                          # owner 7.11: real takes it only when ticked
+    ema_deposit: float = Field(1000.0, gt=0)
+    ema_leverage: int = Field(10, ge=1, le=20)
+    ema_positions: int = Field(10, ge=1, le=30)
+
+    def ema_on(self) -> bool:
+        return self.emashort and self.scalp()
+
+    def ema_account(self) -> Account:
+        return Account(name='E', margin=self.ema_deposit / self.ema_positions, leverage=self.ema_leverage,
+                       max_positions=self.ema_positions)
+
+    def ema_stop(self, leverage: float, maintenance: float | None = None) -> float:
+        """The stop of «Шорт над EMA100 4ч»: ema_stop_pct, never beyond the liquidation (ladder_stop_pct)."""
+        return round(min(self.ema_stop_pct, self.ladder_stop_pct(leverage, maintenance)), 4)
+
     def contra(self) -> bool:
         return self.entry_mode == 'contra'
 

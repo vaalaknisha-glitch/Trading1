@@ -103,8 +103,9 @@ class RealSettings(BaseModel):
     # owner 06.11 04:02 PC: 'some' = real follows only the strategies ticked in the panel (`strategies`), any number of them
     # owner 6.11 05:52 PC: 'urovni' = «Уровни v5т» (paper account V, urovni.py)
     # owner 6.11 16:35 PC: 'urovni_st' = «Уровни v5т + стакан» (paper account X, urovni.py BookFilter)
+    # owner 7.11 17:41 PC: 'emashort' = «Шорт над EMA100 4ч» (paper account E, ema_short.py)
     strategy: Literal['auto', 'some', 'scalp', 'wick', 'cascade', 'ladder', 'spotopen', 'majors', 'fundshort', 'urovni',
-                      'urovni_st'] = 'scalp'
+                      'urovni_st', 'emashort'] = 'scalp'
     strategies: list[str] = Field(default_factory=list, max_length=20)
 
     @field_validator('strategy', mode='before')

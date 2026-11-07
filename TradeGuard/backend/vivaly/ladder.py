@@ -97,7 +97,10 @@ def update(p, price, s, now):
     d = 1 if p['side'] == 'LONG' else -1
     entry = p['entry']
     tp = p['take_price'] = take_price(p, s)
-    if has_take(p) and (d * (price - tp) > 0 if s.scalp_limit_take else d * (price - tp) >= 0):   # a limit fills once past it
+    # owner 7.11 «Шорт над EMA100 4ч»: like its check, the take fills only once the price traded decision['take_through'] past it
+    thr = float((p.get('decision') or {}).get('take_through') or 0)
+    tq = tp * (1 + d * thr)
+    if has_take(p) and (d * (price - tq) > 0 if s.scalp_limit_take or thr else d * (price - tq) >= 0):   # a limit fills once past it
         return take_reason(p), None
     if not p.get('ladder'):
         return None, None
