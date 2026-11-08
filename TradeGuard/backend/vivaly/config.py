@@ -826,6 +826,44 @@ class Settings(BaseModel):
         """The stop of «Шорт над EMA100 4ч»: ema_stop_pct, never beyond the liquidation (ladder_stop_pct)."""
         return round(min(self.ema_stop_pct, self.ladder_stop_pct(leverage, maintenance)), 4)
 
+    # Owner 8.11 22:50 PC «Лесенка по стакану» (stakan.py): a rule on the per-second deep book alone (the rows of the deep
+    # book recorder over localhost UDP, port stakan_port), no chart levels. Bands of 0.1 % of the price; a dense band =
+    # stakan_k x the typical band of its side over 4 minutes and at least stakan_min_usdt, standing stakan_hold_s. SHORT
+    # right under a dense red band (within stakan_near_pct) when the buying stalled and no dense green band lies within
+    # stakan_empty_pct below; LONG mirrored; «пустой стакан»: the band leaned on (within stakan_lean_pct) melts to
+    # stakan_vanish of its biggest size -> enter towards the empty side. Stop behind the band (+stakan_buffer_pct, at most
+    # stakan_stop_max_pct), moved behind a closer band of our side; band eaten to stakan_eaten -> close. Take = the ladder
+    # of the other colour's dense bands: passed by stakan_break_pct -> exit level, a pullback closes. Timer stakan_hold_min.
+    # Owner 8.11: paper C = 1 trade x 100 USDT, 10x; real only on its tick, the owner's sum. Hand-picked examples only so
+    # far (PEPE +0.79, NEAR +0.96, UNI +0.49, AIN +4.76 %): «хочу сам посмотреть, как это будет на бумаге».
+    stakan: bool = True
+    stakan_port: int = Field(8806, ge=1024, le=65535)   # localhost UDP from deep_book.py
+    stakan_k: float = Field(3.0, gt=1)                 # dense band = k x the typical band of its side
+    stakan_min_usdt: float = Field(50000.0, gt=0)      # and at least this many USDT in the 0.1 % band
+    stakan_hold_s: int = Field(5, ge=1)                # the band must have stood this long
+    stakan_near_pct: float = Field(0.15, gt=0)         # the price within x % of the band to enter
+    stakan_empty_pct: float = Field(0.5, gt=0)         # no dense band of the target colour within x % on the target side
+    stakan_lean_pct: float = Field(0.3, gt=0)          # «eaten» / «vanished» count only while the price is within x %
+    stakan_vanish: float = Field(0.3, gt=0, lt=1)      # the band leaned on melted to below x of its biggest size -> entry
+    stakan_eaten: float = Field(0.5, gt=0, lt=1)       # our band eaten to below x of its biggest size -> close
+    stakan_buffer_pct: float = Field(0.1, ge=0)        # the stop this far behind the band's far edge
+    stakan_stop_max_pct: float = Field(2.0, gt=0)      # a stop further than x % -> no trade
+    stakan_break_pct: float = Field(0.1, ge=0)         # a take band counts as passed x % beyond its far edge
+    stakan_move_max_pct: float = Field(3.0, gt=0)      # not against a move of x %+ over 30 minutes
+    stakan_cooldown_s: int = Field(600, ge=0)          # a pause per coin after a signal
+    stakan_hold_min: int = Field(30, ge=1)             # the timer
+    stakan_in_auto: bool = False                       # owner 8.11: real takes it only when ticked
+    stakan_deposit: float = Field(100.0, gt=0)
+    stakan_leverage: int = Field(10, ge=1, le=20)
+    stakan_positions: int = Field(1, ge=1, le=10)
+
+    def stakan_on(self) -> bool:
+        return self.stakan and self.scalp()
+
+    def stakan_account(self) -> Account:
+        return Account(name='C', margin=self.stakan_deposit / self.stakan_positions, leverage=self.stakan_leverage,
+                       max_positions=self.stakan_positions)
+
     def contra(self) -> bool:
         return self.entry_mode == 'contra'
 

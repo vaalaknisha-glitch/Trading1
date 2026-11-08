@@ -107,8 +107,9 @@ class RealSettings(BaseModel):
     # owner 8.11 00:23 PC: 'urovni_dv' = «V+» (paper U), 'urovni_st_dv' = «X+» (paper Q): + RSI divergence (urovni.DivFilter)
     # owner 8.11 15:11 PC: 'urovni_wz' = «V широкие зоны» (paper P): zones wider than 2.67 % (urovni.WideFilter)
     # owner 8.11 15:11 PC: 'urovni_sr' = «Шорт от уровня после роста» (paper J, urovni.py RostFilter)
+    # owner 8.11 22:50 PC: 'stakan' = «Лесенка по стакану» (paper C, stakan.py)
     strategy: Literal['auto', 'some', 'scalp', 'wick', 'cascade', 'ladder', 'spotopen', 'majors', 'fundshort', 'urovni',
-                      'urovni_st', 'emashort', 'urovni_dv', 'urovni_st_dv', 'urovni_wz', 'urovni_sr'] = 'scalp'
+                      'urovni_st', 'emashort', 'urovni_dv', 'urovni_st_dv', 'urovni_wz', 'urovni_sr', 'stakan'] = 'scalp'
     strategies: list[str] = Field(default_factory=list, max_length=20)
 
     @field_validator('strategy', mode='before')

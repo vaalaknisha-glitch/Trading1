@@ -35,6 +35,7 @@ import asyncio
 import json
 import os
 import shutil
+import socket
 import sys
 import threading
 import time
@@ -80,6 +81,7 @@ DTYPE_3 = np.dtype([('t', '<f8'), ('mid', '<f8'), ('cover_bid_bps', '<f4'), ('co
                     ('bid_band', '<f4', 12), ('ask_band', '<f4', 12),
                     ('buy_usdt', '<f4'), ('sell_usdt', '<f4'), ('trades', '<f4'),
                     ('last', '<f8'), ('high', '<f8'), ('low', '<f8'), ('book_age_ms', '<f4'), ('levels', '<f4')])
+MAGIC = b'VB1\n'         # head of a UDP row to the bot (stakan.py: pack / unpack)
 REST = 'https://fapi.binance.com/fapi/v1/depth?symbol={}&limit=1000'
 SNAPSHOT_GAP_S = 1.5     # weight 20 each: at most ~800 weight a minute of the 2400 limit
 STREAMS_PER_CONNECTION = 13
@@ -428,6 +430,15 @@ def listed_perps():
         return None
 
 
+def bot_port(default=8806):
+    """The bot's stakan_port from its settings file (the recorder does not import the bot's settings: another process)."""
+    try:
+        v = json.loads((HOME / 'settings.json').read_text(encoding='utf8')).get('stakan_port')
+        return int(v) if v else default
+    except (OSError, ValueError, AttributeError):
+        return default
+
+
 class Recorder:
     def __init__(self):
         OUT.mkdir(parents=True, exist_ok=True)
@@ -443,6 +454,14 @@ class Recorder:
         self.day = day_of(time.time())
         self.snapshots = 0
         self.listed = None
+        # owner 8.11 22:50 PC «Лесенка по стакану»: every row also goes to the bot over localhost UDP (stakan.py), the
+        # port from the bot's settings file (data/vivaly/settings.json: stakan_port), 8806 without it; nobody listening is fine
+        self.sock, self.port, self.sent = None, bot_port(), 0
+        try:
+            self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            self.sock.setblocking(False)
+        except OSError as exc:
+            self.errors['udp'] = f'{type(exc).__name__}: {str(exc)[:120]}'
 
     @property
     def symbols(self):
@@ -610,6 +629,7 @@ class Recorder:
                 r = self.sampler.row(s, t)
                 if r is not None:
                     self.writer.add(s, r)
+                    self.publish(s, r)
             try:
                 if self.writer.flush():
                     self.progress_at = time.time()
@@ -632,6 +652,16 @@ class Recorder:
                     self.writer.buffer.clear()
                 threading.Thread(target=lambda: self.log(f'compressed {old}: {compress_day(old, self.writer.out, self.log)} files'),
                                  daemon=True).start()
+
+    def publish(self, symbol, row):
+        """The row to the bot (stakan.py) over UDP; a bot that is not running just drops it."""
+        if self.sock is None:
+            return
+        try:
+            self.sock.sendto(MAGIC + symbol.encode() + b'\n' + row.tobytes(), ('127.0.0.1', self.port))
+            self.sent += 1
+        except OSError:
+            pass
 
     def stall_guard(self):
         while True:
@@ -672,7 +702,8 @@ class Recorder:
                           snapshots=self.snapshots, waiting_sync=list(self.sampler.need), written=self.writer.written,
                           ws=dict(self.ws_state), errors=dict(self.errors), paused=self.paused,
                           paused_reason=self.pause_reason, day=self.day,
-                          data_dir=str(self.data) if self.data else None, disk_free_gb=free_gb(self.root))
+                          data_dir=str(self.data) if self.data else None, disk_free_gb=free_gb(self.root),
+                          udp=dict(port=self.port, sent=self.sent))      # 8.11: rows sent to the bot (stakan.py)
             tmp = OUT / 'status.tmp'
             try:
                 tmp.write_text(json.dumps(status), encoding='utf8')
