@@ -580,7 +580,10 @@ class BookFilter:
 DIV_TF, DIV_W, DIV_K, DIV_N = 15, 40, 6, 14
 TITLE_DV, ACCOUNT_DV, STRATEGY_DV = 'Уровни v5т + дивергенция (V+)', 'U', 'urovni_dv'
 TITLE_STDV, ACCOUNT_STDV, STRATEGY_STDV = 'Уровни v5т + стакан + дивергенция (X+)', 'Q', 'urovni_st_dv'
-STRATEGIES = (STRATEGY, STRATEGY_ST, STRATEGY_DV, STRATEGY_STDV)      # one entry and the same exits (urovni_exit)
+# owner 8.11 15:11 PC «V широкие зоны» (WideFilter below): the setups of V only when the zone is wider than 2.67 % of the
+# entry price; paper P, the same entry and exits
+TITLE_WZ, ACCOUNT_WZ, STRATEGY_WZ = 'Уровни v5т, широкие зоны (V широкие)', 'P', 'urovni_wz'
+STRATEGIES = (STRATEGY, STRATEGY_ST, STRATEGY_DV, STRATEGY_STDV, STRATEGY_WZ)   # one entry and the same exits (urovni_exit)
 
 
 def _wilder(x, n):
@@ -696,3 +699,33 @@ class DivFilter:
         if self.key == STRATEGY_STDV:
             out['mode'] = self.settings.urovni_st_mode
         return out
+
+
+# ---------------------------------------------------------------------- «V широкие зоны» (owner 8.11 15:11 PC)
+# Thread «Перепроверить Уровни v5т в новом формате» (/mnt/project-files/trading/urovni_v5t_2026-11-08/otchet.md) and the tick
+# recheck of this rule (/mnt/project-files/trading/urovni_wz_2026-11-08/otchet.md): of the 11 features tried on year 1 the
+# zone width held best: setups of V with the zone wider than WZ_MIN_PCT (the median of year 1) % of the entry price
+# (zone high - zone low) / planned entry (the limit, or the market price of the confirmation). Ticks, V exits, no leverage:
+# 2.2 a day +0.73 % a trade (year 1 +0.88, year 2 +0.55, without the 10 best days +0.24); the same rule on random zones +0.02.
+WZ_MIN_PCT = 2.67
+
+
+def zone_width_entry(g):
+    """The zone width of a setup in % of its planned entry, like the check: the limit price for 'limit', else the signal
+    (confirmation) price."""
+    ep = float(g['limit']) if g.get('kind') == 'limit' and g.get('limit') else float(g['ep'])
+    return (float(g['zhi']) - float(g['zlo'])) / ep * 100
+
+
+class WideFilter(DivFilter):
+    """Journal of «V широкие зоны» (paper P): every setup of V with its zone width and whether it passed."""
+
+    def __init__(self, store, settings, key=STRATEGY_WZ):
+        self.store, self.settings, self.key = store, settings, key
+        self.title, self.account = TITLE_WZ, ACCOUNT_WZ
+        self.recent = store.get(f'{key}_recent', []) or []
+        self.stats = store.get(f'{key}_stats', {}) or {}
+
+    def status(self):
+        return dict(title=self.title, account=self.account, min_pct=self.settings.urovni_wz_min_pct,
+                    recent=self.recent[-20:], today=self.stats.get(time.strftime('%Y-%m-%d'), {}))

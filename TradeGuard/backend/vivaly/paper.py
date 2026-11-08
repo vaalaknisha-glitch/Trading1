@@ -121,6 +121,9 @@ class Paper:
         if settings.urovni_dv_on():                            # owner 8.11 «V+» (Уровни v5т + дивергенция): paper account U
             a = settings.urovni_dv_account()
             self.accounts[a.name] = a
+        if settings.urovni_wz_on():                            # owner 8.11 15:11 PC «V широкие зоны»: paper account P
+            a = settings.urovni_wz_account()
+            self.accounts[a.name] = a
         if settings.urovni_st_dv_on():                         # owner 8.11 «X+» (+ стакан + дивергенция): paper account Q
             a = settings.urovni_st_dv_account()
             self.accounts[a.name] = a

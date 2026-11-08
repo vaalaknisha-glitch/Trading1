@@ -120,7 +120,8 @@ def real_rules(eng):
                             ('urovni_st', getattr(eng, 'urovni_st', None) is not None),   # owner 6.11 «+ стакан»
                             ('emashort', getattr(eng, 'emashort', None) is not None),   # owner 7.11 «Шорт над EMA100 4ч»
                             ('urovni_dv', getattr(eng, 'urovni_dv', None) is not None),        # owner 8.11 «V+»
-                            ('urovni_st_dv', getattr(eng, 'urovni_st_dv', None) is not None)) if on]   # owner 8.11 «X+»
+                            ('urovni_st_dv', getattr(eng, 'urovni_st_dv', None) is not None),   # owner 8.11 «X+»
+                            ('urovni_wz', getattr(eng, 'urovni_wz', None) is not None)) if on]   # owner 8.11 «V широкие зоны»
     return out
 
 
@@ -169,6 +170,8 @@ def real_follows(eng, name):
             return False
         if name == 'urovni_st_dv' and not getattr(eng.settings, 'urovni_st_dv_in_auto', False):  # owner 8.11 «X+»: ticked only
             return False
+        if name == 'urovni_wz' and not getattr(eng.settings, 'urovni_wz_in_auto', False):  # owner 8.11 «V широкие»: ticked only
+            return False
         return name in real_rules(eng)
     return st == name
 
@@ -185,6 +188,7 @@ class Engine:
     emashort = None       # owner 7.11 17:41 PC «Шорт над EMA100 4ч» (ema_short.py, set in __init__ when on)
     urovni_dv = None      # owner 8.11 00:23 PC «V+» = «Уровни v5т» + RSI divergence (urovni.DivFilter, paper U)
     urovni_st_dv = None   # owner 8.11 00:23 PC «X+» = «Уровни v5т + стакан» + RSI divergence (urovni.DivFilter, paper Q)
+    urovni_wz = None      # owner 8.11 15:11 PC «V широкие зоны» = «Уровни v5т», zone > 2.67 % (urovni.WideFilter, paper P)
     spot = None           # owner 5.11 «Шпильки + фильтр»: live spot trades (spot.py)
 
     def __init__(self):
@@ -278,6 +282,9 @@ class Engine:
         self.urovni_dv = urovni.DivFilter(self.store, self.settings, urovni.STRATEGY_DV) if self.settings.urovni_dv_on() else None
         self.urovni_st_dv = (urovni.DivFilter(self.store, self.settings, urovni.STRATEGY_STDV)
                              if self.settings.urovni_st_dv_on() else None)
+        # owner 8.11 15:11 PC «V широкие зоны»: the setups of V only when the zone is wider than urovni_wz_min_pct % of the
+        # planned entry; paper P, real on its own tick
+        self.urovni_wz = urovni.WideFilter(self.store, self.settings) if self.settings.urovni_wz_on() else None
         # owner 7.11 17:41 PC «Шорт над EMA100 4ч» (ema_short.py): a 5-minute close 3 % above the live 4h EMA 100, first since
         # the last touch, the last hour's turnover not above 1.35 x its 14-day average -> SHORT at market, stop 9 % (before
         # the liquidation), take 5 %; paper E (10 x 100 USDT, 10x), real on its tick
@@ -1866,10 +1873,21 @@ class Engine:
             self.errors['urovni'] = f'{s}: {type(exc).__name__}: {str(exc)[:120]}'
             return
         dv, sdv = getattr(self, 'urovni_dv', None), getattr(self, 'urovni_st_dv', None)   # owner 8.11 «V+» / «X+»
+        wz = getattr(self, 'urovni_wz', None)                                             # owner 8.11 «V широкие зоны»
         for g in acts:
             u.took(s, g['t'])                    # one setup per coin per 6 h, whether a trade opens or not (the check)
             if now - (t + 60) < 120:             # only a fresh minute opens a trade (not a backfill)
                 asyncio.get_running_loop().create_task(self.enter_urovni(g, now))
+                if wz is not None:   # owner 8.11 15:11 PC: the same setup when the zone is wide (account P)
+                    zwe = urovni.zone_width_entry(g)
+                    if zwe > self.settings.urovni_wz_min_pct:
+                        wz.count('wide', now)
+                        asyncio.get_running_loop().create_task(self.enter_urovni(dict(g, zw_e=round(zwe, 3)), now, var='wz'))
+                    else:
+                        wz.count('skip', now)
+                        wz.note(s, f'зона {zwe:.2f} % — уже {self.settings.urovni_wz_min_pct:g} %',
+                                side='LONG' if g['d'] == 1 else 'SHORT', zw_e=round(zwe, 3))
+                        wz.save()
                 if dv is not None or sdv is not None:
                     g = self.urovni_div(g, tt, xx)     # owner 8.11 «V+» / «X+»: the RSI divergence at the signal minute
                 if dv is not None:   # owner 8.11 00:23 PC: the same setup with the divergence (account U)
@@ -1979,12 +1997,14 @@ class Engine:
         """A setup of «Уровни v5т» (urovni.Live.minute): 'c0' -> a resting limit 10 % inside the zone for 6 h (fills only
         0.05 % through it); 'h1' (confirmed) -> at market. Take = the next zone (resting limit), the hard stop -8 % (never
         beyond the liquidation), exits in urovni_exit. Paper V; real when the owner ticked «Уровни v5т» and real is on.
-        var: '' V, 'st' X («+ стакан»), owner 8.11: 'dv' U («V+»), 'st_dv' Q («X+») — the same entry, own account."""
+        var: '' V, 'st' X («+ стакан»), owner 8.11: 'dv' U («V+»), 'st_dv' Q («X+»), 'wz' P («V широкие зоны») — the same
+        entry, own account."""
         s, sym = self.settings, g['symbol']
         attr, acc, strat = {'': ('urovni', urovni.ACCOUNT, urovni.STRATEGY),
                             'st': ('urovni_st', urovni.ACCOUNT_ST, urovni.STRATEGY_ST),
                             'dv': ('urovni_dv', urovni.ACCOUNT_DV, urovni.STRATEGY_DV),
-                            'st_dv': ('urovni_st_dv', urovni.ACCOUNT_STDV, urovni.STRATEGY_STDV)}[var]
+                            'st_dv': ('urovni_st_dv', urovni.ACCOUNT_STDV, urovni.STRATEGY_STDV),
+                            'wz': ('urovni_wz', urovni.ACCOUNT_WZ, urovni.STRATEGY_WZ)}[var]
         u = getattr(self, attr)
         st = var in ('st', 'st_dv')
         side = 'LONG' if g['d'] == 1 else 'SHORT'
@@ -2013,6 +2033,8 @@ class Engine:
                 dec.update(book5=g.get('book5'), lsr60=g.get('lsr60'), st_mode=g.get('st_mode'))
             if var in ('dv', 'st_dv'):               # owner 8.11 «V+» / «X+»: the divergence
                 dec.update(div15=g.get('div15'), rsi15=g.get('rsi15'))
+            if var == 'wz':                          # owner 8.11 «V широкие зоны»: the zone width of the rule
+                dec.update(zw_e=g.get('zw_e'))
             if limit:
                 dec.update(limit_price=price, limit_s=s.urovni_limit_min * 60, fill_through=s.urovni_fill_through_pct / 100)
             else:
@@ -2040,7 +2062,8 @@ class Engine:
                     self.real.error(exc)
             u.note(sym, why, side=side, cfg=g['cfg'], price=round(price, 8), take_pct=round(take, 2),
                    **({'book5': g.get('book5'), 'lsr60': g.get('lsr60')} if st else {}),
-                   **({'rsi15': g.get('rsi15')} if var in ('dv', 'st_dv') else {}))
+                   **({'rsi15': g.get('rsi15')} if var in ('dv', 'st_dv') else {}),
+                   **({'zw_e': g.get('zw_e')} if var == 'wz' else {}))
             u.save()
         except Exception as exc:
             self.errors[strat] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
@@ -2462,7 +2485,7 @@ class Engine:
                 # owner 6.11 03:57 PC: «Шорт дисконт→премиум» (D) removed too; a real trade of it still open finishes on
                 # the stop and the 720-minute timer it was opened with (paper D is dropped at the start)
                 ruled = d0.get('strategy') in ('pump', 'knife', 'wick', 'storm', 'cascade', 'premium', 'ladder', 'spotopen', 'majors', 'fundshort', 'urovni',
-                                             'urovni_st', 'emashort', 'urovni_dv', 'urovni_st_dv')
+                                             'urovni_st', 'emashort', 'urovni_dv', 'urovni_st_dv', 'urovni_wz')
                 spike = self.spike_close(p, age, mid, base, d) if not ruled else False
                 deep = self.min5_rule(account, p, q, age) if not ruled else None
                 limit = ({'pump': 480, 'storm': 480,
@@ -2475,6 +2498,7 @@ class Engine:
                           'urovni_st': self.settings.urovni_hold_min,
                           'urovni_dv': self.settings.urovni_hold_min,       # owner 8.11 «V+»
                           'urovni_st_dv': self.settings.urovni_hold_min,    # owner 8.11 «X+»
+                          'urovni_wz': self.settings.urovni_hold_min,       # owner 8.11 «V широкие зоны»
                           'emashort': self.settings.ema_hold_min}.get(d0.get('strategy'), 240)
                          if ruled else self.settings.scalp_time_limit_min)
                 if ruled and d0.get('hold_min'):         # owner 4.11: the timer the trade was opened with
@@ -2904,6 +2928,7 @@ class Engine:
                     urovni_st=self.urovni_st.status() if self.urovni_st is not None else None,
                     urovni_dv=self.urovni_dv.status() if self.urovni_dv is not None else None,
                     urovni_st_dv=self.urovni_st_dv.status() if self.urovni_st_dv is not None else None,
+                    urovni_wz=self.urovni_wz.status() if self.urovni_wz is not None else None,
                     emashort=self.emashort.status() if self.emashort is not None else None,
                     cascade=dict(self.cascade.status(), wide=self.wide.status() if self.wide is not None else None)
                     if self.cascade is not None else None,
