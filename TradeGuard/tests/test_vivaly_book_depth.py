@@ -131,6 +131,42 @@ def test_only_changed_connections_reconnect(tmp_path, monkeypatch):
     assert not rec.changed['depth0'].is_set() and rec.changed['depth1'].is_set()
 
 
+def test_a_coin_leaving_does_not_move_the_others(tmp_path, monkeypatch):
+    """Owner 8.11: 96 -> 94 coins shifted the list, all 4 connections resynced every book (a 4-min hole)."""
+    import asyncio
+    monkeypatch.setattr(bd, 'OUT', tmp_path / 'c')
+    monkeypatch.setattr(bd, 'data_root', lambda setting=None: tmp_path)
+    coins = [f'C{i:02d}USDT' for i in range(60)]
+    monkeypatch.setattr(bd, 'universe', lambda: coins)
+    rec = bd.Recorder()
+    rec.refresh_symbols(force=True)
+    rec.n_parts = rec.parts()
+    assert rec.n_parts == 4 and rec.group(0) == coins[:25] and rec.group(2) == coins[50:]
+    rec.changed = {f'depth{p}': asyncio.Event() for p in range(4)}
+    rec.groups = {p: rec.group(p) for p in range(4)}
+    for s in coins:
+        rec.books[s] = book_100()
+    before = {p: rec.group(p) for p in range(4)}
+    coins = [s for s in coins if s not in ('C03USDT', 'C04USDT')] + ['NEWUSDT', 'NEW2USDT']
+    rec.refresh_symbols(force=True)
+    assert rec.group(1) == before[1] and rec.group(2) == before[2]
+    assert rec.group(0) == [s for s in before[0] if s not in ('C03USDT', 'C04USDT')] + ['NEWUSDT', 'NEW2USDT']
+    assert rec.changed['depth0'].is_set() and not rec.changed['depth1'].is_set() and not rec.changed['depth2'].is_set()
+    assert 'C03USDT' not in rec.books and rec.books['C05USDT'].synced     # kept books are not reset
+    rec.on_depth(ev(1, 2, 0, b=[(99, 1)], s='C03USDT'))                     # a late event of a coin that left
+    assert 'C03USDT' not in rec.books and 'C03USDT' not in rec.need
+
+
+def test_snapshots_go_faster_while_the_weight_is_low():
+    s = bd.Snapshots()
+    now = 1_800_000_010.0
+    s.note({'X-MBX-USED-WEIGHT-1M': '300'}, now)
+    assert s.gap_s(now) == bd.FAST_GAP_S
+    s.note({'X-MBX-USED-WEIGHT-1M': str(bd.WEIGHT_FAST)}, now)
+    assert s.gap_s(now + 5) == bd.SNAPSHOT_GAP_S
+    assert s.gap_s(now + 60) == bd.FAST_GAP_S                # a new minute: the counter starts again
+
+
 def test_watchdog_knows_the_depth_recorder(tmp_path):
     import importlib.util
     from pathlib import Path

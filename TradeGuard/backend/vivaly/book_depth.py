@@ -57,6 +57,8 @@ KEEP_PCT = 7.0                   # levels further than this from the mid are for
 SNAPSHOT_LIMIT = 1000
 REST = 'https://fapi.binance.com/fapi/v1/depth?symbol={}&limit=%d' % SNAPSHOT_LIMIT
 SNAPSHOT_GAP_S = 3.0             # weight 20 each: at most 400 a minute of the 2 400 per IP
+FAST_GAP_S = 1.0                 # after a reconnect: one a second while the whole IP used less than WEIGHT_FAST this minute
+WEIGHT_FAST = 1000               # (owner 8.11: 94 coins at 3 s left a 4–5 min hole after every drop)
 WEIGHT_SOFT = 1300               # Binance says more than this was used this minute (bot + recorders): wait for the next one
 STREAMS_PER_CONNECTION = 25
 UNIVERSE_EVERY_S = 600
@@ -221,6 +223,12 @@ class Snapshots:
             return 60 - now % 60 + 1          # the weight counter starts again with the next minute
         return 0.0
 
+    def gap_s(self, now):
+        """Pause before the next snapshot: short while this minute's weight (bot + recorders) is low."""
+        if self.used < WEIGHT_FAST or int(now // 60) != int(self.used_at // 60):
+            return FAST_GAP_S
+        return SNAPSHOT_GAP_S
+
     def note(self, headers, now):
         try:
             self.used = int(headers.get('X-MBX-USED-WEIGHT-1M') or headers.get('x-mbx-used-weight-1m') or 0)
@@ -274,6 +282,8 @@ class Recorder:
         self.rest = Snapshots()
         self.symbols, self.symbols_at = [], 0.0
         self.groups = {}
+        self.slot = {}                              # coin -> its connection; a coin keeps it while it stays in the list
+        self.n_parts = 0
         self.counts = dict(depth=0, lines=0, gaps=0, skipped=0)
         self.checked = set()
         self.last_t, self.progress_at, self.written = 0.0, time.time(), 0
@@ -294,10 +304,30 @@ class Recorder:
 
     # -- coins and connections
     def group(self, part):
-        return self.symbols[part * STREAMS_PER_CONNECTION:(part + 1) * STREAMS_PER_CONNECTION]
+        return [s for s in self.symbols if self.slot.get(s) == part]
 
     def parts(self):
-        return max(1, -(-len(self.symbols) // STREAMS_PER_CONNECTION)) + 1     # one spare for list growth
+        if not self.n_parts:                    # fixed once the streams run: one spare connection for list growth
+            return max(1, -(-len(self.symbols) // STREAMS_PER_CONNECTION)) + 1
+        return self.n_parts
+
+    def place(self):
+        """Coins that left free their place, new ones take a free place: the others never move to another connection
+        (owner 8.11: a shifted list made every connection resync all its books)."""
+        wanted = set(self.symbols)
+        self.slot = {s: p for s, p in self.slot.items() if s in wanted}
+        used = {p: 0 for p in range(self.parts())}
+        for p in self.slot.values():
+            used[p] = used.get(p, 0) + 1
+        for s in self.symbols:
+            if s in self.slot:
+                continue
+            free = [p for p in sorted(used) if used[p] < STREAMS_PER_CONNECTION]
+            if not free:
+                self.log(f'{s}: no free connection, not recorded until a restart')
+                continue
+            self.slot[s] = free[0]
+            used[free[0]] += 1
 
     def refresh_symbols(self, force=False):
         now = time.time()
@@ -308,9 +338,10 @@ class Recorder:
         if new and new != self.symbols:
             self.log(f'coins: {len(new)} (was {len(self.symbols)})')
             self.symbols = new
-            for s in [s for s in self.books if s not in new]:
+            self.place()
+            for s in [s for s in self.books if s not in self.slot]:
                 self.books.pop(s, None)
-            for name, ev in self.changed.items():             # only connections whose coins changed reconnect
+            for name, ev in self.changed.items():             # only connections whose coins changed (un)subscribe
                 part = int(name[5:])
                 if self.groups.get(part) != self.group(part):
                     ev.set()
@@ -332,11 +363,25 @@ class Recorder:
                    + '/'.join(s.lower() + '@depth@500ms' for s in group))
             try:
                 self.ws_state[name] = 'CONNECTING'
-                self.changed[name].clear()
                 async with websockets.connect(url, ping_interval=20, ping_timeout=20, max_queue=8192, max_size=2 ** 22) as ws:
                     self.ws_state[name] = 'LIVE'
                     self.log(f'{name}: {len(group)} coins')
-                    while not self.changed[name].is_set():
+                    msg_id = 0
+                    while True:
+                        if self.changed[name].is_set():           # the coin list changed: (un)subscribe on the same
+                            self.changed[name].clear()            # connection, the other coins keep their books
+                            now = self.group(part)
+                            if not now:
+                                break
+                            gone = [s for s in group if s not in now]
+                            add = [s for s in now if s not in group]
+                            for method, coins in (('UNSUBSCRIBE', gone), ('SUBSCRIBE', add)):
+                                if coins:
+                                    msg_id += 1
+                                    await ws.send(json.dumps(dict(method=method, id=msg_id,
+                                                                  params=[s.lower() + '@depth@500ms' for s in coins])))
+                            group = self.groups[part] = now
+                            self.log(f'{name}: +{len(add)} -{len(gone)} coins on the same connection')
                         payload = json.loads(await asyncio.wait_for(ws.recv(), timeout=30))
                         data = payload.get('data')
                         if not data:
@@ -346,7 +391,7 @@ class Recorder:
                             continue
                         failures = 0
                         self.on_depth(data)
-                self.log(f'{name}: coins changed, reconnecting')
+                self.log(f'{name}: no coins left')
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
@@ -361,7 +406,7 @@ class Recorder:
 
     def on_depth(self, data):
         symbol = data.get('s')
-        if data.get('e') != 'depthUpdate' or not symbol:
+        if data.get('e') != 'depthUpdate' or symbol not in self.slot:     # late events of an unsubscribed coin
             return
         self.counts['depth'] += 1
         b = self.book(symbol)
@@ -373,7 +418,7 @@ class Recorder:
     async def snapshot_loop(self):
         """One REST snapshot at a time for the coins that need one, within Binance's weight."""
         while True:
-            await asyncio.sleep(SNAPSHOT_GAP_S)
+            await asyncio.sleep(self.rest.gap_s(time.time()))
             wait = self.rest.wait_s(time.time())
             if wait:
                 await asyncio.sleep(wait)
@@ -507,7 +552,8 @@ class Recorder:
 
     async def run(self):
         self.refresh_symbols(force=True)
-        tasks = [self.stream(part) for part in range(self.parts())]
+        self.n_parts = self.parts()
+        tasks = [self.stream(part) for part in range(self.n_parts)]
         self.log(f'start: {len(self.symbols)} coins, {len(tasks)} connections, files in {self.data}')
         today = self.day
         if not storage_problem(self.root, DISK_MIN_GB):
