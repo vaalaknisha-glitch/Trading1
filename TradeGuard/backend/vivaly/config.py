@@ -745,6 +745,25 @@ class Settings(BaseModel):
     def urovni_st_dv_on(self) -> bool:
         return self.urovni_st_dv and self.urovni_on()
 
+    # Owner 8.11 15:11 PC «V широкие зоны» (urovni.py WideFilter): the setups of «Уровни v5т» (V) taken only when the zone
+    # is wider than urovni_wz_min_pct % of the planned entry (the median of year 1 in the check; thread «Перепроверить
+    # Уровни v5т в новом формате», urovni_v5t_2026-11-08/otchet.md, tick recheck urovni_wz_2026-11-08/otchet.md). Ticks,
+    # no leverage: 2.2 a day +0.73 % a trade (year 1 +0.88, year 2 +0.55), random wide zones +0.02. Paper P like V
+    # (100 USDT, 10x, one trade), the same exits; real only on its own tick.
+    urovni_wz: bool = True
+    urovni_wz_min_pct: float = Field(2.67, gt=0)
+    urovni_wz_in_auto: bool = False                    # owner rule: real takes it only when ticked
+    urovni_wz_deposit: float = Field(100.0, gt=0)
+    urovni_wz_leverage: int = Field(10, ge=1, le=20)
+    urovni_wz_positions: int = Field(1, ge=1, le=10)
+
+    def urovni_wz_on(self) -> bool:
+        return self.urovni_wz and self.urovni_on()
+
+    def urovni_wz_account(self) -> Account:
+        return Account(name='P', margin=self.urovni_wz_deposit / self.urovni_wz_positions, leverage=self.urovni_wz_leverage,
+                       max_positions=self.urovni_wz_positions)
+
     def urovni_dv_account(self) -> Account:
         return Account(name='U', margin=self.urovni_dv_deposit / self.urovni_dv_positions, leverage=self.urovni_dv_leverage,
                        max_positions=self.urovni_dv_positions)
