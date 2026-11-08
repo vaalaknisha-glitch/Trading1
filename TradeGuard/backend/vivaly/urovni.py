@@ -580,7 +580,9 @@ class BookFilter:
 DIV_TF, DIV_W, DIV_K, DIV_N = 15, 40, 6, 14
 TITLE_DV, ACCOUNT_DV, STRATEGY_DV = 'Уровни v5т + дивергенция (V+)', 'U', 'urovni_dv'
 TITLE_STDV, ACCOUNT_STDV, STRATEGY_STDV = 'Уровни v5т + стакан + дивергенция (X+)', 'Q', 'urovni_st_dv'
-STRATEGIES = (STRATEGY, STRATEGY_ST, STRATEGY_DV, STRATEGY_STDV)      # one entry and the same exits (urovni_exit)
+# owner 8.11 15:11 PC «Шорт от уровня после роста» (RostFilter below): the short setups of V after a 7-day rise, paper J
+TITLE_SR, ACCOUNT_SR, STRATEGY_SR = 'Шорт от уровня после роста', 'J', 'urovni_sr'
+STRATEGIES = (STRATEGY, STRATEGY_ST, STRATEGY_DV, STRATEGY_STDV, STRATEGY_SR)   # one entry and the same exits (urovni_exit)
 
 
 def _wilder(x, n):
@@ -696,3 +698,63 @@ class DivFilter:
         if self.key == STRATEGY_STDV:
             out['mode'] = self.settings.urovni_st_mode
         return out
+
+
+# ---------------------------------------------------------------------- «Шорт от уровня после роста» (owner 8.11 15:11 PC)
+# Thread «Найти стратегию под шорт» 07.11 (short_ot_urovnya_2026-11-07/otchet.md), tick recheck 08.11
+# (short_ot_urovnya_tiki_2026-11-08/otchet.md): the SHORT setups of «Уровни v5т» (both sets) taken only when the coin
+# rose more than 26.4 % over 7 days and the zone is wider than 2.94 % (year-1 quartiles of the check). The rise is the
+# close of the minute the trade is placed (the signal minute of a 'c0' limit, the confirmation minute of an 'h1'
+# setup) against the close 7 days (10080 minutes) before, from the coin's minute ring (21 days). Ticks 11.2024-11.2026,
+# the bot's list, fees, no leverage, V exits, unlimited parallel trades: 0.67 a day, +1.05 % a trade (year 1 +0.95,
+# year 2 +1.17, without the 10 best days +0.31); random (shifted) zones, the same filter and exits: -0.16 %.
+RISE_MIN = 7 * 1440
+
+
+def rise_7d(tt, xx, upto_s):
+    """% change of the close of the last minute at or before upto_s (open time, s) against the close of the first minute at
+    or after upto_s - 7 days; None when the ring does not reach 7 days back (within 1 hour) or a price is missing."""
+    tt = np.asarray(tt, np.int64)
+    if not len(tt):
+        return None
+    c = xx[:, C['close']]
+    j = int(np.searchsorted(tt, upto_s, side='right')) - 1
+    i = int(np.searchsorted(tt, upto_s - RISE_MIN * MIN))
+    if j < 0 or i >= len(tt) or i >= j or tt[i] - (upto_s - RISE_MIN * MIN) > HOUR:
+        return None
+    a, b = float(c[i]), float(c[j])
+    if not (math.isfinite(a) and math.isfinite(b) and a > 0):
+        return None
+    return (b / a - 1) * 100
+
+
+def rost_pass(g, rise, settings):
+    """(ok, why): the setup g of V is a short, its zone wider than urovni_sr_zone_pct and the 7-day rise above
+    urovni_sr_rise_pct."""
+    if g.get('d') != -1:
+        return False, 'не шорт'
+    zw = g.get('zw')
+    if zw is None:
+        zw = (g['zhi'] / g['zlo'] - 1) * 100
+    if not zw > settings.urovni_sr_zone_pct:
+        return False, f'зона {zw:.2f} % не шире {settings.urovni_sr_zone_pct:g} %'
+    if rise is None:
+        return False, 'нет 7 дней истории'
+    if not rise > settings.urovni_sr_rise_pct:
+        return False, f'рост за 7 дн {rise:+.1f} % не больше {settings.urovni_sr_rise_pct:g} %'
+    return True, None
+
+
+class RostFilter(DivFilter):
+    """Journal of «Шорт от уровня после роста» (paper J): every short setup of V with its 7-day rise."""
+
+    def __init__(self, store, settings, key=STRATEGY_SR):
+        self.store, self.settings, self.key = store, settings, key
+        self.title, self.account = TITLE_SR, ACCOUNT_SR
+        self.recent = store.get(f'{key}_recent', []) or []
+        self.stats = store.get(f'{key}_stats', {}) or {}
+
+    def status(self):
+        return dict(title=self.title, account=self.account, rise_pct=self.settings.urovni_sr_rise_pct,
+                    zone_pct=self.settings.urovni_sr_zone_pct, recent=self.recent[-20:],
+                    today=self.stats.get(time.strftime('%Y-%m-%d'), {}))

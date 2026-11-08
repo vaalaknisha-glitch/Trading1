@@ -753,6 +753,28 @@ class Settings(BaseModel):
         return Account(name='Q', margin=self.urovni_st_dv_deposit / self.urovni_st_dv_positions,
                        leverage=self.urovni_st_dv_leverage, max_positions=self.urovni_st_dv_positions)
 
+    # Owner 8.11 15:11 PC «Шорт от уровня после роста» (urovni.py RostFilter): the SHORT setups of «Уровни v5т» taken
+    # only when the coin rose more than urovni_sr_rise_pct % over the last 7 days (the close of the minute the trade is
+    # placed vs the close 7 days before) and the zone is wider than urovni_sr_zone_pct % (thresholds of year 1 of the
+    # check, thread «Найти стратегию под шорт» 07.11; tick recheck 08.11 short_ot_urovnya_tiki_2026-11-08/otchet.md).
+    # Ticks, no leverage, fees, V exits: 0.67 a day, +1.05 % a trade (year 1 +0.95, year 2 +1.17, without the 10 best
+    # days +0.31); random (shifted) zones with the same filter -0.16 %. Paper J (100 USDT, 10x, one trade), the same exits
+    # as V; real only on its own tick.
+    urovni_sr: bool = True
+    urovni_sr_in_auto: bool = False                    # owner rule: real takes it only when ticked
+    urovni_sr_deposit: float = Field(100.0, gt=0)
+    urovni_sr_leverage: int = Field(10, ge=1, le=20)
+    urovni_sr_positions: int = Field(1, ge=1, le=10)
+    urovni_sr_rise_pct: float = Field(26.4, ge=0)      # the coin's 7-day rise must be above this
+    urovni_sr_zone_pct: float = Field(2.94, ge=0)      # the zone (zhi / zlo - 1) must be wider than this
+
+    def urovni_sr_on(self) -> bool:
+        return self.urovni_sr and self.urovni_on()
+
+    def urovni_sr_account(self) -> Account:
+        return Account(name='J', margin=self.urovni_sr_deposit / self.urovni_sr_positions, leverage=self.urovni_sr_leverage,
+                       max_positions=self.urovni_sr_positions)
+
     # Owner 7.11 17:41 PC «Шорт над EMA100 4ч» (ema_short.py): a 5-minute close >= ema_dev_pct % above the live EMA ema_n of
     # the 4h closes, the first since the price last touched the EMA, with the last hour's turnover at most
     # ema_vol_ratio_max x the coin's average hourly turnover of 14 days -> SHORT at market, stop ema_stop_pct % (never
