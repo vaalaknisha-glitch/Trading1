@@ -60,6 +60,12 @@ class Settings(BaseModel):
     # «Скальп 15» never reaches). Per-second replay 04-10.11: R +0.22 -> +0.12 %/trade, trades not in minus 65 -> 76 %;
     # C 25 -> 40 %. The owner wants the share of trades without a loss, not the mean.
     be_price_pct: float = Field(0.3, ge=0)
+    # Owner 10.11 21:12 PC, recheck of the one exit on the bot's own trades 04-10.11 (42 trades of every strategy but C):
+    # break-even and the flow exit in the FIRST minutes knock the trade out on the entry wiggle (AKE pump short: BE +0.02 at
+    # minute 1, then +9.75 %; HOT funding short: FLOW_SLOW +1.9 at minute 1, +5.4 at minute 5). The same trades with the one
+    # exit armed not before this many seconds: -0.01 -> +0.65 %/trade (2 min +0.60, 10 min +0.42), 74-81 % without a loss.
+    # Applies to break-even (paper and real) and to the flow exit of every strategy; the strategy's own stop runs from the start.
+    be_delay_s: int = Field(300, ge=0)
     # owner 10.11 19:44 PC: ONE exit for every open trade of every strategy (paper and real) on a coin the book feed
     # covers: break-even by be_price_pct, then the stop follows the nearest dense band of our side (stood book_exit_hold_s,
     # within stakan_empty_pct of the price, only tighter), and once at break-even the trade closes when the market flow
@@ -867,7 +873,7 @@ class Settings(BaseModel):
     stakan_empty_pct: float = Field(0.5, gt=0)         # no dense band of the target colour within x % on the target side
     stakan_lean_pct: float = Field(0.3, gt=0)          # «eaten» / «vanished» count only while the price is within x %
     stakan_vanish: float = Field(0.3, gt=0, lt=1)      # the band leaned on melted to below x of its biggest size -> entry
-    stakan_eaten: float = Field(0.3, gt=0, lt=1)       # our band eaten to below x of its biggest size -> close
+    stakan_eaten: float = Field(0.5, gt=0, lt=1)       # our band eaten to below x of its biggest size -> close (owner 10.11 19:42: half gone = eaten, out)
     stakan_buffer_pct: float = Field(0.1, ge=0)        # the stop this far behind the band's far edge
     stakan_stop_max_pct: float = Field(2.0, gt=0)      # a stop further than x % -> no trade
     stakan_break_pct: float = Field(0.1, ge=0)         # a take band counts as passed x % beyond its far edge
@@ -888,6 +894,18 @@ class Settings(BaseModel):
     def stakan_account(self) -> Account:
         return Account(name='C', margin=self.stakan_deposit / self.stakan_positions, leverage=self.stakan_leverage,
                        max_positions=self.stakan_positions)
+
+    # Owner 10.11 19:42 PC: the same rule with one extra condition each, its own paper account, to see which one holds
+    # (recordings 04-10.11, strategiya1_otskok: first approach to the wall + wall intact >= 80 % gave 24 trades +0.20 %
+    # against +0.09 % for all old walls). C2 = only the FIRST approach to this wall since it became dense; C3 = the wall
+    # still holds stakan_intact of its biggest size at the entry. Real takes C only (its own tick), the variants are paper.
+    stakan_variants: bool = True
+    stakan_intact: float = Field(0.8, gt=0, le=1)
+
+    def stakan_variant_accounts(self) -> list:
+        a = self.stakan_account()
+        return [Account(name=n, margin=a.margin, leverage=a.leverage, max_positions=a.max_positions) for n in ('C2', 'C3')] \
+            if self.stakan_variants else []
 
     # Owner 10.11 14:32 PC «Возврат после съедания стены» (stakan_fade.py): the same per-second deep book. A wall (a 0.1 %
     # band >= fade_k x the average band of its side and >= fade_min_usdt, within fade_near_pct of the price, stood

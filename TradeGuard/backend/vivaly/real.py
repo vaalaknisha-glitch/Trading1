@@ -1032,7 +1032,7 @@ class Real:
             task.add_done_callback(lambda _t: self.be_tasks.pop(symbol, None))
             return
         if p['be_on'] or p.get('closing') or d * (price - p['be_trigger']) < 0 or symbol in self.be_tasks \
-                or p.get('be_retry', 0) > now:
+                or p.get('be_retry', 0) > now or (self.settings.be_delay_s > 0 and now - float(p.get('opened') or 0) < self.settings.be_delay_s):
             return
         task = asyncio.get_running_loop().create_task(self.breakeven(symbol, now))
         self.be_tasks[symbol] = task

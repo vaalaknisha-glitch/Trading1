@@ -46,7 +46,7 @@ def test_settings_account_and_real_choice():
     # owner 10.11 06:15 PC after the paper review: big walls only (5 x the average band, >= 500K, stood 60 s), no empty-book
     # entries, «eaten» only after 10 s under 30 %, round-price option off
     assert (s.stakan_k, s.stakan_min_usdt, s.stakan_hold_s) == (5.0, 500_000.0, 900)   # owner 10.11: old walls only
-    assert not s.stakan_empty_entry and not s.stakan_round_only and (s.stakan_eaten, s.stakan_eaten_s) == (0.3, 10)
+    assert not s.stakan_empty_entry and not s.stakan_round_only and (s.stakan_eaten, s.stakan_eaten_s) == (0.5, 10)
     a = s.stakan_account()
     assert (a.name, a.margin, a.leverage, a.max_positions) == ('C', 100.0, 10, 10)    # owner 10.11 15:28 PC: 10 x 100 USDT, 10x
     paper = Paper(Store(':memory:'), s)
@@ -312,14 +312,18 @@ def test_paper_c_short_at_market_stop_behind_the_band_no_take_and_timer():
     d = p['decision']
     assert d['strategy'] == 'stakan' and d['no_take'] and d['hold_min'] == 30 and d['kind'] == 'wall' and d['market']
     assert p.get('take_pct') is None and not p.get('ladder')      # no resting take: the ladder of bands closes at market
-    assert entered == [] and eng.stakan.recent[-1]['what'].endswith('вход по рынку')
+    assert entered == [] and eng.stakan.recent[-1]['what'].endswith('вход по рынку (+ C2, C3)')
+    # owner 10.11 19:42 PC: the variants open with C — C2 (first approach) and C3 (wall intact) — with the same decision
+    for acc in ('C2', 'C3'):
+        v = paper.positions[acc][SYM]
+        assert v['side'] == 'SHORT' and v['stop_pct'] == 0.3 and v['margin'] == 100.0 and v['decision']['strategy'] == 'stakan'
     # a second signal on the same coin: the trade is already open
     asyncio.run(Engine.enter_stakan(eng, dict(symbol=SYM, side='SHORT', price=100.0, stop=100.3, stop_pct=0.3, kind='wall',
                                               lean=1, lean_size=1.0, t=now), now))
     assert 'сделка уже открыта' in eng.stakan.recent[-1]['what']
     # the stop closes the paper trade on a quote
     closed = paper.tick(SYM, 100.31, 100.33, now + 5)
-    assert len(closed) == 1 and closed[0]['reason'] == 'STOP'
+    assert [c['account'] for c in closed] == ['C', 'C2', 'C3'] and all(c['reason'] == 'STOP' for c in closed)
 
 
 def test_real_only_when_ticked():
@@ -393,6 +397,9 @@ def test_one_exit_for_every_strategy_trail_behind_band_and_flow_slow():
     p['stop'], p['trailed'] = act['stop'], True
     # 2. +0.4 %: paper puts the stop to break-even; strong buying for 2 minutes, then it dries up -> FLOW_SLOW
     paper.tick(SYM, e * 1.004, e * 1.0041, now + 10)
+    assert not p['be_on'] and s.be_delay_s == 300                # owner 10.11 21:12: no break-even in the first 5 minutes
+    now += s.be_delay_s
+    paper.tick(SYM, e * 1.004, e * 1.0041, now + 10)
     assert p['be_on']
     for i in range(10, 140):
         b, a = background(e * 1.004)
@@ -414,3 +421,29 @@ def test_one_exit_for_every_strategy_trail_behind_band_and_flow_slow():
     assert '"reason": "FLOW_SLOW"' in paper.store.db.execute("SELECT body FROM trades").fetchone()[0]
     # book rules (C, R) are not touched here, and book_exit=False switches the loop off
     assert Settings().book_exit and Settings().book_exit_slow == 0.5 and Settings().book_exit_hold_s == 60
+
+
+def test_variants_c2_first_approach_only_c3_intact_wall_only():
+    """Owner 10.11 19:42 PC: C2 takes only the first approach to a wall, C3 only a wall still >= 80 % of its biggest size."""
+    s = Settings()
+    assert s.stakan_variants and s.stakan_intact == 0.8
+    assert [a.name for a in s.stakan_variant_accounts()] == ['C2', 'C3']
+    st = stakan.Live(Store(':memory:'), s)
+    paper = Paper(st.store, s)
+    assert paper.fixed('C2') and paper.fixed('C3') and paper.since('C2') == s.stakan_since
+    now = T0 + 1000
+    eng = make_engine(s, paper, st, {SYM: dict(bid=99.99, ask=100.01, t=now)}, entered=[])
+    g = dict(symbol=SYM, side='SHORT', price=100.0, stop=100.3, stop_pct=0.3, kind='wall', lean=stakan.key_of(100.08),
+             lean_size=200_000.0, t=now, n_appr=2, intact=0.5)           # a repeat approach to a half-eaten wall
+    asyncio.run(Engine.enter_stakan(eng, g, now))
+    assert SYM in paper.positions['C'] and SYM not in paper.positions['C2'] and SYM not in paper.positions['C3']
+    assert eng.stakan.recent[-1]['what'].endswith('вход по рынку')
+    assert paper.positions['C'][SYM]['decision']['n_appr'] == 2 and paper.positions['C'][SYM]['decision']['intact'] == 0.5
+    # another coin: first approach but the wall is 70 % → C2 only; third coin: second approach, whole wall → C3 only
+    for sym, n, w, want in (('DEFUSDT', 1, 0.7, 'C2'), ('GHIUSDT', 3, 0.95, 'C3')):
+        eng.feed.quotes[sym] = dict(bid=99.99, ask=100.01, t=now)
+        asyncio.run(Engine.enter_stakan(eng, dict(g, symbol=sym, n_appr=n, intact=w), now))
+        assert sym in paper.positions['C'] and sym in paper.positions[want]
+        assert eng.stakan.recent[-1]['what'].endswith(f'вход по рынку (+ {want})')
+    # without the variants there are no such accounts and C trades alone
+    assert 'C2' not in Paper(Store(':memory:'), Settings(stakan_variants=False)).accounts
