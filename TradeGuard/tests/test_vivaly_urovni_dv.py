@@ -13,9 +13,7 @@ from backend.vivaly.paper import Paper
 from backend.vivaly.real import RealSettings
 
 from tests.test_vivaly_urovni import SYM, live_with_zones, make_engine
-from tests import test_vivaly_urovni_st as st_tests
 
-ORIG_ENTER_ST = Engine.enter_urovni_st
 
 
 def closes():
@@ -26,15 +24,14 @@ def closes():
 
 def test_settings_accounts_and_real_choice():
     s = Settings()
-    assert s.urovni_dv_on() and s.urovni_st_dv_on() and not s.urovni_dv_in_auto and not s.urovni_st_dv_in_auto
-    for a, name in ((s.urovni_dv_account(), 'U'), (s.urovni_st_dv_account(), 'Q')):
-        assert (a.name, a.margin, a.leverage, a.max_positions) == (name, 100.0, 10, 1)
-    assert not Settings(urovni=False).urovni_dv_on() and not Settings(urovni=False).urovni_st_dv_on()
-    for k in ('urovni_dv', 'urovni_st_dv'):
-        assert RealSettings(strategy=k).strategy == k
-        assert RealSettings(strategy='some', strategies=[k]).strategies == [k]
+    assert s.urovni_dv_on() and not s.urovni_dv_in_auto
+    a = s.urovni_dv_account()
+    assert (a.name, a.margin, a.leverage, a.max_positions) == ('U', 100.0, 10, 1)
+    assert not Settings(urovni=False).urovni_dv_on()
+    assert RealSettings(strategy='urovni_dv').strategy == 'urovni_dv'
+    assert RealSettings(strategy='some', strategies=['urovni_dv']).strategies == ['urovni_dv']
     paper = Paper(live_with_zones(s)[0].store, s)
-    assert 'U' in paper.positions and 'Q' in paper.positions
+    assert 'U' in paper.positions and 'Q' not in paper.positions      # owner 10.11 23:30 PC: «X+» (Q) removed
 
 
 def test_divergence_sides():
@@ -89,7 +86,7 @@ def test_v_plus_opens_paper_u_only():
     assert p['pending'] and np.isclose(p['limit'], urovni.limit_price(g)) and not eng.errors
     d = p['decision']
     assert d['strategy'] == 'urovni_dv' and d['div15'] is True and d['rsi15'] == 33.3
-    assert SYM not in paper.positions['V'] and SYM not in paper.positions['Q']
+    assert SYM not in paper.positions['V'] and 'Q' not in paper.positions
 
 
 def test_v_plus_real_only_when_ticked():
@@ -111,34 +108,3 @@ def test_urovni_div_flags_the_setup():
     tt, xx = live_with_zones(s)[1:]
     out = Engine.urovni_div(eng, dict(g), tt, xx)
     assert isinstance(out['div15'], bool) and 'rsi15' in out and not eng.errors
-
-
-def run_x(monkeypatch, div, thinned=True, x_on=True, **kw):
-    """The book-filter setup of test_vivaly_urovni_st with «X+» on and the divergence flag given."""
-    orig = ORIG_ENTER_ST
-
-    async def patched(eng, g, now):
-        eng.urovni_st_dv = urovni.DivFilter(eng.store, eng.settings, urovni.STRATEGY_STDV)
-        if not x_on:
-            eng.urovni_st = None
-        return await orig(eng, dict(g, div15=div, rsi15=60.0), now)
-    monkeypatch.setattr(Engine, 'enter_urovni_st', patched)
-    return st_tests.setup(monkeypatch, thinned=thinned, lsr_down=False, **kw)
-
-
-def test_x_plus_opens_q_only_with_the_divergence(monkeypatch):
-    s, eng, paper, g = run_x(monkeypatch, True)
-    assert SYM in paper.positions['X'] and SYM in paper.positions['Q'] and not eng.errors
-    assert paper.positions['Q'][SYM]['decision']['strategy'] == 'urovni_st_dv'
-    s, eng, paper, g = run_x(monkeypatch, False)
-    assert SYM in paper.positions['X'] and SYM not in paper.positions['Q']
-
-
-def test_x_plus_needs_the_book_filter_too(monkeypatch):
-    s, eng, paper, g = run_x(monkeypatch, True, thinned=False)
-    assert SYM not in paper.positions['X'] and SYM not in paper.positions['Q']
-
-
-def test_x_plus_runs_without_x(monkeypatch):
-    s, eng, paper, g = run_x(monkeypatch, True, x_on=False)
-    assert SYM in paper.positions['Q'] and SYM not in paper.positions['X'] and not eng.errors

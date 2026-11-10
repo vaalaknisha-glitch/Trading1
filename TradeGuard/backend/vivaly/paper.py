@@ -6,7 +6,7 @@ import sqlite3
 import threading
 import time
 from .config import HOME, Account, Settings, liquidation_distance
-from . import ladder, lesenka
+from . import ladder
 
 
 def stop_reason(p):
@@ -97,23 +97,11 @@ class Paper:
         if settings.cascade_on():                              # owner 4.11 00:43 PC: paper account L of «Каскадный лонг»
             a = settings.cascade_account()
             self.accounts[a.name] = a
-        if settings.ladder_on():                               # owner 5.11 «Лесенка Шпилек»: paper account Y (lesenka.py)
-            a = settings.ladder_account()
-            self.accounts[a.name] = a
-        if settings.spotopen_on():                             # owner 5.11 «Шорт при открытии спота»: paper account Z
-            a = settings.spotopen_account()
-            self.accounts[a.name] = a
-        if settings.majors_on():                               # owner 5.11 «Шпильки на крупных монетах»: paper account M
-            a = settings.majors_account()
-            self.accounts[a.name] = a
         if settings.funding_on():                              # owner 5.11 «Шорт после фандинга»: paper account G
             a = settings.funding_account()
             self.accounts[a.name] = a
         if settings.urovni_on():                               # owner 6.11 «Уровни v5т»: paper account V
             a = settings.urovni_account()
-            self.accounts[a.name] = a
-        if settings.ema_on():                                  # owner 7.11 «Шорт над EMA100 4ч»: paper account E
-            a = settings.ema_account()
             self.accounts[a.name] = a
         if settings.urovni_st_on():                            # owner 6.11 16:35 PC «Уровни v5т + стакан»: paper account X
             a = settings.urovni_st_account()
@@ -123,9 +111,6 @@ class Paper:
             self.accounts[a.name] = a
         if settings.urovni_wz_on():                            # owner 8.11 15:11 PC «V широкие зоны»: paper account P
             a = settings.urovni_wz_account()
-            self.accounts[a.name] = a
-        if settings.urovni_st_dv_on():                         # owner 8.11 «X+» (+ стакан + дивергенция): paper account Q
-            a = settings.urovni_st_dv_account()
             self.accounts[a.name] = a
         if settings.urovni_sr_on():                            # owner 8.11 «Шорт от уровня после роста»: paper account J
             a = settings.urovni_sr_account()
@@ -188,8 +173,7 @@ class Paper:
     def start(self, account):
         """Starting deposit of an account that splits its deposit into shares: «Шпильки» (W) and «Каскадный лонг» (L, owner 4.11 00:43 PC); None for the accounts where one trade = the whole deposit."""
         s = self.settings
-        # owner 7.11 «Шорт над EMA100 4ч» (E): 10 trades at once, each 1/10 of the deposit (not deposit + all results each)
-        return {'W': s.wick_deposit, 'L': s.cascade_deposit, 'E': s.ema_deposit}.get(account)
+        return {'W': s.wick_deposit, 'L': s.cascade_deposit}.get(account)
 
     def stake(self, account, decision):
         """Margin of a new trade. «Шпильки» (W, owner 3.11 15:20 PC): decision['share_pct'] % of the W deposit, never more
@@ -293,11 +277,7 @@ class Paper:
             d = 1 if p['side'] == 'LONG' else -1
             price = bid if d == 1 else ask
             p['last_quote'] = now
-            if p.get('rungs') is not None:       # owner 5.11 «Лесенка Шпилек»: its rungs fill / lapse (lesenka.py)
-                lesenka.paper_rungs(self, account, symbol, p, bid, ask, now)
-                if book.get(symbol) is not p or p.get('pending'):
-                    continue
-            elif p.get('pending'):               # owner 1.11 stage 1c: the limit entry waits
+            if p.get('pending'):               # owner 1.11 stage 1c: the limit entry waits
                 self.pending(account, symbol, p, bid, ask, now)
                 continue
             if d * (price - p['stop']) <= 0:

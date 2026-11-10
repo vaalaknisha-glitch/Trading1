@@ -542,126 +542,26 @@ class Settings(BaseModel):
 
     def wick_stop(self, leverage: float, maintenance: float | None = None) -> float:
         """The emergency stop of «Шпильки + фильтр»: wick_stop_pct, but never beyond the liquidation (ladder_stop_pct),
-        like spotopen_stop. Paper with Settings.maintenance_margin, real with the coin's own rate."""
+        Paper with Settings.maintenance_margin, real with the coin's own rate."""
         return round(min(self.wick_stop_pct, self.ladder_stop_pct(leverage, maintenance)), 4)
 
     def wick_account(self) -> Account:
         return Account(name='W', margin=self.wick_deposit * self.wick_share_pct / 100, leverage=self.wick_leverage,
                        max_positions=self.wick_positions)
 
-    # Owner 5.11 ~12:36 PC «Лесенка Шпилек» (lesenka.py): the «Шпильки» trigger, but three resting LONG limits at once,
-    # ladder_levels % below the close of the last minute, each with the spot filter of #293 (the rung -L % is not placed /
-    # withdrawn once spot fell L - ladder_spot_gap_pct % below its own close of that minute); coins up >= ladder_skip_rise_pct
-    # % over the 24 h before are skipped. Exit at market ladder_hold_min after the first fill, no take, no stop of the
-    # rule. Ticks 11.2023-10.2026, 687 coins of the bot's list incl. delisted, 1x, rungs -6/-8/-10, 60 min: +6.34 % of the
-    # price per trade, ~35 trades a month (last year ~20), all six half-years positive (lesenka_shpilek_2026-11-05/otchet.md).
-    # On Binance the rungs of one coin are one position (one-way mode), so paper books them alike: one trade per coin, each
-    # filled rung adds its share (deposit / number of rungs) at its price, the entry is the average.
-    # Paper Y (owner 5.11: «100 USDT, 10x, одна сделка», chosen knowingly against the 1x advice): 100 USDT, 10x, 1 trade.
-    # No stop of the rule; with leverage the position must not reach liquidation, so an emergency stop lies just before it:
-    # ladder_stop_pct(leverage, maintenance) (10x paper: ~8.8 % below the average entry; 1x: ladder_stop_max_pct, in effect none).
-    ladder: bool = True
-    ladder_trigger_pct: float = Field(3.0, gt=0)      # the bid fell x % below the last minute's close -> the rungs go out
-    ladder_levels: list[float] = [6.0, 8.0, 10.0]     # resting BUY limits x % below the last minute's close
-    ladder_spot_gap_pct: float = Field(2.0, ge=0)     # rung -L % withdrawn once spot fell L - x %
-    ladder_skip_rise_pct: float = Field(15.0, ge=0)   # coin up >= x % over the 24 h before the reference minute: skipped (0 = off)
-    ladder_hold_min: int = Field(60, ge=5)            # exit at market x min after the first fill
-    ladder_cooldown_min: int = Field(60, ge=0)        # no new ladder on the coin for x min after a fill
+    # «Лесенка Шпилек» (paper Y) was removed by the owner 10.11 23:30 PC; ladder_stop_pct stays: it is the emergency stop
+    # just before the liquidation that «Шпильки», «Шорт после фандинга», «Уровни v5т», R and others share.
     ladder_stop_max_pct: float = Field(90.0, gt=0)    # emergency stop at 1x (in effect no stop)
     ladder_liq_gap_pct: float = Field(0.5, ge=0)      # with leverage: the emergency stop x % (of the price) before liquidation
-    ladder_deposit: float = Field(100.0, gt=0)
-    ladder_leverage: int = Field(10, ge=1, le=20)
-    ladder_positions: int = Field(1, ge=1, le=10)
-
-    def ladder_on(self) -> bool:
-        return self.ladder and self.scalp() and bool(self.ladder_levels)
-
-    def ladder_account(self) -> Account:
-        return Account(name='Y', margin=self.ladder_deposit / self.ladder_positions, leverage=self.ladder_leverage,
-                       max_positions=self.ladder_positions)
 
     def ladder_stop_pct(self, leverage: float, maintenance: float | None = None) -> float:
-        """Owner 5.11 «Лесенка Шпилек» has no stop; the emergency stop (% below the average entry) lies just before the
-        liquidation: liquidation distance - round trip costs - ladder_liq_gap_pct, at most ladder_stop_max_pct (1x).
+        """The emergency stop (% of the entry) just before the liquidation (first written for «Лесенка Шпилек», 5.11): liquidation distance - round trip costs - ladder_liq_gap_pct, at most ladder_stop_max_pct (1x).
         Paper with Settings.maintenance_margin, real with the coin's own maintenance rate (Binance bracket)."""
         if leverage <= 1:
             return self.ladder_stop_max_pct
         mm = self.maintenance_margin if maintenance is None else maintenance
         pct = (liquidation_distance(leverage, mm) - self.round_trip_cost()) * 100 - self.ladder_liq_gap_pct
         return round(max(0.5, min(self.ladder_stop_max_pct, pct)), 4)
-
-    # Owner 5.11 «Шорт при открытии спота» (spotopen.py): Binance opens the USDT SPOT pair of a coin whose USDT-M perpetual
-    # has traded for spotopen_min_perp_days+ days -> SHORT the perpetual at market spotopen_delay_min after the spot open,
-    # exit at market spotopen_hold_min later, stop spotopen_stop_pct % above the entry. Check 05.11
-    # (spot_listing_short_2026-11-05/otchet.md): 53 events 11.2023-10.2026 incl. delisted, Binance ticks, 0.2 % costs, 1x:
-    # +4.7 % of the price a trade, 81 % winners, ~1.5 trades a month; every half-year positive; squeezes up to +61 % in the
-    # hour (SAPIEN) -> the check advised 1x-1.5x. Owner 5.11 16:08 PC: paper Z = 100 USDT, 10x, one trade (like Y / D),
-    # real on its choice 'spotopen' and in «Авто». At 10x the +15 % stop lies beyond liquidation, so the stop is
-    # min(spotopen_stop_pct, ladder_stop_pct(leverage, maintenance)) (10x paper ~8.8 %, real with the coin's own bracket;
-    # 1x: 15 %). Entry no later than spotopen_late_min after the spot open (a restart in between; +60 min has no edge).
-    spotopen: bool = True
-    spotopen_min_perp_days: int = Field(7, ge=0)      # the perpetual traded at least x days before the spot open
-    spotopen_delay_min: int = Field(5, ge=0)          # SHORT x min after the spot open
-    spotopen_late_min: int = Field(15, ge=1)          # later than x min after the spot open: no entry
-    spotopen_hold_min: int = Field(60, ge=1)          # exit at market x min after the entry
-    spotopen_stop_pct: float = Field(15.0, gt=0)      # stop x % above the entry (capped just before liquidation)
-    spotopen_in_auto: bool = True
-    spotopen_deposit: float = Field(100.0, gt=0)
-    spotopen_leverage: int = Field(10, ge=1, le=20)
-    spotopen_positions: int = Field(1, ge=1, le=10)
-
-    def spotopen_on(self) -> bool:
-        return self.spotopen and self.scalp()
-
-    def spotopen_account(self) -> Account:
-        return Account(name='Z', margin=self.spotopen_deposit / self.spotopen_positions, leverage=self.spotopen_leverage,
-                       max_positions=self.spotopen_positions)
-
-    def spotopen_stop(self, leverage: float, maintenance: float | None = None) -> float:
-        """The stop of «Шорт при открытии спота»: spotopen_stop_pct, but never beyond the liquidation (ladder_stop_pct)."""
-        return round(min(self.spotopen_stop_pct, self.ladder_stop_pct(leverage, maintenance)), 4)
-
-    # Owner 5.11 16:08 PC «Шпильки на крупных монетах» (krupnye.py): the «Шпильки» idea on a FIXED list of 10 large coins
-    # (most of them are not in the bot's list of 100): when the bid falls majors_trigger_pct % below the close of the last
-    # minute, a resting LONG limit majors_depth_pct % below that close goes out (post-only, lives to the end of the next
-    # minute); take +majors_take_pct % of the fill as a resting limit, exit at market majors_hold_min after the fill, no stop
-    # of the rule. Coins whose PERCENT_PRICE floor does not allow the order are skipped (BTC/ETH/SOL mostly).
-    # Ticks 2021-10.2026 (shpilki_krupnye_2026-11-05/otchet.md), 1x: -4 % +1.90 % a trade, all 12 half-years positive, but
-    # ~3 trades a month in 2025-26; candles 11.2023-10.2026 (recheck 05.11): -4 % +1.87 %, 5.4 a month.
-    # Paper M (owner 5.11: «100 USDT, 10 плечо, одна сделка»): 100 USDT, 10x, 1 trade. On the history a quarter of the trades
-    # went 10 % below the entry within the hour, so at 10x the emergency stop just before the liquidation
-    # (majors_stop_pct, ~-8.8 %) closes them: the recheck gives +1.33 % a trade at 1x with that stop and a 10x account of the
-    # whole deposit ruined. The owner chose 10x knowingly; real uses the owner's own leverage and sum.
-    majors: bool = True
-    majors_coins: list[str] = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'XRPUSDT', 'DOGEUSDT', 'ADAUSDT', 'LINKUSDT',
-                               'LTCUSDT', 'AVAXUSDT']
-    majors_trigger_pct: float = Field(2.0, gt=0)      # the bid fell x % below the last minute's close -> the order goes out
-    majors_depth_pct: float = Field(4.0, gt=0)        # limit BUY x % below the last minute's close
-    majors_take_pct: float = Field(4.0, gt=0)         # take (resting limit order), % of the fill
-    majors_hold_min: int = Field(60, ge=5)            # exit at market x min after the fill
-    majors_cooldown_min: int = Field(60, ge=0)        # no new order on the coin for x min after a fill
-    majors_stop_max_pct: float = Field(90.0, gt=0)    # emergency stop at 1x (in effect no stop)
-    majors_liq_gap_pct: float = Field(0.5, ge=0)      # with leverage: the emergency stop x % (of the price) before liquidation
-    majors_in_auto: bool = True
-    majors_deposit: float = Field(100.0, gt=0)
-    majors_leverage: int = Field(10, ge=1, le=20)
-    majors_positions: int = Field(1, ge=1, le=10)
-
-    def majors_on(self) -> bool:
-        return self.majors and self.scalp() and bool(self.majors_coins)
-
-    def majors_account(self) -> Account:
-        return Account(name='M', margin=self.majors_deposit / self.majors_positions, leverage=self.majors_leverage,
-                       max_positions=self.majors_positions)
-
-    def majors_stop_pct(self, leverage: float, maintenance: float | None = None) -> float:
-        """Owner 5.11 «Шпильки на крупных монетах» has no stop; the emergency stop (% below the entry) lies just before
-        the liquidation, like ladder_stop_pct: paper with Settings.maintenance_margin, real with the coin's own rate."""
-        if leverage <= 1:
-            return self.majors_stop_max_pct
-        mm = self.maintenance_margin if maintenance is None else maintenance
-        pct = (liquidation_distance(leverage, mm) - self.round_trip_cost()) * 100 - self.majors_liq_gap_pct
-        return round(max(0.5, min(self.majors_stop_max_pct, pct)), 4)
 
     # Owner 5.11 20:08 PC «Шорт после фандинга» (funding_short.py): when a coin of the bot's list of 100 has a predicted
     # funding rate <= funding_rate_max (-1 %: shorts pay longs) seconds before the settlement, SHORT it right AFTER the
@@ -745,24 +645,16 @@ class Settings(BaseModel):
     # taken only when RSI 14 of the 15-minute candles showed a divergence on one of the 6 candles before the signal
     # (thread «Проверить дивергенцию RSI как фильтр уровней», rsi_div_urovni_2026-11-08/otchet.md; verdict WEAK, a paper
     # test). Ticks, no leverage: V + divergence 2.4 a day +0.59 % (V without it +0.17 %), X ('any') + divergence 1.8 a day
-    # +0.79 % (without it +0.28 %). Paper U (V+) and Q (X+) like V / X (100 USDT, 10x, one trade), the same exits; real
-    # only on their own ticks.
+    # +0.79 % (without it +0.28 %). Paper U (V+) like V (100 USDT, 10x, one trade), the same exits; real only on its own
+    # tick. «X+» (paper Q) was removed by the owner 10.11 23:30 PC.
     urovni_dv: bool = True
     urovni_dv_in_auto: bool = False                    # owner rule: real takes it only when ticked
     urovni_dv_deposit: float = Field(100.0, gt=0)
     urovni_dv_leverage: int = Field(10, ge=1, le=20)
     urovni_dv_positions: int = Field(1, ge=1, le=10)
-    urovni_st_dv: bool = True
-    urovni_st_dv_in_auto: bool = False                 # owner rule: real takes it only when ticked
-    urovni_st_dv_deposit: float = Field(100.0, gt=0)
-    urovni_st_dv_leverage: int = Field(10, ge=1, le=20)
-    urovni_st_dv_positions: int = Field(1, ge=1, le=10)
 
     def urovni_dv_on(self) -> bool:
         return self.urovni_dv and self.urovni_on()
-
-    def urovni_st_dv_on(self) -> bool:
-        return self.urovni_st_dv and self.urovni_on()
 
     # Owner 8.11 15:11 PC «V широкие зоны» (urovni.py WideFilter): the setups of «Уровни v5т» (V) taken only when the zone
     # is wider than urovni_wz_min_pct % of the planned entry (the median of year 1 in the check; thread «Перепроверить
@@ -787,10 +679,6 @@ class Settings(BaseModel):
         return Account(name='U', margin=self.urovni_dv_deposit / self.urovni_dv_positions, leverage=self.urovni_dv_leverage,
                        max_positions=self.urovni_dv_positions)
 
-    def urovni_st_dv_account(self) -> Account:
-        return Account(name='Q', margin=self.urovni_st_dv_deposit / self.urovni_st_dv_positions,
-                       leverage=self.urovni_st_dv_leverage, max_positions=self.urovni_st_dv_positions)
-
     # Owner 8.11 15:11 PC «Шорт от уровня после роста» (urovni.py RostFilter): the SHORT setups of «Уровни v5т» taken
     # only when the coin rose more than urovni_sr_rise_pct % over the last 7 days (the close of the minute the trade is
     # placed vs the close 7 days before) and the zone is wider than urovni_sr_zone_pct % (thresholds of year 1 of the
@@ -812,38 +700,6 @@ class Settings(BaseModel):
     def urovni_sr_account(self) -> Account:
         return Account(name='J', margin=self.urovni_sr_deposit / self.urovni_sr_positions, leverage=self.urovni_sr_leverage,
                        max_positions=self.urovni_sr_positions)
-
-    # Owner 7.11 17:41 PC «Шорт над EMA100 4ч» (ema_short.py): a 5-minute close >= ema_dev_pct % above the live EMA ema_n of
-    # the 4h closes, the first since the price last touched the EMA, with the last hour's turnover at most
-    # ema_vol_ratio_max x the coin's average hourly turnover of 14 days -> SHORT at market, stop ema_stop_pct % (never
-    # beyond the liquidation: ~8.8 % at 10x), take ema_take_pct % (a resting limit; paper fills it only ema_take_through_pct
-    # through, like the check), no timer (ema_hold_min = 30 days, the last resort). Check 07.11
-    # (vozvrat_ema4h_2026-11-07/otchet.md), 1m candles 11.2024-10.2026, fees, 1x: the bot's list ~11 trades a day,
-    # +0.18 % a trade in year 1 and +0.31 % in year 2 (random entry -0.14 % / -0.30 %); all coins with 10M+ turnover ~15 a
-    # day, +0.47 % / +0.45 %. Owner 7.11: paper E = 10 trades x 100 USDT, 10x; real only on its tick, the owner's sum.
-    emashort: bool = True
-    ema_n: int = Field(100, ge=10, le=500)             # EMA length (4h bars)
-    ema_dev_pct: float = Field(3.0, gt=0)              # the 5-minute close at least x % above the live EMA
-    ema_vol_ratio_max: float = Field(1.35, gt=0)       # last hour's turnover / the average hourly one of 14 days, at most
-    ema_stop_pct: float = Field(9.0, gt=0)             # stop x % above the entry (capped just before the liquidation)
-    ema_take_pct: float = Field(5.0, gt=0)             # take x % below the entry (resting limit)
-    ema_take_through_pct: float = Field(0.05, ge=0)    # paper: the take fills once the price traded x % through it
-    ema_hold_min: int = Field(43200, ge=60)            # no timer in the check: 30 days, the last resort
-    ema_in_auto: bool = False                          # owner 7.11: real takes it only when ticked
-    ema_deposit: float = Field(1000.0, gt=0)
-    ema_leverage: int = Field(10, ge=1, le=20)
-    ema_positions: int = Field(10, ge=1, le=30)
-
-    def ema_on(self) -> bool:
-        return self.emashort and self.scalp()
-
-    def ema_account(self) -> Account:
-        return Account(name='E', margin=self.ema_deposit / self.ema_positions, leverage=self.ema_leverage,
-                       max_positions=self.ema_positions)
-
-    def ema_stop(self, leverage: float, maintenance: float | None = None) -> float:
-        """The stop of «Шорт над EMA100 4ч»: ema_stop_pct, never beyond the liquidation (ladder_stop_pct)."""
-        return round(min(self.ema_stop_pct, self.ladder_stop_pct(leverage, maintenance)), 4)
 
     # Owner 8.11 22:50 PC «Лесенка по стакану» (stakan.py): a rule on the per-second deep book alone (the rows of the deep
     # book recorder over localhost UDP, port stakan_port), no chart levels. Bands of 0.1 % of the price; a dense band =

@@ -45,7 +45,7 @@ def routed(min_pct, armed=False, strategy='urovni', entered=None):
     quotes = {SYM: dict(bid=101.3, ask=101.32, t=now)}
     eng = make_engine(s, store, paper, u, quotes, armed=armed, strategy=strategy,
                       entered=entered if entered is not None else [])
-    eng.urovni_st = eng.urovni_dv = eng.urovni_st_dv = None
+    eng.urovni_st = eng.urovni_dv = None
     eng.urovni_wz = urovni.WideFilter(store, s)
     eng.enter_urovni = lambda g, now, var='': Engine.enter_urovni(eng, g, now, var=var)
     u.need_disk = lambda sym: False

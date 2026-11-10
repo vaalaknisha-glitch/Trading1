@@ -327,7 +327,7 @@ def test_paper_c_short_at_market_stop_behind_the_band_no_take_and_timer():
 
 
 def test_real_only_when_ticked():
-    for strategy, strategies, want in (('stakan', None, 1), ('some', ['stakan'], 1), ('auto', None, 0), ('emashort', None, 0)):
+    for strategy, strategies, want in (('stakan', None, 1), ('some', ['stakan'], 1), ('auto', None, 0), ('fundshort', None, 0)):
         s, eng, paper, now, entered = opened(armed=True, strategy=strategy, strategies=strategies)
         assert len(entered) == want, (strategy, strategies)
         if want:

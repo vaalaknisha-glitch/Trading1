@@ -78,6 +78,11 @@ class Skip(Exception):
         super().__init__(code)
 
 
+# strategies removed completely (owner 5.11, 6.11, 10.11): a saved choice falls back to «Авто», a tick is dropped, an open
+# real trade of one of them is closed at market at the first exit check (engine.exits_scalp, REMOVED)
+REMOVED = ('knife', 'pump', 'storm', 'premium', 'ladder', 'spotopen', 'majors', 'emashort', 'urovni_st_dv')
+
+
 class RealSettings(BaseModel):
     model_config = ConfigDict(extra='forbid', allow_inf_nan=False)
     margin_usdt: float = Field(10, gt=0, le=100000)
@@ -96,28 +101,26 @@ class RealSettings(BaseModel):
     # new strategies join 'auto' by themselves (Engine.real_rules)
     # owner 4.11 00:43 PC: 'cascade' = «Каскадный лонг» (paper account L, cascade.py)
     # owner 6.11 03:57 PC: «Шорт дисконт→премиум» ('premium', paper D) was removed completely; a saved 'premium' becomes 'auto'
-    # owner 5.11: 'ladder' = «Лесенка Шпилек» (paper account Y, lesenka.py)
-    # owner 5.11: 'spotopen' = «Шорт при открытии спота» (paper account Z, spotopen.py)
-    # owner 5.11 16:08 PC: 'majors' = «Шпильки на крупных монетах» (paper account M, krupnye.py)
+    # owner 10.11 23:30 PC: «Лесенка Шпилек» ('ladder', Y), «Шорт при открытии спота» ('spotopen', Z), «Шпильки на крупных
+    # монетах» ('majors', M), «Шорт над EMA100 4ч» ('emashort', E) and «X+» ('urovni_st_dv', Q) were removed completely;
+    # a saved choice of one of them becomes 'auto', a tick of one of them is dropped
     # owner 5.11: 'fundshort' = «Шорт после фандинга» (paper account G, funding_short.py)
     # owner 06.11 04:02 PC: 'some' = real follows only the strategies ticked in the panel (`strategies`), any number of them
     # owner 6.11 05:52 PC: 'urovni' = «Уровни v5т» (paper account V, urovni.py)
     # owner 6.11 16:35 PC: 'urovni_st' = «Уровни v5т + стакан» (paper account X, urovni.py BookFilter)
-    # owner 7.11 17:41 PC: 'emashort' = «Шорт над EMA100 4ч» (paper account E, ema_short.py)
-    # owner 8.11 00:23 PC: 'urovni_dv' = «V+» (paper U), 'urovni_st_dv' = «X+» (paper Q): + RSI divergence (urovni.DivFilter)
+    # owner 8.11 00:23 PC: 'urovni_dv' = «V+» (paper U): + RSI divergence (urovni.DivFilter)
     # owner 8.11 15:11 PC: 'urovni_wz' = «V широкие зоны» (paper P): zones wider than 2.67 % (urovni.WideFilter)
     # owner 8.11 15:11 PC: 'urovni_sr' = «Шорт от уровня после роста» (paper J, urovni.py RostFilter)
     # owner 8.11 22:50 PC: 'stakan' = «Лесенка по стакану» (paper C, stakan.py)
     # owner 10.11 14:32 PC: 'stakan_fade' = «Возврат после съедания стены» (paper R, stakan_fade.py)
-    strategy: Literal['auto', 'some', 'scalp', 'wick', 'cascade', 'ladder', 'spotopen', 'majors', 'fundshort', 'urovni',
-                      'urovni_st', 'emashort', 'urovni_dv', 'urovni_st_dv', 'urovni_wz', 'urovni_sr', 'stakan',
-                      'stakan_fade'] = 'scalp'
+    strategy: Literal['auto', 'some', 'scalp', 'wick', 'cascade', 'fundshort', 'urovni', 'urovni_st', 'urovni_dv',
+                      'urovni_wz', 'urovni_sr', 'stakan', 'stakan_fade'] = 'scalp'
     strategies: list[str] = Field(default_factory=list, max_length=20)
 
     @field_validator('strategy', mode='before')
     @classmethod
     def _removed(cls, v):
-        return 'auto' if v in ('knife', 'pump', 'storm', 'premium') else v
+        return 'auto' if v in REMOVED else v
 
     @field_validator('strategies', mode='before')
     @classmethod
@@ -126,7 +129,7 @@ class RealSettings(BaseModel):
         out = []
         for x in v or []:
             x = str(x)[:20]
-            if x.replace('_', '').isalnum() and x not in out:
+            if x.replace('_', '').isalnum() and x not in out and x not in REMOVED:
                 out.append(x)
         return out
 
@@ -501,49 +504,6 @@ class Real:
                                                    strategy=decision.get('strategy') if isinstance(decision, dict) else None))
                 return False
 
-    async def enter_ladder(self, symbol, rungs, decision, parts):
-        """Owner 5.11 «Лесенка Шпилек»: the rungs (dict(pct, level)) as post-only limit BUYs at once, each with the owner's
-        sum / parts (the rung's share, like paper Y) and the owner's leverage; one free slot is enough for the ladder.
-        The rungs of a coin merge into one position (add_rung). Returns how many rungs went out."""
-        async with self.lock:
-            if not self.armed or not self.client or self.free_slots() <= 0 or symbol in self.state['positions']:
-                return 0
-            n, why = 0, None
-            if self.state['pauses'].get(symbol, 0) > time.time():
-                why = 'COIN_PAUSED'
-            elif any(it.get('symbol') == symbol for it in self.state['intents'].values()):
-                why = 'COIN_BUSY'
-            else:
-                # owner 6.11 06:13 PC: all rungs go out at the same time (one by one they reached Binance at +0.9/+1.4/+1.9 s
-                # after the signal, AERO 6.11 03:14 PC); the coin's margin mode + leverage are set once before them
-                try:
-                    await self.prepare(symbol, self.limits.leverage)
-                except Skip as s:
-                    why = s.code
-                    self.prepared.pop(symbol, None)
-                    rungs = []
-                got = await asyncio.gather(*[
-                    self.open(symbol, 'LONG', decision.get('stop_pct') or 1.0,
-                              dict(decision, limit_price=r['level'], rung_pct=r['pct'], margin_x=1 / max(1, parts),
-                                   stop_before_liq=True))
-                    for r in rungs], return_exceptions=True)
-                for x in got:
-                    if isinstance(x, Skip):
-                        why = x.code
-                        if x.code in ('ORDER_REJECTED', 'LEVERAGE_NOT_CONFIRMED', 'EXCHANGE_NOTIONAL_LIMIT'):
-                            self.prepared.pop(symbol, None)
-                    elif not isinstance(x, BaseException):
-                        n += 1
-                for x in got:                    # anything but a skip is raised as before (after counting the rest)
-                    if isinstance(x, BaseException) and not isinstance(x, Skip):
-                        raise x
-            if why:
-                self.skipped.append(dict(t=time.time(), symbol=symbol, side='LONG', reason=TEXT.get(why, why)))
-                self.skipped = self.skipped[-50:]
-                self.store.event('REAL_SKIP', dict(symbol=symbol, side='LONG', code=why, reason=TEXT.get(why, why),
-                                                   strategy='ladder', placed=n))
-            return n
-
     async def open(self, symbol, side, stop_pct, decision):
         """Owner 29.10: the entry must go out right after the signal. The quote, the margin tier, the balance and the
         coin's margin mode + leverage are asked from Binance at once (they do not depend on each other), and a margin
@@ -598,9 +558,8 @@ class Real:
             else:
                 decision = dict(decision, limit_price=price)
         if isinstance(decision, dict) and decision.get('stop_before_liq'):
-            # owner 5.11 «Лесенка Шпилек»: no stop of the rule, only the emergency stop just before this coin's liquidation
-            # owner 5.11 «Шпильки на крупных монетах» alike, with its own gap (Settings.majors_stop_pct)
-            stop_pct = (self.settings.majors_stop_pct if decision.get('strategy') == 'majors' else self.settings.ladder_stop_pct)(lev, mmr)
+            # no stop of the rule, only the emergency stop just before this coin's liquidation (Settings.ladder_stop_pct)
+            stop_pct = self.settings.ladder_stop_pct(lev, mmr)
         elif isinstance(decision, dict) and decision.get('stop_cap_liq'):
             # owner 5.11 «Шорт при открытии спота»: the rule's stop (+15 %), but never beyond this coin's liquidation
             # owner 5.11 20:12 PC «Шпильки + фильтр» at 10x alike: −20 %, but never beyond this coin's liquidation
@@ -792,39 +751,7 @@ class Real:
             return None
         if it['kind'] == 'entry' and it['symbol'] not in self.state['positions']:
             await self.book_entry(it['symbol'], r, it['ctx'])
-        elif it['kind'] == 'entry' and ((it['ctx'].get('decision') or {}).get('rung_pct') is not None):
-            await self.add_rung(it['symbol'], r, it['ctx'])       # owner 5.11 «Лесенка Шпилек»: one more rung filled
         return r
-
-    async def add_rung(self, symbol, r, ctx):
-        """Owner 5.11 «Лесенка Шпилек»: a further rung filled into the coin's position (Binance one-way: one position):
-        size, average entry and margin grow, the emergency stop follows the new average (same % as the first rung)."""
-        p = self.state['positions'].get(symbol)
-        if not p or p.get('closing') or ((p.get('decision') or {}).get('strategy') != 'ladder'):
-            self.store.event('REAL_LADDER_RUNG_LOST', dict(symbol=symbol, qty=r.get('executedQty')))
-            return
-        price = float(r.get('avgPrice') or 0)
-        if price <= 0:
-            price = await self.fill_price(symbol, r, ctx.get('position_side', 'BOTH'))
-        q_old, q_new = float(p['qty']), float(r['executedQty'])
-        entry = (p['entry'] * q_old + price * q_new) / (q_old + q_new)
-        dist = p['stop_pct'] / 100
-        p.update(qty=quantize(q_old + q_new, p['step']), entry=entry, margin=round(p['margin'] + ctx['margin'], 6),
-                 stop=entry * (1 - dist), initial_stop=entry * (1 - dist), be_stop=entry * (1 + self.settings.round_trip_cost()),
-                 worst=min(p.get('worst', price), price))
-        p.setdefault('rungs', [(p['decision'] or {}).get('rung_pct')]).append((ctx.get('decision') or {}).get('rung_pct'))
-        p.pop('exchange_stop', None)          # protect() places the stop for the new size and price
-        self.save()
-        self.store.event('REAL_LADDER_RUNG', dict(symbol=symbol, price=price, qty=r['executedQty'], entry=entry, total=p['qty']))
-        for attempt in (1, 2):
-            try:
-                await self.protect(p)
-                return
-            except LiveError as exc:
-                self.store.event('REAL_PROTECTION_FAILURE', dict(symbol=symbol, attempt=attempt, error=str(exc)))
-        self.disarm()
-        self.note = f'Биржа не подтвердила стоп по {symbol}: сделка закрыта, новые входы остановлены'
-        await self.close_position(symbol, 'PROTECTION_FAILURE')
 
     async def book_entry(self, symbol, r, ctx):
         if symbol in self.state['positions']:
