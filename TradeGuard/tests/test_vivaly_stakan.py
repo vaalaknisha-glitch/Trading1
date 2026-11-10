@@ -397,10 +397,14 @@ def test_one_exit_for_every_strategy_trail_behind_band_and_flow_slow():
     p['stop'], p['trailed'] = act['stop'], True
     # 2. +0.4 %: paper puts the stop to break-even; strong buying for 2 minutes, then it dries up -> FLOW_SLOW
     paper.tick(SYM, e * 1.004, e * 1.0041, now + 10)
-    assert not p['be_on'] and s.be_delay_s == 300                # owner 10.11 21:12: no break-even in the first 5 minutes
-    now += s.be_delay_s
-    paper.tick(SYM, e * 1.004, e * 1.0041, now + 10)
-    assert p['be_on']
+    assert p['be_on'] and s.be_delay_s == 0                      # owner 11.11 01:08: break-even at once, from the first second
+    assert s.flow_exit_delay_s == 300                            # the flow exit not before the 5th minute (owner 10.11 21:12)
+    for i in range(10, 70):
+        b, a = background(e * 1.004)
+        r = row(now + i, e * 1.004, b, a, buy=5, sell=5)
+        st.on_row(SYM, r, now + i)
+        assert stakan.manage_any(st, SYM, p, r, now + i) is None   # a dead flow in the first minutes: no FLOW_SLOW yet
+    now += s.flow_exit_delay_s
     for i in range(10, 140):
         b, a = background(e * 1.004)
         r = row(now + i, e * 1.004, b, a, buy=500, sell=10)
