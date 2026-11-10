@@ -3149,8 +3149,8 @@ class Engine:
                                   today=self.store.summary(name, day, opened_since=since),
                                   positions=list(self.paper.positions[name].values()),
                                   unrealized=sum(p.get('unrealized', 0) for p in self.paper.positions[name].values()),
-                                  since=since, start=self.paper.start(name) or acc.margin,
-                                  deposit=self.paper.deposit(name) if since else None)
+                                  since=since, start=self.paper.start(name) or acc.margin, fixed=self.paper.fixed(name),
+                                  deposit=self.paper.deposit(name) if since and not self.paper.fixed(name) else None)
         m = self.model
         return dict(now=now, started=self.started, universe=len(self.universe), ready=len(self.ready),
                     backfill=self.backfill, deep=self.deep, ws=self.feed.ws_state, ws_messages=dict(self.feed.counts),

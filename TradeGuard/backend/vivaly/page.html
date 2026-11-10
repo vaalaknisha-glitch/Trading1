@@ -305,7 +305,7 @@ function wickCard(s){
       <div class="sc-k"><span>Сделки</span><b>${dealsShort(all)}</b>
       <span>В среднем</span><b>${used?sgn(all.pnl/used*100)+' % от маржи':'—'}</b>
       <span title="С 00:00 по времени компьютера">Сегодня</span><b>${sgn(today.pnl)} USDT · ${deals(today.trades)}</b>
-      <span>Открыто</span><b>${openLine(a,st)}</b>${a.since?`<span>Депозит</span><b>${n(a.start,0)} → ${n(a.deposit)} USDT <span style="white-space:nowrap">(${sgn((a.deposit/a.start-1)*100)} %)</span></b>`:''}</div></div>`);
+      <span>Открыто</span><b>${openLine(a,st)}</b>${a.since&&!a.fixed?`<span>Депозит</span><b>${n(a.start,0)} → ${n(a.deposit)} USDT <span style="white-space:nowrap">(${sgn((a.deposit/a.start-1)*100)} %)</span></b>`:''}</div></div>`);
 }
 // owner 4.11 00:43 PC «Каскадный лонг» (cascade.py): LONG at market on a dump at the storm start during a crash cascade, account L
 function cascadeNote(s,id,exit){
@@ -339,7 +339,7 @@ function cascadeCard(s){
       <div class="sc-k"><span>Сделки</span><b>${dealsShort(all)}</b>
       <span>В среднем</span><b>${all.trades?sgn(all.pnl/all.trades,2)+' USDT на сделку':'—'}</b>
       <span title="С 00:00 по времени компьютера">Сегодня</span><b>${sgn(today.pnl)} USDT · ${deals(today.trades)}</b>
-      <span>Открыто</span><b>${openLine(a,st)}</b>${a.since?`<span>Депозит</span><b>${n(a.start,0)} → ${n(a.deposit)} USDT <span style="white-space:nowrap">(${sgn((a.deposit/a.start-1)*100)} %)</span></b>`:''}</div></div>`);
+      <span>Открыто</span><b>${openLine(a,st)}</b>${a.since&&!a.fixed?`<span>Депозит</span><b>${n(a.start,0)} → ${n(a.deposit)} USDT <span style="white-space:nowrap">(${sgn((a.deposit/a.start-1)*100)} %)</span></b>`:''}</div></div>`);
 }
 // owner 5.11 16:08 PC «Шорт при открытии спота» (spotopen.py): SHORT the perpetual 5 min after Binance opens its spot pair, account Z
 function spotopenNote(s,id,exit){
@@ -370,7 +370,7 @@ function spotopenCard(s){
       <div class="sc-k"><span>Сделки</span><b>${dealsShort(all)}</b>
       <span>В среднем</span><b>${used?sgn(all.pnl/used*100)+' % от маржи':'—'}</b>
       <span title="С 00:00 по времени компьютера">Сегодня</span><b>${sgn(today.pnl)} USDT · ${deals(today.trades)}</b>
-      <span>Открыто</span><b>${openLine(a,st)}</b>${a.since?`<span>Депозит</span><b>${n(a.start,0)} → ${n(a.deposit)} USDT <span style="white-space:nowrap">(${sgn((a.deposit/a.start-1)*100)} %)</span></b>`:''}</div></div>`);
+      <span>Открыто</span><b>${openLine(a,st)}</b>${a.since&&!a.fixed?`<span>Депозит</span><b>${n(a.start,0)} → ${n(a.deposit)} USDT <span style="white-space:nowrap">(${sgn((a.deposit/a.start-1)*100)} %)</span></b>`:''}</div></div>`);
 }
 // owner 5.11 16:08 PC «Шпильки на крупных монетах» (krupnye.py): its own item in «Вход» / «Выход» and its own paper account M
 const MJ_COINS=set=>(set.majors_coins||[]).map(c=>c.replace('USDT','')).join(', ');
@@ -406,7 +406,7 @@ function majorsCard(s){
       <div class="sc-k"><span>Сделки</span><b>${dealsShort(all)}</b>
       <span>В среднем</span><b>${all.trades?sgn(all.pnl/all.trades,2)+' USDT на сделку':'—'}</b>
       <span title="С 00:00 по времени компьютера">Сегодня</span><b>${sgn(today.pnl)} USDT · ${deals(today.trades)}</b>
-      <span>Открыто</span><b>${openLine(a,st)}</b>${a.since?`<span>Депозит</span><b>${n(a.start,0)} → ${n(a.deposit)} USDT <span style="white-space:nowrap">(${sgn((a.deposit/a.start-1)*100)} %)</span></b>`:''}</div></div>`);
+      <span>Открыто</span><b>${openLine(a,st)}</b>${a.since&&!a.fixed?`<span>Депозит</span><b>${n(a.start,0)} → ${n(a.deposit)} USDT <span style="white-space:nowrap">(${sgn((a.deposit/a.start-1)*100)} %)</span></b>`:''}</div></div>`);
 }
 // owner 5.11 20:08 PC «Шорт после фандинга» (funding_short.py): its own item in «Вход» / «Выход» and its own paper account G
 function fundshortNote(s,id,exit){
@@ -442,7 +442,7 @@ function fundshortCard(s){
       <div class="sc-k"><span>Сделки</span><b>${dealsShort(all)}</b>
       <span>В среднем</span><b>${all.trades?sgn(all.pnl/all.trades,2)+' USDT на сделку':'—'}</b>
       <span title="С 00:00 по времени компьютера">Сегодня</span><b>${sgn(today.pnl)} USDT · ${deals(today.trades)}</b>
-      <span>Открыто</span><b>${openLine(a,st)}</b>${a.since?`<span>Депозит</span><b>${n(a.start,0)} → ${n(a.deposit)} USDT <span style="white-space:nowrap">(${sgn((a.deposit/a.start-1)*100)} %)</span></b>`:''}</div></div>`);
+      <span>Открыто</span><b>${openLine(a,st)}</b>${a.since&&!a.fixed?`<span>Депозит</span><b>${n(a.start,0)} → ${n(a.deposit)} USDT <span style="white-space:nowrap">(${sgn((a.deposit/a.start-1)*100)} %)</span></b>`:''}</div></div>`);
 }
 // owner 6.11 «Уровни v5т» (urovni.py): its own item in «Вход» / «Выход» and its own paper account V
 function urovniNote(s,id,exit){
@@ -478,7 +478,7 @@ function urovniCard(s){
       <div class="sc-k"><span>Сделки</span><b>${dealsShort(all)}</b>
       <span>В среднем</span><b>${all.trades?sgn(all.pnl/all.trades,2)+' USDT на сделку':'—'}</b>
       <span title="С 00:00 по времени компьютера">Сегодня</span><b>${sgn(today.pnl)} USDT · ${deals(today.trades)}</b>
-      <span>Открыто</span><b>${openLine(a,st)}</b>${a.since?`<span>Депозит</span><b>${n(a.start,0)} → ${n(a.deposit)} USDT <span style="white-space:nowrap">(${sgn((a.deposit/a.start-1)*100)} %)</span></b>`:''}</div></div>`);
+      <span>Открыто</span><b>${openLine(a,st)}</b>${a.since&&!a.fixed?`<span>Депозит</span><b>${n(a.start,0)} → ${n(a.deposit)} USDT <span style="white-space:nowrap">(${sgn((a.deposit/a.start-1)*100)} %)</span></b>`:''}</div></div>`);
 }
 // owner 6.11 16:35 PC «Уровни v5т + стакан» (urovni.BookFilter): the same setups as V through the book / top-trader filter, paper X
 const ST_MODE=m=>({any:'стакан поредел ИЛИ топ-трейдеры снизили лонг/шорт',both:'стакан поредел И топ-трейдеры снизили лонг/шорт',book:'только стакан поредел'})[m]||m;
@@ -510,7 +510,7 @@ function urovniStCard(s){
       <div class="sc-k"><span>Сделки</span><b>${dealsShort(all)}</b>
       <span>В среднем</span><b>${all.trades?sgn(all.pnl/all.trades,2)+' USDT на сделку':'—'}</b>
       <span title="С 00:00 по времени компьютера">Сегодня</span><b>${sgn(today.pnl)} USDT · ${deals(today.trades)}</b>
-      <span>Открыто</span><b>${openLine(a,st)}</b>${a.since?`<span>Депозит</span><b>${n(a.start,0)} → ${n(a.deposit)} USDT <span style="white-space:nowrap">(${sgn((a.deposit/a.start-1)*100)} %)</span></b>`:''}</div></div>`);
+      <span>Открыто</span><b>${openLine(a,st)}</b>${a.since&&!a.fixed?`<span>Депозит</span><b>${n(a.start,0)} → ${n(a.deposit)} USDT <span style="white-space:nowrap">(${sgn((a.deposit/a.start-1)*100)} %)</span></b>`:''}</div></div>`);
 }
 // owner 8.11 15:11 PC «V широкие зоны» (urovni.WideFilter): the setups of V only when the zone is wider than urovni_wz_min_pct % of the entry, paper P
 function urovniWzNote(s,id,exit){
@@ -539,7 +539,7 @@ function urovniWzCard(s){
       <div class="sc-k"><span>Сделки</span><b>${dealsShort(all)}</b>
       <span>В среднем</span><b>${all.trades?sgn(all.pnl/all.trades,2)+' USDT на сделку':'—'}</b>
       <span title="С 00:00 по времени компьютера">Сегодня</span><b>${sgn(today.pnl)} USDT · ${deals(today.trades)}</b>
-      <span>Открыто</span><b>${openLine(a,st)}</b>${a.since?`<span>Депозит</span><b>${n(a.start,0)} → ${n(a.deposit)} USDT <span style="white-space:nowrap">(${sgn((a.deposit/a.start-1)*100)} %)</span></b>`:''}</div></div>`);
+      <span>Открыто</span><b>${openLine(a,st)}</b>${a.since&&!a.fixed?`<span>Депозит</span><b>${n(a.start,0)} → ${n(a.deposit)} USDT <span style="white-space:nowrap">(${sgn((a.deposit/a.start-1)*100)} %)</span></b>`:''}</div></div>`);
 }
 // owner 8.11 00:23 PC «V+» / «X+» (urovni.DivFilter): the setups of V / of X only with an RSI divergence on the 15-minute candles, paper U / Q
 const DV_ACC={urovni_dv:'U',urovni_st_dv:'Q'},DV_P=k=>k==='urovni_dv'?'urovni_dv':'urovni_st_dv';
@@ -569,7 +569,7 @@ function urovniDvCard(s,key){
       <div class="sc-k"><span>Сделки</span><b>${dealsShort(all)}</b>
       <span>В среднем</span><b>${all.trades?sgn(all.pnl/all.trades,2)+' USDT на сделку':'—'}</b>
       <span title="С 00:00 по времени компьютера">Сегодня</span><b>${sgn(today.pnl)} USDT · ${deals(today.trades)}</b>
-      <span>Открыто</span><b>${openLine(a,st)}</b>${a.since?`<span>Депозит</span><b>${n(a.start,0)} → ${n(a.deposit)} USDT <span style="white-space:nowrap">(${sgn((a.deposit/a.start-1)*100)} %)</span></b>`:''}</div></div>`);
+      <span>Открыто</span><b>${openLine(a,st)}</b>${a.since&&!a.fixed?`<span>Депозит</span><b>${n(a.start,0)} → ${n(a.deposit)} USDT <span style="white-space:nowrap">(${sgn((a.deposit/a.start-1)*100)} %)</span></b>`:''}</div></div>`);
 }
 // owner 8.11 15:11 PC «Шорт от уровня после роста» (urovni.RostFilter): the short setups of V after a 7-day rise, paper J
 function urovniSrNote(s,id,exit){
@@ -599,7 +599,7 @@ function urovniSrCard(s){
       <div class="sc-k"><span>Сделки</span><b>${dealsShort(all)}</b>
       <span>В среднем</span><b>${all.trades?sgn(all.pnl/all.trades,2)+' USDT на сделку':'—'}</b>
       <span title="С 00:00 по времени компьютера">Сегодня</span><b>${sgn(today.pnl)} USDT · ${deals(today.trades)}</b>
-      <span>Открыто</span><b>${openLine(a,st)}</b>${a.since?`<span>Депозит</span><b>${n(a.start,0)} → ${n(a.deposit)} USDT <span style="white-space:nowrap">(${sgn((a.deposit/a.start-1)*100)} %)</span></b>`:''}</div></div>`);
+      <span>Открыто</span><b>${openLine(a,st)}</b>${a.since&&!a.fixed?`<span>Депозит</span><b>${n(a.start,0)} → ${n(a.deposit)} USDT <span style="white-space:nowrap">(${sgn((a.deposit/a.start-1)*100)} %)</span></b>`:''}</div></div>`);
 }
 // owner 8.11 22:50 PC «Лесенка по стакану» (stakan.py): its own item in «Вход» / «Выход» and its own paper account C
 function stakanNote(s,id,exit){
@@ -636,7 +636,7 @@ function stakanCard(s){
       <div class="sc-k"><span>Сделки</span><b>${dealsShort(all)}</b>
       <span>В среднем</span><b>${all.trades?sgn(all.pnl/all.trades,2)+' USDT на сделку':'—'}</b>
       <span title="С 00:00 по времени компьютера">Сегодня</span><b>${sgn(today.pnl)} USDT · ${deals(today.trades)}</b>
-      <span>Открыто</span><b>${openLine(a,st)}</b>${a.since?`<span>Депозит</span><b>${n(a.start,0)} → ${n(a.deposit)} USDT <span style="white-space:nowrap">(${sgn((a.deposit/a.start-1)*100)} %)</span></b>`:''}</div></div>`);
+      <span>Открыто</span><b>${openLine(a,st)}</b>${a.since&&!a.fixed?`<span>Депозит</span><b>${n(a.start,0)} → ${n(a.deposit)} USDT <span style="white-space:nowrap">(${sgn((a.deposit/a.start-1)*100)} %)</span></b>`:''}</div></div>`);
 }
 // owner 10.11 14:32 PC «Возврат после съедания стены» (stakan_fade.py): its own item in «Вход» / «Выход» and its own paper account R
 function fadeNote(s,id,exit){
@@ -707,7 +707,7 @@ function emaCard(s){
       <div class="sc-k"><span>Сделки</span><b>${dealsShort(all)}</b>
       <span>В среднем</span><b>${all.trades?sgn(all.pnl/all.trades,2)+' USDT на сделку':'—'}</b>
       <span title="С 00:00 по времени компьютера">Сегодня</span><b>${sgn(today.pnl)} USDT · ${deals(today.trades)}</b>
-      <span>Открыто</span><b>${openLine(a,st)}</b>${a.since?`<span>Депозит</span><b>${n(a.start,0)} → ${n(a.deposit)} USDT <span style="white-space:nowrap">(${sgn((a.deposit/a.start-1)*100)} %)</span></b>`:''}</div></div>`);
+      <span>Открыто</span><b>${openLine(a,st)}</b>${a.since&&!a.fixed?`<span>Депозит</span><b>${n(a.start,0)} → ${n(a.deposit)} USDT <span style="white-space:nowrap">(${sgn((a.deposit/a.start-1)*100)} %)</span></b>`:''}</div></div>`);
 }
 // owner 5.11 «Лесенка Шпилек» (lesenka.py): its own item in «Вход» / «Выход» and its own paper account Y
 function ladderNote(s,id,exit){
@@ -741,7 +741,7 @@ function ladderCard(s){
       <div class="sc-k"><span>Сделки</span><b>${dealsShort(all)}</b>
       <span>В среднем</span><b>${all.trades?sgn(all.pnl/all.trades,2)+' USDT на сделку':'—'}</b>
       <span title="С 00:00 по времени компьютера">Сегодня</span><b>${sgn(today.pnl)} USDT · ${deals(today.trades)}</b>
-      <span>Открыто</span><b>${openLine(a,st)}</b>${a.since?`<span>Депозит</span><b>${n(a.start,0)} → ${n(a.deposit)} USDT <span style="white-space:nowrap">(${sgn((a.deposit/a.start-1)*100)} %)</span></b>`:''}</div></div>`);
+      <span>Открыто</span><b>${openLine(a,st)}</b>${a.since&&!a.fixed?`<span>Депозит</span><b>${n(a.start,0)} → ${n(a.deposit)} USDT <span style="white-space:nowrap">(${sgn((a.deposit/a.start-1)*100)} %)</span></b>`:''}</div></div>`);
 }
 function wickNote(s,id,exit){
   const el=$(id),set=s.settings||{},k=s.wick;el.hidden=!k;if(!k)return;
@@ -773,7 +773,7 @@ function scalpAccounts(s){
       <div class="sc-k"><span>Сделки</span><b>${PLAN(set)?dealsShort(all):dealsLine(all)}</b>
       <span>В среднем</span><b>${used?sgn(all.pnl/used*100)+' % от маржи':'—'}</b>
       <span title="С 00:00 по времени компьютера">Сегодня</span><b>${sgn(today.pnl)} USDT · ${deals(today.trades)}</b>
-      <span>Открыто</span><b>${openLine(a,st)}</b>${a.since?`<span title="Счёт начат заново по плану: старт ${n(a.start,0)} USDT, результат каждой сделки идёт в маржу следующей; сделки до старта остаются в истории, в итог не входят">Депозит</span><b>${n(a.start,0)} → ${n(a.deposit)} USDT <span style="white-space:nowrap">(${sgn((a.deposit/a.start-1)*100)} %)</span><small class="muted" style="display:block;font-weight:400">с ${time(a.since)}</small></b>`:''}</div></div>`;};
+      <span>Открыто</span><b>${openLine(a,st)}</b>${a.since&&!a.fixed?`<span title="Счёт начат заново по плану: старт ${n(a.start,0)} USDT, результат каждой сделки идёт в маржу следующей; сделки до старта остаются в истории, в итог не входят">Депозит</span><b>${n(a.start,0)} → ${n(a.deposit)} USDT <span style="white-space:nowrap">(${sgn((a.deposit/a.start-1)*100)} %)</span><small class="muted" style="display:block;font-weight:400">с ${time(a.since)}</small></b>`:''}</div></div>`;};
   const hasF=days.some(d=>A['F'+d]);
   // owner 30.10: one grey line per column: paper, the account size (margin × leverage, places) and how real relates to it;
   // the hint «нажмите окошко» moved to the titles of the trade tables below

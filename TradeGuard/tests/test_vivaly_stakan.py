@@ -48,8 +48,14 @@ def test_settings_account_and_real_choice():
     assert (s.stakan_k, s.stakan_min_usdt, s.stakan_hold_s) == (5.0, 500_000.0, 60)
     assert not s.stakan_empty_entry and not s.stakan_round_only and (s.stakan_eaten, s.stakan_eaten_s) == (0.3, 10)
     a = s.stakan_account()
-    assert (a.name, a.margin, a.leverage, a.max_positions) == ('C', 100.0, 10, 1)     # owner 8.11: 1 x 100 USDT, 10x
-    assert 'C' in Paper(Store(':memory:'), s).accounts
+    assert (a.name, a.margin, a.leverage, a.max_positions) == ('C', 100.0, 10, 10)    # owner 10.11 15:28 PC: 10 x 100 USDT, 10x
+    paper = Paper(Store(':memory:'), s)
+    assert 'C' in paper.accounts and paper.fixed('C') and paper.since('C') == s.stakan_since > 0   # fresh start, no reinvest
+    paper.reinvest_since = T0
+    paper.store.add_trade(dict(account='C', symbol=SYM, side='SHORT', entry=100, exit=101, qty=10, margin=100, leverage=10,
+                               pnl=-12.0, pnl_pct=-12.0, opened=T0 + 1, closed=T0 + 2, reason='STOP', fee=0.2))
+    assert paper.margin('C') == 100.0 and paper.since('V') == T0 and not paper.fixed('V')
+    assert Paper(Store(':memory:'), Settings(stakan_since=0)).since('C') is None
     assert 'C' not in Paper(Store(':memory:'), Settings(stakan=False)).accounts
     assert RealSettings(strategy='stakan').strategy == 'stakan'
 
