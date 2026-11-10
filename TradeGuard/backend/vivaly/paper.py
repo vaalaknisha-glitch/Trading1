@@ -169,8 +169,7 @@ class Paper:
         """Margin of the next trade of an account: the fixed one, or (owner 1.11, Settings.scalp_reinvest) the «Скальп 15»
         deposit plus every result of the account's trades closed since reinvest_since, at least 1 USDT."""
         a, s = self.accounts[account], self.settings
-        # owner 10.11 «Возврат после съедания стены» (R): every trade the same margin, whatever the earlier results
-        if not (s.scalp() and s.scalp_reinvest and self.reinvest_since) or account[:1] in ('A', 'B', 'K') or account == 'R':
+        if not (s.scalp() and s.scalp_reinvest and self.reinvest_since) or self.fixed(account):
             return a.margin
         return max(1.0, round(a.margin + self.store.summary(account, opened_since=self.reinvest_since)['pnl'], 4))
 
@@ -200,10 +199,19 @@ class Paper:
         held = sum(p.get('margin', 0) for p in self.positions[account].values())
         return round(min(dep * share / 100, dep - held), 4)
 
+    FIXED = ('R', 'C')   # owner 10.11: every trade the same margin, no deposit, no reinvest («Возврат…» R, «Лесенка по стакану» C)
+
+    def fixed(self, account):
+        """True for the accounts whose margin never changes: A/B/K of the old AI and the book rules R and C."""
+        return account[:1] in ('A', 'B', 'K') or account in self.FIXED
+
     def since(self, account):
         """Owner 1.11: the fresh start of a «Скальп 15» account under the plan (its statistics and reinvest count from
-        here; older trades stay in the base as history), None for the other accounts."""
-        if self.settings.scalp() and self.settings.scalp_reinvest and self.reinvest_since and account[:1] not in ('A', 'B', 'K'):
+        here; older trades stay in the base as history), None for the other accounts. Owner 10.11 15:28 PC: account C
+        starts fresh from Settings.stakan_since (the rule was rebuilt; the −106 USDT of the old rule is history)."""
+        if account == 'C':
+            return self.settings.stakan_since or None
+        if self.settings.scalp() and self.settings.scalp_reinvest and self.reinvest_since and not self.fixed(account):
             return self.reinvest_since
         return None
 

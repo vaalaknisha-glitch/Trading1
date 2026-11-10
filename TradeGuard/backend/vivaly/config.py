@@ -859,9 +859,12 @@ class Settings(BaseModel):
     stakan_cooldown_s: int = Field(600, ge=0)          # a pause per coin after a signal and after an exit
     stakan_hold_min: int = Field(30, ge=1)             # the timer
     stakan_in_auto: bool = False                       # owner 8.11: real takes it only when ticked
-    stakan_deposit: float = Field(100.0, gt=0)
+    # owner 10.11 15:28 PC: 10 trades x 100 USDT, 10x, every trade the same margin (no reinvest, no deposit shown); the
+    # account's summary starts fresh from stakan_since (older trades of the old rule stay in the base as history)
+    stakan_deposit: float = Field(1000.0, gt=0)
     stakan_leverage: int = Field(10, ge=1, le=20)
-    stakan_positions: int = Field(1, ge=1, le=10)
+    stakan_positions: int = Field(10, ge=1, le=10)
+    stakan_since: float = Field(1794317400.0, ge=0)   # 2026-11-10 15:30 PC: the fresh start of account C (0 = all history)
 
     def stakan_on(self) -> bool:
         return self.stakan and self.scalp()
