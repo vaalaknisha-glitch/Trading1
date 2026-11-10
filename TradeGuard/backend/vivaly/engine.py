@@ -14,7 +14,7 @@ from .config import HOME, ROOT, STOP_GRID_PCT, Settings, liquidation_distance
 from .feed import Feed
 from .paper import Paper, Store
 from .real import Real
-from . import cascade, cascade_wide, contra, ema_short, features, funding_short, krupnye, urovni, labels, ladder, lesenka, limits, procs, rowpool, scalp, scalp_year, spot, spotopen, stakan, train, universe, wick
+from . import cascade, cascade_wide, contra, ema_short, features, funding_short, krupnye, urovni, labels, ladder, lesenka, limits, procs, rowpool, scalp, scalp_year, spot, spotopen, stakan, stakan_fade, train, universe, wick
 
 # owner 29.10: while this file exists the bot starts no training and opens no new trades (saves the PC while the entry /
 # exit AI are reworked); exits of open positions and data recording go on. Resume-Vivaly.bat deletes it.
@@ -123,7 +123,8 @@ def real_rules(eng):
                             ('urovni_st_dv', getattr(eng, 'urovni_st_dv', None) is not None),   # owner 8.11 «X+»
                             ('urovni_wz', getattr(eng, 'urovni_wz', None) is not None),   # owner 8.11 «V широкие зоны»
                             ('urovni_sr', getattr(eng, 'urovni_sr', None) is not None),   # owner 8.11 «после роста»
-                            ('stakan', getattr(eng, 'stakan', None) is not None)) if on]   # owner 8.11 «Лесенка по стакану»
+                            ('stakan', getattr(eng, 'stakan', None) is not None),   # owner 8.11 «Лесенка по стакану»
+                            ('stakan_fade', getattr(eng, 'fade', None) is not None)) if on]   # owner 10.11 «Возврат после съедания стены»
     return out
 
 
@@ -178,6 +179,8 @@ def real_follows(eng, name):
             return False
         if name == 'stakan' and not getattr(eng.settings, 'stakan_in_auto', False):   # owner 8.11 «Лесенка по стакану»: ticked
             return False
+        if name == 'stakan_fade' and not getattr(eng.settings, 'fade_in_auto', False):   # owner 10.11 «Возврат…»: ticked only
+            return False
         return name in real_rules(eng)
     return st == name
 
@@ -197,6 +200,7 @@ class Engine:
     urovni_wz = None      # owner 8.11 15:11 PC «V широкие зоны» = «Уровни v5т», zone > 2.67 % (urovni.WideFilter, paper P)
     urovni_sr = None      # owner 8.11 15:11 PC «Шорт от уровня после роста» = V shorts after a 7-day rise (urovni.RostFilter, J)
     stakan = None         # owner 8.11 22:50 PC «Лесенка по стакану» = the per-second deep book alone (stakan.py, paper C)
+    fade = None           # owner 10.11 14:32 PC «Возврат после съедания стены» (stakan_fade.py, paper R)
     spot = None           # owner 5.11 «Шпильки + фильтр»: live spot trades (spot.py)
 
     def __init__(self):
@@ -304,6 +308,9 @@ class Engine:
         # entry under a dense band that holds / into the emptied book, stop behind the band, takes by the ladder of the
         # other colour's bands; paper C (1 x 100 USDT, 10x), real on its tick
         self.stakan = stakan.Live(self.store, self.settings) if self.settings.stakan_on() else None
+        # owner 10.11 14:32 PC «Возврат после съедания стены» (stakan_fade.py): the same rows; a wall >= 1M eaten by market
+        # orders -> a trade against the break, stop 1.5 %, timer 15 min; paper R (5 x 100 USDT, 10x, no reinvest), real on its tick
+        self.fade = stakan_fade.Live(self.store, self.settings) if self.settings.fade_on() else None
         if self.majors is not None:
             self.majors.floors = self.feed.floors
         # owner 4.11 00:43 PC: «Каскадный лонг» (cascade.py): LONG at market on a dump at the storm start during a crash
@@ -2224,10 +2231,12 @@ class Engine:
                     Rows, local_addr=('127.0.0.1', self.settings.stakan_port))
             except OSError as exc:
                 self.errors['stakan'] = f'порт {self.settings.stakan_port}: {type(exc).__name__}: {str(exc)[:100]}'
-                self.stakan.listening = False
+                if self.stakan is not None:
+                    self.stakan.listening = False
                 await asyncio.sleep(60)
                 continue
-            self.stakan.listening = True
+            if self.stakan is not None:
+                self.stakan.listening = True
             try:
                 await asyncio.Event().wait()
             finally:
@@ -2240,7 +2249,10 @@ class Engine:
             return
         sym, row = got
         now = self.feed.now()
+        self.on_fade_row(sym, row, now)
         st = self.stakan
+        if st is None:
+            return
         # the open trades first (paper C and the real ones of this rule), whatever the list of coins does now
         for account, p in [(stakan.ACCOUNT, self.paper.positions.get(stakan.ACCOUNT, {}).get(sym)),
                            ('REAL', self.real.state['positions'].get(sym))]:
@@ -2278,6 +2290,66 @@ class Engine:
         sig = st.on_row(sym, row, now)
         if sig and not open_now:
             asyncio.get_running_loop().create_task(self.enter_stakan(sig, now))
+
+    def on_fade_row(self, sym, row, now):
+        """Owner 10.11 14:32 PC «Возврат после съедания стены» (stakan_fade.py) on the same row: the pause after an exit,
+        then the event -> an entry against the break. Its trades are run by the stop and the timer alone (exit loop)."""
+        fd = self.fade
+        if fd is None:
+            return
+        try:
+            open_now = sym in self.paper.positions.get(stakan_fade.ACCOUNT, {})
+            if fd.was_open.get(sym) and not open_now:
+                fd.closed(sym, now)
+            fd.was_open[sym] = open_now
+            sig = fd.on_row(sym, row, now)
+            if sig and (not self.universe or sym in self.universe) and not open_now:
+                asyncio.get_running_loop().create_task(self.enter_fade(sig, now))
+        except Exception as exc:
+            self.errors['stakan_fade'] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
+
+    async def enter_fade(self, g, now):
+        """A signal of «Возврат после съедания стены»: at market on paper R (and on Binance when ticked and real is on),
+        stop fade_stop_pct before the liquidation, no take, timer fade_hold_min."""
+        s, sym, fd, side = self.settings, g['symbol'], self.fade, g['side']
+        what = f"{side.lower()} против пробоя: {'красную' if side == 'SHORT' else 'зелёную'} стену {g['wall_size'] / 1e6:.2f} млн съели"
+        if PAUSE.exists():
+            fd.note(sym, f'{what}: пауза владельца (pause.flag), без входа', price=g['price'])
+            fd.save()
+            return
+        try:
+            q = self.feed.quotes.get(sym) if getattr(self, 'feed', None) is not None else None
+            if not q or not 0 < q['bid'] <= q['ask'] or now - q['t'] > 30:
+                fd.note(sym, f'{what}: нет котировки', price=g['price'])
+                fd.save()
+                return
+            bid, ask = q['bid'], q['ask']
+            stop = s.fade_stop(s.fade_leverage)
+            dec = dict(target=scalp.TARGET, strategy=stakan_fade.STRATEGY, market=True, t=now, model=None, version='правило',
+                       recipe='stakan_fade', expected_pct=None, stop_pct=stop, stop_cap_liq=True, no_take=True,
+                       hold_min=s.fade_hold_min, wall=g['wall'], wall_price=g['wall_price'], wall_size=g['wall_size'],
+                       stood_s=g['stood_s'], flow_ratio=g['flow_ratio'], signal_price=g['price'])
+            p = self.paper.open(stakan_fade.ACCOUNT, sym, side, bid, ask, stop, now, dict(dec))
+            if p:
+                p['be_trigger'] = 0.0 if side == 'SHORT' else float('inf')     # no break-even jump: stop and timer only
+                self.paper.save()
+                fd.count('paper', now)
+            why = 'вход по рынку' if p else {'already open': 'сделка уже открыта', 'max positions': 'нет свободного места',
+                                             'coin pause after a close': 'пауза монеты',
+                                             'stop beyond liquidation': 'стоп дальше ликвидации'}.get(
+                self.paper.can_open(stakan_fade.ACCOUNT, sym, stop, now) or '', 'нет свободного депозита')
+            if self.real.armed and real_follows(self, stakan_fade.STRATEGY) and self.real.free_slots() > 0:
+                try:
+                    if await self.real.enter(sym, side, stop, dict(dec)):
+                        why += ' + реал'
+                except Exception as exc:
+                    self.real.error(exc)
+            fd.note(sym, f'{what}, стоп {stop:.2f} %, {s.fade_hold_min} мин: {why}', price=bid if side == 'SHORT' else ask)
+            fd.save()
+        except Exception as exc:
+            self.errors['stakan_fade'] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
+            fd.note(sym, 'ошибка')
+            fd.save()
 
     async def real_close_safe(self, sym, reason):
         try:
@@ -2659,7 +2731,7 @@ class Engine:
                 # the stop and the 720-minute timer it was opened with (paper D is dropped at the start)
                 ruled = d0.get('strategy') in ('pump', 'knife', 'wick', 'storm', 'cascade', 'premium', 'ladder', 'spotopen', 'majors', 'fundshort', 'urovni',
                                              'urovni_st', 'emashort', 'urovni_dv', 'urovni_st_dv', 'urovni_wz', 'urovni_sr',
-                                             'stakan')
+                                             'stakan', 'stakan_fade')
                 spike = self.spike_close(p, age, mid, base, d) if not ruled else False
                 deep = self.min5_rule(account, p, q, age) if not ruled else None
                 limit = ({'pump': 480, 'storm': 480,
@@ -2675,6 +2747,7 @@ class Engine:
                           'urovni_wz': self.settings.urovni_hold_min,       # owner 8.11 «V широкие зоны»
                           'urovni_sr': self.settings.urovni_hold_min,       # owner 8.11 «после роста»
                           'stakan': self.settings.stakan_hold_min,          # owner 8.11 «Лесенка по стакану»
+                          'stakan_fade': self.settings.fade_hold_min,       # owner 10.11 «Возврат после съедания стены»
                           'emashort': self.settings.ema_hold_min}.get(d0.get('strategy'), 240)
                          if ruled else self.settings.scalp_time_limit_min)
                 if ruled and d0.get('hold_min'):         # owner 4.11: the timer the trade was opened with
@@ -3059,7 +3132,7 @@ class Engine:
             tasks.append(self.fundshort_loop())
         if self.wide is not None:
             tasks.append(self.wide.loop())
-        if self.stakan is not None:
+        if self.stakan is not None or self.fade is not None:      # owner 10.11: the deep book rows feed both rules
             tasks.append(self.stakan_loop())
         await asyncio.gather(*tasks)
 
@@ -3110,6 +3183,7 @@ class Engine:
                     urovni_sr=self.urovni_sr.status() if self.urovni_sr is not None else None,
                     emashort=self.emashort.status() if self.emashort is not None else None,
                     stakan=self.stakan.status() if self.stakan is not None else None,
+                    stakan_fade=self.fade.status() if self.fade is not None else None,
                     cascade=dict(self.cascade.status(), wide=self.wide.status() if self.wide is not None else None)
                     if self.cascade is not None else None,
                     accounts=accounts,

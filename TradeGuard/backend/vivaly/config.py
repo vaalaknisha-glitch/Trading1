@@ -870,6 +870,40 @@ class Settings(BaseModel):
         return Account(name='C', margin=self.stakan_deposit / self.stakan_positions, leverage=self.stakan_leverage,
                        max_positions=self.stakan_positions)
 
+    # Owner 10.11 14:32 PC «Возврат после съедания стены» (stakan_fade.py): the same per-second deep book. A wall (a 0.1 %
+    # band >= fade_k x the average band of its side and >= fade_min_usdt, within fade_near_pct of the price, stood
+    # fade_hold_s) is eaten by market orders (below fade_drop of its biggest size for fade_confirm_s running, the flow into
+    # it over 10 s >= fade_flow x the wall, the price reached the band) -> a trade AGAINST the break at market (red wall
+    # eaten -> SHORT, green -> LONG), stop fade_stop_pct (not beyond the liquidation), no take, timer fade_hold_min.
+    # 7 days of recordings (stakan_sobytiya_2026-11-10): 50 events, +0.28 % a trade at 15 min, 76 % came back; a wall
+    # pulled without fills (185) gave nothing, so only eaten walls count. Paper R: fade_positions x fade_deposit, the margin
+    # fixed (no reinvest). Real only when ticked.
+    fade: bool = True
+    fade_k: float = Field(5.0, gt=1)
+    fade_min_usdt: float = Field(1000000.0, gt=0)
+    fade_near_pct: float = Field(0.5, gt=0)
+    fade_hold_s: int = Field(60, ge=1)
+    fade_drop: float = Field(0.3, gt=0, lt=1)
+    fade_confirm_s: int = Field(3, ge=1)
+    fade_flow: float = Field(0.7, gt=0)
+    fade_stop_pct: float = Field(1.5, gt=0)
+    fade_hold_min: int = Field(15, ge=1)
+    fade_cooldown_s: int = Field(600, ge=0)
+    fade_in_auto: bool = False
+    fade_deposit: float = Field(100.0, gt=0)           # per trade, every time the same (no reinvest)
+    fade_leverage: int = Field(10, ge=1, le=20)
+    fade_positions: int = Field(5, ge=1, le=10)
+
+    def fade_on(self) -> bool:
+        return self.fade and self.scalp()
+
+    def fade_account(self) -> Account:
+        return Account(name='R', margin=self.fade_deposit, leverage=self.fade_leverage, max_positions=self.fade_positions)
+
+    def fade_stop(self, leverage: float, maintenance: float | None = None) -> float:
+        """The stop of «Возврат после съедания стены»: fade_stop_pct, never beyond the liquidation."""
+        return round(min(self.fade_stop_pct, self.ladder_stop_pct(leverage, maintenance)), 4)
+
     def contra(self) -> bool:
         return self.entry_mode == 'contra'
 

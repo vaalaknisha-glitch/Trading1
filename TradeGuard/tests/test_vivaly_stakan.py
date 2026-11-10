@@ -276,7 +276,7 @@ def make_engine(s, paper, st, quotes, armed=False, strategy='stakan', entered=No
                            error=lambda exc: None, save=lambda: None)
     return SimpleNamespace(settings=s, paper=paper, stakan=st, emashort=None, wick=None, ladder=None, cascade=None,
                            majors=None, spotopen=None, fundshort=None, urovni=None, urovni_st=None, real=real, errors={},
-                           model=None, universe=[SYM], store=paper.store,
+                           model=None, universe=[SYM], store=paper.store, fade=None, on_fade_row=lambda sym, r, t: None,
                            feed=SimpleNamespace(quotes=quotes, now=lambda: quotes[SYM]['t']), rings={})
 
 

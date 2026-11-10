@@ -133,6 +133,9 @@ class Paper:
         if settings.stakan_on():                               # owner 8.11 22:50 PC «Лесенка по стакану»: paper account C
             a = settings.stakan_account()
             self.accounts[a.name] = a
+        if settings.fade_on():                                 # owner 10.11 «Возврат после съедания стены»: paper account R
+            a = settings.fade_account()
+            self.accounts[a.name] = a
         if settings.contra():                                  # owner 1.11: paper accounts K and K2 of «Контр-пробой»
             self.accounts = {a.name: a for a in settings.contra_accounts()}
         self.positions = store.get('positions', {name: {} for name in self.accounts})
@@ -166,7 +169,8 @@ class Paper:
         """Margin of the next trade of an account: the fixed one, or (owner 1.11, Settings.scalp_reinvest) the «Скальп 15»
         deposit plus every result of the account's trades closed since reinvest_since, at least 1 USDT."""
         a, s = self.accounts[account], self.settings
-        if not (s.scalp() and s.scalp_reinvest and self.reinvest_since) or account[:1] in ('A', 'B', 'K'):
+        # owner 10.11 «Возврат после съедания стены» (R): every trade the same margin, whatever the earlier results
+        if not (s.scalp() and s.scalp_reinvest and self.reinvest_since) or account[:1] in ('A', 'B', 'K') or account == 'R':
             return a.margin
         return max(1.0, round(a.margin + self.store.summary(account, opened_since=self.reinvest_since)['pnl'], 4))
 
