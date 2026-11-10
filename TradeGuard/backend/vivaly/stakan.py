@@ -30,7 +30,7 @@ Paper 09-10.11 (razbory_strategij/lesenka_stakan/razbor_schet_C_2026-11-10.md): 
 a flat book, so «empty» held both ways and the entries went straight into the opposite walls), 301 of them a DOT / ONDO
 loop (the cooldown check sat after the empty branch), the wall entries died by WALL_EATEN in ~30 s (flickering walls).
 Owner 10.11 06:15 PC, five fixes: (a) stakan_empty_entry off, (b) the cooldown after an exit too, for every entry,
-(c) a wall = stakan_k (5) x the AVERAGE band and >= stakan_min_usdt (500K), stood stakan_hold_s (60 s), optionally only
+(c) a wall = stakan_k (5) x the AVERAGE band and >= stakan_min_usdt (500K), stood stakan_hold_s (900 s = 15 min, owner 10.11: young walls get eaten at once), optionally only
 at a round price (stakan_round_only), (d) WALL_EATEN only below stakan_eaten (0.3) for stakan_eaten_s (10 s) running,
 (e) checked on the recording first."""
 from __future__ import annotations
