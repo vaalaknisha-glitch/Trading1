@@ -163,7 +163,7 @@ def test_paper_close_all_at_market(paper):
 
 def test_paper_breakeven_is_zero_after_costs(paper):
     p = paper.open('A', 'YUSDT', 'LONG', 100, 100, 1.0, 0, {})
-    d = paper.settings.be_delay_s                  # owner 10.11 (#327): the break-even waits be_delay_s after the entry
+    d = paper.settings.be_delay_s                  # 0 since 11.11 (break-even at once); > 0 would hold it back
     paper.tick('YUSDT', p['be_trigger'] + 0.01, p['be_trigger'] + 0.02, d + 10)
     assert paper.positions['A']['YUSDT']['be_on']
     t = paper.tick('YUSDT', p['be_stop'] - 1e-9, p['be_stop'], d + 20)[0]

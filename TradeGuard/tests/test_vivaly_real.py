@@ -1083,14 +1083,14 @@ def test_wick_at_10x_caps_the_20_pct_stop_before_liquidation(setup):
 
 
 def test_breakeven_waits_be_delay_s_after_the_entry(tmp_path, monkeypatch):
-    """Owner 10.11 21:12 PC (recheck of the one exit on 42 own trades): no break-even in the first be_delay_s (300 s) — the entry
-    wiggle knocked AKE / HOT out at +0.02 before the +5…+9 % move. After the delay the usual jump."""
+    """be_delay_s > 0 holds the break-even back (owner 10.11 21:12 PC: the entry wiggle knocked AKE / HOT out at +0.02); the
+    default is 0 since 11.11 01:08 PC (owner: break-even at once, the deposit first) — the flow exit keeps flow_exit_delay_s."""
     fake = Fake()
     monkeypatch.setattr(real_mod, 'Client', lambda key, secret: fake)
     monkeypatch.setattr(real_mod.keystore, 'saved', lambda: False)
     monkeypatch.setattr(real_mod.keystore, 'available', lambda: False)
-    r = real_mod.Real(Settings(), path=tmp_path / 'real.sqlite')
-    assert r.settings.be_delay_s == 300
+    assert Settings().be_delay_s == 0 and Settings().flow_exit_delay_s == 300
+    r = real_mod.Real(Settings(be_delay_s=300), path=tmp_path / 'real.sqlite')
 
     async def go():
         await r.connect('k', 's')

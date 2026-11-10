@@ -65,7 +65,14 @@ class Settings(BaseModel):
     # minute 1, then +9.75 %; HOT funding short: FLOW_SLOW +1.9 at minute 1, +5.4 at minute 5). The same trades with the one
     # exit armed not before this many seconds: -0.01 -> +0.65 %/trade (2 min +0.60, 10 min +0.42), 74-81 % without a loss.
     # Applies to break-even (paper and real) and to the flow exit of every strategy; the strategy's own stop runs from the start.
-    be_delay_s: int = Field(300, ge=0)
+    # Owner 11.11 01:08 PC (real INITUSDT: -3.9 % in the first minute, the bot would have held to the timer): the break-even
+    # goes up AT ONCE, from the first second — «сохранить депозит» comes first, a lost profit is accepted. 42 own trades
+    # 04-10.11: break-even at once + flow exit from the 5th minute +0.05 %/trade, 81 % without a loss (both from the 5th
+    # minute: +0.65 % but 74 %). The flow exit keeps its own delay below. 0 = at once.
+    be_delay_s: int = Field(0, ge=0)
+    # the FLOW_SLOW close of every strategy (book rules and the one exit) not before this many seconds after the entry: the
+    # burst of the first minute would be the peak and the exit would fire at minute 1 (HOT +1.9 instead of +5.4)
+    flow_exit_delay_s: int = Field(300, ge=0)
     # owner 10.11 19:44 PC: ONE exit for every open trade of every strategy (paper and real) on a coin the book feed
     # covers: break-even by be_price_pct, then the stop follows the nearest dense band of our side (stood book_exit_hold_s,
     # within stakan_empty_pct of the price, only tighter), and once at break-even the trade closes when the market flow
