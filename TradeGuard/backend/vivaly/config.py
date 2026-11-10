@@ -55,6 +55,11 @@ class Settings(BaseModel):
     # 0 = no floor. Training reports the 48 h test also with STOP_FLOOR_CHECK floors, so the number can be revised.
     stop_floor_atr15: float = Field(2.0, ge=0)
     be_at_r: float = 1.0                  # break-even after +1R (R = distance to the AI stop)
+    # Owner 10.11 17:43 PC: break-even for EVERY trade, paper and real alike (rules and AI): once the price is
+    # be_price_pct % in our favour the stop moves to the entry + the round trip (0 = the old rule alone: +1R, which
+    # «Скальп 15» never reaches). Per-second replay 04-10.11: R +0.22 -> +0.12 %/trade, trades not in minus 65 -> 76 %;
+    # C 25 -> 40 %. The owner wants the share of trades without a loss, not the mean.
+    be_price_pct: float = Field(0.3, ge=0)
     # Owner 27.10: paper has no loss pause; after ANY closed paper trade (stop, break-even, exit AI, manual) the coin is
     # not entered again in that account for this long (paper 26-27.10: 30 of 283 exit AI closes were reopened on the
     # same coin within 90 s, paying the round trip again). The training portfolio uses the same pause. Real keeps its
@@ -843,6 +848,9 @@ class Settings(BaseModel):
     # after 10 s running, an option «only round prices».
     stakan_k: float = Field(5.0, gt=1)                 # dense band = k x the average band of its side (owner: 5-10 x)
     stakan_min_usdt: float = Field(500000.0, gt=0)     # and at least this many USDT in the 0.1 % band
+    # owner 10.11 17:43 PC: after break-even, buys/sells in our direction over 60 s below stakan_slow_exit of their
+    # peak since the entry while the price is still >= be_price_pct in our favour -> out at market (FLOW_SLOW); 0 = off
+    stakan_slow_exit: float = Field(0.5, ge=0, lt=1)
     stakan_hold_s: int = Field(900, ge=1)              # the band must have stood this long (owner 10.11 15:54 PC: only OLD walls, 15 min)
     stakan_empty_entry: bool = False                   # «пустой стакан» entries (owner 10.11: off, never asked for)
     stakan_round_only: bool = False                    # only walls holding a round price (2 significant digits or a half)
@@ -895,6 +903,10 @@ class Settings(BaseModel):
     # owner 10.11 15:27 PC: only walls that stood <= fade_max_stood_min minutes (0 = any). Replay 04-10.11: walls <= 15 min
     # 37 trades +0.32 %, 73 % wins; older walls 9 trades -0.20 % (an old wall is real support: its break goes on)
     fade_max_stood_min: int = Field(15, ge=0)
+    # owner 10.11 17:43 PC «стакан разъедают быстро, потом замедляется — выходим»: after break-even, the flow in our
+    # direction over 60 s below fade_slow_exit of its peak since the entry, price still >= be_price_pct in plus -> out
+    # (FLOW_SLOW). Replay: with BE +0.3 alone +0.12 %/trade (median +0.02), with this exit +0.06 (median +0.17). 0 = off
+    fade_slow_exit: float = Field(0.5, ge=0, lt=1)
     fade_in_auto: bool = False
     fade_deposit: float = Field(100.0, gt=0)           # per trade, every time the same (no reinvest)
     fade_leverage: int = Field(10, ge=1, le=20)
@@ -953,6 +965,11 @@ class Settings(BaseModel):
             out += [Account(name=f'B{d}', margin=round(self.scalp_book_deposit * self.scalp_deposit_share, 4),
                             leverage=self.scalp_leverage, max_positions=self.scalp_positions) for d in self.scalp_book_days]
         return out
+
+    def be_dist(self, dist: float) -> float:
+        """Distance of the break-even trigger (price fraction): be_price_pct (owner 10.11) or the old +1R, the nearer."""
+        r = dist * self.be_r()
+        return min(r, self.be_price_pct / 100) if self.be_price_pct > 0 else r
 
     def be_r(self) -> float:
         """Break-even trigger in R; «Скальп 15» has none (far away = never reached)."""

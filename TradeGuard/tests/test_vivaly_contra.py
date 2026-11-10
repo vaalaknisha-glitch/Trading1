@@ -241,7 +241,7 @@ def test_paper_has_one_account_k_and_drops_the_ai_books(tmp_path):
     a = p.accounts['K']
     assert (a.margin, a.leverage, a.max_positions) == (50.0, 5.0, 10)
     pos = p.open('K', 'XUSDT', 'LONG', 100.0, 100.0, 5.0, NOW, dict(target='contra', t=NOW))
-    assert np.isclose(pos['stop_pct'], 5.0) and pos['be_trigger'] > 100 * 10      # no break-even with the rule
+    assert np.isclose(pos['stop_pct'], 5.0) and np.isclose(pos['be_trigger'], pos['entry'] * 1.003)   # owner 10.11: break-even at +0.3 % for every trade
     assert store.db.execute("SELECT count(*) FROM events WHERE kind='PAPER_DROPPED'").fetchone()[0] == 1
 
 

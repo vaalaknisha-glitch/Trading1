@@ -280,10 +280,13 @@ def make_engine(s, paper, st, quotes, armed=False, strategy='stakan', entered=No
     real = SimpleNamespace(armed=armed, limits=RealSettings(strategy=strategy, strategies=strategies or []),
                            free_slots=lambda: 1, state=dict(positions={}, intents={}), enter=enter,
                            error=lambda exc: None, save=lambda: None)
-    return SimpleNamespace(settings=s, paper=paper, stakan=st, emashort=None, wick=None, ladder=None, cascade=None,
-                           majors=None, spotopen=None, fundshort=None, urovni=None, urovni_st=None, real=real, errors={},
-                           model=None, universe=[SYM], store=paper.store, fade=None, on_fade_row=lambda sym, r, t: None,
-                           feed=SimpleNamespace(quotes=quotes, now=lambda: quotes[SYM]['t']), rings={})
+    eng = SimpleNamespace(settings=s, paper=paper, stakan=st, emashort=None, wick=None, ladder=None, cascade=None,
+                          majors=None, spotopen=None, fundshort=None, urovni=None, urovni_st=None, real=real, errors={},
+                          model=None, universe=[SYM], store=paper.store, fade=None, on_fade_row=lambda sym, r, t: None,
+                          feed=SimpleNamespace(quotes=quotes, now=lambda: quotes[SYM]['t']), rings={},
+                          BOOK_CLOSE_RU=Engine.BOOK_CLOSE_RU)
+    eng.book_close = lambda *a: Engine.book_close(eng, *a)
+    return eng
 
 
 def opened(armed=False, strategy='stakan', strategies=None):
@@ -303,7 +306,8 @@ def opened(armed=False, strategy='stakan', strategies=None):
 def test_paper_c_short_at_market_stop_behind_the_band_no_take_and_timer():
     s, eng, paper, now, entered = opened()
     p = paper.positions['C'][SYM]
-    assert p['side'] == 'SHORT' and p['stop_pct'] == 0.3 and p['be_trigger'] == 0 and p['margin'] == 100.0 and p['leverage'] == 10
+    assert p['side'] == 'SHORT' and p['stop_pct'] == 0.3 and p['margin'] == 100.0 and p['leverage'] == 10
+    assert abs(p['be_trigger'] / p['entry'] - (1 - 0.003)) < 1e-9       # owner 10.11 17:43: break-even at +0.3 %
     d = p['decision']
     assert d['strategy'] == 'stakan' and d['no_take'] and d['hold_min'] == 30 and d['kind'] == 'wall' and d['market']
     assert p.get('take_pct') is None and not p.get('ladder')      # no resting take: the ladder of bands closes at market

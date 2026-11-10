@@ -2262,18 +2262,7 @@ class Engine:
             if not act:
                 continue
             if act.get('close'):
-                if account == 'REAL':
-                    asyncio.get_running_loop().create_task(self.real_close_safe(sym, act['close']))
-                else:
-                    q = self.feed.quotes.get(sym)
-                    fresh = q and 0 < q['bid'] <= q['ask'] and now - q['t'] <= 10
-                    price = (q['bid'] if p['side'] == 'LONG' else q['ask']) if fresh else float(row['mid'])
-                    trade = self.paper.close(account, sym, price, act['close'], now)
-                    self.store.event('CLOSE', trade)
-                    st.count(act['close'].lower(), now)
-                    st.note(sym, {'WALL_EATEN': 'стенку съели — выход', 'TAKE_LADDER': 'откат к пробитой полосе — тейк'}.get(
-                        act['close'], act['close']), price=price)
-                    st.save()
+                self.book_close(st, account, sym, p, act['close'], row, now)
             elif act.get('stop') is not None:
                 if account == 'REAL':
                     asyncio.get_running_loop().create_task(self.real_trail_safe(sym, float(act['stop'])))
@@ -2291,6 +2280,23 @@ class Engine:
         if sig and not open_now:
             asyncio.get_running_loop().create_task(self.enter_stakan(sig, now))
 
+    BOOK_CLOSE_RU = {'WALL_EATEN': 'стенку съели — выход', 'TAKE_LADDER': 'откат к пробитой полосе — тейк',
+                     'FLOW_SLOW': 'стакан перестали разъедать — выход в плюс (безубыток уже стоял)'}
+
+    def book_close(self, live, account, sym, p, reason, row, now):
+        """A book rule closes its trade: real through the exchange, paper at the fresh quote of our side (else the mid)."""
+        if account == 'REAL':
+            asyncio.get_running_loop().create_task(self.real_close_safe(sym, reason))
+            return
+        q = self.feed.quotes.get(sym)
+        fresh = q and 0 < q['bid'] <= q['ask'] and now - q['t'] <= 10
+        price = (q['bid'] if p['side'] == 'LONG' else q['ask']) if fresh else float(row['mid'])
+        trade = self.paper.close(account, sym, price, reason, now)
+        self.store.event('CLOSE', trade)
+        live.count(reason.lower(), now)
+        live.note(sym, self.BOOK_CLOSE_RU.get(reason, reason), price=price)
+        live.save()
+
     def on_fade_row(self, sym, row, now):
         """Owner 10.11 14:32 PC «Возврат после съедания стены» (stakan_fade.py) on the same row: the pause after an exit,
         then the event -> an entry against the break. Its trades are run by the stop and the timer alone (exit loop)."""
@@ -2302,6 +2308,13 @@ class Engine:
             if fd.was_open.get(sym) and not open_now:
                 fd.closed(sym, now)
             fd.was_open[sym] = open_now
+            for account, p in [(stakan_fade.ACCOUNT, self.paper.positions.get(stakan_fade.ACCOUNT, {}).get(sym)),
+                               ('REAL', self.real.state['positions'].get(sym))]:
+                if not p or p.get('closing') or p.get('pending') or (p.get('decision') or {}).get('strategy') != stakan_fade.STRATEGY:
+                    continue
+                act = fd.manage(sym, p, row, now)          # owner 10.11 17:43 PC: the flow slowed after break-even -> out
+                if act and act.get('close'):
+                    self.book_close(fd, account, sym, p, act['close'], row, now)
             sig = fd.on_row(sym, row, now)
             if sig and (not self.universe or sym in self.universe) and not open_now:
                 asyncio.get_running_loop().create_task(self.enter_fade(sig, now))
@@ -2330,8 +2343,7 @@ class Engine:
                        hold_min=s.fade_hold_min, wall=g['wall'], wall_price=g['wall_price'], wall_size=g['wall_size'],
                        stood_s=g['stood_s'], flow_ratio=g['flow_ratio'], signal_price=g['price'])
             p = self.paper.open(stakan_fade.ACCOUNT, sym, side, bid, ask, stop, now, dict(dec))
-            if p:
-                p['be_trigger'] = 0.0 if side == 'SHORT' else float('inf')     # no break-even jump: stop and timer only
+            if p:                           # break-even at +be_price_pct like every trade (owner 10.11 17:43 PC)
                 self.paper.save()
                 fd.count('paper', now)
             why = 'вход по рынку' if p else {'already open': 'сделка уже открыта', 'max positions': 'нет свободного места',
@@ -2387,9 +2399,7 @@ class Engine:
                        kind=g['kind'], lean=g['lean'], lean_size=g['lean_size'], signal_price=g['price'],
                        stop_price=round(g['stop'], 10))
             p = self.paper.open(stakan.ACCOUNT, sym, side, bid, ask, stop, now, dict(dec))
-            if p:
-                # the rule moves the stop itself (behind the bands): paper's own break-even jump is put out of reach
-                p['be_trigger'] = 0.0 if side == 'SHORT' else float('inf')
+            if p:                           # the rule moves the stop behind the bands; break-even at +be_price_pct (owner 10.11)
                 self.paper.save()
                 st.count('paper', now)
             why = 'вход по рынку' if p else {'already open': 'сделка уже открыта', 'max positions': 'нет свободного места',
