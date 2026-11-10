@@ -16,6 +16,7 @@ from backend.vivaly.real import RealSettings
 
 SYM = 'ABCUSDT'
 T0 = 1_762_600_000.0
+LOOSE = dict(stakan_k=3.0, stakan_min_usdt=50_000.0, stakan_hold_s=5, stakan_eaten=0.5, stakan_eaten_s=3)   # the mechanics
 
 
 def row(t, mid, bids=(), asks=(), buy=0.0, sell=0.0):
@@ -41,7 +42,11 @@ def background(mid, n=10, size=10_000.0):
 
 def test_settings_account_and_real_choice():
     s = Settings()
-    assert s.stakan_on() and not s.stakan_in_auto and s.stakan_k == 3.0 and s.stakan_stop_max_pct == 2.0
+    assert s.stakan_on() and not s.stakan_in_auto and s.stakan_stop_max_pct == 2.0
+    # owner 10.11 06:15 PC after the paper review: big walls only (5 x the average band, >= 500K, stood 60 s), no empty-book
+    # entries, «eaten» only after 10 s under 30 %, round-price option off
+    assert (s.stakan_k, s.stakan_min_usdt, s.stakan_hold_s) == (5.0, 500_000.0, 60)
+    assert not s.stakan_empty_entry and not s.stakan_round_only and (s.stakan_eaten, s.stakan_eaten_s) == (0.3, 10)
     a = s.stakan_account()
     assert (a.name, a.margin, a.leverage, a.max_positions) == ('C', 100.0, 10, 1)     # owner 8.11: 1 x 100 USDT, 10x
     assert 'C' in Paper(Store(':memory:'), s).accounts
@@ -70,7 +75,7 @@ def warm(live, mid=100.0, n=60, t0=T0):
 
 
 def test_short_under_a_red_wall_that_holds_with_an_empty_book_below():
-    s = Settings()
+    s = Settings(**LOOSE)
     live = stakan.Live(Store(':memory:'), s)
     t = warm(live)
     mid = 100.0
@@ -90,7 +95,7 @@ def test_short_under_a_red_wall_that_holds_with_an_empty_book_below():
 
 
 def test_no_short_when_a_green_wall_sits_below_or_the_buying_goes_on():
-    s = Settings()
+    s = Settings(**LOOSE)
     live = stakan.Live(Store(':memory:'), s)
     t = warm(live)
     mid = 100.0
@@ -108,7 +113,7 @@ def test_no_short_when_a_green_wall_sits_below_or_the_buying_goes_on():
 
 
 def test_long_over_a_green_band_and_the_stop_cap():
-    s = Settings()
+    s = Settings(**LOOSE)
     live = stakan.Live(Store(':memory:'), s)
     t = warm(live)
     mid = 100.0
@@ -121,7 +126,7 @@ def test_long_over_a_green_band_and_the_stop_cap():
             break
     assert sig and sig['side'] == 'LONG' and sig['stop'] < mid * 0.999 and sig['stop_pct'] < 0.4
     # a stop further than stakan_stop_max_pct -> no trade (counted as skip_stop)
-    s2 = Settings(stakan_stop_max_pct=0.1)
+    s2 = Settings(stakan_stop_max_pct=0.1, **LOOSE)
     live = stakan.Live(Store(':memory:'), s2)
     t = warm(live)
     for i in range(8):
@@ -132,8 +137,8 @@ def test_long_over_a_green_band_and_the_stop_cap():
     assert live.stats[day]['skip_stop'] >= 1 and live.recent[-1]['symbol'] == SYM
 
 
-def test_empty_book_entry_when_the_support_melts():
-    s = Settings(stakan_cooldown_s=0)
+def test_empty_book_entry_only_when_switched_on():
+    s = Settings(stakan_cooldown_s=0, stakan_empty_entry=True, **LOOSE)
     live = stakan.Live(Store(':memory:'), s)
     t = warm(live)
     mid = 100.0
@@ -153,8 +158,76 @@ def test_empty_book_entry_when_the_support_melts():
     assert sig['lean'] == stakan.key_of(mid * 1.002) and sig['lean_size'] >= 300_000   # ... and that band is the one we lean on
 
 
+def melt_rows(live, s, t, mid=100.0):
+    """A green band under the price, a red one above, then the green one melts: the «пустой стакан» situation."""
+    for i in range(8):
+        b, a = background(mid)
+        b.append((mid * 0.999, 300_000.0))
+        a.append((mid * 1.002, 300_000.0))
+        assert live.on_row(SYM, row(t + i, mid, b, a, buy=100, sell=100), t + i) is None
+    sig = None
+    for i in range(8, 9 + stakan.MELT_S):
+        b, a = background(mid)
+        a.append((mid * 1.002, 300_000.0))
+        sig = sig or live.on_row(SYM, row(t + i, mid, b, a, buy=100, sell=100), t + i)
+    return sig
+
+
+def test_empty_book_entry_is_off_by_default_and_blocked_by_the_cooldown():
+    s = Settings(stakan_cooldown_s=0, **LOOSE)                  # owner 10.11: never asked for these entries
+    live = stakan.Live(Store(':memory:'), s)
+    assert melt_rows(live, s, warm(live)) is None
+    s = Settings(stakan_empty_entry=True, **LOOSE)              # on, but a trade just closed on the coin: the pause holds
+    live = stakan.Live(Store(':memory:'), s)
+    t = warm(live)
+    live.closed(SYM, t)
+    assert melt_rows(live, s, t) is None                        # (the DOT / ONDO loop of 09.11: 301 re-entries)
+
+
+def test_cooldown_after_an_exit_blocks_the_wall_entry_too():
+    s = Settings(**LOOSE)
+    live = stakan.Live(Store(':memory:'), s)
+    t = warm(live)
+    mid = 100.0
+
+    def wall_rows(t0, n=8):
+        sig = None
+        for i in range(n):
+            b, a = background(mid)
+            a.append((mid * 1.0008, 200_000.0))
+            sig = sig or live.on_row(SYM, row(t0 + i, mid, b, a, buy=5000, sell=6000), t0 + i)
+        return sig
+    live.closed(SYM, t)                                         # an exit a moment ago
+    assert wall_rows(t) is None
+    t2 = warm(live, t0=t + s.stakan_cooldown_s)                # the pause over (the typical band warmed again)
+    assert wall_rows(t2) is not None                            # the same wall gives the signal
+
+
+def test_round_only_takes_only_walls_at_a_round_price():
+    assert stakan.is_round(stakan.key_of(0.87)) and stakan.is_round(stakan.key_of(9.0)) and stakan.is_round(stakan.key_of(2100.0))
+    assert stakan.is_round(stakan.key_of(0.875)) and stakan.is_round(stakan.key_of(2150.0))
+    assert not stakan.is_round(stakan.key_of(2131.6)) and not stakan.is_round(stakan.key_of(0.8679))
+    s = Settings(stakan_round_only=True, **LOOSE)
+    live = stakan.Live(Store(':memory:'), s)
+    t = warm(live, mid=2131.0)
+    mid = 2131.0
+    for i in range(8):
+        b, a = background(mid)
+        a.append((mid * 1.0008, 200_000.0))                     # 2132.7: not round -> no entry
+        assert live.on_row(SYM, row(t + i, mid, b, a, buy=5000, sell=6000), t + i) is None
+    live = stakan.Live(Store(':memory:'), s)
+    mid = 2098.5
+    t = warm(live, mid=mid)
+    sig = None
+    for i in range(8):
+        b, a = background(mid)
+        a.append((2100.0, 200_000.0))                           # a wall at the round 2100 -> short under it
+        sig = sig or live.on_row(SYM, row(t + i, mid, b, a, buy=5000, sell=6000), t + i)
+    assert sig and sig['side'] == 'SHORT' and stakan.is_round(sig['lean'])
+
+
 def test_manage_stop_behind_a_closer_wall_eaten_wall_and_ladder_take():
-    s = Settings()
+    s = Settings(**LOOSE)
     live = stakan.Live(Store(':memory:'), s)
     t = warm(live)
     mid = 100.0
