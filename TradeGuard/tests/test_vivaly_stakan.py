@@ -45,7 +45,7 @@ def test_settings_account_and_real_choice():
     assert s.stakan_on() and not s.stakan_in_auto and s.stakan_stop_max_pct == 2.0
     # owner 10.11 06:15 PC after the paper review: big walls only (5 x the average band, >= 500K, stood 60 s), no empty-book
     # entries, «eaten» only after 10 s under 30 %, round-price option off
-    assert (s.stakan_k, s.stakan_min_usdt, s.stakan_hold_s) == (5.0, 500_000.0, 60)
+    assert (s.stakan_k, s.stakan_min_usdt, s.stakan_hold_s) == (5.0, 500_000.0, 900)   # owner 10.11: old walls only
     assert not s.stakan_empty_entry and not s.stakan_round_only and (s.stakan_eaten, s.stakan_eaten_s) == (0.3, 10)
     a = s.stakan_account()
     assert (a.name, a.margin, a.leverage, a.max_positions) == ('C', 100.0, 10, 10)    # owner 10.11 15:28 PC: 10 x 100 USDT, 10x

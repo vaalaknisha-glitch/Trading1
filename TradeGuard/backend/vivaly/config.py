@@ -843,7 +843,7 @@ class Settings(BaseModel):
     # after 10 s running, an option «only round prices».
     stakan_k: float = Field(5.0, gt=1)                 # dense band = k x the average band of its side (owner: 5-10 x)
     stakan_min_usdt: float = Field(500000.0, gt=0)     # and at least this many USDT in the 0.1 % band
-    stakan_hold_s: int = Field(60, ge=1)               # the band must have stood this long
+    stakan_hold_s: int = Field(900, ge=1)              # the band must have stood this long (owner 10.11 15:54 PC: only OLD walls, 15 min)
     stakan_empty_entry: bool = False                   # «пустой стакан» entries (owner 10.11: off, never asked for)
     stakan_round_only: bool = False                    # only walls holding a round price (2 significant digits or a half)
     stakan_eaten_s: int = Field(10, ge=1)              # the wall must be below stakan_eaten this long running -> close
