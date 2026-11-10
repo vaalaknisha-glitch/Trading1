@@ -317,8 +317,8 @@ class Paper:
                     p['trailed'] = p.get('rung') == 3
                     self.store.event('LADDER', dict(account=account, symbol=symbol, t=now, stop=level, rung=p.get('rung')))
                     self.save()
-            if not p['be_on'] and d * (price - p['be_trigger']) >= 0:
-                # a trailing stop may already be past break-even: never loosen it
+            if not p['be_on'] and d * (price - p['be_trigger']) >= 0 and (self.settings.be_delay_s <= 0 or now - float(p.get('opened') or 0) >= self.settings.be_delay_s):
+                # a trailing stop may already be past break-even: never loosen it (owner 10.11: not in the first be_delay_s)
                 p['stop'], p['be_on'] = (p['be_stop'] if d * (p['be_stop'] - p['stop']) > 0 else p['stop']), True
                 self.store.event('BREAKEVEN', dict(account=account, symbol=symbol, t=now, stop=p['stop']))
                 self.save()

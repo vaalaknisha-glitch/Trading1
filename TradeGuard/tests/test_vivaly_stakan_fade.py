@@ -163,6 +163,9 @@ def test_break_even_then_flow_slowdown_closes_in_plus():
     live = eng.fade
     e = p['entry']
     assert live.manage(SYM, p, row(now, e, *background(e), buy=500, sell=10), now) is None    # younger than 60 s: no peak yet
+    paper.tick(SYM, e * 1.004, e * 1.0041, now + 5)                                            # +0.4 % in the first 5 min: no jump yet
+    assert not p['be_on'] and s.be_delay_s == 300                                              # owner 10.11 21:12 PC
+    now += s.be_delay_s
     paper.tick(SYM, e * 1.004, e * 1.0041, now + 5)                                            # +0.4 %: break-even jumps
     assert p['be_on'] and p['stop'] > e
     for i in range(1, 121):                                                                    # strong buying for 2 minutes

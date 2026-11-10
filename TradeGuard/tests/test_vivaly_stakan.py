@@ -397,6 +397,9 @@ def test_one_exit_for_every_strategy_trail_behind_band_and_flow_slow():
     p['stop'], p['trailed'] = act['stop'], True
     # 2. +0.4 %: paper puts the stop to break-even; strong buying for 2 minutes, then it dries up -> FLOW_SLOW
     paper.tick(SYM, e * 1.004, e * 1.0041, now + 10)
+    assert not p['be_on'] and s.be_delay_s == 300                # owner 10.11 21:12: no break-even in the first 5 minutes
+    now += s.be_delay_s
+    paper.tick(SYM, e * 1.004, e * 1.0041, now + 10)
     assert p['be_on']
     for i in range(10, 140):
         b, a = background(e * 1.004)
