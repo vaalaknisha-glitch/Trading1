@@ -19,7 +19,7 @@ def test_settings_account_and_real_choice():
     s = Settings()
     assert s.urovni_wz_on() and not s.urovni_wz_in_auto and s.urovni_wz_min_pct == 2.67
     a = s.urovni_wz_account()
-    assert (a.name, a.margin, a.leverage, a.max_positions) == ('P', 100.0, 10, 1)
+    assert (a.name, a.margin, a.leverage, a.max_positions) == ('P', 100.0, 10, 5)   # owner 10.11 23:35 PC: every rule account 5 x 100 USDT, 10x
     assert not Settings(urovni=False).urovni_wz_on() and not Settings(urovni_wz=False).urovni_wz_on()
     assert RealSettings(strategy='urovni_wz').strategy == 'urovni_wz'
     assert RealSettings(strategy='some', strategies=['urovni_wz']).strategies == ['urovni_wz']

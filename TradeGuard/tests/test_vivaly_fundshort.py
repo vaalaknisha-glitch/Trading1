@@ -21,7 +21,7 @@ def test_settings_account_and_real_choice():
     s = Settings()
     assert s.funding_on() and (s.funding_rate_max, s.funding_arrive_s, s.funding_hold_min) == (-0.01, 0.10, 5)
     a = s.funding_account()
-    assert a.name == 'G' and a.leverage == 10 and a.max_positions == 1 and np.isclose(a.margin, 100.0)
+    assert a.name == 'G' and a.leverage == 10 and a.max_positions == 5 and np.isclose(a.margin, 100.0)   # owner 10.11 23:35 PC: every rule account 5 x 100 USDT, 10x
     assert 'G' in Paper(Store(':memory:'), s).accounts
     assert RealSettings(strategy='fundshort').strategy == 'fundshort'
     assert not Settings(fundshort=False).funding_on()

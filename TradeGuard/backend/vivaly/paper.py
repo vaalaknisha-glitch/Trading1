@@ -172,8 +172,7 @@ class Paper:
 
     def start(self, account):
         """Starting deposit of an account that splits its deposit into shares: «Шпильки» (W) and «Каскадный лонг» (L, owner 4.11 00:43 PC); None for the accounts where one trade = the whole deposit."""
-        s = self.settings
-        return {'W': s.wick_deposit, 'L': s.cascade_deposit}.get(account)
+        return None      # owner 10.11 23:35 PC: W and L too are rules_positions x the same margin (Settings.rule_account)
 
     def stake(self, account, decision):
         """Margin of a new trade. «Шпильки» (W, owner 3.11 15:20 PC): decision['share_pct'] % of the W deposit, never more
@@ -185,18 +184,19 @@ class Paper:
         held = sum(p.get('margin', 0) for p in self.positions[account].values())
         return round(min(dep * share / 100, dep - held), 4)
 
-    FIXED = ('R', 'C', 'C2', 'C3')   # owner 10.11: every trade the same margin, no deposit, no reinvest («Возврат…» R, «Лесенка по стакану» C)
+    # owner 10.11 23:35 PC: every rule account — the same margin each trade, no deposit, no reinvest, fresh from rules_since
+    FIXED = ('W', 'L', 'G', 'V', 'X', 'U', 'P', 'J', 'C', 'C2', 'C3', 'R')
 
     def fixed(self, account):
-        """True for the accounts whose margin never changes: A/B/K of the old AI and the book rules R and C."""
+        """True for the accounts whose margin never changes: A/B/K of the old AI and every rule account (FIXED)."""
         return account[:1] in ('A', 'B', 'K') or account in self.FIXED
 
     def since(self, account):
         """Owner 1.11: the fresh start of a «Скальп 15» account under the plan (its statistics and reinvest count from
         here; older trades stay in the base as history), None for the other accounts. Owner 10.11 15:28 PC: account C
-        starts fresh from Settings.stakan_since (the rule was rebuilt; the −106 USDT of the old rule is history)."""
-        if account in ('C', 'C2', 'C3'):
-            return self.settings.stakan_since or None
+        started fresh from Settings.stakan_since; owner 10.11 23:35 PC: every rule account from Settings.rules_since."""
+        if account in self.FIXED:        # owner 10.11 23:35 PC: every rule account from rules_since
+            return self.settings.rules_since or None
         if self.settings.scalp() and self.settings.scalp_reinvest and self.reinvest_since and not self.fixed(account):
             return self.reinvest_since
         return None

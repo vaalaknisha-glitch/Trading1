@@ -498,8 +498,7 @@ class Settings(BaseModel):
         return self.cascade and self.scalp()
 
     def cascade_account(self) -> Account:
-        return Account(name='L', margin=self.cascade_deposit * self.cascade_share_pct / 100, leverage=self.cascade_leverage,
-                       max_positions=self.cascade_positions)
+        return self.rule_account('L')
 
     # Owner 3.11 «Шпильки» (wick.py): a LONG limit order deep below the price during a crash, beside the entry AI, paper
     # account W; real follows it only when the owner picks it (RealSettings.strategy). Year check on Binance ticks: +1.29 %
@@ -546,8 +545,7 @@ class Settings(BaseModel):
         return round(min(self.wick_stop_pct, self.ladder_stop_pct(leverage, maintenance)), 4)
 
     def wick_account(self) -> Account:
-        return Account(name='W', margin=self.wick_deposit * self.wick_share_pct / 100, leverage=self.wick_leverage,
-                       max_positions=self.wick_positions)
+        return self.rule_account('W')
 
     # «Лесенка Шпилек» (paper Y) was removed by the owner 10.11 23:30 PC; ladder_stop_pct stays: it is the emergency stop
     # just before the liquidation that «Шпильки», «Шорт после фандинга», «Уровни v5т», R and others share.
@@ -590,8 +588,7 @@ class Settings(BaseModel):
         return self.fundshort and self.scalp()
 
     def funding_account(self) -> Account:
-        return Account(name='G', margin=self.funding_deposit / self.funding_positions, leverage=self.funding_leverage,
-                       max_positions=self.funding_positions)
+        return self.rule_account('G')
 
     # Owner 6.11 05:52 PC «Уровни v5т» (urovni.py): zones of the 4h / 1d (and 1h) pivots of 60 days, a fresh one-sided
     # touch, a resting limit 10 % inside the zone (4h/1d) or a market entry on the 5-minute confirmation (1h zones), take at
@@ -614,8 +611,7 @@ class Settings(BaseModel):
         return self.urovni and self.scalp()
 
     def urovni_account(self) -> Account:
-        return Account(name='V', margin=self.urovni_deposit / self.urovni_positions, leverage=self.urovni_leverage,
-                       max_positions=self.urovni_positions)
+        return self.rule_account('V')
 
     def urovni_stop(self, leverage: float, maintenance: float | None = None) -> float:
         """The hard stop of «Уровни v5т»: urovni_stop_pct, never beyond the liquidation (ladder_stop_pct)."""
@@ -638,8 +634,7 @@ class Settings(BaseModel):
         return self.urovni_st and self.urovni_on()
 
     def urovni_st_account(self) -> Account:
-        return Account(name='X', margin=self.urovni_st_deposit / self.urovni_st_positions, leverage=self.urovni_st_leverage,
-                       max_positions=self.urovni_st_positions)
+        return self.rule_account('X')
 
     # Owner 8.11 00:23 PC «V+» / «X+» (urovni.py DivFilter): the setups of «Уровни v5т» (V) and «Уровни v5т + стакан» (X)
     # taken only when RSI 14 of the 15-minute candles showed a divergence on one of the 6 candles before the signal
@@ -672,12 +667,10 @@ class Settings(BaseModel):
         return self.urovni_wz and self.urovni_on()
 
     def urovni_wz_account(self) -> Account:
-        return Account(name='P', margin=self.urovni_wz_deposit / self.urovni_wz_positions, leverage=self.urovni_wz_leverage,
-                       max_positions=self.urovni_wz_positions)
+        return self.rule_account('P')
 
     def urovni_dv_account(self) -> Account:
-        return Account(name='U', margin=self.urovni_dv_deposit / self.urovni_dv_positions, leverage=self.urovni_dv_leverage,
-                       max_positions=self.urovni_dv_positions)
+        return self.rule_account('U')
 
     # Owner 8.11 15:11 PC «Шорт от уровня после роста» (urovni.py RostFilter): the SHORT setups of «Уровни v5т» taken
     # only when the coin rose more than urovni_sr_rise_pct % over the last 7 days (the close of the minute the trade is
@@ -698,8 +691,7 @@ class Settings(BaseModel):
         return self.urovni_sr and self.urovni_on()
 
     def urovni_sr_account(self) -> Account:
-        return Account(name='J', margin=self.urovni_sr_deposit / self.urovni_sr_positions, leverage=self.urovni_sr_leverage,
-                       max_positions=self.urovni_sr_positions)
+        return self.rule_account('J')
 
     # Owner 8.11 22:50 PC «Лесенка по стакану» (stakan.py): a rule on the per-second deep book alone (the rows of the deep
     # book recorder over localhost UDP, port stakan_port), no chart levels. Bands of 0.1 % of the price; a dense band =
@@ -748,8 +740,7 @@ class Settings(BaseModel):
         return self.stakan and self.scalp()
 
     def stakan_account(self) -> Account:
-        return Account(name='C', margin=self.stakan_deposit / self.stakan_positions, leverage=self.stakan_leverage,
-                       max_positions=self.stakan_positions)
+        return self.rule_account('C')
 
     # Owner 10.11 19:42 PC: the same rule with one extra condition each, its own paper account, to see which one holds
     # (recordings 04-10.11, strategiya1_otskok: first approach to the wall + wall intact >= 80 % gave 24 trades +0.20 %
@@ -759,9 +750,7 @@ class Settings(BaseModel):
     stakan_intact: float = Field(0.8, gt=0, le=1)
 
     def stakan_variant_accounts(self) -> list:
-        a = self.stakan_account()
-        return [Account(name=n, margin=a.margin, leverage=a.leverage, max_positions=a.max_positions) for n in ('C2', 'C3')] \
-            if self.stakan_variants else []
+        return [self.rule_account(n) for n in ('C2', 'C3')] if self.stakan_variants else []
 
     # Owner 10.11 14:32 PC «Возврат после съедания стены» (stakan_fade.py): the same per-second deep book. A wall (a 0.1 %
     # band >= fade_k x the average band of its side and >= fade_min_usdt, within fade_near_pct of the price, stood
@@ -798,11 +787,24 @@ class Settings(BaseModel):
         return self.fade and self.scalp()
 
     def fade_account(self) -> Account:
-        return Account(name='R', margin=self.fade_deposit, leverage=self.fade_leverage, max_positions=self.fade_positions)
+        return self.rule_account('R')
 
     def fade_stop(self, leverage: float, maintenance: float | None = None) -> float:
         """The stop of «Возврат после съедания стены»: fade_stop_pct, never beyond the liquidation."""
         return round(min(self.fade_stop_pct, self.ladder_stop_pct(leverage, maintenance)), 4)
+
+    # Owner 10.11 23:35 PC: every rule strategy in paper the same way — rules_positions trades at once, each exactly
+    # rules_deposit / rules_positions USDT at rules_leverage, the margin never changes (no reinvest, no deposit shown), and
+    # every account counts its trades from rules_since (the fresh start after the day's changes; older trades stay in the
+    # base as history, an open trade from before is closed at market, PLAN_RESET). The real account is not touched.
+    rules_deposit: float = Field(500.0, gt=0)
+    rules_leverage: int = Field(10, ge=1, le=20)
+    rules_positions: int = Field(5, ge=1, le=10)
+    rules_since: float = Field(1794348000.0, ge=0)    # 2026-11-11 00:00 PC (0 = all history)
+
+    def rule_account(self, name: str) -> Account:
+        return Account(name=name, margin=self.rules_deposit / self.rules_positions, leverage=self.rules_leverage,
+                       max_positions=self.rules_positions)
 
     def contra(self) -> bool:
         return self.entry_mode == 'contra'

@@ -21,7 +21,7 @@ def test_settings_account_and_real_choice():
     s = Settings()
     assert s.urovni_st_on() and s.urovni_st_mode == 'any' and not s.urovni_st_in_auto
     a = s.urovni_st_account()
-    assert (a.name, a.margin, a.leverage, a.max_positions) == ('X', 100.0, 10, 1)
+    assert (a.name, a.margin, a.leverage, a.max_positions) == ('X', 100.0, 10, 5)   # owner 10.11 23:35 PC: every rule account 5 x 100 USDT, 10x
     assert not Settings(urovni=False).urovni_st_on()                  # needs the setups of «Уровни v5т»
     assert RealSettings(strategy='urovni_st').strategy == 'urovni_st'
     assert RealSettings(strategy='some', strategies=['urovni_st']).strategies == ['urovni_st']

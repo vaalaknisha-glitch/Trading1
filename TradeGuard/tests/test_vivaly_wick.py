@@ -16,7 +16,7 @@ def test_settings_and_account():
     assert (s.wick_trigger_pct, s.wick_depth_pct, s.wick_take_pct, s.wick_stop_pct, s.wick_hold_min, s.wick_cooldown_min) == \
         (3.0, 8.0, 12.0, 20.0, 30, 60)
     a = s.wick_account()
-    assert s.wick_on() and a.name == 'W' and a.margin == 5 and a.leverage == 10 and a.max_positions == 10
+    assert s.wick_on() and a.name == 'W' and a.margin == 100 and a.leverage == 10 and a.max_positions == 5   # owner 10.11 23:35 PC: every rule account 5 x 100 USDT, 10x
     assert 'W' in Paper(Store(':memory:'), s).accounts
 
 
@@ -219,12 +219,10 @@ def test_cascade_stake():
     eng = engine(s, store, paper, live, quotes)
     asyncio.run(Engine.enter_wick(eng, g, 725))
     p = paper.positions['W']['XUSDT']
-    assert np.isclose(p['margin'], 30.0) and p['decision']['size_x'] == 6.0
-    assert paper.deposit('W') == 100.0
-    paper.positions['W']['YUSDT'] = dict(margin=65.0)                # 95 of 100 held: only 5 left
-    assert np.isclose(paper.stake('W', dict(share_pct=30.0)), 5.0)
-    paper.positions['W']['ZUSDT'] = dict(margin=4.5)
-    assert paper.stake('W', dict(share_pct=5.0)) < 1                  # nothing left: no trade
+    assert np.isclose(p['margin'], 100.0) and p['decision']['size_x'] == 6.0   # owner 10.11 23:35 PC: every rule account 5 x 100 USDT, 10x (size_x is for real)
+    # owner 10.11 23:35 PC: W no longer splits a deposit by share_pct on paper: every trade 100 USDT, 5 at once
+    assert paper.start('W') is None and paper.deposit('W') == 100.0 and paper.fixed('W')
+    assert np.isclose(paper.stake('W', dict(share_pct=30.0)), 100.0) and np.isclose(paper.stake('W', dict(share_pct=5.0)), 100.0)
 
 
 def test_removed_pump_and_storm_trades_close_at_market():
