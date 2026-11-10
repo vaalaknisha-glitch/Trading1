@@ -10,8 +10,10 @@ U <= lastUpdateId <= u, every next event's pu must equal the previous u — othe
 Levels the snapshot did not reach appear only when they change, so each row also says how far the snapshot reached
 (`cover_bid_bps`, `cover_ask_bps`): walls beyond it are not reliable.
 
-Coins (owner 4.11.2026, «пул 50 монет, ±15 %»): FIXED (his 7 + the 30 most traded Binance futures of October 2026) plus
-N_DYNAMIC slots picked every DYNAMIC_EVERY_S among all other USDT perps from the `!miniTicker@arr` stream (one message a
+Coins (owner 4.11.2026, «пул 50 монет, ±15 %»; 10.11 21:12 PC «давай расширим до 100 монет самых активных»): FIXED (his 7
++ the 30 most traded Binance futures of October 2026) plus the bot's whole coin list (`universe.json`, the ~100 most traded
+perps, re-read every UNIVERSE_EVERY_S: a coin that enters the list is recorded within 10 minutes, one that leaves stays
+until the list changes again), at most FIXED_MAX in all, plus N_DYNAMIC slots picked every DYNAMIC_EVERY_S among all other USDT perps from the `!miniTicker@arr` stream (one message a
 second with every coin's price and 24 h volume): «буря» (1-minute ATR(14) >= 1.234 % of the price), памп/каскад (price
 moved >= MOVE_PCT in 30 min), volume spike (last 10 minutes >= VOL_X times the 24 h average pace). A coin with an event keeps
 its slot DYNAMIC_HOLD_S after its last event (the reversal is recorded too); free slots go to the most active coins below
@@ -44,7 +46,7 @@ import urllib.request
 from pathlib import Path
 import numpy as np
 from .config import HOME
-from .book_recorder import Lock, WS_URLS, FIRST_URL, day_of, data_root, storage_problem, free_gb
+from .book_recorder import Lock, WS_URLS, FIRST_URL, day_of, data_root, storage_problem, free_gb, universe
 
 OUT = HOME / 'deep_book'         # lock, status.json, recorder.log, dynamic.json (always on C)
 DATA_NAME = 'deep_book_15'       # 4.11: the ±15 % rows (another layout than the ±3 % files in deep_book/)
@@ -55,6 +57,8 @@ FIXED = ['BTCUSDT', 'ETHUSDT', 'XRPUSDT', 'ADAUSDT', 'LTCUSDT', 'TRXUSDT', 'XLMU
          'TIAUSDT', 'ONDOUSDT', 'ARBUSDT', 'INJUSDT', 'BCHUSDT', 'TRUMPUSDT', 'DOTUSDT', 'XMRUSDT', 'FETUSDT',
          'PENGUUSDT', 'APTUSDT', 'OPUSDT']
 N_DYNAMIC = 13
+FIXED_MAX = 117          # 10.11: FIXED + the bot's list (100), the connections for it are opened at the start (spare ones idle)
+UNIVERSE_EVERY_S = 600   # how often the bot's list is read again
 DYNAMIC_EVERY_S = 600
 DYNAMIC_HOLD_S = 2 * 3600
 STORM_ATR_PCT = 1.234    # «Шорт буря»: 1-minute ATR(14) >= 1.234 % of the price
@@ -430,6 +434,19 @@ def listed_perps():
         return None
 
 
+def fixed_coins(listed=None, bot=None, limit=FIXED_MAX):
+    """The fixed coins: FIXED first, then the bot's list (`universe.json`; `bot` when given) in its order, without repeats,
+    only Latin names Binance trades now (`listed`; None: every name), at most `limit`."""
+    out = []
+    for s in list(FIXED) + list(universe() if bot is None else bot):
+        if s in out or not isinstance(s, str) or not s.isascii() or (listed is not None and s not in listed):
+            continue
+        out.append(s)
+        if len(out) >= limit:
+            break
+    return out
+
+
 def bot_port(default=8806):
     """The bot's stakan_port from its settings file (the recorder does not import the bot's settings: another process)."""
     try:
@@ -475,8 +492,9 @@ class Recorder:
             pass
 
     def parts(self):
-        """Connections per kind: the fixed coins in groups of STREAMS_PER_CONNECTION, then one for the dynamic slots."""
-        return -(-len(self.fixed) // STREAMS_PER_CONNECTION) + 1
+        """Connections per kind: FIXED_MAX fixed coins in groups of STREAMS_PER_CONNECTION (a group without coins idles until
+        the bot's list grows into it), then one for the dynamic slots."""
+        return -(-FIXED_MAX // STREAMS_PER_CONNECTION) + 1
 
     def group(self, part):
         fixed_parts = self.parts() - 1
@@ -554,10 +572,38 @@ class Recorder:
                 self.log(f'{name}: {self.errors[name]}')
                 await asyncio.sleep(min(60, 2 ** min(failures, 6)))
 
+    def refresh_fixed(self):
+        """10.11: the bot's list again; only the connections whose group changed reconnect, gone coins' books are dropped."""
+        new = fixed_coins(self.listed)
+        if new == self.fixed:
+            return False
+        old_groups = [self.group(p) for p in range(self.parts() - 1)]
+        gone = [s for s in self.fixed if s not in new]
+        self.fixed = new
+        self.movers.fixed = set(new)
+        self.movers.held = {s: t for s, t in self.movers.held.items() if s not in self.movers.fixed}
+        for s in gone:
+            self.sampler.books.pop(s, None)
+            self.sampler.flow.pop(s, None)
+            if s in self.sampler.need:
+                self.sampler.need.remove(s)
+        for p in range(self.parts() - 1):
+            if self.group(p) != old_groups[p]:
+                for kind in ('depth', 'trades'):
+                    ev = self.changed.get(f'{kind}{p}')
+                    if ev:
+                        ev.set()
+        self.log(f'fixed coins: {len(new)} (bot list read again); out: {", ".join(gone) or "-"}')
+        return True
+
     async def dynamic_loop(self):
         """Every DYNAMIC_EVERY_S: new dynamic slots; their connections reconnect only when the coins really changed."""
         await asyncio.sleep(60)
+        universe_at = time.time()
         while True:
+            if time.time() - universe_at >= UNIVERSE_EVERY_S:
+                universe_at = time.time()
+                self.refresh_fixed()
             before = list(self.movers.slots)
             slots = self.movers.pick(time.time())        # only listed perpetuals (movers.allowed), so no slot is lost
             self.movers.save(OUT / 'dynamic.json')
@@ -713,7 +759,8 @@ class Recorder:
 
     async def run(self):
         self.listed = await asyncio.to_thread(listed_perps)
-        self.fixed = [s for s in FIXED if self.listed is None or s in self.listed]
+        self.fixed = fixed_coins(self.listed)
+        self.movers.fixed = set(self.fixed)
         self.movers.allowed = self.listed
         if self.listed:
             self.movers.slots = [s for s in self.movers.slots if s in self.listed]
@@ -721,7 +768,7 @@ class Recorder:
         if skipped:
             self.log(f'not listed on Binance futures, skipped: {", ".join(skipped)}')
         tasks = [self.stream(kind, part) for kind in ('depth', 'trades') for part in range(self.parts())]
-        self.log(f'start: {len(self.fixed)} fixed + {N_DYNAMIC} dynamic coins, {len(tasks) + 1} connections, '
+        self.log(f'start: {len(self.fixed)} fixed (FIXED + the bot list) + {N_DYNAMIC} dynamic coins, {len(tasks) + 1} connections, '
                  f'files in {self.data}')
         today = self.day
         if not storage_problem(self.root, DISK_MIN_GB):
