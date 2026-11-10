@@ -118,6 +118,52 @@ def slow_exit(c, p, row, now, ratio, be_pct):
     return None
 
 
+def trail_stop(c, p, mid, d, own, side_own, thr_own, now, s, hold_s):
+    """The stop moves behind the nearest dense band of our side (>= thr_own, stood hold_s, within stakan_empty_pct of the
+    price), only tighter than the current stop. Returns dict(stop=level) or None; remembers the band in the position."""
+    if thr_own is None:
+        return None
+    cands = []
+    for k, u in own.items():
+        if u < thr_own or (c.since.get((side_own, k)) is None) or now - c.since[(side_own, k)] < hold_s:
+            continue
+        near_edge = edge(k + 1) if d == 1 else edge(k)       # the edge towards the price
+        gap = d * (mid - near_edge) / mid * 100
+        if 0 <= gap <= s.stakan_empty_pct:
+            cands.append((gap, k))
+    if not cands:
+        return None
+    gap, k = min(cands)
+    level = edge(k) * (1 - s.stakan_buffer_pct / 100) if d == 1 else edge(k + 1) * (1 + s.stakan_buffer_pct / 100)
+    if d * (level - p['stop']) > abs(p['entry']) * 0.0002:
+        p['st_lean'], p['st_lean_max'] = k, own.get(k, 0.0)
+        p.pop('st_eaten_since', None)
+        return dict(stop=level)
+    return None
+
+
+def manage_any(live, sym, p, row, now):
+    """Owner 10.11 19:44 PC, the ONE exit of every strategy's open trade (paper or real) on a coin the book feed covers:
+    (1) at break-even (be_price_pct, set by paper.py / real.py) the trade closes when the flow in our direction slows
+    below book_exit_slow of its peak (FLOW_SLOW); (2) the stop follows the nearest dense band of our side that has stood
+    book_exit_hold_s (only tighter). Returns None, dict(close=reason) or dict(stop=level)."""
+    s = live.settings
+    c = live.coins.get(sym)
+    if c is None:
+        return None
+    mid = float(row['mid'])
+    if not mid > 0:
+        return None
+    slow = slow_exit(c, p, row, now, s.book_exit_slow, s.be_price_pct)
+    if slow:
+        return slow
+    d = 1 if p['side'] == 'LONG' else -1
+    bids, asks = bands(row)
+    own = bids if d == 1 else asks
+    thr_b, thr_a = live.thresholds(c)
+    return trail_stop(c, p, mid, d, own, 'b' if d == 1 else 'a', thr_b if d == 1 else thr_a, now, s, s.book_exit_hold_s)
+
+
 def typical(d):
     """The average band of one side of a row (0 without levels); owner 10.11: a wall is 5-10 x the average band."""
     return float(np.mean(list(d.values()))) if d else 0.0
@@ -365,23 +411,7 @@ class Live:
             else:
                 p.pop('st_eaten_since', None)
         # 2. a closer dense band of our side (stood stakan_hold_s) -> the stop moves behind it (only tighter)
-        out = None
-        if thr_own is not None:
-            cands = []
-            for k, u in own.items():
-                if u < thr_own or (c.since.get((side_own, k)) is None) or now - c.since[(side_own, k)] < s.stakan_hold_s:
-                    continue
-                near_edge = edge(k + 1) if d == 1 else edge(k)       # the edge towards the price
-                gap = d * (mid - near_edge) / mid * 100
-                if 0 <= gap <= s.stakan_empty_pct:
-                    cands.append((gap, k))
-            if cands:
-                gap, k = min(cands)
-                level = edge(k) * (1 - s.stakan_buffer_pct / 100) if d == 1 else edge(k + 1) * (1 + s.stakan_buffer_pct / 100)
-                if d * (level - p['stop']) > abs(p['entry']) * 0.0002:
-                    p['st_lean'], p['st_lean_max'] = k, own.get(k, 0.0)
-                    p.pop('st_eaten_since', None)
-                    out = dict(stop=level)
+        out = trail_stop(c, p, mid, d, own, side_own, thr_own, now, s, s.stakan_hold_s)
         # 3. the ladder of takes: dense bands of the other colour, broken by stakan_break_pct -> the exit level
         targets = p.setdefault('st_targets', {})
         if thr_other is not None:
