@@ -6,7 +6,8 @@ The event (stakan_sobytiya_2026-11-10/otchet.md, 7 days of recordings, 50 coins)
 has stood >= fade_hold_s — is EATEN: its size falls below fade_drop of its biggest size for fade_confirm_s running while
 the market flow into it over the last 10 s is >= fade_flow x the wall and the price reached the band. After that the
 price came BACK through 15 minutes in 76 % of 50 events (−0.38 % against the break; a pulled wall gave nothing).
-Trade: against the break at market — a red (ask) wall eaten -> SHORT, a green (bid) wall eaten -> LONG; stop fade_stop_pct
+Only walls that stood <= fade_max_stood_min (an old wall is real support: after its break the price went on, 9 of 46
+replay trades -0.20 % vs +0.32 % for younger walls). Trade: against the break at market — a red (ask) wall eaten -> SHORT, a green (bid) wall eaten -> LONG; stop fade_stop_pct
 (never beyond the liquidation), no take, timer fade_hold_min; a pause per coin after a signal and after an exit.
 Paper account R: fade_positions trades x fade_deposit USDT each, fade_leverage, the margin fixed (no reinvest, owner:
 «каждый раз один и тот же депозит 100 USDT»). Real only when ticked (fade_in_auto False)."""
@@ -140,6 +141,11 @@ class Live:
                 if ratio < s.fade_flow or not reached:           # pulled / mixed: no edge (185 pulled walls = random)
                     continue
                 self.count('eaten', now)
+                if s.fade_max_stood_min and stood > 60 * s.fade_max_stood_min:   # owner 10.11 15:27 PC: an old wall is real support
+                    self.count('old', now)
+                    self.note(sym, f"стену {'ask' if sd == 'a' else 'bid'} {w['max'] / 1e6:.2f} млн съели, но она стояла "
+                                   f"{stood / 60:.0f} мин (> {s.fade_max_stood_min}): без входа", price=mid)
+                    continue
                 if sig is None:
                     sig = self.signal(sym, c, 'SHORT' if sd == 'a' else 'LONG', mid, key, w['max'], stood, ratio, now)
         self.walls_now[sym] = dict(t=t, mid=mid, rows=c.rows,
@@ -168,5 +174,5 @@ class Live:
                     row_age=round(now - self.last_row) if self.last_row else None,
                     live=bool(self.last_row and now - self.last_row < 30),
                     k=s.fade_k, min_usdt=s.fade_min_usdt, hold_s=s.fade_hold_s, near_pct=s.fade_near_pct,
-                    drop=s.fade_drop, flow=s.fade_flow, stop_pct=s.fade_stop_pct, hold_min=s.fade_hold_min,
+                    drop=s.fade_drop, flow=s.fade_flow, stop_pct=s.fade_stop_pct, hold_min=s.fade_hold_min, max_stood_min=s.fade_max_stood_min,
                     positions=s.fade_positions, deposit=s.fade_deposit, leverage=s.fade_leverage)
