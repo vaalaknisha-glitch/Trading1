@@ -170,7 +170,7 @@ class Live:
         """One row for an open trade of this rule (paper R or real): owner 10.11 17:43 PC — after break-even
         (be_price_pct, paper/real do the jump) the flow in our direction slowed below fade_slow_exit of its peak ->
         dict(close='FLOW_SLOW'); otherwise the stop and the timer alone."""
-        return slow_exit(self.coins.get(sym), p, row, now, self.settings.fade_slow_exit, self.settings.be_price_pct)
+        return slow_exit(self.coins.get(sym), p, row, now, self.settings.fade_slow_exit, self.settings.be_price_pct, self.settings.be_delay_s)
 
     # ------------------------------------------------------------------ status
     def status(self):

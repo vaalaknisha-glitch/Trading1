@@ -60,6 +60,12 @@ class Settings(BaseModel):
     # «Скальп 15» never reaches). Per-second replay 04-10.11: R +0.22 -> +0.12 %/trade, trades not in minus 65 -> 76 %;
     # C 25 -> 40 %. The owner wants the share of trades without a loss, not the mean.
     be_price_pct: float = Field(0.3, ge=0)
+    # Owner 10.11 21:12 PC, recheck of the one exit on the bot's own trades 04-10.11 (42 trades of every strategy but C):
+    # break-even and the flow exit in the FIRST minutes knock the trade out on the entry wiggle (AKE pump short: BE +0.02 at
+    # minute 1, then +9.75 %; HOT funding short: FLOW_SLOW +1.9 at minute 1, +5.4 at minute 5). The same trades with the one
+    # exit armed not before this many seconds: -0.01 -> +0.65 %/trade (2 min +0.60, 10 min +0.42), 74-81 % without a loss.
+    # Applies to break-even (paper and real) and to the flow exit of every strategy; the strategy's own stop runs from the start.
+    be_delay_s: int = Field(300, ge=0)
     # owner 10.11 19:44 PC: ONE exit for every open trade of every strategy (paper and real) on a coin the book feed
     # covers: break-even by be_price_pct, then the stop follows the nearest dense band of our side (stood book_exit_hold_s,
     # within stakan_empty_pct of the price, only tighter), and once at break-even the trade closes when the market flow
