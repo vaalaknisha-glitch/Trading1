@@ -2269,10 +2269,14 @@ class Engine:
                     p['stop'], p['trailed'] = float(act['stop']), True
                     self.store.event('LADDER', dict(account=account, symbol=sym, t=now, stop=p['stop'], rule=stakan.STRATEGY))
                     self.paper.save()
+        open_now = sym in self.paper.positions.get(stakan.ACCOUNT, {})
+        if st.was_open.get(sym) and not open_now:       # closed by any exit (stop, timer, ladder, wall): the pause starts
+            st.closed(sym, now)
+        st.was_open[sym] = open_now
         if self.universe and sym not in self.universe:
             return
         sig = st.on_row(sym, row, now)
-        if sig and sym not in self.paper.positions.get(stakan.ACCOUNT, {}):
+        if sig and not open_now:
             asyncio.get_running_loop().create_task(self.enter_stakan(sig, now))
 
     async def real_close_safe(self, sym, reason):

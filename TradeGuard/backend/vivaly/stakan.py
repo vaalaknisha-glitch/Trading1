@@ -25,9 +25,14 @@ Owner's rule (his words, 8.11 22:50 PC: «цена идёт туда, где с�
 6. Not against a vertical move (the price moved more than stakan_move_max_pct over 30 minutes towards our entry side is
    skipped), one trade per coin, a pause of stakan_cooldown_s after a signal.
 
-Hand-picked examples on the 05-08.11 recording (hindsight, an illustration, not a check): PEPE short +0.79 % (stop 0.69),
-NEAR long +0.96 (0.41), UNI short +0.49 (0.59), AIN short into the empty book +4.76 (1.55). Owner 8.11: «я хочу сам
-посмотреть, как это будет на бумаге»; the honest run over the 4 recorded days (no look-ahead, pictures) follows."""
+Paper 09-10.11 (razbory_strategij/lesenka_stakan/razbor_schet_C_2026-11-10.md): 518 trades in 30 h, -106 USDT, deposit
+100 -> 1. 86 % were «пустой стакан» entries (the owner never asked for them; a 3 x median threshold marks nothing dense in
+a flat book, so «empty» held both ways and the entries went straight into the opposite walls), 301 of them a DOT / ONDO
+loop (the cooldown check sat after the empty branch), the wall entries died by WALL_EATEN in ~30 s (flickering walls).
+Owner 10.11 06:15 PC, five fixes: (a) stakan_empty_entry off, (b) the cooldown after an exit too, for every entry,
+(c) a wall = stakan_k (5) x the AVERAGE band and >= stakan_min_usdt (500K), stood stakan_hold_s (60 s), optionally only
+at a round price (stakan_round_only), (d) WALL_EATEN only below stakan_eaten (0.3) for stakan_eaten_s (10 s) running,
+(e) checked on the recording first."""
 from __future__ import annotations
 
 import math
@@ -95,8 +100,18 @@ def bands(row):
 
 
 def typical(d):
-    """The median band of one side of a row (0 without levels)."""
-    return float(np.median(list(d.values()))) if d else 0.0
+    """The average band of one side of a row (0 without levels); owner 10.11: a wall is 5-10 x the average band."""
+    return float(np.mean(list(d.values()))) if d else 0.0
+
+
+def is_round(key):
+    """The band holds a round price: 2 significant digits (0.87, 9.0, 2100) or a half step (0.875, 2150)."""
+    lo, hi = edge(key), edge(key + 1)
+    e = math.floor(math.log10(lo))
+    for step in (10.0 ** (e - 1), 5 * 10.0 ** (e - 2)):
+        if math.ceil(lo / step - 1e-9) * step < hi:
+            return True
+    return False
 
 
 class Coin:
@@ -126,6 +141,7 @@ class Live:
         self.last_row = 0.0         # when the last row came from the recorder
         self.listening = False
         self.near: dict = {}        # symbol -> the last state (for the page): dense bands beside the price
+        self.was_open: dict = {}    # symbol -> had an open trade of this rule at the last row (to start the cooldown)
 
     # ------------------------------------------------------------------ bookkeeping (as ema_short.Live)
     def save(self):
@@ -146,8 +162,8 @@ class Live:
     # ------------------------------------------------------------------ the thresholds
     def thresholds(self, c):
         s = self.settings
-        tb = float(np.median([v for _, v in c.typ_bid])) if len(c.typ_bid) >= 30 else None
-        ta = float(np.median([v for _, v in c.typ_ask])) if len(c.typ_ask) >= 30 else None
+        tb = float(np.mean([v for _, v in c.typ_bid])) if len(c.typ_bid) >= 30 else None
+        ta = float(np.mean([v for _, v in c.typ_ask])) if len(c.typ_ask) >= 30 else None
         thr_b = max(s.stakan_k * tb, s.stakan_min_usdt) if tb else None
         thr_a = max(s.stakan_k * ta, s.stakan_min_usdt) if ta else None
         return thr_b, thr_a
@@ -209,7 +225,8 @@ class Live:
                               empty_below=empty_below, empty_above=empty_above, rows=c.rows)
         if len(self.near) > 200:
             self.near.pop(next(iter(self.near)))
-        # ---- «пустой стакан»: the band the price leaned on melted away, nothing left behind the price
+        cool = now - c.last_signal < s.stakan_cooldown_s    # after a signal or an exit on this coin: no entry of any kind
+        # ---- «пустой стакан»: the band the price leaned on melted away, nothing left behind the price (off by default)
         sig = None
         for side, d, lean_key in (('b', bids, c.lean.get('b')), ('a', asks, c.lean.get('a'))):
             if lean_key is None:
@@ -231,6 +248,8 @@ class Live:
             if t - c.melting[side] >= MELT_S:       # melted for MELT_S seconds running, not a one-second dip of the top-20
                 c.lean.pop(side, None)
                 c.melting.pop(side, None)
+                if cool or not s.stakan_empty_entry:
+                    continue
                 if side == 'b' and empty_below:
                     sig = self.signal(sym, c, 'SHORT', mid, lean_key, 'empty', now, asks, dense_a, mx)
                 elif side == 'a' and empty_above:
@@ -242,8 +261,11 @@ class Live:
         if sig:
             return sig
         # ---- «под стенкой» / «над зелёной»
-        if now - c.last_signal < s.stakan_cooldown_s:
+        if cool:
             return None
+        if s.stakan_round_only:                      # owner 10.11: optionally only walls at a round price
+            near_a = [k for k in near_a if is_round(k)]
+            near_b = [k for k in near_b if is_round(k)]
         if near_a and empty_below and move <= s.stakan_move_max_pct:
             k = near_a[0]
             held = asks.get(k, 0.0) >= 0.7 * c.dense_max.get(('a', k), 0.0)
@@ -283,6 +305,12 @@ class Live:
         return dict(symbol=sym, side=side, price=mid, stop=stop, stop_pct=round(stop_pct, 4), kind=kind,
                     lean=key, lean_size=round(size), t=now)       # lean: the band of our side the stop sits behind (None: none)
 
+    def closed(self, sym, now):
+        """A trade of this rule on `sym` closed (any reason): the cooldown starts again (owner 10.11, the DOT / ONDO loop)."""
+        c = self.coins.get(sym)
+        if c is not None:
+            c.last_signal = now
+
     # ------------------------------------------------------------------ an open trade: stop behind the wall, ladder of takes
     def manage(self, sym, p, row, now):
         """One row for an open trade (paper or real) of this rule. Returns None, dict(close=reason) or dict(stop=level).
@@ -310,7 +338,7 @@ class Live:
             dist = abs(mid / far - 1) * 100
             if mx > 0 and own.get(lean, 0.0) < s.stakan_eaten * mx and dist <= s.stakan_lean_pct:
                 p.setdefault('st_eaten_since', now)
-                if now - p['st_eaten_since'] >= MELT_S:
+                if now - p['st_eaten_since'] >= s.stakan_eaten_s:      # owner 10.11: 10 s running, not a flicker
                     return dict(close='WALL_EATEN')
             else:
                 p.pop('st_eaten_since', None)
@@ -362,5 +390,6 @@ class Live:
                     row_age=round(now - self.last_row) if self.last_row else None,
                     live=bool(self.last_row and now - self.last_row < 30),
                     near=[dict(symbol=k, **v) for k, v in near],
-                    k=s.stakan_k, near_pct=s.stakan_near_pct, empty_pct=s.stakan_empty_pct,
+                    k=s.stakan_k, min_usdt=s.stakan_min_usdt, hold_s=s.stakan_hold_s, near_pct=s.stakan_near_pct,
+                    empty_pct=s.stakan_empty_pct, empty_entry=s.stakan_empty_entry, round_only=s.stakan_round_only,
                     stop_max_pct=s.stakan_stop_max_pct, hold_min=s.stakan_hold_min)
