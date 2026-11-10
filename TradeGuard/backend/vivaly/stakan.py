@@ -99,6 +99,25 @@ def bands(row):
     return out[0], out[1]
 
 
+def slow_exit(c, p, row, now, ratio, be_pct):
+    """Owner 10.11 17:43 PC, for an open trade of a book rule (paper or real): once the trade is at break-even (be_on by
+    be_price_pct) and the market flow in our direction over the last 60 s has fallen below `ratio` of its peak since the
+    entry (the peak is tracked from the 60th second, so the burst that made the signal does not count) while the price
+    is still >= be_pct in our favour -> dict(close='FLOW_SLOW'). The peak lives in the position (fl_peak)."""
+    if c is None or not ratio or now - float(p.get('opened') or now) < FLOW_S:
+        return None
+    mid = float(row['mid'])
+    if not mid > 0:
+        return None
+    d = 1 if p['side'] == 'LONG' else -1
+    roll = float(sum((b if d == 1 else a) for _, b, a in c.flow if np.isfinite(b) and np.isfinite(a)))
+    p['fl_peak'] = max(float(p.get('fl_peak') or 0.0), roll)
+    p['fl_last'] = roll
+    if p.get('be_on') and p['fl_peak'] > 0 and roll < ratio * p['fl_peak'] and d * (mid / p['entry'] - 1) * 100 >= be_pct:
+        return dict(close='FLOW_SLOW')
+    return None
+
+
 def typical(d):
     """The average band of one side of a row (0 without levels); owner 10.11: a wall is 5-10 x the average band."""
     return float(np.mean(list(d.values()))) if d else 0.0
@@ -323,6 +342,9 @@ class Live:
         if not mid > 0:
             return None
         d = 1 if p['side'] == 'LONG' else -1
+        slow = slow_exit(c, p, row, now, s.stakan_slow_exit, s.be_price_pct)     # owner 10.11 17:43 PC
+        if slow:
+            return slow
         bids, asks = bands(row)
         own, other = (bids, asks) if d == 1 else (asks, bids)
         side_own, side_other = ('b', 'a') if d == 1 else ('a', 'b')

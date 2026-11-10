@@ -842,7 +842,7 @@ class Real:
                  margin=ctx['margin'], leverage=ctx['leverage'], stop_pct=ctx['stop_pct'],
                  position_side=ctx.get('position_side', 'BOTH'),
                  stop=price * (1 - d * dist), initial_stop=price * (1 - d * dist),
-                 be_trigger=price * (1 + d * dist * s.be_r()), be_stop=price * (1 + d * s.round_trip_cost()), be_on=False,
+                 be_trigger=price * (1 + d * s.be_dist(dist)), be_stop=price * (1 + d * s.round_trip_cost()), be_on=False,
                  tick=ctx['tick'], step=ctx['step'], best=price, worst=price, decision=ctx['decision'], unrealized=0.0)
         if ctx.get('limit'):
             p['fee_in'] = s.maker_fee
@@ -1283,7 +1283,7 @@ class Real:
         p = dict(account='REAL', symbol=symbol, side=side, qty=quantize(abs(amount), lot['stepSize']), entry=entry,
                  opened=decision['t'], entry_order_id=order_id, margin=margin, leverage=leverage,
                  stop_pct=stop_pct, position_side=position_side, stop=stop, initial_stop=stop,
-                 be_trigger=entry * (1 + d * stop_pct / 100 * s.be_r()), be_stop=entry * (1 + d * s.round_trip_cost()),
+                 be_trigger=entry * (1 + d * s.be_dist(stop_pct / 100)), be_stop=entry * (1 + d * s.round_trip_cost()),
                  be_on=False, tick=f['PRICE_FILTER']['tickSize'], step=lot['stepSize'], best=entry, worst=entry,
                  decision=decision, unrealized=float(row.get('unRealizedProfit') or 0), adopted=now,
                  opened_known=opened is not None)

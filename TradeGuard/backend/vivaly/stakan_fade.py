@@ -16,7 +16,7 @@ from collections import deque
 
 import numpy as np
 
-from .stakan import bands, edge, typical, TYP_S, FLOW_S
+from .stakan import bands, edge, typical, slow_exit, TYP_S, FLOW_S
 
 TITLE = 'Возврат после съедания стены'
 ACCOUNT = 'R'
@@ -165,6 +165,12 @@ class Live:
         return dict(symbol=sym, side=side, price=mid, stop_pct=float(s.fade_stop_pct), wall=key,
                     wall_price=round(edge(key) if side == 'SHORT' else edge(key + 1), 10), wall_size=round(size),
                     stood_s=round(stood), flow_ratio=round(ratio, 2), t=now)
+
+    def manage(self, sym, p, row, now):
+        """One row for an open trade of this rule (paper R or real): owner 10.11 17:43 PC — after break-even
+        (be_price_pct, paper/real do the jump) the flow in our direction slowed below fade_slow_exit of its peak ->
+        dict(close='FLOW_SLOW'); otherwise the stop and the timer alone."""
+        return slow_exit(self.coins.get(sym), p, row, now, self.settings.fade_slow_exit, self.settings.be_price_pct)
 
     # ------------------------------------------------------------------ status
     def status(self):

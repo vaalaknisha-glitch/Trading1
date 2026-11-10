@@ -256,7 +256,7 @@ class Paper:
         dist = stop_pct / 100
         p = dict(account=account, symbol=symbol, side=side, entry=entry, qty=qty, margin=margin, leverage=a.leverage,
                  opened=now, stop=entry * (1 - d * dist), initial_stop=entry * (1 - d * dist), stop_pct=stop_pct,
-                 be_trigger=entry * (1 + d * dist * s.be_r()), be_stop=entry * (1 + d * s.round_trip_cost()), be_on=False,
+                 be_trigger=entry * (1 + d * s.be_dist(dist)), be_stop=entry * (1 + d * s.round_trip_cost()), be_on=False,
                  liquidation=entry * (1 - d * liquidation_distance(a.leverage, s.maintenance_margin)) if a.leverage > 1 else None,
                  best=(bid + ask) / 2, worst=entry, entry_fee=entry * qty * s.taker_fee, funding=0.0, last_quote=now,
                  decision=decision, unrealized=-entry * qty * s.taker_fee, fair_entry=(bid + ask) / 2)
@@ -267,7 +267,7 @@ class Paper:
             limit = float(dec['limit_price']) if dec.get('limit_price') else bid if d == 1 else ask
             qty = margin * a.leverage / limit
             p.update(entry=limit, qty=qty, stop=limit * (1 - d * dist), initial_stop=limit * (1 - d * dist),
-                     be_trigger=limit * (1 + d * dist * s.be_r()), be_stop=limit * (1 + d * s.round_trip_cost()),
+                     be_trigger=limit * (1 + d * s.be_dist(dist)), be_stop=limit * (1 + d * s.round_trip_cost()),
                      liquidation=limit * (1 - d * liquidation_distance(a.leverage, s.maintenance_margin)) if a.leverage > 1 else None,
                      worst=limit, best=limit, entry_fee=limit * qty * s.maker_fee, unrealized=-limit * qty * s.maker_fee,
                      fee_in=s.maker_fee, pending=True, limit=limit, placed=now,
