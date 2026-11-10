@@ -60,6 +60,14 @@ class Settings(BaseModel):
     # «Скальп 15» never reaches). Per-second replay 04-10.11: R +0.22 -> +0.12 %/trade, trades not in minus 65 -> 76 %;
     # C 25 -> 40 %. The owner wants the share of trades without a loss, not the mean.
     be_price_pct: float = Field(0.3, ge=0)
+    # owner 10.11 19:44 PC: ONE exit for every open trade of every strategy (paper and real) on a coin the book feed
+    # covers: break-even by be_price_pct, then the stop follows the nearest dense band of our side (stood book_exit_hold_s,
+    # within stakan_empty_pct of the price, only tighter), and once at break-even the trade closes when the market flow
+    # in our direction over 60 s falls below book_exit_slow of its peak (FLOW_SLOW). C and R keep their own managers
+    # (the same rules plus the wall / ladder). Coins without the book feed keep the old exits.
+    book_exit: bool = True
+    book_exit_slow: float = Field(0.5, ge=0, lt=1)
+    book_exit_hold_s: int = Field(60, ge=1)
     # Owner 27.10: paper has no loss pause; after ANY closed paper trade (stop, break-even, exit AI, manual) the coin is
     # not entered again in that account for this long (paper 26-27.10: 30 of 283 exit AI closes were reopened on the
     # same coin within 90 s, paying the round trip again). The training portfolio uses the same pause. Real keeps its
