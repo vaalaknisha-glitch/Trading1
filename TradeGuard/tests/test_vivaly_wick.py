@@ -141,15 +141,15 @@ def test_wick_trade_closes_on_its_timer():
 def test_real_strategy_choice():
     s = Settings()
     assert RealSettings(strategy='wick').strategy == 'wick'
-    eng = SimpleNamespace(settings=s, wick=object(), ladder=object(), real=SimpleNamespace(limits=RealSettings(strategy='wick')))
+    eng = SimpleNamespace(settings=s, wick=object(), fundshort=object(), real=SimpleNamespace(limits=RealSettings(strategy='wick')))
     assert Engine.real_strategy(eng) == 'wick'
     # owner 5.11 20:10 PC: «Шорт пампа» / «Шорт буря» (and the old «Нож») removed: a saved choice of them becomes «Авто»
-    # owner 6.11 03:57 PC: «Шорт дисконт→премиум» removed too
-    for gone in ('pump', 'storm', 'knife', 'premium'):
+    # owner 6.11 03:57 PC: «Шорт дисконт→премиум» removed too; owner 10.11 23:30 PC: ladder, spotopen, majors, emashort, urovni_st_dv
+    for gone in ('pump', 'storm', 'knife', 'premium', 'ladder', 'spotopen', 'majors', 'emashort', 'urovni_st_dv'):
         assert RealSettings(strategy=gone).strategy == 'auto'
     eng.wick = None
     assert Engine.real_strategy(eng) == 'auto'                    # «Шпильки» off: «Авто» (every rule that runs)
-    eng.ladder = None
+    eng.fundshort = None
     assert Engine.real_strategy(eng) == 'none'
 
 
@@ -181,19 +181,19 @@ def test_take_from_rr():
 def test_real_auto_follows_every_running_strategy():
     """Owner 3.11 12:36 PC: «Авто» in real takes the signals of every strategy that runs; a single choice takes only it."""
     s = Settings()                                                 # the entry AI is conserved (scalp_ai = False)
-    eng = SimpleNamespace(settings=s, wick=object(), ladder=object(), real=SimpleNamespace(limits=RealSettings(strategy='auto')))
+    eng = SimpleNamespace(settings=s, wick=object(), fundshort=object(), real=SimpleNamespace(limits=RealSettings(strategy='auto')))
     eng.real_strategy = lambda: Engine.real_strategy(eng)
-    assert Engine.real_rules(eng) == ['wick', 'ladder']    # owner 5.11 20:10 PC: «Шорт пампа» / «Шорт буря» removed
+    assert Engine.real_rules(eng) == ['wick', 'fundshort']    # 5.11: pump / storm removed; 10.11: ladder (Y) removed too
     assert Engine.real_strategy(eng) == 'auto'
-    assert [Engine.real_follows(eng, k) for k in ('scalp', 'pump', 'storm', 'wick', 'ladder')] == [False, False, False, True, True]
+    assert [Engine.real_follows(eng, k) for k in ('scalp', 'pump', 'storm', 'wick', 'fundshort')] == [False, False, False, True, True]
     eng.real.limits = RealSettings(strategy='wick')
-    assert [Engine.real_follows(eng, k) for k in ('scalp', 'wick', 'ladder')] == [False, True, False]
+    assert [Engine.real_follows(eng, k) for k in ('scalp', 'wick', 'fundshort')] == [False, True, False]
     eng.wick = None
     eng.real.limits = RealSettings(strategy='auto')
-    assert [Engine.real_follows(eng, k) for k in ('scalp', 'wick', 'ladder')] == [False, False, True]
+    assert [Engine.real_follows(eng, k) for k in ('scalp', 'wick', 'fundshort')] == [False, False, True]
     s2 = s.model_copy(update=dict(scalp_ai=True))
     eng.settings = s2
-    assert Engine.real_follows(eng, 'scalp') and Engine.real_follows(eng, 'ladder')
+    assert Engine.real_follows(eng, 'scalp') and Engine.real_follows(eng, 'fundshort')
 
 
 def test_cascade_stake():

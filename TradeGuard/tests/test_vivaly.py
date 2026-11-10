@@ -163,9 +163,10 @@ def test_paper_close_all_at_market(paper):
 
 def test_paper_breakeven_is_zero_after_costs(paper):
     p = paper.open('A', 'YUSDT', 'LONG', 100, 100, 1.0, 0, {})
-    paper.tick('YUSDT', p['be_trigger'] + 0.01, p['be_trigger'] + 0.02, 10)
+    d = paper.settings.be_delay_s                  # owner 10.11 (#327): the break-even waits be_delay_s after the entry
+    paper.tick('YUSDT', p['be_trigger'] + 0.01, p['be_trigger'] + 0.02, d + 10)
     assert paper.positions['A']['YUSDT']['be_on']
-    t = paper.tick('YUSDT', p['be_stop'] - 1e-9, p['be_stop'], 20)[0]
+    t = paper.tick('YUSDT', p['be_stop'] - 1e-9, p['be_stop'], d + 20)[0]
     # within one slippage (+0.01) of 0 on 100 USDT: the break-even stop also covers the entry slippage again
     assert t['reason'] == 'BREAKEVEN' and abs(t['pnl']) < 100 * paper.settings.slippage + 0.01
 

@@ -567,7 +567,7 @@ class BookFilter:
                     today=self.stats.get(time.strftime('%Y-%m-%d'), {}))
 
 
-# ---------------------------------------------------------------------- «V+» / «X+»: + RSI divergence (owner 8.11 00:23 PC)
+# ---------------------------------------------------------------------- «V+»: + RSI divergence (owner 8.11 00:23 PC; «X+» / Q removed 10.11)
 # Thread «Проверить дивергенцию RSI как фильтр уровней» (/mnt/project-files/trading/rsi_div_urovni_2026-11-08/otchet.md):
 # the setups of «Уровни v5т» (V) and «Уровни v5т + стакан» (X) taken only when RSI 14 of the 15-minute candles showed a
 # divergence on any of the last DIV_K closed candles before the signal minute (code of the indicators thread, sig_rsidiv:
@@ -579,13 +579,12 @@ class BookFilter:
 #   X ('book') + div 1.2 a day  +1.07 % (+1.17 / +0.92)                                          X without it +0.16
 DIV_TF, DIV_W, DIV_K, DIV_N = 15, 40, 6, 14
 TITLE_DV, ACCOUNT_DV, STRATEGY_DV = 'Уровни v5т + дивергенция (V+)', 'U', 'urovni_dv'
-TITLE_STDV, ACCOUNT_STDV, STRATEGY_STDV = 'Уровни v5т + стакан + дивергенция (X+)', 'Q', 'urovni_st_dv'
 # owner 8.11 15:11 PC «Шорт от уровня после роста» (RostFilter below): the short setups of V after a 7-day rise, paper J
 TITLE_SR, ACCOUNT_SR, STRATEGY_SR = 'Шорт от уровня после роста', 'J', 'urovni_sr'
 # owner 8.11 15:11 PC «V широкие зоны» (WideFilter below): the setups of V only when the zone is wider than 2.67 % of the
 # entry price; paper P, the same entry and exits
 TITLE_WZ, ACCOUNT_WZ, STRATEGY_WZ = 'Уровни v5т, широкие зоны (V широкие)', 'P', 'urovni_wz'
-STRATEGIES = (STRATEGY, STRATEGY_ST, STRATEGY_DV, STRATEGY_STDV, STRATEGY_WZ, STRATEGY_SR)   # one entry and the same exits (urovni_exit)
+STRATEGIES = (STRATEGY, STRATEGY_ST, STRATEGY_DV, STRATEGY_WZ, STRATEGY_SR)   # one entry and the same exits (urovni_exit)
 
 
 def _wilder(x, n):
@@ -672,11 +671,11 @@ def div_at(tt, xx, signal_min, d):
 
 
 class DivFilter:
-    """Journal of «V+» (paper U) or «X+» (paper Q): every setup of the base strategy with its divergence flag."""
+    """Journal of «V+» (paper U): every setup of «Уровни v5т» with its divergence flag («X+» / paper Q removed 10.11)."""
 
-    def __init__(self, store, settings, key):
+    def __init__(self, store, settings, key=STRATEGY_DV):
         self.store, self.settings, self.key = store, settings, key
-        self.title, self.account = (TITLE_DV, ACCOUNT_DV) if key == STRATEGY_DV else (TITLE_STDV, ACCOUNT_STDV)
+        self.title, self.account = TITLE_DV, ACCOUNT_DV
         self.recent = store.get(f'{key}_recent', []) or []
         self.stats = store.get(f'{key}_stats', {}) or {}
 
@@ -698,8 +697,6 @@ class DivFilter:
     def status(self):
         out = dict(title=self.title, account=self.account, tf=DIV_TF, w=DIV_W, k=DIV_K, recent=self.recent[-20:],
                    today=self.stats.get(time.strftime('%Y-%m-%d'), {}))
-        if self.key == STRATEGY_STDV:
-            out['mode'] = self.settings.urovni_st_mode
         return out
 
 
