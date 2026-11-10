@@ -25,7 +25,7 @@ def test_settings_account_stop_and_real_choice():
     s = Settings()
     assert s.urovni_on() and not s.urovni_in_auto
     a = s.urovni_account()
-    assert (a.name, a.margin, a.leverage, a.max_positions) == ('V', 100.0, 10, 1)
+    assert (a.name, a.margin, a.leverage, a.max_positions) == ('V', 100.0, 10, 5)   # owner 10.11 23:35 PC: every rule account 5 x 100 USDT, 10x
     assert s.urovni_stop(10) == 8.0 < liquidation_distance(10, s.maintenance_margin) * 100     # 10x: −8 %, before liquidation
     assert s.urovni_stop(20) < liquidation_distance(20, s.maintenance_margin) * 100 < 8.0      # 20x: capped before it
     assert 'V' in Paper(Store(':memory:'), s).accounts
@@ -185,7 +185,7 @@ def test_paper_v_limit_inside_the_zone_fills_only_through_it_and_takes_at_the_ne
     assert np.isclose(lim * (1 + p['take_pct'] / 100), 106.0)                # take = the next zone
     d = p['decision']
     assert d['strategy'] == 'urovni' and d['stop_cap_liq'] and d['limit_s'] == 6 * 3600 and d['fill_through'] == 0.0005
-    assert paper.can_open('V', 'XYZUSDT', 8, now + 1) == 'max positions'     # one trade at a time (owner 6.11)
+    assert paper.can_open('V', 'XYZUSDT', 8, now + 1) is None     # owner 10.11 23:35 PC: 5 trades at once (was 1)
     assert paper.tick(SYM, lim * (1 - 0.0004), lim * (1 - 0.0003), now + 60) == [] and paper.positions['V'][SYM]['pending']
     paper.tick(SYM, lim * (1 - 0.0006), lim * (1 - 0.0005), now + 120)       # traded 0.05 % through: filled
     p = paper.positions['V'][SYM]

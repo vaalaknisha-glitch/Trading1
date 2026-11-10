@@ -48,14 +48,14 @@ def test_settings_account_and_real_choice():
     assert (s.stakan_k, s.stakan_min_usdt, s.stakan_hold_s) == (5.0, 500_000.0, 900)   # owner 10.11: old walls only
     assert not s.stakan_empty_entry and not s.stakan_round_only and (s.stakan_eaten, s.stakan_eaten_s) == (0.5, 10)
     a = s.stakan_account()
-    assert (a.name, a.margin, a.leverage, a.max_positions) == ('C', 100.0, 10, 10)    # owner 10.11 15:28 PC: 10 x 100 USDT, 10x
+    assert (a.name, a.margin, a.leverage, a.max_positions) == ('C', 100.0, 10, 5)    # owner 10.11 23:35 PC: 5 x 100 USDT, 10x (15:28: was 10)
     paper = Paper(Store(':memory:'), s)
-    assert 'C' in paper.accounts and paper.fixed('C') and paper.since('C') == s.stakan_since > 0   # fresh start, no reinvest
+    assert 'C' in paper.accounts and paper.fixed('C') and paper.since('C') == s.rules_since > 0   # fresh start, no reinvest (10.11 23:35 PC: rules_since)
     paper.reinvest_since = T0
     paper.store.add_trade(dict(account='C', symbol=SYM, side='SHORT', entry=100, exit=101, qty=10, margin=100, leverage=10,
                                pnl=-12.0, pnl_pct=-12.0, opened=T0 + 1, closed=T0 + 2, reason='STOP', fee=0.2))
-    assert paper.margin('C') == 100.0 and paper.since('V') == T0 and not paper.fixed('V')
-    assert Paper(Store(':memory:'), Settings(stakan_since=0)).since('C') is None
+    assert paper.margin('C') == 100.0 and paper.since('V') == s.rules_since and paper.fixed('V')   # 10.11 23:35 PC: V fixed too
+    assert Paper(Store(':memory:'), Settings(rules_since=0)).since('C') is None
     assert 'C' not in Paper(Store(':memory:'), Settings(stakan=False)).accounts
     assert RealSettings(strategy='stakan').strategy == 'stakan'
 
@@ -430,7 +430,7 @@ def test_variants_c2_first_approach_only_c3_intact_wall_only():
     assert [a.name for a in s.stakan_variant_accounts()] == ['C2', 'C3']
     st = stakan.Live(Store(':memory:'), s)
     paper = Paper(st.store, s)
-    assert paper.fixed('C2') and paper.fixed('C3') and paper.since('C2') == s.stakan_since
+    assert paper.fixed('C2') and paper.fixed('C3') and paper.since('C2') == s.rules_since
     now = T0 + 1000
     eng = make_engine(s, paper, st, {SYM: dict(bid=99.99, ask=100.01, t=now)}, entered=[])
     g = dict(symbol=SYM, side='SHORT', price=100.0, stop=100.3, stop_pct=0.3, kind='wall', lean=stakan.key_of(100.08),
