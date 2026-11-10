@@ -14,6 +14,7 @@ from backend.vivaly.real import RealSettings
 from tests.test_vivaly_stakan import row, background, make_engine, SYM, T0
 
 LOOSE = dict(fade_k=3.0, fade_min_usdt=50_000.0, fade_hold_s=5, fade_confirm_s=2, fade_cooldown_s=30)   # the mechanics
+EAT = lambda j: (400_000.0 * max(0.0, 1 - 0.5 * j), 100.0 * 1.0025, 150_000.0, 100.0)   # buyers eat the red wall
 
 
 def test_settings_account_r_fixed_margin_and_real_choice():
@@ -21,7 +22,7 @@ def test_settings_account_r_fixed_margin_and_real_choice():
     assert s.fade_on() and not s.fade_in_auto
     assert (s.fade_k, s.fade_min_usdt, s.fade_near_pct, s.fade_hold_s) == (5.0, 1_000_000.0, 0.5, 60)
     assert (s.fade_drop, s.fade_confirm_s, s.fade_flow) == (0.3, 3, 0.7)             # the event of the 10.11 study
-    assert (s.fade_stop_pct, s.fade_hold_min, s.fade_cooldown_s) == (1.5, 15, 600)
+    assert (s.fade_stop_pct, s.fade_hold_min, s.fade_cooldown_s, s.fade_max_stood_min) == (1.5, 15, 600, 15)
     a = s.fade_account()
     assert (a.name, a.margin, a.leverage, a.max_positions) == ('R', 100.0, 10, 5)    # owner: 5 x 100 USDT, 10x
     assert s.fade_stop(10) == 1.5 and s.fade_stop(100) < 1.5                          # never beyond the liquidation
@@ -192,3 +193,19 @@ def test_on_book_row_feeds_the_rule_even_with_lesenka_off_and_pauses_after_an_ex
     Engine.on_book_row(eng, stakan.pack(SYM, row(now + 2, 100.0)))
     assert len(tasks) == 2                          # (on_row is mocked, so the signal returns; the pause lives in Live.signal)
     Engine.on_book_row(eng, b'not a row')
+
+
+def test_old_wall_eaten_gives_no_entry_but_is_counted():
+    """Owner 10.11 15:27 PC: a wall that stood longer than fade_max_stood_min is real support; its break is not faded."""
+    s = Settings(fade_max_stood_min=1, **LOOSE)
+    live = stakan_fade.Live(Store(':memory:'), s)
+    t = warm(live)
+    sig, _ = wall_then(live, t, 100.0, 'a', 70, EAT)                   # stood 70 s > 1 min
+    assert sig is None
+    day = list(live.stats)[0]
+    assert live.stats[day] == dict(wall_gone=1, eaten=1, old=1) and 'стояла' in live.recent[-1]['what']
+    s = Settings(fade_max_stood_min=0, **LOOSE)                         # 0 = any age
+    live = stakan_fade.Live(Store(':memory:'), s)
+    t = warm(live)
+    sig, _ = wall_then(live, t, 100.0, 'a', 70, EAT)
+    assert sig is not None and live.status()['max_stood_min'] == 0

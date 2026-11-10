@@ -889,6 +889,9 @@ class Settings(BaseModel):
     fade_stop_pct: float = Field(1.5, gt=0)
     fade_hold_min: int = Field(15, ge=1)
     fade_cooldown_s: int = Field(600, ge=0)
+    # owner 10.11 15:27 PC: only walls that stood <= fade_max_stood_min minutes (0 = any). Replay 04-10.11: walls <= 15 min
+    # 37 trades +0.32 %, 73 % wins; older walls 9 trades -0.20 % (an old wall is real support: its break goes on)
+    fade_max_stood_min: int = Field(15, ge=0)
     fade_in_auto: bool = False
     fade_deposit: float = Field(100.0, gt=0)           # per trade, every time the same (no reinvest)
     fade_leverage: int = Field(10, ge=1, le=20)
