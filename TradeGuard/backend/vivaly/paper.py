@@ -133,6 +133,8 @@ class Paper:
         if settings.stakan_on():                               # owner 8.11 22:50 PC «Лесенка по стакану»: paper account C
             a = settings.stakan_account()
             self.accounts[a.name] = a
+            for a in settings.stakan_variant_accounts():       # owner 10.11 19:42 PC: C2 (first approach), C3 (wall intact)
+                self.accounts[a.name] = a
         if settings.fade_on():                                 # owner 10.11 «Возврат после съедания стены»: paper account R
             a = settings.fade_account()
             self.accounts[a.name] = a
@@ -199,7 +201,7 @@ class Paper:
         held = sum(p.get('margin', 0) for p in self.positions[account].values())
         return round(min(dep * share / 100, dep - held), 4)
 
-    FIXED = ('R', 'C')   # owner 10.11: every trade the same margin, no deposit, no reinvest («Возврат…» R, «Лесенка по стакану» C)
+    FIXED = ('R', 'C', 'C2', 'C3')   # owner 10.11: every trade the same margin, no deposit, no reinvest («Возврат…» R, «Лесенка по стакану» C)
 
     def fixed(self, account):
         """True for the accounts whose margin never changes: A/B/K of the old AI and the book rules R and C."""
@@ -209,7 +211,7 @@ class Paper:
         """Owner 1.11: the fresh start of a «Скальп 15» account under the plan (its statistics and reinvest count from
         here; older trades stay in the base as history), None for the other accounts. Owner 10.11 15:28 PC: account C
         starts fresh from Settings.stakan_since (the rule was rebuilt; the −106 USDT of the old rule is history)."""
-        if account == 'C':
+        if account in ('C', 'C2', 'C3'):
             return self.settings.stakan_since or None
         if self.settings.scalp() and self.settings.scalp_reinvest and self.reinvest_since and not self.fixed(account):
             return self.reinvest_since

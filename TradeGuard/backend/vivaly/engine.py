@@ -2254,8 +2254,8 @@ class Engine:
         if st is None:
             return
         # the open trades first (paper C and the real ones of this rule), whatever the list of coins does now
-        for account, p in [(stakan.ACCOUNT, self.paper.positions.get(stakan.ACCOUNT, {}).get(sym)),
-                           ('REAL', self.real.state['positions'].get(sym))]:
+        for account, p in [(a, self.paper.positions.get(a, {}).get(sym)) for a in stakan.ACCOUNTS] + \
+                          [('REAL', self.real.state['positions'].get(sym))]:
             if not p or p.get('closing') or p.get('pending') or (p.get('decision') or {}).get('strategy') != stakan.STRATEGY:
                 continue
             act = st.manage(sym, p, row, now)
@@ -2287,7 +2287,7 @@ class Engine:
         the real one): break-even is set by paper.py / real.py, here the stop follows the nearest dense band of our side
         and the trade closes when the flow in our direction slows after break-even (stakan.manage_any)."""
         own = (stakan.STRATEGY, stakan_fade.STRATEGY)
-        todo = [(account, book.get(sym)) for account, book in self.paper.positions.items() if account not in (stakan.ACCOUNT, stakan_fade.ACCOUNT)]
+        todo = [(account, book.get(sym)) for account, book in self.paper.positions.items() if account not in stakan.ACCOUNTS + (stakan_fade.ACCOUNT,)]
         todo.append(('REAL', self.real.state['positions'].get(sym)))
         for account, p in todo:
             if not p or p.get('closing') or p.get('pending') or (p.get('decision') or {}).get('strategy') in own:
@@ -2427,11 +2427,20 @@ class Engine:
                        hold_min=s.stakan_hold_min, share_pct=round(100 / s.stakan_positions, 4),
                        kind=g['kind'], lean=g['lean'], lean_size=g['lean_size'], signal_price=g['price'],
                        stop_price=round(g['stop'], 10))
+            dec.update(n_appr=g.get('n_appr'), intact=g.get('intact'))
             p = self.paper.open(stakan.ACCOUNT, sym, side, bid, ask, stop, now, dict(dec))
             if p:                           # the rule moves the stop behind the bands; break-even at +be_price_pct (owner 10.11)
                 self.paper.save()
                 st.count('paper', now)
-            why = 'вход по рынку' if p else {'already open': 'сделка уже открыта', 'max positions': 'нет свободного места',
+            # owner 10.11 19:42 PC: the variants, one extra condition each — C2 only the first approach to this wall, C3 only a
+            # wall still >= stakan_intact of its biggest size (recordings: both together 24 trades +0.20 % vs +0.09 %)
+            took = []
+            for acc, ok in (('C2', (g.get('n_appr') or 1) == 1), ('C3', (g.get('intact') if g.get('intact') is not None else 1.0) >= s.stakan_intact)):
+                if ok and acc in self.paper.accounts and self.paper.open(acc, sym, side, bid, ask, stop, now, dict(dec)):
+                    took.append(acc)
+            if took:
+                self.paper.save()
+            why = ('вход по рынку' + (f" (+ {', '.join(took)})" if took else '')) if p else {'already open': 'сделка уже открыта', 'max positions': 'нет свободного места',
                                              'coin pause after a close': 'пауза монеты',
                                              'stop beyond liquidation': 'стоп дальше ликвидации'}.get(
                 self.paper.can_open(stakan.ACCOUNT, sym, stop, now) or '', 'нет свободного депозита')

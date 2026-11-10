@@ -45,6 +45,7 @@ from .deep_book import DTYPE, TOP
 
 TITLE = 'Лесенка по стакану'
 ACCOUNT = 'C'
+ACCOUNTS = ('C', 'C2', 'C3')            # owner 10.11 19:42: C2 = first approach only, C3 = wall intact >= stakan_intact
 STRATEGY = 'stakan'
 PORT = 8806                     # localhost UDP: the recorder -> the bot (Settings.stakan_port)
 BAND = 0.001                    # 0.1 % of the price
@@ -181,7 +182,7 @@ def is_round(key):
 
 class Coin:
     __slots__ = ('typ_bid', 'typ_ask', 'flow', 'mids', 'since', 'dense_max', 'lean', 'last_t', 'rows', 'last_signal',
-                 'melting')
+                 'melting', 'appr')
 
     def __init__(self):
         self.typ_bid = deque()      # (t, median bid band) of the last TYP_S seconds
@@ -192,6 +193,7 @@ class Coin:
         self.dense_max = {}         # ('b'|'a', key) -> biggest size while dense (for «пустой стакан» / eaten)
         self.lean = {}              # 'b' | 'a' -> the dense band the price leaned on (key)
         self.melting = {}           # 'b' | 'a' -> t since the band leaned on is below stakan_vanish of its biggest size
+        self.appr = {}              # ('b'|'a', key) -> signals on this wall since it became dense (owner 10.11: C2 = the first)
         self.last_t = 0.0
         self.rows = 0
         self.last_signal = 0.0
@@ -249,6 +251,7 @@ class Live:
                     out.append(k)
         for sk in [sk for sk in c.since if sk[0] == side and sk not in live]:
             c.since.pop(sk, None)
+            c.appr.pop(sk, None)
         return out
 
     # ------------------------------------------------------------------ one per-second row
@@ -367,8 +370,13 @@ class Live:
             self.count('skip_stop', now)
             self.note(sym, f'сигнал {side.lower()} ({kind}), стоп {stop_pct:.2f} % дальше предела — без входа', price=mid)
             return None
+        sk = ('a' if side == 'SHORT' else 'b', key)
+        n_appr = c.appr[sk] = c.appr.get(sk, 0) + 1 if key is not None else 1
+        mx = c.dense_max.get(sk, 0.0)
+        intact = round(size / mx, 3) if mx > 0 else 1.0
         return dict(symbol=sym, side=side, price=mid, stop=stop, stop_pct=round(stop_pct, 4), kind=kind,
-                    lean=key, lean_size=round(size), t=now)       # lean: the band of our side the stop sits behind (None: none)
+                    lean=key, lean_size=round(size), t=now,       # lean: the band of our side the stop sits behind (None: none)
+                    n_appr=n_appr, intact=intact)                 # owner 10.11 19:42: which approach to this wall, how whole it is
 
     def closed(self, sym, now):
         """A trade of this rule on `sym` closed (any reason): the cooldown starts again (owner 10.11, the DOT / ONDO loop)."""
