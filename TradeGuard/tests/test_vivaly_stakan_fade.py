@@ -140,7 +140,7 @@ def test_paper_r_at_market_stop_1_5_no_take_timer_15_and_fixed_100():
     s, eng, paper, now, entered = opened()
     p = paper.positions['R'][SYM]
     assert p['side'] == 'SHORT' and p['stop_pct'] == 1.5 and p['margin'] == 100.0 and p['leverage'] == 10
-    assert abs(p['be_trigger'] / p['entry'] - (1 - 0.003)) < 1e-9       # owner 10.11 17:43: break-even at +0.3 %
+    assert abs(p['be_trigger'] / p['entry'] - (1 - 0.0075)) < 1e-9      # owner 11.11: stop 1.5 % -> break-even at half of it, +0.75 %
     d = p['decision']
     assert d['strategy'] == 'stakan_fade' and d['no_take'] and d['hold_min'] == 15 and d['market'] and d['wall_size'] == 1_500_000
     assert p.get('take_pct') is None and entered == [] and eng.fade.recent[-1]['what'].endswith('вход по рынку')
@@ -152,7 +152,7 @@ def test_paper_r_at_market_stop_1_5_no_take_timer_15_and_fixed_100():
     assert len(closed) == 1 and closed[0]['reason'] == 'STOP'
     s, eng, paper, now, entered = opened(side='LONG')
     p = paper.positions['R'][SYM]
-    assert abs(p['be_trigger'] / p['entry'] - 1.003) < 1e-9
+    assert abs(p['be_trigger'] / p['entry'] - 1.0075) < 1e-9
 
 
 def test_break_even_then_flow_slowdown_closes_in_plus():
@@ -163,31 +163,35 @@ def test_break_even_then_flow_slowdown_closes_in_plus():
     live = eng.fade
     e = p['entry']
     assert live.manage(SYM, p, row(now, e, *background(e), buy=500, sell=10), now) is None    # younger than 60 s: no peak yet
-    paper.tick(SYM, e * 1.004, e * 1.0041, now + 5)                                            # +0.4 % at second 5: the jump at once
+    paper.tick(SYM, e * 1.008, e * 1.0081, now + 5)                                            # +0.8 % at second 5 (stop 1.5 % -> trigger +0.75 %, owner 11.11): the jump at once
     assert p['be_on'] and s.be_delay_s == 0 and s.flow_exit_delay_s == 300                     # owner 11.11 01:08 PC
     now += s.flow_exit_delay_s                                                                 # the flow exit waits 5 minutes
-    paper.tick(SYM, e * 1.004, e * 1.0041, now + 5)                                            # +0.4 %: break-even jumps
+    paper.tick(SYM, e * 1.008, e * 1.0081, now + 5)                                            # +0.8 %: break-even jumps
     assert p['be_on'] and p['stop'] > e
     for i in range(1, 121):                                                                    # strong buying for 2 minutes
-        b, a = background(e * 1.004)
-        live.on_row(SYM, row(now + i, e * 1.004, b, a, buy=500, sell=10), now + i)
-        assert live.manage(SYM, p, row(now + i, e * 1.004, b, a, buy=500, sell=10), now + i) is None
+        b, a = background(e * 1.008)
+        live.on_row(SYM, row(now + i, e * 1.008, b, a, buy=500, sell=10), now + i)
+        assert live.manage(SYM, p, row(now + i, e * 1.008, b, a, buy=500, sell=10), now + i) is None
     assert p['fl_peak'] >= 500 * 55
     for i in range(121, 200):                                                                  # the buying dries up, price still +0.4 %
-        b, a = background(e * 1.004)
-        live.on_row(SYM, row(now + i, e * 1.004, b, a, buy=5, sell=5), now + i)
-        act = live.manage(SYM, p, row(now + i, e * 1.004, b, a, buy=5, sell=5), now + i)
+        b, a = background(e * 1.008)
+        live.on_row(SYM, row(now + i, e * 1.008, b, a, buy=5, sell=5), now + i)
+        act = live.manage(SYM, p, row(now + i, e * 1.008, b, a, buy=5, sell=5), now + i)
         if act:
             break
     assert act == dict(close='FLOW_SLOW') and i < 190
     # the same row through the engine closes paper R at the bid, counts and notes it
     eng.feed.quotes[SYM] = dict(bid=e * 1.0039, ask=e * 1.0041, t=now + i)
-    Engine.on_fade_row(eng, SYM, row(now + i, e * 1.004, b, a, buy=5, sell=5), now + i)
+    Engine.on_fade_row(eng, SYM, row(now + i, e * 1.008, b, a, buy=5, sell=5), now + i)
     assert SYM not in paper.positions['R'] and 'перестали разъедать' in live.recent[-1]['what']
     assert '"reason": "FLOW_SLOW"' in paper.store.db.execute("SELECT body FROM trades").fetchone()[0]
     # without break-even (price never +0.3 %) the slowdown never closes
     s2 = Settings(be_price_pct=0.0)
-    assert s2.be_dist(0.015) == 0.015 * s2.be_r() and Settings().be_dist(0.015) == 0.003 and Settings().be_dist(0.001) == 0.003   # +1R of «Скальп 15» is never nearer
+    # owner 11.11 16:03 PC: a near stop (< be_near_stop_pct) -> the trigger is be_stop_share of the stop, a far one -> be_price_pct
+    assert s2.be_dist(0.015) == 0.015 * s2.be_r() and np.isclose(Settings().be_dist(0.015), 0.0075) and np.isclose(Settings().be_dist(0.001), 0.003)
+    assert np.isclose(Settings().be_dist(0.01), 0.005) and np.isclose(Settings().be_dist(0.08), 0.003) and np.isclose(Settings().be_dist(0.03), 0.003)
+    assert np.isclose(Settings().be_dist(0.004), 0.003)                       # stop 0.4 %: half of it is below 0.3 % -> 0.3 % stays
+    assert np.isclose(Settings(be_stop_share=0).be_dist(0.01), 0.003)         # 0 = the old rule: +0.3 % for everyone.003   # +1R of «Скальп 15» is never nearer
 
 
 def test_real_only_when_ticked():

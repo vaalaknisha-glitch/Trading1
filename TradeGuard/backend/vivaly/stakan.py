@@ -114,7 +114,10 @@ def slow_exit(c, p, row, now, ratio, be_pct, delay=0):
     roll = float(sum((b if d == 1 else a) for _, b, a in c.flow if np.isfinite(b) and np.isfinite(a)))
     p['fl_peak'] = max(float(p.get('fl_peak') or 0.0), roll)
     p['fl_last'] = roll
-    if p.get('be_on') and p['fl_peak'] > 0 and roll < ratio * p['fl_peak'] and d * (mid / p['entry'] - 1) * 100 >= be_pct:
+    # owner 11.11: the trade's own trigger (be_trigger: a share of the stop for near stops), be_pct when a trade has none
+    trig = p.get('be_trigger')
+    in_plus = d * (mid - float(trig)) >= 0 if trig else d * (mid / p['entry'] - 1) * 100 >= be_pct
+    if p.get('be_on') and p['fl_peak'] > 0 and roll < ratio * p['fl_peak'] and in_plus:
         return dict(close='FLOW_SLOW')
     return None
 
