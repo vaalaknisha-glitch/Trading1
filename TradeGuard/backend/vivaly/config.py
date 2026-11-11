@@ -60,6 +60,14 @@ class Settings(BaseModel):
     # «Скальп 15» never reaches). Per-second replay 04-10.11: R +0.22 -> +0.12 %/trade, trades not in minus 65 -> 76 %;
     # C 25 -> 40 %. The owner wants the share of trades without a loss, not the mean.
     be_price_pct: float = Field(0.3, ge=0)
+    # Owner 11.11 16:03 PC («да, делай как предложил»): break-even as a SHARE OF THE STOP for the strategies with a near
+    # stop. Per-second replay 04-10.11: with a 1-1.5 % stop the price breathes +-0.3 % around the entry, so +0.3 % is noise
+    # and break-even cuts the winners (fade of a break with flow >= 20x: +0.19 -> 0.00 %/trade; of the 44 trades it closed
+    # 61 % were in plus at 15 min and only a quarter would have reached the stop); with a far stop (V/J/P -8 %, E -9 %) one
+    # saved stop pays for a dozen knocked-out trades. Rule: stop nearer than be_near_stop_pct -> the trigger is
+    # max(be_price_pct, be_stop_share x stop); stop be_near_stop_pct or farther -> be_price_pct as before. 0 = off.
+    be_stop_share: float = Field(0.5, ge=0, le=1)      # trigger = this share of the stop distance (near stops)
+    be_near_stop_pct: float = Field(3.0, ge=0)         # a stop nearer than this is «near»
     # Owner 10.11 21:12 PC, recheck of the one exit on the bot's own trades 04-10.11 (42 trades of every strategy but C):
     # break-even and the flow exit in the FIRST minutes knock the trade out on the entry wiggle (AKE pump short: BE +0.02 at
     # minute 1, then +9.75 %; HOT funding short: FLOW_SLOW +1.9 at minute 1, +5.4 at minute 5). The same trades with the one
@@ -889,9 +897,15 @@ class Settings(BaseModel):
         return out
 
     def be_dist(self, dist: float) -> float:
-        """Distance of the break-even trigger (price fraction): be_price_pct (owner 10.11) or the old +1R, the nearer."""
+        """Distance of the break-even trigger (price fraction): be_price_pct (owner 10.11) or the old +1R, the nearer.
+        Owner 11.11 16:03 PC: with a stop nearer than be_near_stop_pct the trigger is at least be_stop_share of the stop."""
         r = dist * self.be_r()
-        return min(r, self.be_price_pct / 100) if self.be_price_pct > 0 else r
+        if self.be_price_pct <= 0:
+            return r
+        be = self.be_price_pct / 100
+        if self.be_stop_share > 0 and 0 < dist < self.be_near_stop_pct / 100:
+            be = max(be, dist * self.be_stop_share)
+        return min(r, be)
 
     def be_r(self) -> float:
         """Break-even trigger in R; «Скальп 15» has none (far away = never reached)."""
