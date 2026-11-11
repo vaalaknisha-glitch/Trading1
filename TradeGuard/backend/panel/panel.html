@@ -132,6 +132,9 @@ pre{background:var(--card);border:1px solid var(--line);border-radius:8px;paddin
 .sdd-menu button{display:grid;grid-template-columns:20px 1fr;column-gap:8px;align-items:start}.sdd-menu button>.ck{grid-row:span 2;width:16px;height:16px;margin-top:2px;border:1.5px solid var(--muted);border-radius:4px;display:flex;align-items:center;justify-content:center}
 .sdd-menu button.on>.ck{background:var(--accent);border-color:var(--accent)}.sdd-menu button.on>.ck::after{content:"";width:8px;height:4px;border:2px solid #fff;border-top:0;border-right:0;transform:rotate(-45deg) translate(1px,-1px)}
 .sh-sz{font-weight:500;text-transform:none;letter-spacing:0;color:var(--muted)}
+/* owner 11.11 02:19 PC: `display:grid` above beat the [hidden] attribute — the conserved «ИИ входа» (and any strategy that
+   does not run) still showed in the list; a hidden item stays hidden */
+.sdd-menu button[hidden]{display:none}
 .sdd-menu .sdd-hint{color:var(--muted);font-size:12px;padding:4px 10px 6px}
 .rc-calc{padding:18px 20px;background:var(--bg);border-bottom-right-radius:13px;border-left:1px solid var(--line);display:flex;flex-direction:column;gap:12px}
 .rc-calc h4{margin:0;font-size:12px;font-weight:500;color:var(--muted);letter-spacing:.01em}
