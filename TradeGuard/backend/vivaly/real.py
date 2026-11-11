@@ -80,7 +80,7 @@ class Skip(Exception):
 
 # strategies removed completely (owner 5.11, 6.11, 10.11): a saved choice falls back to «Авто», a tick is dropped, an open
 # real trade of one of them is closed at market at the first exit check (engine.exits_scalp, REMOVED)
-REMOVED = ('knife', 'pump', 'storm', 'premium', 'ladder', 'spotopen', 'majors', 'emashort', 'urovni_st_dv')
+REMOVED = ('knife', 'pump', 'storm', 'premium', 'ladder', 'spotopen', 'majors', 'urovni_st_dv')   # owner 11.11: 'emashort' is back
 
 
 class RealSettings(BaseModel):
@@ -104,6 +104,7 @@ class RealSettings(BaseModel):
     # owner 10.11 23:30 PC: «Лесенка Шпилек» ('ladder', Y), «Шорт при открытии спота» ('spotopen', Z), «Шпильки на крупных
     # монетах» ('majors', M), «Шорт над EMA100 4ч» ('emashort', E) and «X+» ('urovni_st_dv', Q) were removed completely;
     # a saved choice of one of them becomes 'auto', a tick of one of them is dropped
+    # owner 11.11 15:25 PC: 'emashort' = «Шорт над EMA100 4ч» (paper account E, ema_short.py) is back, real on its tick
     # owner 5.11: 'fundshort' = «Шорт после фандинга» (paper account G, funding_short.py)
     # owner 06.11 04:02 PC: 'some' = real follows only the strategies ticked in the panel (`strategies`), any number of them
     # owner 6.11 05:52 PC: 'urovni' = «Уровни v5т» (paper account V, urovni.py)
@@ -114,7 +115,7 @@ class RealSettings(BaseModel):
     # owner 8.11 22:50 PC: 'stakan' = «Лесенка по стакану» (paper C, stakan.py)
     # owner 10.11 14:32 PC: 'stakan_fade' = «Возврат после съедания стены» (paper R, stakan_fade.py)
     strategy: Literal['auto', 'some', 'scalp', 'wick', 'cascade', 'fundshort', 'urovni', 'urovni_st', 'urovni_dv',
-                      'urovni_wz', 'urovni_sr', 'stakan', 'stakan_fade'] = 'scalp'
+                      'urovni_wz', 'urovni_sr', 'stakan', 'stakan_fade', 'emashort'] = 'scalp'
     strategies: list[str] = Field(default_factory=list, max_length=20)
 
     @field_validator('strategy', mode='before')

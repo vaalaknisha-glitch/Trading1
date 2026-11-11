@@ -47,8 +47,10 @@ def test_single_choice_unchanged():
 
 
 def test_removed_strategies_fall_back_to_auto_and_lose_their_tick():
-    """Owner 10.11 23:30 PC: Y, Z, M, E, Q removed; a saved choice of one becomes «Авто», a tick of one is dropped."""
-    for k in ('ladder', 'spotopen', 'majors', 'emashort', 'urovni_st_dv', 'premium', 'pump'):
+    """Owner 10.11 23:30 PC: Y, Z, M, E, Q removed; a saved choice of one becomes «Авто», a tick of one is dropped.
+    Owner 11.11 15:25 PC: E («emashort») is back — its choice and its tick stay."""
+    for k in ('ladder', 'spotopen', 'majors', 'urovni_st_dv', 'premium', 'pump'):
         assert RealSettings(strategy=k).strategy == 'auto'
+    assert RealSettings(strategy='emashort').strategy == 'emashort'
     r = RealSettings(strategy='some', strategies=['stakan', 'wick', 'urovni_st', 'urovni', 'urovni_dv', 'urovni_sr', 'emashort', 'majors'])
-    assert r.strategies == ['stakan', 'wick', 'urovni_st', 'urovni', 'urovni_dv', 'urovni_sr']
+    assert r.strategies == ['stakan', 'wick', 'urovni_st', 'urovni', 'urovni_dv', 'urovni_sr', 'emashort']
