@@ -145,8 +145,10 @@ def test_real_strategy_choice():
     assert Engine.real_strategy(eng) == 'wick'
     # owner 5.11 20:10 PC: «Шорт пампа» / «Шорт буря» (and the old «Нож») removed: a saved choice of them becomes «Авто»
     # owner 6.11 03:57 PC: «Шорт дисконт→премиум» removed too; owner 10.11 23:30 PC: ladder, spotopen, majors, emashort, urovni_st_dv
-    for gone in ('pump', 'storm', 'knife', 'premium', 'ladder', 'spotopen', 'majors', 'emashort', 'urovni_st_dv'):
+    # (owner 11.11 15:25 PC: emashort is back — its choice stays)
+    for gone in ('pump', 'storm', 'knife', 'premium', 'ladder', 'spotopen', 'majors', 'urovni_st_dv'):
         assert RealSettings(strategy=gone).strategy == 'auto'
+    assert RealSettings(strategy='emashort').strategy == 'emashort'
     eng.wick = None
     assert Engine.real_strategy(eng) == 'auto'                    # «Шпильки» off: «Авто» (every rule that runs)
     eng.fundshort = None
