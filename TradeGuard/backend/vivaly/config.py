@@ -700,6 +700,37 @@ class Settings(BaseModel):
     def urovni_sr_account(self) -> Account:
         return self.rule_account('J')
 
+    # Owner 7.11 17:41 PC «Шорт над EMA100 4ч» (ema_short.py): a 5-minute close >= ema_dev_pct % above the live EMA ema_n of
+    # the 4h closes, the first since the price last touched the EMA, with the last hour's turnover at most
+    # ema_vol_ratio_max x the coin's average hourly turnover of 14 days -> SHORT at market, stop ema_stop_pct % (never
+    # beyond the liquidation: ~8.8 % at 10x), take ema_take_pct % (a resting limit; paper fills it only ema_take_through_pct
+    # through, like the check), no timer (ema_hold_min = 30 days, the last resort). Check 07.11
+    # (vozvrat_ema4h_2026-11-07/otchet.md), 1m candles 11.2024-10.2026, fees, 1x: the bot's list ~11 trades a day,
+    # +0.18 % a trade in year 1 and +0.31 % in year 2 (random entry -0.14 % / -0.30 %); all coins with 10M+ turnover ~15 a
+    # day, +0.47 % / +0.45 %. Removed 10.11 23:30 PC (#329); owner 11.11 15:25 PC: returned to paper (E, the rule account
+    # standard: rules_positions x rules_deposit / rules_positions USDT, rules_leverage, no reinvest) and to the real tick.
+    # Its open trades get the one book exit like every other trade (stakan.manage_any: break-even +0.3 % at once, the
+    # stop behind the nearest wall, the close when the flow slows) on the coins the book feed covers.
+    emashort: bool = True
+    ema_n: int = Field(100, ge=10, le=500)             # EMA length (4h bars)
+    ema_dev_pct: float = Field(3.0, gt=0)              # the 5-minute close at least x % above the live EMA
+    ema_vol_ratio_max: float = Field(1.35, gt=0)       # last hour's turnover / the average hourly one of 14 days, at most
+    ema_stop_pct: float = Field(9.0, gt=0)             # stop x % above the entry (capped just before the liquidation)
+    ema_take_pct: float = Field(5.0, gt=0)             # take x % below the entry (resting limit)
+    ema_take_through_pct: float = Field(0.05, ge=0)    # paper: the take fills once the price traded x % through it
+    ema_hold_min: int = Field(43200, ge=60)            # no timer in the check: 30 days, the last resort
+    ema_in_auto: bool = False                          # owner 7.11: real takes it only when ticked
+
+    def ema_on(self) -> bool:
+        return self.emashort and self.scalp()
+
+    def ema_account(self) -> Account:
+        return self.rule_account('E')
+
+    def ema_stop(self, leverage: float, maintenance: float | None = None) -> float:
+        """The stop of «Шорт над EMA100 4ч»: ema_stop_pct, never beyond the liquidation (ladder_stop_pct)."""
+        return round(min(self.ema_stop_pct, self.ladder_stop_pct(leverage, maintenance)), 4)
+
     # Owner 8.11 22:50 PC «Лесенка по стакану» (stakan.py): a rule on the per-second deep book alone (the rows of the deep
     # book recorder over localhost UDP, port stakan_port), no chart levels. Bands of 0.1 % of the price; a dense band =
     # stakan_k x the typical band of its side over 4 minutes and at least stakan_min_usdt, standing stakan_hold_s. SHORT

@@ -100,6 +100,7 @@ html{color-scheme:light dark;background:var(--bg);scrollbar-color:var(--line) va
   <div class="card" data-v="entry" id="urovniDvEntry" hidden></div>
   <div class="card" data-v="entry" id="urovniWzEntry" hidden></div>
   <div class="card" data-v="entry" id="urovniSrEntry" hidden></div>
+  <div class="card" data-v="entry" id="emaEntry" hidden></div>
   <div class="card" data-v="entry" id="stakanEntry" hidden></div>
   <div class="card" data-v="entry" id="fadeEntry" hidden></div>
   <div class="card hero" data-v="entry" id="training"></div>
@@ -114,6 +115,7 @@ html{color-scheme:light dark;background:var(--bg);scrollbar-color:var(--line) va
   <div class="card" data-v="exit" id="urovniDvExit" hidden></div>
   <div class="card" data-v="exit" id="urovniWzExit" hidden></div>
   <div class="card" data-v="exit" id="urovniSrExit" hidden></div>
+  <div class="card" data-v="exit" id="emaExit" hidden></div>
   <div class="card" data-v="exit" id="stakanExit" hidden></div>
   <div class="card" data-v="exit" id="fadeExit" hidden></div>
   <div class="card hero" data-v="exit" id="exitNow"></div>
@@ -221,7 +223,7 @@ const TMP=(set,r)=>PLAN(set)&&!RR(set)&&!(r&&r.restarted)?' · временна�
 // owner 1.11 20:13 PC: the year model trades (scalp_year.go_live): its name instead of «N дней»
 const YW=(r,d)=>r&&r.year_entry?'годовая модель (год истории)':dayW(d);
 const plain=h=>String(h).replace(/<[^>]*>/g,'');
-const accW=k=>k==='C2'?'счёт C2 · «Лесенка: только первый подход к стене»':k==='C3'?'счёт C3 · «Лесенка: стена цела»':k==='R'?'счёт R · «Возврат после съедания стены»':k==='C'?'счёт C · «Лесенка по стакану»':k==='P'?'счёт P · «V широкие зоны»':k==='J'?'счёт J · «Шорт от уровня после роста»':k==='U'?'счёт U · «V+: Уровни v5т + дивергенция»':k==='X'?'счёт X · «Уровни v5т + стакан»':k==='V'?'счёт V · «Уровни v5т»':k==='G'?'счёт G · «Шорт после фандинга»':k==='L'?'счёт L · «Каскадный лонг»':k==='W'?'счёт W · «Шпильки + фильтр»':k==='N'?'счёт N · «Нож»':PLAN(SET)&&k[0]==='O'?'счёт '+k:dayW(+k.slice(1))+(k[0]==='O'?' · оценщик':k[0]==='F'?` · выше ${thrW(SET.scalp_free_min_pred_pct)}`:k[0]==='S'?` · от ${thrW(SET.scalp_min_pred_pct)}`:k[0]==='B'?' + стакан':'');
+const accW=k=>k==='C2'?'счёт C2 · «Лесенка: только первый подход к стене»':k==='C3'?'счёт C3 · «Лесенка: стена цела»':k==='R'?'счёт R · «Возврат после съедания стены»':k==='C'?'счёт C · «Лесенка по стакану»':k==='P'?'счёт P · «V широкие зоны»':k==='J'?'счёт J · «Шорт от уровня после роста»':k==='E'?'счёт E · «Шорт над EMA100 4ч»':k==='U'?'счёт U · «V+: Уровни v5т + дивергенция»':k==='X'?'счёт X · «Уровни v5т + стакан»':k==='V'?'счёт V · «Уровни v5т»':k==='G'?'счёт G · «Шорт после фандинга»':k==='L'?'счёт L · «Каскадный лонг»':k==='W'?'счёт W · «Шпильки + фильтр»':k==='N'?'счёт N · «Нож»':PLAN(SET)&&k[0]==='O'?'счёт '+k:dayW(+k.slice(1))+(k[0]==='O'?' · оценщик':k[0]==='F'?` · выше ${thrW(SET.scalp_free_min_pred_pct)}`:k[0]==='S'?` · от ${thrW(SET.scalp_min_pred_pct)}`:k[0]==='B'?' + стакан':'');
 // the models that really trade: the champion rule may keep an older version inside a newer training (v69 holds v63, exit v66)
 const entryVers=(m,r,only)=>((only&&only.length?only:(m&&m.days))||[]).map(d=>({d,v:(((r||{}).champion||{})[d]||{}).version||m.version}));
 const versLine=l=>!l.length?'—':l.every(x=>x.v===l[0].v)?`${l[0].v} для ${l.map(x=>x.d).join(' / ')} дн.`:l.map(x=>`${x.d} дн. ${x.v}`).join(' · ');
@@ -261,12 +263,12 @@ function accounts(s){
 function EVMIN(s,set){const e=s&&s.scalp&&s.scalp.now&&s.scalp.now.evaluator;const k=e&&Object.keys(e)[0];const t=k&&e[k].threshold;return t!=null?t:set.scalp_eval_min_pct;}   // owner 2.11: the threshold the last training picked
 // owner 3.11 23:21 PC: does real follow strategy k now (as Engine.real_strategy: a choice that does not run falls back to «Авто», owner 5.11)
 const RUNS=(s,k)=>k==='scalp'?!!s.scalp&&!AIOFF(s):!!s[k];
-const S_KEYS=['wick','cascade','fundshort','urovni','urovni_st','urovni_dv','urovni_wz','urovni_sr','stakan','stakan_fade'];   // owner 10.11 23:30 PC: Y, Z, M, E, Q removed;   // owner 10.11 14:32 PC: + «Возврат после съедания стены» R;   // owner 8.11 22:50 PC: + «Лесенка по стакану» C;   // owner 8.11 15:11 PC: + «V широкие зоны» P;   // owner 8.11 15:11 PC: + «Шорт от уровня после роста» J;   // owner 8.11: + «V+» U, «X+» Q;   // owner 7.11: + «Шорт над EMA100 4ч» E;   // owner 6.11 16:35 PC: + «Уровни v5т + стакан» X;   // owner 6.11: + «Уровни v5т» V   // owner 5.11 20:10 PC: «Шорт буря» / «Шорт пампа» removed; 6.11: «Шорт дисконт→премиум» too
+const S_KEYS=['wick','cascade','fundshort','urovni','urovni_st','urovni_dv','urovni_wz','urovni_sr','emashort','stakan','stakan_fade'];   // owner 11.11 15:25 PC: E is back;   // owner 10.11 23:30 PC: Y, Z, M, E, Q removed;   // owner 10.11 14:32 PC: + «Возврат после съедания стены» R;   // owner 8.11 22:50 PC: + «Лесенка по стакану» C;   // owner 8.11 15:11 PC: + «V широкие зоны» P;   // owner 8.11 15:11 PC: + «Шорт от уровня после роста» J;   // owner 8.11: + «V+» U, «X+» Q;   // owner 7.11: + «Шорт над EMA100 4ч» E;   // owner 6.11 16:35 PC: + «Уровни v5т + стакан» X;   // owner 6.11: + «Уровни v5т» V   // owner 5.11 20:10 PC: «Шорт буря» / «Шорт пампа» removed; 6.11: «Шорт дисконт→премиум» too
 function realFollows(s,k){const R=s.real||{};let st=(R.settings||{}).strategy||'scalp';if(st==='some')return ((R.settings||{}).strategies||[]).includes(k)&&RUNS(s,k);   /* owner 06.11: the ticked strategies */if(st!=='auto'&&!RUNS(s,st))st=['scalp',...S_KEYS].some(x=>RUNS(s,x))?'auto':'none';if(st==='auto')return RUNS(s,k)&&!(k==='cascade'&&!(s.settings||{}).cascade_in_auto)&&!(k==='spotopen'&&(s.settings||{}).spotopen_in_auto===false)&&!(k==='majors'&&(s.settings||{}).majors_in_auto===false)&&!(k==='fundshort'&&(s.settings||{}).funding_in_auto===false)&&!(k==='urovni'&&!(s.settings||{}).urovni_in_auto)&&!(k==='urovni_st'&&!(s.settings||{}).urovni_st_in_auto)&&!(k==='emashort'&&!(s.settings||{}).ema_in_auto)&&!(k==='urovni_dv'&&!(s.settings||{}).urovni_dv_in_auto)&&!(k==='urovni_st_dv'&&!(s.settings||{}).urovni_st_dv_in_auto)&&!(k==='urovni_wz'&&!(s.settings||{}).urovni_wz_in_auto)&&!(k==='urovni_sr'&&!(s.settings||{}).urovni_sr_in_auto)&&!(k==='stakan'&&!(s.settings||{}).stakan_in_auto)&&!(k==='stakan_fade'&&!(s.settings||{}).fade_in_auto);
   return st===k;}
 const realNote=(s,k)=>{const R=s.real||{},st=(R.settings||{}).strategy,f=realFollows(s,k);
   return {head:f?(R.armed?'входит':'входил бы'):'не входит',tail:f?(st==='auto'?'выбран «Авто»':'выбрана эта стратегия')+(R.armed?'':'; реальная торговля сейчас выключена'):(['urovni','urovni_st','urovni_dv','urovni_st_dv','urovni_wz','urovni_sr','stakan','emashort'].includes(k)&&st==='auto'?'«Авто» эту стратегию не берёт: реал входит по ней, только если поставить её галочку во вкладке «Реальная торговля»':k==='cascade'&&st==='auto'?'«Авто» эту стратегию не берёт (не прошла проверку на 2024–2025); реал входит, только если выбрать её саму':'во вкладке «Реальная торговля» выбрана другая стратегия')};};
-const S_NAME={wick:'«Шпильки + фильтр»',cascade:'«Каскадный лонг»',fundshort:'«Шорт после фандинга»',urovni:'«Уровни v5т»',urovni_st:'«Уровни v5т + стакан»',urovni_dv:'«V+: Уровни v5т + дивергенция»',urovni_wz:'«V широкие зоны»',urovni_sr:'«Шорт от уровня после роста»',stakan:'«Лесенка по стакану»',stakan_fade:'«Возврат после съедания стены»'},S_ACC={wick:'W',cascade:'L',fundshort:'G',urovni:'V',urovni_st:'X',urovni_dv:'U',urovni_wz:'P',urovni_sr:'J',stakan:'C',stakan_fade:'R'};
+const S_NAME={wick:'«Шпильки + фильтр»',cascade:'«Каскадный лонг»',fundshort:'«Шорт после фандинга»',urovni:'«Уровни v5т»',urovni_st:'«Уровни v5т + стакан»',urovni_dv:'«V+: Уровни v5т + дивергенция»',urovni_wz:'«V широкие зоны»',urovni_sr:'«Шорт от уровня после роста»',emashort:'«Шорт над EMA100 4ч»',stakan:'«Лесенка по стакану»',stakan_fade:'«Возврат после съедания стены»'},S_ACC={wick:'W',cascade:'L',fundshort:'G',urovni:'V',urovni_st:'X',urovni_dv:'U',urovni_wz:'P',urovni_sr:'J',emashort:'E',stakan:'C',stakan_fade:'R'};
 // overview: every strategy in one table, in the order «Авто» takes them
 // owner 10.11 23:35 PC: the scanner shows every rule account the same compact way — title, account, the numbers, no
 // descriptions (they live in «Вход» / «Выход» and on the panel); a click on the card opens its open / closed trades below
@@ -306,6 +308,7 @@ function stratNote(s,id,exit){
     urovni_dv:exit?`как «Уровни v5т»: тейк у следующей зоны · пробой зоны · 8 ч · стоп −${NUM(set.urovni_stop_pct)} %`:`сигналы «Уровни v5т», только когда на свечах 15м за 1,5 ч до сигнала была дивергенция RSI 14`,
     urovni_wz:exit?`как «Уровни v5т»: тейк у следующей зоны · пробой зоны · 8 ч · стоп −${NUM(set.urovni_stop_pct)} %`:`сигналы «Уровни v5т», только когда зона шире ${NUM(set.urovni_wz_min_pct)} % цены входа`,
     urovni_sr:exit?`как «Уровни v5т»: тейк у следующей зоны · пробой зоны · 8 ч · стоп −${NUM(set.urovni_stop_pct)} %`:`только шорт-сигналы «Уровни v5т», когда монета выросла за 7 дней больше чем на ${NUM(set.urovni_sr_rise_pct)} % и зона шире ${NUM(set.urovni_sr_zone_pct)} %`,
+    emashort:exit?`тейк −${NUM(set.ema_take_pct)} % лимиткой · стоп +${NUM(set.ema_stop_pct)} % (при ${set.rules_leverage??10}x — перед ликвидацией) · без времени · плюс единый выход по стакану`:`шорт по рынку: 5-минутка на ${NUM(set.ema_dev_pct)} %+ выше EMA ${set.ema_n} (4h) впервые после касания EMA, объём часа не выше ${NUM(set.ema_vol_ratio_max)} × среднего`,
     stakan:exit?`стоп за полосой лимиток (не дальше ${NUM(set.stakan_stop_max_pct)} %), переставляется за новую плотность · полосу съели — выход · тейк по лесенке плотностей другого цвета · ${set.stakan_hold_min} мин`:`только посекундный стакан: вход у плотной полосы (${NUM(set.stakan_k)}× обычной), в которую упёрся поток по рынку, когда с другой стороны пусто на ${NUM(set.stakan_empty_pct)} %; или в пустой стакан, когда опора растаяла`,
     stakan_fade:exit?`стоп −${NUM(set.fade_stop_pct)} % (не дальше ликвидации) · таймер ${set.fade_hold_min} мин · тейка нет`:`стену ≥ ${n(set.fade_min_usdt/1e6,1)} млн USDT (и ≥ ${NUM(set.fade_k)}× обычной полосы), простоявшую ≥ ${set.fade_hold_s} с у цены, съели рыночными ордерами → вход против пробоя по рынку`};
   const A=s.accounts||{},acc=k=>{const a=A[S_ACC[k]];if(!a)return '—';const all=a.all||{};return `${S_ACC[k]} · ${all.trades?`${all.trades} сд., ${all.pnl>0?'+':''}${n(all.pnl)} USDT`:'сделок пока нет'}`;};
@@ -444,6 +447,27 @@ function urovniSrNote(s,id,exit){
     ['История на тиках (без плеча)','11.2024–11.2026, список бота: 0,67 сделки в день, +1,05 % на сделку (год 1 +0,95, год 2 +1,17, без 10 лучших дней +0,31); случайные зоны с тем же фильтром −0,16 %','одна сделка на весь депозит при 10x в истории обнулила бы счёт (стоп −8 % = −80 %); безопасно ~10 % депозита на сделку'],
   ];
   el.innerHTML=`<h2>«${k.title}» · ${exit?'как выходит':'как входит'} <span class="muted">· счёт J · правило, без ИИ</span></h2>`+P_T(rows);
+}
+// owner 7.11 17:41 PC «Шорт над EMA100 4ч» (ema_short.py): its own item in «Вход» / «Выход» and its own paper account E
+// (removed 10.11 23:30 PC, back by the owner 11.11 15:25 PC as a rule account of the standard: 5 x 100 USDT, 10x, fixed)
+function emaNote(s,id,exit){
+  const el=$(id),set=s.settings||{},k=s.emashort;if(!el)return;el.hidden=!k;if(!k)return;
+  const real=realNote(s,'emashort'),lv=set.rules_leverage??10;
+  const rows=exit?[
+    ['Единый выход','как у всех: безубыток при +0,3 % сразу после входа, стоп за ближайшей плотностью стакана, выход, когда поток иссяк','правила выше на этой вкладке; ниже — свои пределы стратегии, срабатывают, если наступят раньше'],
+    ['Тейк',`−${NUM(set.ema_take_pct)} % от входа лимитным ордером`,`бумага исполняет, когда цена прошла его на ${NUM(set.ema_take_through_pct)} % (как в проверке)`],
+    ['Стоп',`+${NUM(set.ema_stop_pct)} % от входа на бирже`,`при ${n(lv,0)}x — перед ликвидацией этой монеты (≈8,8 %)`],
+    ['Время','нет (последний предел — 30 дней)','в проверке сделки держались до тейка или стопа; теперь большинство закроет безубыток или замедление потока'],
+  ]:[
+    ['1. EMA',`EMA ${set.ema_n} по закрытиям 4h, «живая»: последняя закрытая EMA, сдвинутая текущей ценой (как на графике)`,`история 4h с Binance при старте, дальше из минут бота · монет с EMA: ${k.coins||0}${k.loading?` (грузятся ${k.loading})`:''}`],
+    ['2. Сигнал',`5-минутка закрылась на ${NUM(set.ema_dev_pct)} % и выше над EMA — первый раз после того, как цена касалась EMA (минимум 5-минутки на EMA или ниже)`,'один сигнал на один выход цены над EMA'],
+    ['3. Объём',`оборот последнего часа не выше ${NUM(set.ema_vol_ratio_max)} × средний часовой за 14 дней`,'на всплеске объёма сигнал пропускается'],
+    ['4. Вход','шорт по рынку сразу после закрытия 5-минутки','монеты списка бота'],
+    ['Размер',PSZ(s,'E'),PSZ_W],
+    ['Реал',real.head,`${real.tail}. Ваша сумма и ваше плечо; в «Авто» не входит`],
+    ['История (1m свечи, без плеча)','11.2024–10.2026, список бота: ~11 сигналов в день, +0,18 % на сделку в 1-м году, +0,31 % во 2-м; ~1/3 сделок доходит до стопа','случайный вход на тех же монетах −0,14 % / −0,30 %; на всех монетах с оборотом от 10 млн ~15 в день, +0,47 % / +0,45 %. Проверка была без безубытка: с единым выходом результат другой — смотрим по бумаге'],
+  ];
+  el.innerHTML=`<h2>«${k.title}» · ${exit?'как выходит':'как входит'} <span class="muted">· счёт E · правило, без ИИ</span></h2>`+P_T(rows);
 }
 // owner 8.11 22:50 PC «Лесенка по стакану» (stakan.py): its own item in «Вход» / «Выход» and its own paper account C
 function stakanNote(s,id,exit){
@@ -1377,8 +1401,8 @@ async function tick(){
       const t=({scan:'Сканер',entry:'Вход',exit:'Выход'})[VIEW];$('title').textContent=t;document.title='Vivaly T-Bot — '+t.toLowerCase();}
     if(VIEW==='scan'){await loadTA(s);if(CONTRA)contraView(s);else accounts(s);openTable(s);tradesTable(s);restoreCharts();
       if(CONTRA)document.querySelectorAll('[data-cacc]').forEach(e=>e.onclick=()=>{CACC=e.dataset.cacc;try{localStorage.setItem('cacc',CACC)}catch(x){}tick();});}
-    else if(VIEW==='entry'){if(AIOFF(s))['training','goals'].forEach(id=>$(id).hidden=true);else CONTRA?contraEntry(s):SCALP?scalpEntry(s):training(s);if(!CONTRA){stratNote(s,'stratEntry',false);wickNote(s,'wickEntry',false);cascadeNote(s,'cascadeEntry',false);fundshortNote(s,'fundshortEntry',false);urovniNote(s,'urovniEntry',false);urovniStNote(s,'urovniStEntry',false);urovniDvNote(s,'urovniDvEntry',false,'urovni_dv');urovniWzNote(s,'urovniWzEntry',false);urovniSrNote(s,'urovniSrEntry',false);stakanNote(s,'stakanEntry',false);fadeNote(s,'fadeEntry',false);}}
-    else{await loadTA(s);if(AIOFF(s)){$('exitNow').hidden=true;$('exitOpen').closest('.card').hidden=true;await exitPaperRules(s);}else CONTRA?contraExit(s):SCALP?scalpExit(s):exitView(s);if(!CONTRA){unifiedExitNote(s);stratNote(s,'stratExit',true);wickNote(s,'wickExit',true);cascadeNote(s,'cascadeExit',true);fundshortNote(s,'fundshortExit',true);urovniNote(s,'urovniExit',true);urovniStNote(s,'urovniStExit',true);urovniDvNote(s,'urovniDvExit',true,'urovni_dv');urovniWzNote(s,'urovniWzExit',true);urovniSrNote(s,'urovniSrExit',true);stakanNote(s,'stakanExit',true);fadeNote(s,'fadeExit',true);}}
+    else if(VIEW==='entry'){if(AIOFF(s))['training','goals'].forEach(id=>$(id).hidden=true);else CONTRA?contraEntry(s):SCALP?scalpEntry(s):training(s);if(!CONTRA){stratNote(s,'stratEntry',false);wickNote(s,'wickEntry',false);cascadeNote(s,'cascadeEntry',false);fundshortNote(s,'fundshortEntry',false);urovniNote(s,'urovniEntry',false);urovniStNote(s,'urovniStEntry',false);urovniDvNote(s,'urovniDvEntry',false,'urovni_dv');urovniWzNote(s,'urovniWzEntry',false);urovniSrNote(s,'urovniSrEntry',false);emaNote(s,'emaEntry',false);stakanNote(s,'stakanEntry',false);fadeNote(s,'fadeEntry',false);}}
+    else{await loadTA(s);if(AIOFF(s)){$('exitNow').hidden=true;$('exitOpen').closest('.card').hidden=true;await exitPaperRules(s);}else CONTRA?contraExit(s):SCALP?scalpExit(s):exitView(s);if(!CONTRA){unifiedExitNote(s);stratNote(s,'stratExit',true);wickNote(s,'wickExit',true);cascadeNote(s,'cascadeExit',true);fundshortNote(s,'fundshortExit',true);urovniNote(s,'urovniExit',true);urovniStNote(s,'urovniStExit',true);urovniDvNote(s,'urovniDvExit',true,'urovni_dv');urovniWzNote(s,'urovniWzExit',true);urovniSrNote(s,'urovniSrExit',true);emaNote(s,'emaExit',true);stakanNote(s,'stakanExit',true);fadeNote(s,'fadeExit',true);}}
   }catch(e){$('chips').innerHTML='<span class="chip down">Нет связи со сканером</span>'}
 }
 tick();setInterval(tick,5000);

@@ -14,7 +14,7 @@ from .config import HOME, ROOT, STOP_GRID_PCT, Settings, liquidation_distance
 from .feed import Feed
 from .paper import Paper, Store
 from .real import Real
-from . import cascade, cascade_wide, contra, features, funding_short, urovni, labels, ladder, limits, procs, rowpool, scalp, scalp_year, spot, stakan, stakan_fade, train, universe, wick
+from . import cascade, cascade_wide, contra, ema_short, features, funding_short, urovni, labels, ladder, limits, procs, rowpool, scalp, scalp_year, spot, stakan, stakan_fade, train, universe, wick
 
 # owner 29.10: while this file exists the bot starts no training and opens no new trades (saves the PC while the entry /
 # exit AI are reworked); exits of open positions and data recording go on. Resume-Vivaly.bat deletes it.
@@ -110,7 +110,7 @@ def real_rules(eng):
     out = [] if eng.settings.ai_off() else ['scalp']
     # owner 5.11 20:10 PC: «Шорт пампа» (H) and «Шорт буря» (T) were removed completely; owner 6.11 03:57 PC: «Шорт
     # дисконт→премиум» (D) too; owner 10.11 23:30 PC: «Лесенка Шпилек» (Y), «Шорт при открытии спота» (Z), «Шпильки на
-    # крупных монетах» (M), «Шорт над EMA100 4ч» (E) and «X+» (Q) too
+    # крупных монетах» (M), «Шорт над EMA100 4ч» (E) and «X+» (Q) too; owner 11.11 15:25 PC: E is back
     out += [k for k, on in (('wick', getattr(eng, 'wick', None) is not None),
                             ('cascade', getattr(eng, 'cascade', None) is not None),     # owner 4.11 00:43 PC
                             ('fundshort', getattr(eng, 'fundshort', None) is not None),     # owner 5.11 «Шорт после фандинга»
@@ -119,6 +119,7 @@ def real_rules(eng):
                             ('urovni_dv', getattr(eng, 'urovni_dv', None) is not None),        # owner 8.11 «V+»
                             ('urovni_wz', getattr(eng, 'urovni_wz', None) is not None),   # owner 8.11 «V широкие зоны»
                             ('urovni_sr', getattr(eng, 'urovni_sr', None) is not None),   # owner 8.11 «после роста»
+                            ('emashort', getattr(eng, 'emashort', None) is not None),   # owner 7.11 «Шорт над EMA100 4ч» (back 11.11)
                             ('stakan', getattr(eng, 'stakan', None) is not None),   # owner 8.11 «Лесенка по стакану»
                             ('stakan_fade', getattr(eng, 'fade', None) is not None)) if on]   # owner 10.11 «Возврат после съедания стены»
     return out
@@ -165,6 +166,8 @@ def real_follows(eng, name):
             return False
         if name == 'urovni_sr' and not getattr(eng.settings, 'urovni_sr_in_auto', False):  # owner 8.11 «после роста»: ticked
             return False
+        if name == 'emashort' and not getattr(eng.settings, 'ema_in_auto', False):        # owner 7.11: only when ticked
+            return False
         if name == 'stakan' and not getattr(eng.settings, 'stakan_in_auto', False):   # owner 8.11 «Лесенка по стакану»: ticked
             return False
         if name == 'stakan_fade' and not getattr(eng.settings, 'fade_in_auto', False):   # owner 10.11 «Возврат…»: ticked only
@@ -182,6 +185,7 @@ class Engine:
     urovni_dv = None      # owner 8.11 00:23 PC «V+» = «Уровни v5т» + RSI divergence (urovni.DivFilter, paper U)
     urovni_wz = None      # owner 8.11 15:11 PC «V широкие зоны» = «Уровни v5т», zone > 2.67 % (urovni.WideFilter, paper P)
     urovni_sr = None      # owner 8.11 15:11 PC «Шорт от уровня после роста» = V shorts after a 7-day rise (urovni.RostFilter, J)
+    emashort = None       # owner 7.11 17:41 PC «Шорт над EMA100 4ч» (ema_short.py, paper E; removed 10.11, back 11.11 15:25 PC)
     stakan = None         # owner 8.11 22:50 PC «Лесенка по стакану» = the per-second deep book alone (stakan.py, paper C)
     fade = None           # owner 10.11 14:32 PC «Возврат после съедания стены» (stakan_fade.py, paper R)
     spot = None           # owner 5.11 «Шпильки + фильтр»: live spot trades (spot.py)
@@ -268,6 +272,11 @@ class Engine:
         # owner 8.11 15:11 PC «Шорт от уровня после роста»: the short setups of V when the coin rose > 26.4 % over 7 days and
         # the zone is wider than 2.94 %; paper J (100 USDT, 10x, one trade), real on its own tick
         self.urovni_sr = urovni.RostFilter(self.store, self.settings) if self.settings.urovni_sr_on() else None
+        # owner 7.11 17:41 PC «Шорт над EMA100 4ч» (ema_short.py): a 5-minute close 3 % above the live 4h EMA 100, first since
+        # the last touch, the last hour's turnover not above 1.35 x its 14-day average -> SHORT at market, stop 9 % (before
+        # the liquidation), take 5 %; paper E (the rule account standard, 5 x 100 USDT, 10x), real on its tick. Removed
+        # 10.11 23:30 PC (#329), back by the owner 11.11 15:25 PC; its trades get the one book exit (book_exit_all)
+        self.emashort = ema_short.Live(self.store, self.settings) if self.settings.ema_on() else None
         # owner 8.11 22:50 PC «Лесенка по стакану» (stakan.py): the rows of the deep book recorder (UDP, stakan_loop) ->
         # entry under a dense band that holds / into the emptied book, stop behind the band, takes by the ladder of the
         # other colour's bands; paper C (1 x 100 USDT, 10x), real on its tick
@@ -305,6 +314,8 @@ class Engine:
             self.wick.minute(s, t, row[C['close']])
         if self.urovni is not None and ring is not None and (not self.universe or s in self.universe):
             self.minute_urovni(s, t, ring, now)
+        if self.emashort is not None and ring is not None:
+            self.minute_emashort(s, t, row, ring, now)
         if self.cascade is not None and ring is not None and (not self.universe or s in self.universe):
             tt, xx = ring.peek()
             g = self.cascade.minute(s, t, tt, xx)
@@ -1831,6 +1842,101 @@ class Engine:
             self.errors[strat] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
             u.note(sym, 'ошибка')
 
+    # ------------------------------------------------------------------ «Шорт над EMA100 4ч» (owner 7.11, ema_short.py)
+    def minute_emashort(self, s, t, row, ring, now):
+        """Every closed minute of a coin with a ring: the 4h klines come from Binance once (in the background), then the
+        5-minute / 4h state steps on; a signal on a fresh minute of a coin of the list with a calm last hour opens paper E
+        (and real when ticked)."""
+        e = self.emashort
+        if s not in e.coins:
+            if e.need_history(s, now):
+                e.loading.add(s)
+                asyncio.get_running_loop().create_task(self.load_emashort(s))
+            return
+        try:
+            g = e.step(s, int(t), float(row[C['low']]), float(row[C['close']]))
+        except Exception as exc:
+            self.errors['emashort'] = f'{s}: {type(exc).__name__}: {str(exc)[:120]}'
+            return
+        if not g:
+            return
+        if self.universe and s not in self.universe:
+            return                                   # the check: only coins of the list of that day
+        tt, xx = ring.peek()
+        vr = ema_short.vol_ratio(tt, xx, int(t), C['quote_volume'])
+        g['vr'] = None if vr is None else round(vr, 3)
+        e.count('signal', now)
+        if vr is None or vr > self.settings.ema_vol_ratio_max:
+            e.count('skip_vol', now)
+            e.note(s, 'всплеск объёма: пропуск' if vr is not None else 'мало минут для объёма: пропуск', dev=g['dev'], vr=g['vr'])
+            e.save()
+            return
+        if now - (t + 60) >= 120:                    # only a fresh minute opens a trade (not a backfill)
+            e.note(s, 'сигнал на старой минуте: пропуск', dev=g['dev'])
+            return
+        asyncio.get_running_loop().create_task(self.enter_emashort(g, now))
+
+    async def load_emashort(self, sym):
+        """Binance 4h klines of the coin (1000 = ~166 days, enough for the EMA 100 to settle), then the ring's minutes are
+        replayed so the coin knows whether its current excursion above the EMA has already given its signal."""
+        e = self.emashort
+        try:
+            rows = await self.feed.get('/fapi/v1/klines', weight=5, symbol=sym, interval='4h', limit=1000)
+            ring = self.rings.get(sym)
+            if ring is None or not ring.n:
+                e.failed[sym] = self.feed.now()
+                return
+            tt, xx = ring.peek()                     # no await from here: the next minute continues where this stops
+            e.load(sym, rows, tt, xx, C['close'], C['low'])
+        except Exception as exc:
+            self.errors['emashort'] = f'{sym}: история 4h: {type(exc).__name__}: {str(exc)[:100]}'
+            e.failed[sym] = self.feed.now()
+        finally:
+            e.loading.discard(sym)
+
+    async def enter_emashort(self, g, now):
+        """A signal of «Шорт над EMA100 4ч»: SHORT at market on paper E and, when the owner ticked it for real and real is
+        on, on Binance (the owner's sum and leverage). Stop ema_stop_pct % (never beyond the liquidation), take
+        ema_take_pct % as a resting limit, timer ema_hold_min (30 days: in effect none)."""
+        s, sym, e = self.settings, g['symbol'], self.emashort
+        if PAUSE.exists():
+            e.note(sym, 'пауза владельца (pause.flag): без входа', dev=g['dev'])
+            e.save()
+            return
+        try:
+            q = self.feed.quotes.get(sym) if getattr(self, 'feed', None) is not None else None
+            if not q or not 0 < q['bid'] <= q['ask'] or now - q['t'] > 30:
+                e.note(sym, 'нет котировки', dev=g['dev'])
+                e.save()
+                return
+            bid, ask = q['bid'], q['ask']
+            stop = s.ema_stop(s.rules_leverage)      # paper E: 9 %, at 10x just before the liquidation (~8.8 %)
+            dec = dict(target=scalp.TARGET, strategy=ema_short.STRATEGY, market=True, t=now, model=None, version='правило',
+                       recipe='emashort', expected_pct=None, stop_pct=s.ema_stop_pct, stop_cap_liq=True,
+                       fixed_take_pct=s.ema_take_pct, take_pct=s.ema_take_pct, take_through=s.ema_take_through_pct / 100,
+                       hold_min=s.ema_hold_min,            # paper E: the rule account standard (fixed margin, no reinvest)
+                       signal_t=g['t'], signal_price=g['close'], ema=round(g['ema'], 8),
+                       dev=g['dev'], vr=g['vr'])
+            p = self.paper.open(ema_short.ACCOUNT, sym, 'SHORT', bid, ask, stop, now, dict(dec, stop_pct=stop))
+            if p:
+                e.count('paper', now)
+            why = 'вход по рынку' if p else {'already open': 'сделка уже открыта', 'max positions': 'нет свободного места',
+                                             'coin pause after a close': 'пауза монеты',
+                                             'stop beyond liquidation': 'стоп дальше ликвидации'}.get(
+                self.paper.can_open(ema_short.ACCOUNT, sym, stop, now) or '', 'нет свободного депозита')
+            if self.real.armed and real_follows(self, ema_short.STRATEGY) and self.real.free_slots() > 0:
+                try:
+                    if await self.real.enter(sym, 'SHORT', s.ema_stop_pct, dict(dec)):
+                        why += ' + реал'
+                except Exception as exc:
+                    self.real.error(exc)
+            e.note(sym, why, dev=g['dev'], vr=g['vr'], price=bid)
+            e.save()
+        except Exception as exc:
+            self.errors['emashort'] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
+            e.note(sym, 'ошибка')
+            e.save()
+
     # ------------------------------------------------------------------ «Лесенка по стакану» (owner 8.11 22:50 PC, stakan.py)
     async def stakan_loop(self):
         """Listens on localhost UDP (stakan_port) for the per-second rows of the deep book recorder (deep_book.py,
@@ -2412,7 +2518,8 @@ class Engine:
                           'urovni_wz': self.settings.urovni_hold_min,       # owner 8.11 «V широкие зоны»
                           'urovni_sr': self.settings.urovni_hold_min,       # owner 8.11 «после роста»
                           'stakan': self.settings.stakan_hold_min,          # owner 8.11 «Лесенка по стакану»
-                          'stakan_fade': self.settings.fade_hold_min}.get(d0.get('strategy'), 240)
+                          'stakan_fade': self.settings.fade_hold_min,
+                          'emashort': self.settings.ema_hold_min}.get(d0.get('strategy'), 240)   # owner 7.11: no timer (30 days)
                          if ruled else self.settings.scalp_time_limit_min)
                 if ruled and d0.get('hold_min'):         # owner 4.11: the timer the trade was opened with
                     limit = int(d0['hold_min'])
@@ -2423,7 +2530,7 @@ class Engine:
                 if check and age >= check and not p.get('checked'):
                     p['checked'] = True
                     checked = age < check + 5 and d * (mid / base - 1) < 0
-                if d0.get('strategy') in ('pump', 'storm', 'knife', 'ladder', 'spotopen', 'majors', 'emashort', 'urovni_st_dv'):
+                if d0.get('strategy') in ('pump', 'storm', 'knife', 'ladder', 'spotopen', 'majors', 'urovni_st_dv'):   # 11.11: E is back
                     reason = 'REMOVED'
                 elif limit and age >= limit:             # owner 31.10: whatever the exit AI says, paper and real alike
                     reason = f'TIME_{limit}'
@@ -2839,6 +2946,7 @@ class Engine:
                     urovni_dv=self.urovni_dv.status() if self.urovni_dv is not None else None,
                     urovni_wz=self.urovni_wz.status() if self.urovni_wz is not None else None,
                     urovni_sr=self.urovni_sr.status() if self.urovni_sr is not None else None,
+                    emashort=self.emashort.status() if self.emashort is not None else None,
                     stakan=self.stakan.status() if self.stakan is not None else None,
                     stakan_fade=self.fade.status() if self.fade is not None else None,
                     cascade=dict(self.cascade.status(), wide=self.wide.status() if self.wide is not None else None)
