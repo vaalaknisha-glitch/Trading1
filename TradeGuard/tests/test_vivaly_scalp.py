@@ -534,7 +534,7 @@ def test_paper_accounts_per_version_and_wick_stop(tmp_path):
     assert (acc.margin, acc.leverage, acc.max_positions) == (50, 5, 10)          # owner 28.10: 10 x 50 USDT, 5x
     assert (p.accounts['F14'].margin, p.accounts['F14'].max_positions) == (50, 10)
     pos = p.open('S7', 'XUSDT', 'LONG', 100.0, 100.0, 2.0, 1000.0, dict(target='scalp15'))
-    assert np.isclose(pos['be_trigger'], pos['entry'] * 1.003)  # owner 10.11 17:43: break-even at +0.3 % for every trade
+    assert np.isclose(pos['be_trigger'], pos['entry'] * 1.01)   # owner 11.11 (#337): stop 2 % is near -> break-even at half the way, +1 %
     assert not p.bar('XUSDT', 960, 100, 100, 97, 1001)   # the minute began before the entry: its wick is older
     closed = p.bar('XUSDT', 1020, 100, 100.2, 97.5, 1081)  # quotes kept coming, the wick still hits the stop
     assert closed and closed[0]['reason'] == 'STOP' and np.isclose(closed[0]['exit'], pos['stop'] * (1 - s.slippage))
