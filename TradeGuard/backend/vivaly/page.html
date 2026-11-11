@@ -47,6 +47,16 @@ td.nm,th.nm{text-align:left;white-space:nowrap;width:1%;padding-right:18px}.chip
 .sgrid.one .sc-k{grid-auto-flow:column;grid-template-rows:auto auto;grid-template-columns:none;grid-auto-columns:1fr;gap:2px 16px;margin-top:8px}.sgrid.one .sc-k b{text-align:left}.sc-t{font-weight:600;font-size:14px}.sc-t .muted{font-weight:400;font-size:12px}
 .card.sc{padding:10px 14px;cursor:pointer}.sc-h{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}.sc-h .big{margin:0 0 0 auto;font-size:18px}
 .sc-k{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;color:var(--muted);font-size:13px;margin-top:4px}.sc-k b{color:var(--text);text-align:right;font-weight:500}
+.rtiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(196px,1fr));gap:8px}
+.rcap{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;padding:2px 2px 4px}.rcap b{font-size:15px;font-weight:600}.rcap .muted{font-size:13px}
+.rt{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:9px 12px 8px;cursor:pointer;min-width:0;display:grid;grid-template-columns:minmax(0,1fr);align-content:start;gap:1px;transition:border-color .12s}
+.rt:hover{border-color:var(--muted)}.rt.sel{border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc)}.rt.real{background:linear-gradient(0deg,rgba(76,195,138,.07),rgba(76,195,138,.07)),var(--card)}
+.rt-h{display:flex;align-items:center;gap:7px;min-width:0}.rt-a{flex:none;min-width:24px;height:22px;padding:0 5px;border-radius:6px;background:var(--bg);border:1px solid var(--line);display:grid;place-items:center;font-weight:700;font-size:12px}
+.rt-n{font-size:13px;font-weight:600;line-height:1.25;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;min-width:0;flex:1}.rt-h{min-height:33px}.rt .chip2{margin-left:0;flex:none}
+.rt-p{font-size:19px;font-weight:700;font-variant-numeric:tabular-nums;margin:3px 0 1px}.rt-p small{font-size:12px;font-weight:500;color:var(--muted)}
+.rt-k{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}.rt-k>span{white-space:nowrap}.rt-k b{font-weight:500}.rt-k small.muted{display:none}
+table.pt{table-layout:fixed;font-size:13.5px;line-height:1.45}table.pt td{white-space:normal;text-align:left;vertical-align:top;padding:7px 10px 7px 0;overflow-wrap:anywhere}table.pt td:first-child{color:var(--muted)}table.pt td b{font-weight:550}table.pt tr:last-child td{border-bottom:0}
+@media(max-width:700px){table.pt,table.pt tbody,table.pt tr,table.pt td{display:block;width:auto}table.pt colgroup{display:none}table.pt tr{border-bottom:1px solid var(--line);padding:6px 0}table.pt td{border:0;padding:1px 0}}
 @media(max-width:700px){.sgrid{grid-template-columns:1fr}.sgrid.one .sc-k{grid-auto-flow:row;grid-template-rows:none;grid-template-columns:auto 1fr}.sgrid.one .sc-k b{text-align:right}}
 td.ai{line-height:1.3;font-size:12px}td.ai small{display:block;font-size:12px;color:var(--muted)}td.nm .tag{margin-left:8px;vertical-align:1px}.gn{display:inline-block;min-width:22px;color:var(--muted);font-weight:600}table.narrow{width:auto}table.narrow.ev td,table.narrow.ev th{padding-left:16px}table.narrow.ev td:first-child,table.narrow.ev th:first-child{padding-left:8px}table.narrow td.nm,table.narrow th.nm{width:auto}table.narrow td,table.narrow th{padding-left:22px}table.narrow td:first-child,table.narrow th:first-child{padding-left:8px}.tiles.auto{grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}.tiles.auto>div{border-right:1px solid var(--line)}table.eg{table-layout:fixed}table.eg td.nm,table.eg th.nm{width:40%;white-space:normal}
 @media(max-width:820px){.tiles{grid-template-columns:1fr 1fr}.tiles>div:nth-child(3n){border-right:1px solid var(--line)}.tiles>div:nth-child(2n){border-right:0}}
@@ -195,7 +205,7 @@ const realDays=s=>((s.scalp||{}).pick||{}).days||(((s.scalp||{}).days)||[7])[0];
 // owner 30.10: real trades like the F column since 29.10 (scalp_real_versions 'mean'): open the account real follows
 let CACC=(()=>{try{return localStorage.getItem('cacc')==='K2'?'K2':'K'}catch(e){return 'K'}})();   // owner 1.11: K or K2 shown in the tables
 const AIOFF=s=>!!s.scalp&&((s.settings||{}).scalp_ai===false);   // owner 3.11: «1 к 3» conserved, only the rules are shown
-const ACC=s=>s.contra?((s.accounts||{})[CACC]?CACC:'K'):AIOFF(s)?(VER==='P'&&(s.accounts||{}).P?'P':VER==='J'&&(s.accounts||{}).J?'J':VER==='U'&&(s.accounts||{}).U?'U':VER==='C'&&(s.accounts||{}).C?'C':VER==='R'&&(s.accounts||{}).R?'R':VER==='X'&&(s.accounts||{}).X?'X':VER==='V'&&(s.accounts||{}).V?'V':VER==='G'&&(s.accounts||{}).G?'G':VER==='W'&&(s.accounts||{}).W?'W':VER==='L'&&(s.accounts||{}).L?'L':['W','L','G','V','C','R'].find(k=>(s.accounts||{})[k])||'W'):s.scalp?(VER||((s.settings||{}).scalp_eval?'O':((s.settings||{}).scalp_real_versions)==='mean'?'F':'S')+realDays(s)):'A';
+const ACC=s=>s.contra?((s.accounts||{})[CACC]?CACC:'K'):AIOFF(s)?(VER&&RULE_ACC(VER)&&(s.accounts||{})[VER]?VER:['W','L','G','V','C','R'].find(k=>(s.accounts||{})[k])||'W'):s.scalp?(VER||((s.settings||{}).scalp_eval?'O':((s.settings||{}).scalp_real_versions)==='mean'?'F':'S')+realDays(s)):'A';
 // owner 29.10: B7 / B14 = 7 / 14 days + order book, liquidations, premium (paper only, own exam on the last 24 h)
 // owner 30.10: O7 / O14 / O30 = the entries decided by the evaluator (scalp.py), they replaced S and F on paper
 const isS=k=>/^S\d+$/.test(k),isSF=k=>/^[SFBO]\d+$/.test(k);
@@ -211,7 +221,7 @@ const TMP=(set,r)=>PLAN(set)&&!RR(set)&&!(r&&r.restarted)?' · временна�
 // owner 1.11 20:13 PC: the year model trades (scalp_year.go_live): its name instead of «N дней»
 const YW=(r,d)=>r&&r.year_entry?'годовая модель (год истории)':dayW(d);
 const plain=h=>String(h).replace(/<[^>]*>/g,'');
-const accW=k=>k==='R'?'счёт R · «Возврат после съедания стены»':k==='C'?'счёт C · «Лесенка по стакану»':k==='P'?'счёт P · «V широкие зоны»':k==='J'?'счёт J · «Шорт от уровня после роста»':k==='U'?'счёт U · «V+: Уровни v5т + дивергенция»':k==='X'?'счёт X · «Уровни v5т + стакан»':k==='V'?'счёт V · «Уровни v5т»':k==='G'?'счёт G · «Шорт после фандинга»':k==='L'?'счёт L · «Каскадный лонг»':k==='W'?'счёт W · «Шпильки + фильтр»':k==='N'?'счёт N · «Нож»':PLAN(SET)&&k[0]==='O'?'счёт '+k:dayW(+k.slice(1))+(k[0]==='O'?' · оценщик':k[0]==='F'?` · выше ${thrW(SET.scalp_free_min_pred_pct)}`:k[0]==='S'?` · от ${thrW(SET.scalp_min_pred_pct)}`:k[0]==='B'?' + стакан':'');
+const accW=k=>k==='C2'?'счёт C2 · «Лесенка: только первый подход к стене»':k==='C3'?'счёт C3 · «Лесенка: стена цела»':k==='R'?'счёт R · «Возврат после съедания стены»':k==='C'?'счёт C · «Лесенка по стакану»':k==='P'?'счёт P · «V широкие зоны»':k==='J'?'счёт J · «Шорт от уровня после роста»':k==='U'?'счёт U · «V+: Уровни v5т + дивергенция»':k==='X'?'счёт X · «Уровни v5т + стакан»':k==='V'?'счёт V · «Уровни v5т»':k==='G'?'счёт G · «Шорт после фандинга»':k==='L'?'счёт L · «Каскадный лонг»':k==='W'?'счёт W · «Шпильки + фильтр»':k==='N'?'счёт N · «Нож»':PLAN(SET)&&k[0]==='O'?'счёт '+k:dayW(+k.slice(1))+(k[0]==='O'?' · оценщик':k[0]==='F'?` · выше ${thrW(SET.scalp_free_min_pred_pct)}`:k[0]==='S'?` · от ${thrW(SET.scalp_min_pred_pct)}`:k[0]==='B'?' + стакан':'');
 // the models that really trade: the champion rule may keep an older version inside a newer training (v69 holds v63, exit v66)
 const entryVers=(m,r,only)=>((only&&only.length?only:(m&&m.days))||[]).map(d=>({d,v:(((r||{}).champion||{})[d]||{}).version||m.version}));
 const versLine=l=>!l.length?'—':l.every(x=>x.v===l[0].v)?`${l[0].v} для ${l.map(x=>x.d).join(' / ')} дн.`:l.map(x=>`${x.d} дн. ${x.v}`).join(' · ');
@@ -227,7 +237,12 @@ const evalReal=s=>((s.settings||{}).scalp_eval)&&((s.settings||{}).scalp_real_ve
 const realOnly=s=>((s.scalp||{}).pick||{}).only||0;   // owner 30.10: the version he chose for real in the panel, 0 = every version
 function pickVer(k){VER=k;TA=null;taN=-1;tick();}
 function accounts(s){
-  if(AIOFF(s)){$('accounts').className='sgrid one';$('accounts').innerHTML='';S_KEYS.forEach(k=>ruleCard(s,k));return;}
+  if(AIOFF(s)){const set=s.settings||{},np=set.rules_positions??5,mg=(set.rules_deposit??500)/np;
+    // owner 11.11 01:27 PC: the size in plain words on top (it was only in the hover tip) and the accounts as tiles, so the
+    // open / closed trades are right below without scrolling past one wide card per strategy
+    $('accounts').className='rtiles';
+    $('accounts').innerHTML=`<div class="rcap"><b>Бумага: ${n(mg,0)} USDT маржи · плечо ${n(set.rules_leverage??10,0)}x · без реинвеста</b><span class="muted">у каждой стратегии до ${np} сделок сразу${set.rules_since?` · счёт с ${time(set.rules_since)}`:''} · нажмите плитку — ниже её сделки</span></div>`;
+    S_KEYS.forEach(k=>{ruleCard(s,k);if(k==='stakan'){ruleCard(s,k,'C2','Лесенка: первый подход');ruleCard(s,k,'C3',`Лесенка: стена цела ≥ ${Math.round((set.stakan_intact??0.8)*100)} %`);}});return;}
   if(s.scalp){scalpAccounts(s);S_KEYS.forEach(k=>ruleCard(s,k));return;}
   const list=Object.entries(s.accounts).filter(([k])=>!isSF(k)&&k!=='F');
   $('accounts').className='grid';
@@ -255,15 +270,17 @@ const S_NAME={wick:'«Шпильки + фильтр»',cascade:'«Каскадн
 // overview: every strategy in one table, in the order «Авто» takes them
 // owner 10.11 23:35 PC: the scanner shows every rule account the same compact way — title, account, the numbers, no
 // descriptions (they live in «Вход» / «Выход» and on the panel); a click on the card opens its open / closed trades below
-function ruleCard(s,k){
-  const a=(s.accounts||{})[S_ACC[k]],v=s[k];if(!a||!v)return;const acc=S_ACC[k],st=a.settings,all=a.all,today=a.today,used=all.trades*st.margin,R=s.real||{};
-  $('accounts').insertAdjacentHTML('beforeend',`<div class="card sc${ACC(s)===acc?' sel':''}" style="grid-column:1/-1" onclick="pickVer('${acc}')" title="${st.max_positions} × ${n(st.margin,0)} USDT, плечо ${n(st.leverage,0)}x, без реинвеста${a.since?` · с ${time(a.since)}`:''} · комиссии ${n(all.fees)} USDT · фандинг ${n(all.funding,3)} USDT">
-      <div class="sc-h"><b>Счёт ${acc} · «${v.title||S_NAME[k].replace(/[«»]/g,'')}»${R.armed&&realFollows(s,k)?' <span class="chip2 real">и реал</span>':''}</b><span class="big ${cls(all.pnl)}">${all.pnl>0?'+':''}${n(all.pnl)} USDT</span></div>
-      <div class="sc-k"><span>Сделки</span><b>${dealsShort(all)}</b>
-      <span>В среднем</span><b>${used?sgn(all.pnl/used*100)+' % от маржи':'—'}</b>
-      <span title="С 00:00 по времени компьютера">Сегодня</span><b>${sgn(today.pnl)} USDT · ${deals(today.trades)}</b>
-      <span>Открыто</span><b>${openLine(a,st)}</b></div></div>`);
+function ruleCard(s,k,acc0,title0){
+  const acc=acc0||S_ACC[k],a=(s.accounts||{})[acc],v=s[k];if(!a||!v)return;const st=a.settings,all=a.all,today=a.today||{},used=all.trades*st.margin,R=s.real||{},w=all.wins||0;
+  const nm=title0||v.title||S_NAME[k].replace(/[«»]/g,''),real=!C_VARIANT(acc0)&&R.armed&&realFollows(s,k);
+  $('accounts').insertAdjacentHTML('beforeend',`<div class="rt${ACC(s)===acc?' sel':''}${real?' real':''}" onclick="pickVer('${acc}')" title="${esc(nm)} · ${st.max_positions} × ${n(st.margin,0)} USDT, плечо ${n(st.leverage,0)}x, без реинвеста · комиссии ${n(all.fees)} USDT · фандинг ${n(all.funding,3)} USDT">
+      <div class="rt-h"><span class="rt-a">${acc}</span><span class="rt-n">${esc(nm)}</span>${real?'<span class="chip2 real">реал</span>':''}</div>
+      <div class="rt-p ${cls(all.pnl)}">${all.trades?`${all.pnl>0?'+':''}${n(all.pnl)}`:'0'}<small> USDT</small></div>
+      <div class="rt-k"><span>${all.trades?`${all.trades} сд. · <span class="up">${w}</span>/<span class="down">${all.trades-w}</span>`:'сделок нет'}</span><span title="В среднем на сделку, % от маржи">${used?'ср. '+sgn(all.pnl/used*100)+' %':''}</span></div>
+      <div class="rt-k"><span title="С 00:00 по времени компьютера">сегодня ${today.trades?sgn(today.pnl):'0'}</span><span>${(()=>{const ps=a.positions||[],wt=ps.filter(p=>p.pending).length,lv=ps.length-wt;return `открыто ${ps.length}/${st.max_positions}${wt?' <span class="muted" title="Лимитный вход ждёт исполнения">· ждёт</span>':''}`;})()}</span></div>${(a.positions||[]).some(p=>!p.pending)?`<div class="rt-k"><span>открытые сейчас</span><span>${sgn(a.unrealized)} USDT</span></div>`:''}</div>`);
 }
+const C_VARIANT=a=>a==='C2'||a==='C3';   // paper-only variants of C: real never takes them
+const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // owner 10.11 23:35 PC: the unified exit (#324, #327) first in «Выход»: every trade of every strategy, paper and real
 function unifiedExitNote(s){
   const el=$('unifiedExit'),set=s.settings||{};el.hidden=!!s.contra||set.book_exit===false;if(el.hidden)return;
@@ -275,7 +292,7 @@ function unifiedExitNote(s){
     ['3. Выход, когда поток иссяк',`покупки/продажи в нашу сторону за 60 с упали ниже ${slow} % от пика с входа, цена ещё в плюсе → выход по рынку (FLOW_SLOW)`,fm?`не раньше ${fm}-й минуты сделки: всплеск первой минуты был бы пиком; пик считается с 60-й секунды`:'пик считается с 60-й секунды'],
     ['Где работает',`монеты, по которым идёт посекундная лента стакана (${(s.stakan||{}).coins||'~113'} монет); на остальных — только безубыток`,'лента — запись стакана (deep_book), с #326 все монеты списка бота'],
   ];
-  el.innerHTML=`<h2>Единый выход для всех сделок <span class="muted">· безубыток → стоп за плотностью → выход, когда стакан перестали разъедать</span></h2>`+P_T(rows);
+  el.innerHTML=`<div style="padding:14px"><h2>Единый выход для всех сделок <span class="muted">· безубыток → стоп за плотностью → выход, когда стакан перестали разъедать</span></h2>`+P_T(rows)+'</div>';
 }
 function stratNote(s,id,exit){
   const el=$(id),set=s.settings||{},ks=S_KEYS.filter(k=>s[k]);el.hidden=!ks.length||!!s.contra;if(el.hidden)return;
@@ -296,18 +313,18 @@ function stratNote(s,id,exit){
   el.innerHTML=`<h2>Стратегии сейчас <span class="muted">· ${exit?'как каждая выходит':'как каждая входит'}; все — правила без ИИ</span></h2><div class="scroll"><table><tr><th class="l" style="text-align:left">Стратегия</th><th class="l" style="text-align:left">${exit?'Выход':'Вход'}</th><th class="l" style="text-align:left">Бумага</th><th class="l" style="text-align:left" title="Входит ли реал по этой стратегии: выбор во вкладке «Реальная торговля»">Реал${st==='auto'?' («Авто»)':''}</th></tr>`+
     ks.map(k=>`<tr><td class="l" style="text-align:left"><b>${S_NAME[k]}</b></td><td class="l" style="text-align:left;white-space:normal">${what[k]}</td><td class="l" style="text-align:left">${acc(k)}</td><td class="l" style="text-align:left">${real(k)}</td></tr>`).join('')+
     (AIOFF(s)?`<tr><td class="l muted" style="text-align:left">ИИ входа «1 к 3»</td><td class="l muted" colspan="3" style="text-align:left">законсервирован: не обучается и не торгует${exit?'; ИИ выхода тоже не работает — все сделки закрывают правила ниже':''}</td></tr>`:'')+
-    `</table></div>`+(exit?'':`<p class="about muted">Если сигнал подходит и «Лесенке Шпилек» и «Шпильками + фильтр»: бумага ставит заявки на обоих счетах, реал в «Авто» — один раз, как «Лесенка».</p>`);
+    `</table></div>`+(exit||!s.stakan?'':`<p class="about muted">У «Лесенки по стакану» на бумаге ещё два варианта: C2 — только первый подход к стене, C3 — стена цела ≥ ${Math.round(((s.settings||{}).stakan_intact??0.8)*100)} %. Реал берёт только C.</p>`);
 }
 // owner 3.11 «Шпильки + фильтр» (wick.py): LONG limit deep below the price during a crash, its own paper account W; a click shows its trades
 const WICK_IN=set=>`Когда цена монеты падает на ${NUM(set.wick_trigger_pct)} % ниже закрытия прошлой минуты, бот ставит лимитную покупку на ${NUM(set.wick_depth_pct)} % ниже этого закрытия (до конца минуты). Исполняется, только если обвал «прошьёт» цену.${set.wick_spot===false?'':` Фильтр спота: только монеты, у которых есть спот на Binance; если спот той же монеты упал на ${NUM((set.wick_depth_pct??8)-(set.wick_spot_gap_pct??2))} % и больше (фьючерс упал не минимум на ${NUM(set.wick_spot_gap_pct??2)} % сильнее спота), заявка не ставится, а стоящая снимается. Бумага и реал одинаково.`}`;
-const WICK_OUT=set=>`Тейк: +${NUM(set.wick_take_pct)} % лимитным ордером. Аварийный стоп: −${NUM(set.wick_stop_pct)} % (на бирже), при плече — чуть раньше ликвидации. Если ни тейк, ни стоп — по рынку через ${set.wick_hold_min} мин после входа. Без ИИ выхода, трейлинга и безубытка.`;
+const WICK_OUT=set=>`Тейк: +${NUM(set.wick_take_pct)} % лимитным ордером. Аварийный стоп: −${NUM(set.wick_stop_pct)} % (на бирже), при плече — чуть раньше ликвидации. Если ни тейк, ни стоп — по рынку через ${set.wick_hold_min} мин после входа. Плюс единый выход для всех сделок: безубыток, стоп за плотностью стакана, выход, когда поток иссяк.`;
 // owner 4.11 00:43 PC «Каскадный лонг» (cascade.py): LONG at market on a dump at the storm start during a crash cascade, account L
 function cascadeNote(s,id,exit){
   const el=$(id),set=s.settings||{},k=s.cascade;el.hidden=!k;if(!k)return;const real=realNote(s,'cascade');
   const rows=exit?[
     ['1. Стоп',`−${NUM(set.cascade_stop_pct)} % на бирже`,'ставится сразу при входе; на истории срабатывал примерно в 12 сделках из 100'],
     ['2. Время',`через ${set.cascade_hold_min} мин после входа по рынку`,'основной выход: отскок после обвала обычно случается в первый час'],
-    ['Чего нет','тейка, ИИ выхода, трейлинга, безубытка','сделку ведут только стоп и время'],
+    ['Плюс единый выход',`безубыток при +${NUM(set.be_price_pct)} %, стоп за плотностью стакана, выход, когда поток иссяк`,'общий для всех сделок всех стратегий — первая карточка этой вкладки; ИИ выхода нет'],
   ]:[
     ['1. Обвал',`монета упала на ${NUM(set.cascade_drop_pct)} % и больше за последний час`,'по закрытию минуты; такой обвал запускает каскад для других монет'],
     ...(set.cascade_small_drop_pct?[['1б. Обвал поменьше',`во время каскада хватает падения от ${NUM(set.cascade_small_drop_pct)} % за час`,'сам каскад не запускает; на тиках за год 805 сделок, +2,7 % цены на сделку, 10 из 12 месяцев в плюсе']]:[]),
@@ -315,7 +332,7 @@ function cascadeNote(s,id,exit){
     ['3. Каскад',`за ${set.cascade_window_min} мин до этого так же обвалились ещё ${set.cascade_n}+ других монет`,'одиночный обвал не торгуется: на истории он давал около нуля'],
     ['Какие монеты',`список 100 бота${set.cascade_wide?` и все остальные монеты Binance с оборотом от ${NUM((set.cascade_wide_min_turnover_usdt||2e6)/1e6)} млн USDT в сутки (только минутные свечи)`:''}`,'на истории больше половины каскадных сделок — на монетах вне списка 100, результат тот же'],
     ['4. Вход','лонг по рынку сразу после закрытия минуты','на тиках вход через 1–30 секунд даёт тот же результат'],
-    ['Размер',`бумага L: ${n(set.cascade_deposit,0)} USDT, ${NUM(set.cascade_share_pct)} % депозита на сделку, до ${set.cascade_positions} сразу · ${set.cascade_leverage}x`,'прибыль и убыток идут в следующие сделки'],
+    ['Размер',PSZ(s,'L'),PSZ_W],
     ['Реал',real.head,real.tail+`. Плечо на этих сделках — ваше, но не выше ${set.cascade_leverage||10}x: при большем реал сам ставит ${set.cascade_leverage||10}x на эту сделку (стоп −${NUM(set.cascade_stop_pct)} % помещается до ликвидации)`],
     ['История (год, тики Binance)','+5,2 % цены на сделку в каскаде (без 4 лучших дней +2,9 %)','10 из 13 месяцев в плюсе, ошибки выжившего нет (923 монеты, вкл. удалённые). Сделки приходят пачками в дни обвала рынка, остальное время — тишина'],
   ];
@@ -330,13 +347,13 @@ function fundshortNote(s,id,exit){
   const rows=exit?[
     ['1. Время',`через ${set.funding_hold_min} мин после входа, по рынку`,'основной выход: на истории падение после расчёта длится минуты, потом цена откатывается'],
     ['2. Аварийный стоп',`при ${n(set.funding_leverage,0)}x — +${st10(stopAt(set.funding_leverage))} % от входа, при 1x — по сути нет`,'стопа у правила нет; с плечом стоп стоит чуть раньше ликвидации. В реале — по ликвидации этой монеты при вашем плече. На истории ~1,5 % сделок уходили на +8 % и выше против шорта (худшая +43 %, шорт-сквиз): при 10x такую сделку закроет этот стоп'],
-    ['Чего нет','тейка, ИИ выхода, трейлинга, безубытка','сделку ведут только эти два правила'],
+    ['Плюс единый выход',`безубыток при +${NUM(set.be_price_pct)} %, стоп за плотностью стакана, выход, когда поток иссяк`,'общий для всех сделок всех стратегий — первая карточка этой вкладки; ИИ выхода нет'],
   ]:[
     ['1. Монеты','список бота (100 монет)','у каждой бот видит прогнозную ставку фандинга и время расчёта из потока Binance (markPrice)'],
     ['2. Сигнал',`прогнозная ставка ≤ ${thr} % (шорты платят лонгам)`,`бот читает её за ${NUM(set.funding_decide_s)} с до расчёта; если таких монет несколько — берёт одну, с самой низкой ставкой`],
     ['3. Вход',`шорт по рынку через ~${NUM(set.funding_arrive_s)} с ПОСЛЕ расчёта`,`ордер уходит по таймеру по часам Binance с поправкой на путь до биржи (замер 05.11: ~0,13 с в одну сторону). Раньше расчёта нельзя — заплатили бы фандинг; если бот опаздывает больше чем на ${NUM(set.funding_late_s)} с — реал пропускает: к ~0,35 с преимущество пропадает. Бумага берёт живую цену через ${NUM(set.funding_paper_lag_s)} с после прихода ордера (поток котировок идёт до ПК ~0,2 с)`],
     ['Часы',ck.one_way_ms!=null?`часы ПК ${ck.offset_ms>0?'отстают':'спешат'} на ${Math.abs(ck.offset_ms)} мс, путь до Binance ${ck.one_way_ms} мс`:'замер перед ближайшим расчётом','бот сверяет время с Binance за 20 с до каждого расчёта (часы ПК уходят ~0,1 с в час)'],
-    ['Размер',`бумага G: ${n(set.funding_deposit,0)} USDT, ${n(set.funding_leverage,0)}x, ${set.funding_positions} сделка сразу`,'прибыль и убыток идут в следующую сделку'],
+    ['Размер',PSZ(s,'G'),PSZ_W],
     ['Реал',real.head,`${real.tail}. Ваша сумма и ваше плечо (не выше ${n(set.funding_leverage,0)}x); аварийный стоп — перед ликвидацией этой монеты`],
     ['История (без плеча, 1x)','тики 04–10.2026, список бота: ~46 сделок в месяц, +1,5 % цены на сделку при входе через 0,15 с','все 7 месяцев в плюсе; при входе через 0,3 с +0,9 %, через 0,5 с ~+0,5 %. Худшая сделка −43 % (при 10x её закроет аварийный стоп)'],
   ];
@@ -352,12 +369,12 @@ function urovniNote(s,id,exit){
     ['2. Пробой зоны','5-минутная свеча закрылась за дальним краем зоны ещё на 1 ATR → по рынку','не дальше 5 % от входа; проверка раз в 5 минут, как на истории'],
     ['3. Через 8 ч',`в плюсе больше 0,15 % → безубыток (5-минутка вернулась к +0,15 % → по рынку); иначе выход лимиткой в +0,05 %`,`считается от исполнения входа (${set.urovni_be_after_min} мин)`],
     ['4. Жёсткий стоп',`−${st10(stopAt(set.urovni_leverage))} % от входа на бирже (при ${n(set.urovni_leverage,0)}x)`,`${NUM(set.urovni_stop_pct)} %, но всегда раньше ликвидации этой монеты при вашем плече — сделка не ликвидируется`],
-    ['Чего нет','ИИ выхода, трейлинга, закрытия по таймеру (только крайний — 30 дней)','на истории все попытки подтянуть стоп/тейк, выходить раньше или переносить в безубыток раньше 8 ч были хуже'],
+    ['Плюс единый выход',`безубыток при +${NUM(set.be_price_pct)} %, стоп за плотностью стакана, выход, когда поток иссяк`,'общий для всех сделок всех стратегий — первая карточка этой вкладки; ИИ выхода нет'],
   ]:[
     ['1. Зоны',`уровни (развороты) 4h и 1d за 60 дней, склеенные в зоны; для подтверждения — ещё и 1h`,`монеты списка бота; у монеты должно быть 60+ дней истории. Сейчас монет с зонами: ${k.ready||0} из ${k.coins||0}`],
     ['2. Касание',`цена пришла к зоне сверху (лонг) или снизу (шорт) и отскочила на 0,15 ATR`,`зона шире 1,7 %, трогалась не чаще 1 раза за 14 дней, объём часа подхода не ниже среднего за сутки (тихий подход — пропуск)`],
     ['3. Вход',`4h/1d: лимитка на 10 % ширины зоны внутри неё, живёт ${Math.round(set.urovni_limit_min/60)} ч; 1h: по рынку, когда 5-минутка закрылась на 1 ATR от зоны (до 6 ч)`,`тейк (следующая зона) дальше 2 %; по одной монете — одна сделка за 6 ч. На бумаге лимитка исполняется, только когда цена прошла её на ${NUM(set.urovni_fill_through_pct)} %`],
-    ['Размер',`бумага V: ${n(set.urovni_deposit,0)} USDT, ${n(set.urovni_leverage,0)}x, ${set.urovni_positions} сделка сразу`,'прибыль и убыток идут в следующую сделку'],
+    ['Размер',PSZ(s,'V'),PSZ_W],
     ['Реал',real.head,`${real.tail}. Ваша сумма и ваше плечо; стоп −${NUM(set.urovni_stop_pct)} %, но перед ликвидацией этой монеты`],
     ['История (без плеча, 1x)','1m свечи 11.2024–11.2026, список бота: по одной сделке за раз ~1,2 сделки в день (~37 в месяц), +0,52 % цены на сделку после комиссий','без ограничения сделок 4,5 в день по +0,62 %; оба года в плюсе (+0,65 / +0,59); случайные зоны дают ~0'],
   ];
@@ -375,7 +392,7 @@ function urovniStNote(s,id,exit){
     ['2. Стакан',`сумма заявок в пределах ±1 % от цены с той стороны, куда цене идти (лонг — продавцы сверху, шорт — покупатели снизу): сейчас против ${k.book_min} мин назад поредела (log ≤ ${NUM(k.book_thr)})`,'берётся из записи стакана «depth» (каждые 30 с, все монеты списка), строго до минуты сигнала'],
     ['3. Топ-трейдеры',`лонг/шорт позиций топ-трейдеров Binance за час до касания снизился (≤ ${NUM(k.lsr_thr*100)} %)`,'запрашивается у Binance только в момент сигнала'],
     ['4. Режим',ST_MODE(k.mode),'пороги — медианы 1-го года истории (11.2024–10.2025), 2-й год был проверкой вперёд'],
-    ['Размер',`бумага X: ${n(set.urovni_st_deposit,0)} USDT, ${n(set.urovni_st_leverage,0)}x, ${set.urovni_st_positions} сделка сразу`,'вход как у V: лимитка в зоне или по рынку после подтверждения'],
+    ['Размер',PSZ(s,'X'),PSZ_W],
     ['Реал',real.head,`${real.tail}. Ваша сумма и ваше плечо`],
     ['История на тиках (без плеча)','11.2024–11.2026, список бота, лимитка через 1 с после сигнала: «или» 3,3 сделки в день +0,56 %; «и» 1,1 в день +0,88 %; только стакан 2,2 в день +0,66 %','все сигналы V на тиках +0,40 %; случайные зоны с фильтром −0,08…−0,12 %'],
   ];
@@ -390,7 +407,7 @@ function urovniWzNote(s,id,exit){
   ]:[
     ['1. Сигнал','тот же, что у «Уровни v5т» (счёт V)','зоны, касание, отскок, фильтры V'],
     ['2. Ширина зоны',`зона шире ${NUM(k.min_pct)} % цены входа: (верх зоны − низ зоны) / цена лимитки (или цена подтверждения)`,'порог = медиана ширины зон V за первый год проверки'],
-    ['Размер',`бумага P: ${n(set.urovni_wz_deposit,0)} USDT, ${n(set.urovni_wz_leverage,0)}x, ${set.urovni_wz_positions} сделка сразу`,'вход как у V: лимитка в зоне или по рынку после подтверждения'],
+    ['Размер',PSZ(s,'P'),PSZ_W],
     ['Реал',real.head,`${real.tail}. Ваша сумма и ваше плечо`],
     ['История на тиках (без плеча)','11.2024–11.2026, список бота: 2,2 сделки в день, +0,73 % на сделку (год 1 +0,88, год 2 +0,55, без 10 лучших дней +0,24); те же правила на случайных широких зонах +0,02','сделок в день — по всем монетам сразу; с одной сделкой за раз на бумаге будет меньше'],
   ];
@@ -406,7 +423,7 @@ function urovniDvNote(s,id,exit,key){
   ]:[
     ['1. Сигнал',`тот же, что у ${base}`,'зоны, касание, отскок, фильтры V'],
     ['2. Дивергенция RSI',`свечи ${k.tf} мин, RSI 14: на одной из ${k.k} последних закрытых свечей до минуты сигнала (1,5 ч) лонг — минимум свечи ниже минимума ${k.w} свечей до неё, а RSI выше своего минимума за них и ниже 45; шорт — зеркально (RSI выше 55)`,'код проверки из треда индикаторов; свечи берутся из минуток бота'],
-    ['Размер',`бумага ${acc}: ${n(set[P+'_deposit'],0)} USDT, ${n(set[P+'_leverage'],0)}x, ${set[P+'_positions']} сделка сразу`,'вход как у V: лимитка в зоне или по рынку после подтверждения'],
+    ['Размер',PSZ(s,acc),PSZ_W],
     ['Реал',real.head,`${real.tail}. Ваша сумма и ваше плечо`],
     ['История на тиках (без плеча)',key==='urovni_dv'?'11.2024–11.2026, список бота: 2,4 сделки в день, +0,59 % на сделку (год 1 +0,69, год 2 +0,47); те же сигналы V без дивергенции +0,17 %':'11.2024–11.2026, список бота, режим «или»: 1,8 сделки в день, +0,79 % на сделку (год 1 +0,99, год 2 +0,53); сигналы X без дивергенции +0,28 %','вывод проверки — «слабо» (может быть случайностью): поэтому сначала только бумага; сравнить с V / X через 2–3 недели'],
   ];
@@ -422,7 +439,7 @@ function urovniSrNote(s,id,exit){
     ['1. Сигнал','только шорт-сигналы «Уровни v5т» (счёт V): зона сопротивления 4h/1d (лимитка внутри) или 1h (по подтверждению)','зоны, касание, отскок, фильтры V'],
     ['2. Рост за 7 дней',`монета выросла больше чем на ${NUM(k.rise_pct)} %: закрытие минуты входа (минута сигнала у лимитки, минута подтверждения у 1h) к закрытию 7 дней назад`,'минутки бота за 21 день'],
     ['3. Ширина зоны',`зона шире ${NUM(k.zone_pct)} % (верх / низ − 1)`,'узкие зоны после пампа чаще пробиваются'],
-    ['Размер',`бумага J: ${n(set.urovni_sr_deposit,0)} USDT, ${n(set.urovni_sr_leverage,0)}x, ${set.urovni_sr_positions} сделка сразу`,'вход как у V: лимитка в зоне или по рынку после подтверждения'],
+    ['Размер',PSZ(s,'J'),PSZ_W],
     ['Реал',real.head,`${real.tail}. Ваша сумма и ваше плечо`],
     ['История на тиках (без плеча)','11.2024–11.2026, список бота: 0,67 сделки в день, +1,05 % на сделку (год 1 +0,95, год 2 +1,17, без 10 лучших дней +0,31); случайные зоны с тем же фильтром −0,16 %','одна сделка на весь депозит при 10x в истории обнулила бы счёт (стоп −8 % = −80 %); безопасно ~10 % депозита на сделку'],
   ];
@@ -444,7 +461,7 @@ function stakanNote(s,id,exit){
     ['4. Вход в пустой стакан',`плотность, на которую опиралась цена, растаяла до ${NUM(set.stakan_vanish*100,0)} % от наибольшего размера, цена ещё у неё → вход в пустую сторону`,'стоп за ближайшей плотностью своего цвета (не дальше ${NUM(set.stakan_stop_max_pct)} %)'],
     ['5. Фильтры',`не против вертикального хода: за 30 мин цена не прошла ${NUM(set.stakan_move_max_pct)} % в сторону входа; пауза монеты ${set.stakan_cooldown_s/60} мин после сигнала`,'одна сделка на монету'],
     ['6. Безубыток и выход по потоку',`при +${NUM(set.be_price_pct)} % цены стоп переезжает в безубыток; после этого поток в нашу сторону за 60 с ниже ${NUM(set.stakan_slow_exit*100,0)} % от пика с входа при цене в плюсе — выход по рынку (FLOW_SLOW)`,'владелец 10.11 17:43; записи 04–10.11 (стены ≥ 60 с): не в минусе 25 % → 40 % сделок, средний −0,05 → −0,06 %'],
-    ['Размер',`бумага C: ${set.stakan_positions} сделка × ${n(set.stakan_deposit/set.stakan_positions,0)} USDT, ${n(set.stakan_leverage,0)}x`,'реинвеста нет'],
+    ['Размер',PSZ(s,'C')+' (так же C2, C3)',PSZ_W],
     ['Реал',real.head,`${real.tail}. Ваша сумма и ваше плечо; в «Авто» не входит`],
     ['История','6 ручных примеров на записи 05–08.11 (PEPE +0,79 %, NEAR +0,96, UNI +0,49, AIN +4,76) выбраны с подсказкой будущего. Первый честный прогон правила по записи 05.11: PEPE 82 сделки, −0,10 % на сделку; NEAR 31 сделка, −0,15 %; 9 из 10 выходов — «стенку съели» за 5–80 с','полный прогон по 4 дням записи с картинками — следующий шаг; реал не включать'],
   ];
@@ -465,7 +482,7 @@ function fadeNote(s,id,exit){
     ['4. Вход',`против пробоя по рынку: съели красную стену → шорт, съели зелёную → лонг`,'на записях 04–10.11 после съедания цена через 15 мин в 76 % случаев возвращалась (−0,38 % против пробоя), продолжала ход только каждая четвёртая'],
     ['5. Фильтры',`стена простояла не дольше ${set.fade_max_stood_min||'∞'} мин; пауза монеты ${set.fade_cooldown_s/60} мин после сигнала и после выхода; только монеты списка бота`,'старая стена — настоящая опора, после её пробоя цена уходит дальше: на записях стены > 15 мин дали 9 сделок −0,20 %, стены ≤ 15 мин — 37 сделок +0,32 %'],
     ['6. Безубыток и выход по потоку',`при +${NUM(set.be_price_pct)} % цены в нашу сторону стоп переезжает в безубыток (вход + комиссии); после этого, если покупки/продажи в нашу сторону за 60 с упали ниже ${NUM(set.fade_slow_exit*100,0)} % от своего пика с входа, а цена всё ещё в плюсе на ${NUM(set.be_price_pct)} % — выход по рынку (FLOW_SLOW)`,'владелец 10.11 17:43: «вошли, цена пошла — безубыток; стакан разъедали быстро, потом замедлилось — выходим»; записи 04–10.11: как было +0,22 %/сд. и 65 % не в минусе, с безубытком +0,12 % и 76 %, с выходом по потоку +0,06 % (медиана +0,17) и 76 %'],
-    ['Размер',`бумага R: до ${set.fade_positions} сделок × ${n(set.fade_deposit,0)} USDT, ${n(set.fade_leverage,0)}x`,'каждая сделка всегда на те же 100 USDT: результаты не прибавляются и не вычитаются'],
+    ['Размер',PSZ(s,'R'),PSZ_W],
     ['Реал',real.head,`${real.tail}. Ваша сумма и ваше плечо; в «Авто» не входит`],
     ['История','прогон кода бота на записях 04–10.11, 50 монет: 46 сделок (≈7 в день), +0,22 % на сделку без плеча, 65 % в плюсе; со стенами ≤ 15 мин: 37 сделок, +0,32 %, 73 % в плюсе','мало данных: решение после 1–2 месяцев бумаги'],
   ];
@@ -478,12 +495,12 @@ function wickNote(s,id,exit){
     ['1. Тейк',`+${NUM(set.wick_take_pct)} % лимитным ордером`,'стоит заранее, исполняется, когда цена отскочит и пройдёт его насквозь (комиссия мейкера)'],
     ['2. Аварийный стоп',`−${NUM(set.wick_stop_pct)} % на бирже, при плече — чуть раньше ликвидации (${set.wick_leverage}x бумаги W)`,'при 1–3x срабатывал примерно в 1 сделке из 10; при 10x стоп ≈ −8,8 % и закрывает ~35–40 % сделок, итог на истории всё равно в плюсе'],
     ['3. Время',`через ${set.wick_hold_min} мин после входа по рынку`,'если ни тейк, ни стоп не сработали'],
-    ['Чего нет','ИИ выхода, трейлинга, безубытка, лесенки','сделку ведут только эти три правила'],
+    ['Плюс единый выход',`безубыток при +${NUM(set.be_price_pct)} %, стоп за плотностью стакана, выход, когда поток иссяк`,'общий для всех сделок всех стратегий — первая карточка этой вкладки; ИИ выхода нет'],
   ]:[
     ['1. Опора','закрытие прошлой минуты','у каждой монеты из списка, обновляется каждую минуту'],
     ['2. Триггер',`цена упала на ${NUM(set.wick_trigger_pct)} % ниже опоры`,'по живой цене; одна заявка на монету в минуту, монеты с открытой сделкой W и после входа '+set.wick_cooldown_min+' мин — пропуск'],
     ['3. Вход',`лимитная покупка на ${NUM(set.wick_depth_pct)} % ниже опоры`,'живёт до конца минуты; исполняется, только если обвал прошьёт цену. Монеты, где Binance не даёт ставить так далеко (BTC, ETH, SOL…), пропускаются'],
-    ['Размер',`бумага W: ${NUM(set.wick_share_pct)} % депозита, в каскад ${NUM(set.wick_cascade_share_pct)} % · ${set.wick_leverage}x`,`каскад — за ${set.wick_cascade_min} мин уже ${set.wick_cascade_n}+ других монет пробили уровень`],
+    ['Размер',PSZ(s,'W'),PSZ_W],
     ['Реал',real.head,`${real.tail}. Ваша сумма, в каскад ×${NUM(set.wick_cascade_share_pct/set.wick_share_pct)} (не больше свободного баланса). Аварийный стоп −${NUM(set.wick_stop_pct)} %, при плече выше 3x — чуть раньше ликвидации монеты (Binance, своя ставка поддержки)`],
     ['История (год, тики Binance)','≈ 4–5 сделок в сутки, +0,85…+1,3 % на сделку','обе половины года в плюсе, все 36 соседних настроек в плюсе; плюс собирается в дни обвалов, в спокойные дни сделок почти нет'],
   ];
@@ -572,7 +589,7 @@ function openTable(s){
     (rows.length?rows.map(p=>`<tr data-k="${key(p)}"><td>${plus(p,false)}${coin(p.symbol)}</td><td>${side(p.side)}</td><td>${px(p.entry)}</td><td>${n(p.stop_pct,1)}</td><td>${p.be_on?'да':'нет'}</td><td>${sgn(p.unrealized)}</td><td>${sgn(p.decision&&p.decision.expected_pct,2)}</td><td>${sgn(p.exit_ai_pct,2)}</td>${aiCell(p,false)}<td>${time(p.opened)}</td></tr>`).join(''):'<tr><td colspan="10" class="muted">открытых сделок нет</td></tr>');
 }
 // owner 1.11: «01.11, 18:56 → 19:06» when the trade closed the same day (was the date twice, the column wrapped)
-const RULE_ACC=a=>/^[WNLYZMGVXUQPJ]$/.test(a||'');   // Y, Z, M, E, Q removed 10.11 (old trades still show);   // owner 8.11 15:11 PC: + «V широкие зоны» P;   // owner 6.11 16:35 PC: + «Уровни v5т + стакан» X;   // owner 6.11: + «Уровни v5т» V;   // owner 5.11: + «Шорт после фандинга» G; owner 5.11: + «Шпильки на крупных монетах» M; + «Лесенка Шпилек» Y, «Шорт при открытии спота» Z; owner 5.11: + «Шорт дисконт→премиум» D; owner 3.11: paper accounts of the rules «Шпильки + фильтр» W, «Каскадный лонг» L, old «Нож» N
+const RULE_ACC=a=>/^(?:[WNLYZMGVXUQPJRE]|C[23]?)$/.test(a||'');   // owner 11.11: + C, C2, C3, R (they showed the AI columns)   // Y, Z, M, E, Q removed 10.11 (old trades still show);   // owner 8.11 15:11 PC: + «V широкие зоны» P;   // owner 6.11 16:35 PC: + «Уровни v5т + стакан» X;   // owner 6.11: + «Уровни v5т» V;   // owner 5.11: + «Шорт после фандинга» G; owner 5.11: + «Шпильки на крупных монетах» M; + «Лесенка Шпилек» Y, «Шорт при открытии спота» Z; owner 5.11: + «Шорт дисконт→премиум» D; owner 3.11: paper accounts of the rules «Шпильки + фильтр» W, «Каскадный лонг» L, old «Нож» N
 const span=(a,b)=>a&&b&&new Date(a*1000).toDateString()===new Date(b*1000).toDateString()?`${time(a)} → ${hm(b)}`:`${time(a)} → ${time(b)}`;
 function tradesTable(s){
   const tA=TA||(s.trades||[]).filter(t=>t.account===ACC(s));  // all of strategy A from /api/trades; the status keeps only the last 100
@@ -1256,7 +1273,13 @@ function scalpExit(s){
 const LEVEL_T={none:'без фильтра',atr15:'размах 15 минут',move4h:'ход за 4 часа',volume:'объём дня'};
 const I_RULE='<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 17l5-6 4 4 5-8 4 5"/><path d="M3 21h18"/></svg>';
 // owner 1.11 01:00 PC: «Вход» and «Выход» tabs describe the rule in full — every step, parameter and the code behind it
-const P_T=(rows)=>`<div class="scroll"><table>${rows.map(([k,v,w])=>`<tr><td class="l" style="text-align:left;white-space:normal;min-width:130px">${k}</td><td style="text-align:left"><b>${v}</b></td><td class="l muted" style="text-align:left;white-space:normal">${w||''}</td></tr>`).join('')}</table></div>`;
+// owner 11.11 01:27 PC: the 2nd column did not wrap, so the 3rd became a thin strip and every row grew huge gaps (V5т):
+// fixed column shares, every cell wraps, text from the top
+const P_T=(rows)=>`<table class="pt"><colgroup><col style="width:150px"><col style="width:52%"><col></colgroup>${rows.map(([k,v,w])=>`<tr><td>${k}</td><td><b>${v}</b></td><td class="muted">${w||''}</td></tr>`).join('')}</table>`;
+// owner 10.11 23:35 PC (#330): every rule paper account is rules_positions × the same margin, rules_leverage, no reinvest
+const PSZ=(s,acc)=>{const a=((s.accounts||{})[acc]||{}).settings,set=s.settings||{};const np=a?a.max_positions:(set.rules_positions??5),mg=a?a.margin:(set.rules_deposit??500)/np,lv=a?a.leverage:(set.rules_leverage??10);
+  return `бумага ${acc}: до ${np} × ${n(mg,0)} USDT, ${n(lv,0)}x, без реинвеста`;};
+const PSZ_W='каждая сделка на ту же маржу: результат не прибавляется и не вычитается';
 const CODE=x=>`<span class="muted" style="font-size:12px">в коде: ${x}</span>`;
 function contraEntry(s){
   const c=s.contra,set=s.settings||{},lad=c.ladder||{},ev=c.evaluator,A=(s.accounts||{}).K||{settings:{},positions:[]},st=A.settings||{},R=s.real||{},rs=R.settings||{};
