@@ -19,7 +19,7 @@ STOP_GRID_PCT = (0.4, 0.6, 0.9, 1.3, 2.0, 3.0, 4.5, 7.0)
 TIMEFRAMES = (1, 5, 15, 60, 240)
 
 # Owner 19.11.2026 01:57 PC (thread «Очистить пульт под новые стратегии»): every strategy until 19.11 is CONSERVED. Its code,
-# settings, models and trades stay (git tag archive/strategii-2026-11-19; the trades stay in the bases as history), but it
+# settings, models and trades stay (git branch archive/strategii-2026-11-19; the trades stay in the bases as history), but it
 # does not run: no scanner, no paper account, no entry, no exit, not on the panel, and real never takes it (Real.open refuses
 # every strategy outside REAL_ACTIVE). A saved setting (kv 'settings') cannot switch a conserved strategy on. Bringing one
 # back = remove its key here and add it to REAL_ACTIVE, in its own PR.
