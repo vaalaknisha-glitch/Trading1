@@ -2675,6 +2675,8 @@ class Engine:
                     limit = int(d0['hold_min'])
                 if d0.get('strategy') == treug.STRATEGY and account == 'REAL':
                     limit = None                         # owner 19.11: real «Треугольник» — only the take, the owner exits himself
+                if account == 'REAL' and d0.get('adopted') and d0.get('owner_stop'):
+                    limit = None                         # owner 19.11 05:48 PC: a position opened by hand — no timer either
                 # owner 4.11 ~11:56 PC: once, at minute check_min, a trade still against us is closed (paper and
                 # real alike; a trade seen first more than 5 minutes late, e.g. after a restart, is not checked any more)
                 check = int(d0.get('check_min') or 0)
