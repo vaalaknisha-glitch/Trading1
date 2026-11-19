@@ -1232,8 +1232,8 @@ def test_trailing_exit_goal_moves_the_paper_stop(paper):
     assert p['trailed'] and p['stop'] == pytest.approx(100.0 * (1 + (101.0 / 100.0 - 1) - 0.003), rel=1e-6)
     assert e.last_exit['decisions'][0]['action'] == 'TRAIL'
     stop = p['stop']
-    paper.tick('XUSDT', 101.5, 101.52, t0 + 370)                  # +1R: break-even is below the trailing stop
-    assert p['be_on'] and p['stop'] == stop
+    paper.tick('XUSDT', 101.5, 101.52, t0 + 370)                  # +1R: no break-even since 19.11 (#342), the trailing stop stays
+    assert not p['be_on'] and p['stop'] == stop
     (t,) = paper.tick('XUSDT', 100.5, 100.52, t0 + 380)
     assert t['reason'] == 'TRAIL' and t['pnl'] > 0
     # owner 28.10: the bot widens a menu distance to Settings.trail_floor (5 round-trip costs)
