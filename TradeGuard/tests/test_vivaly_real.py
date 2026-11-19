@@ -148,12 +148,12 @@ class Fake:
 
 @pytest.fixture
 def setup(tmp_path, monkeypatch):
-    # be_delay_s=0: these tests check the break-even mechanics at once; the 5-minute delay (owner 10.11 21:12 PC) has its own test
+    # owner 19.11: no break-even on top of a strategy's own exit any more (the always-on protection is removed)
     fake = Fake()
     monkeypatch.setattr(real_mod, 'Client', lambda key, secret: fake)
     monkeypatch.setattr(real_mod.keystore, 'saved', lambda: False)
     monkeypatch.setattr(real_mod.keystore, 'available', lambda: False)
-    r = real_mod.Real(Settings(be_delay_s=0), path=tmp_path / 'real.sqlite')
+    r = real_mod.Real(Settings(), path=tmp_path / 'real.sqlite')
     return r, fake
 
 
@@ -177,11 +177,10 @@ def test_entry_has_exchange_stop_then_breakeven_then_close_books_trade(setup, he
         assert float(stop['triggerPrice']) == 98.0 and stop['side'] == 'SELL'
         assert stop.get('reduceOnly') == (None if hedge else 'true') and stop['positionSide'] == ('LONG' if hedge else 'BOTH')
         assert not await r.enter('ABCUSDT', 'LONG', 2.0, {})     # one trade per coin / 1 active bot
-        r.on_quote('ABCUSDT', 102.1, 102.1, 1.0)               # +1R
-        await asyncio.gather(*list(r.be_tasks.values()))
-        assert p['be_on'] and len(fake.algos) == 1
+        r.on_quote('ABCUSDT', 102.1, 102.1, 1.0)               # +1R: no break-even any more (owner 19.11)
+        assert not r.be_tasks and not p['be_on'] and len(fake.algos) == 1
         (stop,) = fake.algos.values()
-        assert float(stop['triggerPrice']) > 100              # break-even: entry + fees
+        assert float(stop['triggerPrice']) == 98.0            # the strategy's own stop stays
         fake.price = 99.0
         await r.ai_close('ABCUSDT')
         assert fake.amt == 0
@@ -378,7 +377,7 @@ def test_engine_stop_for_a_taken_over_position_is_the_scalp15_rule():
     from backend.vivaly.engine import Engine
     assert real_mod.ADOPT_TARGET == scalp.TARGET          # the exit AI manages the trade
     atr = [0.01]
-    stub = SimpleNamespace(rings={'ABCUSDT': None}, settings=Settings(be_delay_s=0),
+    stub = SimpleNamespace(rings={'ABCUSDT': None}, settings=Settings(),
                            market_row=lambda sym: (['m15_atr_14'], atr, 0.0, 0))
     assert Engine.adopt_stop_pct(stub, 'ABCUSDT') == pytest.approx(2.0)      # 2 x ATR15
     atr[0] = 0.2
@@ -417,32 +416,6 @@ def test_margin_mode_and_stop_after_stop(setup):
         (t,) = r.store.trades('REAL')
         assert t['reason'] == 'STOP' and t['pnl'] < 0
         assert not r.armed and 'после стопа' in r.note
-    run(go())
-
-
-def test_breakeven_already_passed_closes_instead_of_keeping_initial_stop(setup):
-    """+1R touched, then price falls below break-even before the new stop is placed: Binance answers -2021."""
-    r, fake = setup
-    real_call = fake.call
-
-    async def call(method, path, params=None, signed=True):
-        if path == '/fapi/v1/algoOrder' and method == 'POST' and fake.algos:
-            raise LiveError(-2021)
-        return await real_call(method, path, params, signed)
-
-    fake.call = call
-
-    async def go():
-        await r.connect('k', 's')
-        await r.arm(True)
-        assert await r.enter('ABCUSDT', 'LONG', 2.0, {'model': 'm'})
-        fake.price = 100.05                     # below break-even (entry + fees)
-        r.on_quote('ABCUSDT', 102.1, 102.1, 1.0)
-        await asyncio.gather(*list(r.be_tasks.values()))
-        assert fake.amt == 0                    # closed at market, not left on the initial 98 stop
-        await r.reconcile()
-        (t,) = r.store.trades('REAL')
-        assert t['reason'] == 'BREAKEVEN' and not fake.algos
     run(go())
 
 
@@ -506,7 +479,7 @@ def test_restart_resumes_entries_only_if_they_were_on(setup, tmp_path):
 
     async def restart():
         await r.shutdown()
-        again = real_mod.Real(Settings(be_delay_s=0), path=tmp_path / 'real.sqlite')
+        again = real_mod.Real(Settings(), path=tmp_path / 'real.sqlite')
         await again.connect('k', 's')
         assert not again.armed and 'ведётся до закрытия' in again.note
         await again.resume()
@@ -522,7 +495,7 @@ def test_restart_resumes_entries_only_if_they_were_on(setup, tmp_path):
         await again.arm(False)
         r2 = again
         await r2.shutdown()
-        third = real_mod.Real(Settings(be_delay_s=0), path=tmp_path / 'real.sqlite')
+        third = real_mod.Real(Settings(), path=tmp_path / 'real.sqlite')
         await third.connect('k', 's')
         await third.resume()
         assert not third.armed                    # the owner stopped entries before the restart
@@ -542,7 +515,7 @@ def test_stop_while_scanner_was_down_blocks_resume(setup, tmp_path):
         await fake.call('POST', '/fapi/v1/order', dict(symbol='ABCUSDT', side='SELL', quantity='0.1',
                                                        positionSide='BOTH', newClientOrderId='stop1'))
         fake.algos.clear()
-        again = real_mod.Real(Settings(be_delay_s=0), path=tmp_path / 'real.sqlite')
+        again = real_mod.Real(Settings(), path=tmp_path / 'real.sqlite')
         await again.connect('k', 's')
         await again.resume()
         assert not again.armed and 'после стопа' in again.note
@@ -664,7 +637,7 @@ def test_saved_key_is_connected_again_when_the_internet_comes_back(setup, monkey
         await r.connect('k', 's')
         await r.arm(True)
         await r.shutdown()
-        again = real_mod.Real(Settings(be_delay_s=0), path=tmp_path / 'real.sqlite')
+        again = real_mod.Real(Settings(), path=tmp_path / 'real.sqlite')
         again.RETRY_NET_S = 0
         fake.down = True
         await _loop_for(again, 0.1)
@@ -734,7 +707,7 @@ def test_close_left_in_part_keeps_a_stop_for_the_rest_and_finishes_on_sync(setup
 
 def test_trailing_exit_ai_moves_the_exchange_stop_only_tighter(setup):
     """Owner 27.10 (step 2): the trailing exit AI moves the stop on the exchange; the old stop is replaced, a move
-    back is ignored, break-even later never loosens it, and a stop hit is booked as TRAIL."""
+    back is ignored, a later quote never loosens it, and a stop hit is booked as TRAIL."""
     r, fake = setup
 
     async def go():
@@ -749,10 +722,10 @@ def test_trailing_exit_ai_moves_the_exchange_stop_only_tighter(setup):
         await r.trail('ABCUSDT', 99.501)                     # tiny move: waits for a bigger one
         assert float(next(iter(fake.algos.values()))['triggerPrice']) == 99.5
         await r.trail('ABCUSDT', 100.5)                      # past break-even (entry + fees)
-        r.on_quote('ABCUSDT', 102.1, 102.1, 1.0)             # +1R: break-even would be looser than the trailing stop
-        await asyncio.gather(*list(r.be_tasks.values()))
+        r.on_quote('ABCUSDT', 102.1, 102.1, 1.0)             # +1R: no break-even (owner 19.11), the trailing stop stays
+        assert not r.be_tasks
         (algo,) = fake.algos.values()
-        assert float(algo['triggerPrice']) == 100.5 and p['be_on']
+        assert float(algo['triggerPrice']) == 100.5
         fake.price = 100.5                                   # the exchange stop fires
         await fake.call('POST', '/fapi/v1/order', dict(symbol='ABCUSDT', side='SELL', quantity=p['qty'],
                                                        positionSide='BOTH', newClientOrderId='trail1'))
@@ -889,9 +862,9 @@ def test_entry_version_choice_works_while_trading(setup, tmp_path):
         r.state['positions']['AUSDT'] = dict(symbol='AUSDT', side='LONG')
         await r.set_entry_days(7)
         assert r.armed and list(r.state['positions']) == ['AUSDT'] and r.status()['entry_days'] == 7
-        assert real_mod.Real(Settings(be_delay_s=0), path=tmp_path / 'real.sqlite').entry_days == 7
+        assert real_mod.Real(Settings(), path=tmp_path / 'real.sqlite').entry_days == 7
         await r.set_entry_days(0)
-        assert real_mod.Real(Settings(be_delay_s=0), path=tmp_path / 'real.sqlite').entry_days == 0
+        assert real_mod.Real(Settings(), path=tmp_path / 'real.sqlite').entry_days == 0
         with pytest.raises(LiveError):
             await r.set_entry_days(5)
         assert r.entry_days == 0
@@ -998,7 +971,7 @@ def test_real_limit_entry_and_limit_take_owner_1_11(setup, tmp_path, monkeypatch
 
 def test_real_tab_counts_from_plan_start_and_today_from_pc_midnight(tmp_path):
     # owner 1.11 (card «С запуска плана 1.11»): trades before the plan's start leave the tab, they stay in the base
-    r = real_mod.Real(Settings(be_delay_s=0), path=tmp_path / 'real.sqlite')
+    r = real_mod.Real(Settings(), path=tmp_path / 'real.sqlite')
     now = time.time()
     for i, opened in enumerate((now - 5 * 86400, now - 600)):
         r.store.add_trade(dict(account='REAL', symbol=f'C{i}USDT', side='LONG', opened=opened, closed=opened + 300,
@@ -1082,15 +1055,17 @@ def test_wick_at_10x_caps_the_20_pct_stop_before_liquidation(setup):
     run(go())
 
 
-def test_breakeven_waits_be_delay_s_after_the_entry(tmp_path, monkeypatch):
-    """be_delay_s > 0 holds the break-even back (owner 10.11 21:12 PC: the entry wiggle knocked AKE / HOT out at +0.02); the
-    default is 0 since 11.11 01:08 PC (owner: break-even at once, the deposit first) — the flow exit keeps flow_exit_delay_s."""
+def test_no_always_on_breakeven_paper_and_real(tmp_path, monkeypatch):
+    """Owner 19.11.2026 02:49 PC: the always-on protection («Защита, которая работает всегда»: break-even at +0.3 %, the
+    stop behind the book, FLOW_SLOW) is removed. Neither real nor paper moves a stop to break-even on its own — same logic."""
+    from backend.vivaly.paper import Paper, Store
     fake = Fake()
     monkeypatch.setattr(real_mod, 'Client', lambda key, secret: fake)
     monkeypatch.setattr(real_mod.keystore, 'saved', lambda: False)
     monkeypatch.setattr(real_mod.keystore, 'available', lambda: False)
-    assert Settings().be_delay_s == 0 and Settings().flow_exit_delay_s == 300
-    r = real_mod.Real(Settings(be_delay_s=300), path=tmp_path / 'real.sqlite')
+    s = Settings()
+    assert not hasattr(s, 'book_exit') and not hasattr(s, 'be_delay_s')
+    r = real_mod.Real(s, path=tmp_path / 'real.sqlite')
 
     async def go():
         await r.connect('k', 's')
@@ -1098,10 +1073,15 @@ def test_breakeven_waits_be_delay_s_after_the_entry(tmp_path, monkeypatch):
         assert await r.enter('ABCUSDT', 'LONG', 2.0, {'model': 'm'})
         p = r.state['positions']['ABCUSDT']
         t0 = float(p['opened'])
-        r.on_quote('ABCUSDT', 102.1, 102.1, t0 + 10)            # +1R at second 10: nothing
-        await asyncio.gather(*list(r.be_tasks.values()))
-        assert not p['be_on'] and len(fake.algos) == 1
-        r.on_quote('ABCUSDT', 102.1, 102.1, t0 + 300)           # at the 5th minute: the stop goes to break-even
-        await asyncio.gather(*list(r.be_tasks.values()))
-        assert p['be_on'] and len(fake.algos) == 1 and float(list(fake.algos.values())[0]['triggerPrice']) > 100.0
+        for dt in (1, 10, 300, 3600):
+            r.on_quote('ABCUSDT', 105.0, 105.0, t0 + dt)          # +5 %, far past +0.3 % and +1R
+        assert not r.be_tasks and not p['be_on'] and p['stop'] == 98.0
+        assert not hasattr(r, 'breakeven')
     run(go())
+    paper = Paper(Store(tmp_path / 'paper.sqlite'), s)
+    q = paper.open('A', 'ABCUSDT', 'LONG', 100.0, 100.0, 2.0, 0.0, {})
+    assert q and not q.get('pending')
+    stop = q['stop']
+    for dt in (1, 10, 300, 3600):
+        assert paper.tick('ABCUSDT', 105.0, 105.0, float(dt)) == []
+    assert not q['be_on'] and q['stop'] == stop

@@ -273,7 +273,7 @@ class Paper:
         return p
 
     def tick(self, symbol, bid, ask, now):
-        """Quote update: stop, break-even, marks. Returns closed trades."""
+        """Quote update: stop, the ladder (its own break-even), marks. Returns closed trades."""
         closed = []
         for account, book in self.positions.items():
             p = book.get(symbol)
@@ -302,11 +302,7 @@ class Paper:
                     p['trailed'] = p.get('rung') == 3
                     self.store.event('LADDER', dict(account=account, symbol=symbol, t=now, stop=level, rung=p.get('rung')))
                     self.save()
-            if not p['be_on'] and d * (price - p['be_trigger']) >= 0 and (self.settings.be_delay_s <= 0 or now - float(p.get('opened') or 0) >= self.settings.be_delay_s):
-                # a trailing stop may already be past break-even: never loosen it (be_delay_s: 0 = at once, owner 11.11)
-                p['stop'], p['be_on'] = (p['be_stop'] if d * (p['be_stop'] - p['stop']) > 0 else p['stop']), True
-                self.store.event('BREAKEVEN', dict(account=account, symbol=symbol, t=now, stop=p['stop']))
-                self.save()
+            # owner 19.11: no break-even on top of the strategy's own exit any more (the «always on» protection is removed)
         self.save(force=False)
         return closed
 

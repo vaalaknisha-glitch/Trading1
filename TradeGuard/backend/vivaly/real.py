@@ -946,7 +946,7 @@ class Real:
 
     # ------------------------------------------------------------------ management
     def on_quote(self, symbol, bid, ask, now):
-        """Marks on every quote; at +1R a task moves the exchange stop to break-even (entry + fees)."""
+        """Marks on every quote; a laddered trade moves its exchange stop by the ladder. No other break-even (owner 19.11)."""
         p = self.state['positions'].get(symbol)
         if not p or not self.client or not 0 < bid <= ask:
             return
@@ -976,34 +976,8 @@ class Real:
             self.be_tasks[symbol] = task
             task.add_done_callback(lambda _t: self.be_tasks.pop(symbol, None))
             return
-        if p['be_on'] or p.get('closing') or d * (price - p['be_trigger']) < 0 or symbol in self.be_tasks \
-                or p.get('be_retry', 0) > now or (self.settings.be_delay_s > 0 and now - float(p.get('opened') or 0) < self.settings.be_delay_s):
-            return
-        task = asyncio.get_running_loop().create_task(self.breakeven(symbol, now))
-        self.be_tasks[symbol] = task
-        task.add_done_callback(lambda _t: self.be_tasks.pop(symbol, None))
-
-    async def breakeven(self, symbol, now):
-        async with self.lock:
-            p = self.state['positions'].get(symbol)
-            if not p or p['be_on'] or p.get('closing') or not self.client:
-                return
-            d = 1 if p['side'] == 'LONG' else -1
-            old = p['stop']
-            if d * (p['be_stop'] - old) <= 0:     # a trailing stop is already past break-even: nothing to place
-                p['be_on'] = True
-                self.save()
-                return
-            p['stop'], p['be_on'] = p['be_stop'], True
-            self.store.event('REAL_BREAKEVEN', dict(symbol=symbol, t=now, stop=p['stop']))
-            try:
-                await self.protect(p)
-            except LiveError as exc:
-                self.store.event('REAL_PROTECTION_FAILURE', dict(symbol=symbol, error=str(exc)))
-                p['be_on'] = False        # the old stop stays on the exchange; retried in 10 s
-                p['stop'] = old
-                p['be_retry'] = time.time() + 10
-            self.save()
+        # owner 19.11: no break-even on top of the strategy's own exit any more (the «always on» protection is removed),
+        # exactly like paper
 
     async def ladder_stop(self, symbol, level, before):
         """Owner 1.11 (ladder.py): the exchange stop moves to the ladder's level (break-even +0.02 %, +0.07 %, trailing);

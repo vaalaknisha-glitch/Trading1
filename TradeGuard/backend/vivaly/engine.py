@@ -276,7 +276,7 @@ class Engine:
         # owner 7.11 17:41 PC «Шорт над EMA100 4ч» (ema_short.py): a 5-minute close 3 % above the live 4h EMA 100, first since
         # the last touch, the last hour's turnover not above 1.35 x its 14-day average -> SHORT at market, stop 9 % (before
         # the liquidation), take 5 %; paper E (the rule account standard, 5 x 100 USDT, 10x), real on its tick. Removed
-        # 10.11 23:30 PC (#329), back by the owner 11.11 15:25 PC; its trades get the one book exit (book_exit_all)
+        # 10.11 23:30 PC (#329), back by the owner 11.11 15:25 PC; (the one book exit on its trades was removed 19.11)
         self.emashort = ema_short.Live(self.store, self.settings) if self.settings.ema_on() else None
         # owner 8.11 22:50 PC «Лесенка по стакану» (stakan.py): the rows of the deep book recorder (UDP, stakan_loop) ->
         # entry under a dense band that holds / into the emptied book, stop behind the band, takes by the ladder of the
@@ -1996,8 +1996,6 @@ class Engine:
                     p['stop'], p['trailed'] = float(act['stop']), True
                     self.store.event('LADDER', dict(account=account, symbol=sym, t=now, stop=p['stop'], rule=stakan.STRATEGY))
                     self.paper.save()
-        if self.settings.book_exit:
-            self.book_exit_all(st, sym, row, now)
         open_now = sym in self.paper.positions.get(stakan.ACCOUNT, {})
         if st.was_open.get(sym) and not open_now:       # closed by any exit (stop, timer, ladder, wall): the pause starts
             st.closed(sym, now)
@@ -2007,33 +2005,6 @@ class Engine:
         sig = st.on_row(sym, row, now)
         if sig and not open_now:
             asyncio.get_running_loop().create_task(self.enter_stakan(sig, now))
-
-    def book_exit_all(self, st, sym, row, now):
-        """Owner 10.11 19:44 PC: the one exit for every other strategy's open trade on this coin (every paper account and
-        the real one): break-even is set by paper.py / real.py, here the stop follows the nearest dense band of our side
-        and the trade closes when the flow in our direction slows after break-even (stakan.manage_any)."""
-        own = (stakan.STRATEGY, stakan_fade.STRATEGY)
-        todo = [(account, book.get(sym)) for account, book in self.paper.positions.items() if account not in stakan.ACCOUNTS + (stakan_fade.ACCOUNT,)]
-        todo.append(('REAL', self.real.state['positions'].get(sym)))
-        for account, p in todo:
-            if not p or p.get('closing') or p.get('pending') or (p.get('decision') or {}).get('strategy') in own:
-                continue
-            try:
-                act = stakan.manage_any(st, sym, p, row, now)
-            except Exception as exc:
-                self.errors['book_exit'] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
-                continue
-            if not act:
-                continue
-            if act.get('close'):
-                self.book_close(st, account, sym, p, act['close'], row, now)
-            elif act.get('stop') is not None:
-                if account == 'REAL':
-                    asyncio.get_running_loop().create_task(self.real_trail_safe(sym, float(act['stop'])))
-                else:
-                    p['stop'], p['trailed'] = float(act['stop']), True
-                    self.store.event('BOOK_TRAIL', dict(account=account, symbol=sym, t=now, stop=p['stop']))
-                    self.paper.save()
 
     BOOK_CLOSE_RU = {'WALL_EATEN': 'стенку съели — выход', 'TAKE_LADDER': 'откат к пробитой полосе — тейк',
                      'FLOW_SLOW': 'стакан перестали разъедать — выход в плюс (безубыток уже стоял)'}

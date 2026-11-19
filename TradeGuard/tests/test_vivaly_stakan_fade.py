@@ -156,18 +156,17 @@ def test_paper_r_at_market_stop_1_5_no_take_timer_15_and_fixed_100():
 
 
 def test_break_even_then_flow_slowdown_closes_in_plus():
-    """Owner 10.11 17:43 PC: +0.3 % -> stop to break-even (paper's jump); then the buys (our side of a long) over 60 s fall
+    """Owner 10.11 17:43 PC: once at break-even (since 19.11 paper does not jump by itself, the test sets it); then the buys (our side of a long) over 60 s fall
     below fade_slow_exit of their peak since the entry while the price is still in plus -> FLOW_SLOW at the bid."""
     s, eng, paper, now, entered = opened(side='LONG')
     p = paper.positions['R'][SYM]
     live = eng.fade
     e = p['entry']
     assert live.manage(SYM, p, row(now, e, *background(e), buy=500, sell=10), now) is None    # younger than 60 s: no peak yet
-    paper.tick(SYM, e * 1.008, e * 1.0081, now + 5)                                            # +0.8 % at second 5 (stop 1.5 % -> trigger +0.75 %, owner 11.11): the jump at once
-    assert p['be_on'] and s.be_delay_s == 0 and s.flow_exit_delay_s == 300                     # owner 11.11 01:08 PC
+    paper.tick(SYM, e * 1.008, e * 1.0081, now + 5)                                            # +0.8 % at second 5
+    assert not p['be_on'] and p['stop'] < e and s.flow_exit_delay_s == 300                     # owner 19.11: paper no longer jumps to break-even
     now += s.flow_exit_delay_s                                                                 # the flow exit waits 5 minutes
-    paper.tick(SYM, e * 1.008, e * 1.0081, now + 5)                                            # +0.8 %: break-even jumps
-    assert p['be_on'] and p['stop'] > e
+    p['stop'], p['be_on'] = p['be_stop'], True                                                 # R is conserved: a revived R must bring its own break-even
     for i in range(1, 121):                                                                    # strong buying for 2 minutes
         b, a = background(e * 1.008)
         live.on_row(SYM, row(now + i, e * 1.008, b, a, buy=500, sell=10), now + i)
