@@ -17,7 +17,7 @@ OLD = ('scalp', 'contra', 'wick', 'cascade', 'fundshort', 'urovni', 'urovni_st',
 
 def test_every_old_strategy_is_conserved():
     assert set(OLD) <= config.CONSERVED
-    assert not config.REAL_ACTIVE                    # nothing may reach real until the owner approves a new strategy
+    assert config.REAL_ACTIVE == {'treug'}           # owner 19.11 03:13 PC: only «Треугольник v35 / p72» may reach real
     assert config.CLEAN_SINCE == 1795039200.0       # 2026-11-19 00:00 PC
 
 
