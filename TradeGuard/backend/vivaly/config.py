@@ -753,6 +753,23 @@ class Settings(BaseModel):
         """The stop of «Шорт над EMA100 4ч»: ema_stop_pct, never beyond the liquidation (ladder_stop_pct)."""
         return round(min(self.ema_stop_pct, self.ladder_stop_pct(leverage, maintenance)), 4)
 
+    # Owner 19.11.2026 03:13 PC «Треугольник v35 / p72» (treug.py, core treug_p72.py = the research program verbatim): the
+    # triangle program as it is now. Paper TR (the rule account: 100 USDT x 10x, 5 trades): its limit, stop, half at the
+    # first target + break-even, take, treug_hold_min. Real (owner: «на реальной торговле вход и тейк, стоп я буду ставить
+    # сам»): the same limit entry and the take only, NO stop of the strategy, no timer, no half; only the emergency stop
+    # just before this coin's liquidation. Coins: the list of 100 with a median daily turnover of at least
+    # treug_min_turnover_usdt over 30 days (owner 11.11: tests only on live liquid coins, 48 M a day and more).
+    treug: bool = True
+    treug_in_auto: bool = False                        # real takes it only when ticked (and once it is on REAL_ACTIVE)
+    treug_min_turnover_usdt: float = Field(48e6, ge=0)
+    treug_hold_min: int = Field(4320, ge=60)           # the research HOLD = 72 h
+
+    def treug_on(self) -> bool:
+        return self.treug and self.scalp() and self.live('treug')
+
+    def treug_account(self) -> Account:
+        return self.rule_account('TR')
+
     # Owner 8.11 22:50 PC «Лесенка по стакану» (stakan.py): a rule on the per-second deep book alone (the rows of the deep
     # book recorder over localhost UDP, port stakan_port), no chart levels. Bands of 0.1 % of the price; a dense band =
     # stakan_k x the typical band of its side over 4 minutes and at least stakan_min_usdt, standing stakan_hold_s. SHORT

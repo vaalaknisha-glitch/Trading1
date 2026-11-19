@@ -117,6 +117,9 @@ class Paper:
         if settings.urovni_sr_on():                            # owner 8.11 «Шорт от уровня после роста»: paper account J
             a = settings.urovni_sr_account()
             self.accounts[a.name] = a
+        if settings.treug_on():                                # owner 19.11 «Треугольник v35 / p72»: paper account TR
+            a = settings.treug_account()
+            self.accounts[a.name] = a
         if settings.ema_on():                                  # owner 7.11 «Шорт над EMA100 4ч»: paper account E (back 11.11)
             a = settings.ema_account()
             self.accounts[a.name] = a
@@ -312,6 +315,8 @@ class Paper:
         p['worst'] = min(p['worst'], price) if d == 1 else max(p['worst'], price)
         p['price'] = price
         p['unrealized'] = d * (price - p['entry']) * p['qty'] - (price + p['entry']) * p['qty'] * self.settings.taker_fee + p['funding']
+        if p.get('part_gross') is not None:          # owner 19.11: a part closed earlier (Paper.partial)
+            p['unrealized'] += p['part_gross'] - p.get('part_fees', 0.0)
 
     def bar(self, symbol, t, o, h, l, now):
         """Closed minute candle: catches a stop or liquidation its wick crossed between the quotes (owner 28.10: like the
@@ -343,6 +348,26 @@ class Paper:
                 self.store.event('FUNDING', dict(account=account, symbol=symbol, t=now, rate=rate, paid=pay))
         self.save()
 
+    def partial(self, account, symbol, price, frac, reason, now, maker=True):
+        """Owner 19.11 «Треугольник v35 / p72»: a part (frac) of an open trade closes at price (a resting limit: maker fee, no
+        slippage), the rest stays open. One trade row: the part's result is added to the trade when it closes."""
+        p = self.positions.get(account, {}).get(symbol)
+        if not p or p.get('pending') or not 0 < frac < 1:
+            return None
+        s = self.settings
+        d = 1 if p['side'] == 'LONG' else -1
+        q = p['qty'] * frac
+        fee = p['entry'] * q * p.get('fee_in', s.taker_fee) + price * q * (s.maker_fee if maker else s.taker_fee)
+        gross = d * (price - p['entry']) * q
+        p['qty'] -= q
+        p['part_gross'] = p.get('part_gross', 0.0) + gross
+        p['part_fees'] = p.get('part_fees', 0.0) + fee
+        p.setdefault('parts', []).append(dict(t=now, price=price, qty=q, gross=gross, fees=fee, reason=reason))
+        self.store.event('PARTIAL', dict(account=account, symbol=symbol, side=p['side'], t=now, price=price, qty=q,
+                                         gross=gross, fees=fee, reason=reason))
+        self.save()
+        return p
+
     def close(self, account, symbol, price, reason, now, slip=True, pause=True, maker=False):
         p = self.positions[account].pop(symbol)
         s = self.settings
@@ -351,6 +376,8 @@ class Paper:
         # owner 1.11 stage 1c: a limit entry / limit take pays the maker fee
         fees = p['entry'] * p['qty'] * p.get('fee_in', s.taker_fee) + exit_price * p['qty'] * (s.maker_fee if maker else s.taker_fee)
         gross = d * (exit_price - p['entry']) * p['qty']
+        fees += p.get('part_fees', 0.0)          # owner 19.11: a part closed earlier (Paper.partial)
+        gross += p.get('part_gross', 0.0)
         pnl = gross - fees + p['funding']
         if reason == 'LIQUIDATION':
             pnl = max(pnl, -p['margin'] - fees)
