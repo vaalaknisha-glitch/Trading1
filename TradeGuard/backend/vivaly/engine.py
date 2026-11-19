@@ -15,7 +15,7 @@ from .config import HOME, ROOT, STOP_GRID_PCT, Settings, liquidation_distance
 from .feed import Feed
 from .paper import Paper, Store
 from .real import Real
-from . import cascade, cascade_wide, contra, ema_short, features, funding_short, urovni, labels, ladder, limits, procs, rowpool, scalp, scalp_year, spot, stakan, stakan_fade, train, universe, wick
+from . import cascade, cascade_wide, contra, ema_short, features, funding_short, urovni, labels, ladder, limits, procs, rowpool, scalp, scalp_year, spot, stakan, stakan_fade, train, treug, universe, wick
 
 # owner 29.10: while this file exists the bot starts no training and opens no new trades (saves the PC while the entry /
 # exit AI are reworked); exits of open positions and data recording go on. Resume-Vivaly.bat deletes it.
@@ -122,7 +122,8 @@ def real_rules(eng):
                             ('urovni_sr', getattr(eng, 'urovni_sr', None) is not None),   # owner 8.11 «после роста»
                             ('emashort', getattr(eng, 'emashort', None) is not None),   # owner 7.11 «Шорт над EMA100 4ч» (back 11.11)
                             ('stakan', getattr(eng, 'stakan', None) is not None),   # owner 8.11 «Лесенка по стакану»
-                            ('stakan_fade', getattr(eng, 'fade', None) is not None)) if on]   # owner 10.11 «Возврат после съедания стены»
+                            ('stakan_fade', getattr(eng, 'fade', None) is not None),   # owner 10.11 «Возврат после съедания стены»
+                            ('treug', getattr(eng, 'treug', None) is not None)) if on]   # owner 19.11 «Треугольник v35 / p72»   # owner 10.11 «Возврат после съедания стены»
     return out
 
 
@@ -173,6 +174,8 @@ def real_follows(eng, name):
             return False
         if name == 'stakan_fade' and not getattr(eng.settings, 'fade_in_auto', False):   # owner 10.11 «Возврат…»: ticked only
             return False
+        if name == 'treug' and not getattr(eng.settings, 'treug_in_auto', False):   # owner 19.11 «Треугольник»: ticked only
+            return False
         return name in real_rules(eng)
     return st == name
 
@@ -190,6 +193,7 @@ class Engine:
     stakan = None         # owner 8.11 22:50 PC «Лесенка по стакану» = the per-second deep book alone (stakan.py, paper C)
     fade = None           # owner 10.11 14:32 PC «Возврат после съедания стены» (stakan_fade.py, paper R)
     spot = None           # owner 5.11 «Шпильки + фильтр»: live spot trades (spot.py)
+    treug = None          # owner 19.11 03:13 PC «Треугольник v35 / p72» (treug.py, paper TR)
 
     def __init__(self):
         HOME.mkdir(parents=True, exist_ok=True)
@@ -285,6 +289,8 @@ class Engine:
         # owner 10.11 14:32 PC «Возврат после съедания стены» (stakan_fade.py): the same rows; a wall >= 1M eaten by market
         # orders -> a trade against the break, stop 1.5 %, timer 15 min; paper R (5 x 100 USDT, 10x, no reinvest), real on its tick
         self.fade = stakan_fade.Live(self.store, self.settings) if self.settings.fade_on() else None
+        # owner 19.11 03:13 PC «Треугольник v35 / p72»: the triangle program on the hourly bars, paper TR; real entry + take
+        self.treug = treug.Live(self.store, self.settings) if self.settings.treug_on() else None
         # owner 4.11 00:43 PC: «Каскадный лонг» (cascade.py): LONG at market on a dump at the storm start during a crash
         # cascade, paper account L; real on RealSettings.strategy
         self.cascade = cascade.Live(self.store, self.settings) if self.settings.cascade_on() else None
@@ -317,6 +323,10 @@ class Engine:
             self.minute_urovni(s, t, ring, now)
         if self.emashort is not None and ring is not None:
             self.minute_emashort(s, t, row, ring, now)
+        if self.treug is not None and ring is not None and (t + 60) % 300 == 0 and now - (t + 60) < 120:
+            # owner 19.11 «Треугольник v35 / p72»: the hour's plan at every hour close, the fill check at every 5 minutes
+            if (t + 60) % 3600 == 0 or s in self.treug.orders:
+                asyncio.get_running_loop().create_task(self.minute_treug(s, t + 60, now))
         if self.cascade is not None and ring is not None and (not self.universe or s in self.universe):
             tt, xx = ring.peek()
             g = self.cascade.minute(s, t, tt, xx)
@@ -1843,6 +1853,173 @@ class Engine:
             self.errors[strat] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
             u.note(sym, 'ошибка')
 
+    # ------------------------------------------------------------------ «Треугольник v35 / p72» (owner 19.11, treug.py)
+    def treug_coin(self, sym):
+        """A coin «Треугольник» trades: on the list of 100 (owner: «все 100 волатильных монет»), with a median daily
+        turnover of at least treug_min_turnover_usdt over 30 days (owner 11.11: only live liquid coins)."""
+        if self.universe and sym not in self.universe:
+            return False, 'не в списке 100'
+        to = self.treug.turnover(sym)
+        if to is None:
+            return False, 'мало истории'
+        if to < self.settings.treug_min_turnover_usdt:
+            return False, f'оборот {to / 1e6:.0f} млн в день, нужно от {self.settings.treug_min_turnover_usdt / 1e6:.0f} млн'
+        return True, ''
+
+    async def load_treug(self, sym, now):
+        """The coin's 1h klines of the last year from Binance (7 pages of 1500 hours), once; later hours come 3 at a time."""
+        u = self.treug
+        u.loading.add(sym)
+        try:
+            rows, end = [], None
+            for _ in range(7):
+                kw = dict(symbol=sym, interval='1h', limit=treug.KLINES_LIMIT)
+                if end is not None:
+                    kw['endTime'] = end
+                part = await self.feed.get('/fapi/v1/klines', weight=10, **kw)
+                if not part:
+                    break
+                rows = part + rows
+                if len(part) < treug.KLINES_LIMIT:
+                    break
+                end = int(part[0][0]) - 1
+            u.put(sym, rows, now)
+        except Exception as exc:
+            u.failed[sym] = now
+            self.errors['treug'] = f'{sym}: история 1h: {type(exc).__name__}: {str(exc)[:100]}'
+        finally:
+            u.loading.discard(sym)
+
+    async def minute_treug(self, sym, end, now):
+        """end: the 5-minute boundary just reached (s). At an hour close: the hour's bar, the old order goes, the program's
+        order for the next hour (or none). At every 5 minutes of a running order: the fill check (fix 57) and the limit."""
+        u = self.treug
+        try:
+            if end % 3600 == 0:
+                if sym not in u.hours:
+                    if not u.need_history(sym, now) or (self.universe and sym not in self.universe):
+                        return
+                    await self.load_treug(sym, now)
+                    if sym not in u.hours:
+                        return
+                rows = await self.feed.get('/fapi/v1/klines', weight=1, symbol=sym, interval='1h', limit=3)
+                u.put(sym, rows, end)
+                old = u.orders.pop(sym, None)
+                if old is not None:
+                    await self.treug_withdraw(sym, now, 'час прошёл')
+                ok, why = self.treug_coin(sym)
+                if not ok:
+                    return
+                p = self.paper.positions.get(treug.ACCOUNT, {}).get(sym)
+                if p and not p.get('pending'):
+                    u.filled(sym, (p.get('decision') or {}).get('key') or [0, 0])
+                o, why = u.hour(sym, end - 3600, bool(p and not p.get('pending')))
+                if o is None:
+                    return
+                u.orders[sym] = o
+                u.count('order', now)
+                u.note(sym, 'треугольник: лимитка на час', side=o['side'], price=o['entry'], stop=o['stop'], t1=o['t1'],
+                       take=o['take'], lv=o['Lv'])
+            await self.treug_bar(sym, end, now)
+            u.save()
+        except Exception as exc:
+            self.errors['treug'] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
+
+    async def treug_withdraw(self, sym, now, why):
+        """The waiting TR limit of the coin goes (paper and real); a filled trade stays."""
+        self.paper.withdraw(treug.ACCOUNT, sym, now, why)
+        cids = {cid for cid, it in (self.real.state or {}).get('intents', {}).items()
+                if it.get('symbol') == sym and ((it.get('ctx') or {}).get('decision') or {}).get('strategy') == treug.STRATEGY}
+        if cids:
+            try:
+                await self.real.withdraw_limits(only=cids, quiet=True)
+            except Exception as exc:
+                self.real.error(exc)
+
+    async def treug_bar(self, sym, end, now):
+        """Before the 5-minute bar that starts at `end`: like the research loop over the 12 bars of the hour — a bar after a
+        sharp move into the level (fix 57) gets no limit, and a touch inside such a bar ends the order for this hour."""
+        u = self.treug
+        o = u.orders.get(sym)
+        if o is None:
+            return
+        if end >= o['end']:
+            u.orders.pop(sym, None)
+            await self.treug_withdraw(sym, now, 'час прошёл')
+            return
+        p = self.paper.positions.get(treug.ACCOUNT, {}).get(sym)
+        if p and not p.get('pending'):                        # filled: the figure is traded
+            u.filled(sym, o['key'])
+            u.orders.pop(sym, None)
+            u.count('filled', now)
+            u.note(sym, 'лимитка исполнилась', side=o['side'], price=o['entry'])
+            return
+        ring = self.rings.get(sym)
+        if ring is None or not ring.n:
+            return
+        tt, xx = ring.peek()
+        h5, l5, q5 = treug.five(tt, xx, C['high'], C['low'], C['quote_volume'], end)
+        sd, lim = o['s'], o['lim']
+        if o['state'] == 'fast' and end > o['start']:           # the bar just closed had no limit: was it touched?
+            if (sd == 1 and l5[-1] <= lim) or (sd == -1 and h5[-1] >= lim):
+                u.dead(sym, o['key'])
+                u.orders.pop(sym, None)
+                u.count('fast', now)
+                u.note(sym, 'касание в резком движении: без входа (правка 57)', side=o['side'], price=lim)
+                return
+        if treug.CORE.fast(h5, l5, q5, len(h5), lim, sd, o['a']):
+            if o['state'] != 'fast':
+                await self.treug_withdraw(sym, now, 'резкое движение к уровню')
+            o['state'] = 'fast'
+            return
+        o['state'] = 'live'
+        await self.treug_place(o, now)
+
+    async def treug_place(self, o, now):
+        """The TR limit of the order (paper, and real when it follows «Треугольник»), living to the end of the hour."""
+        s, sym = self.settings, o['symbol']
+        side, d, e = o['side'], o['s'], float(o['entry'])
+        stop_pct = round(d * (e - o['stop']) / e * 100, 4)
+        take_pct = round(d * (o['take'] / e - 1) * 100, 4)
+        dec = dict(target=scalp.TARGET, strategy=treug.STRATEGY, t=now, model=None, version=treug.CORE.VERSION, recipe='treug',
+                   expected_pct=None, stop_pct=stop_pct, fixed_take_pct=take_pct, take_pct=take_pct, hold_min=s.treug_hold_min,
+                   limit_price=e, limit_s=max(1, int(o['end'] - now)), entry_v=e, stop_v=o['stop'], t1=o['t1'], take_v=o['take'],
+                   ad=o['a'], lv=o['Lv'], line=o['line'], a0=o['a0'], key=o['key'], hour_t=o['hour_t'],
+                   research=sym in treug.RESEARCH, ex={k: v for k, v in (o.get('ex') or {}).items() if k in
+                                                         ('nt', 'dur', 'hgt', 'gap', 'sq', 'pre', 'deep', 'pole', 's3', 'tin')})
+        book = self.paper.positions.get(treug.ACCOUNT, {})
+        if sym not in book:
+            q = self.feed.quotes.get(sym) if getattr(self, 'feed', None) is not None else None
+            if q and 0 < q['bid'] <= q['ask'] and now - q['t'] <= 30:
+                if not self.paper.open(treug.ACCOUNT, sym, side, q['bid'], q['ask'], stop_pct, now, dict(dec)):
+                    why = self.paper.can_open(treug.ACCOUNT, sym, stop_pct, now) or 'бумага не открыла'
+                    self.treug.note(sym, {'max positions': 'нет свободного места на бумаге', 'coin pause after a close': 'пауза монеты',
+                                          'stop beyond liquidation': 'стоп дальше ликвидации'}.get(why, why), side=side)
+        if self.real.armed and real_follows(self, treug.STRATEGY) and self.real.free_slots() > 0 \
+                and sym not in self.real.state['positions'] \
+                and not any(it.get('symbol') == sym for it in self.real.state.get('intents', {}).values()):
+            # owner 19.11: real = the entry and the take only; no stop of the strategy (the owner sets it), only the emergency
+            # stop just before this coin's liquidation (stop_before_liq), no timer and no half
+            rd = dict(dec, stop_before_liq=True, owner_stop=True, t1=None, hold_min=None)
+            try:
+                if await self.real.enter(sym, side, stop_pct, rd):
+                    self.treug.note(sym, 'реал: вход', side=side, price=e)
+            except Exception as exc:
+                self.real.error(exc)
+
+    def treug_exit(self, account, sym, p, d, now):
+        """Owner 19.11 «Треугольник v35 / p72», paper: at the first target half closes (a resting limit), the stop goes to the
+        entry (research sim: «half + break-even»); the take, the stop and the 72 h timer do the rest."""
+        dec = p.get('decision') or {}
+        t1 = dec.get('t1')
+        if t1 is None or p.get('t_half') or d * (p['best'] - float(t1)) < 0:
+            return None
+        if self.paper.partial(account, sym, float(t1), 0.5, 'HALF_T1', now, maker=True):
+            p.update(t_half=True, stop=p['entry'], be_on=True)
+            self.paper.save()
+            self.store.event('TREUG_HALF', dict(account=account, symbol=sym, t1=t1, t=now))
+        return None
+
     # ------------------------------------------------------------------ «Шорт над EMA100 4ч» (owner 7.11, ema_short.py)
     def minute_emashort(self, s, t, row, ring, now):
         """Every closed minute of a coin with a ring: the 4h klines come from Binance once (in the background), then the
@@ -2463,7 +2640,7 @@ class Engine:
                     self.store.event('CLOSE', trade)
                     continue
                 # owner 3.11 «Шпильки»: its timer counts from the fill of the limit, not from the order
-                age = round(((boundary or now) - (p['opened'] if d0.get('strategy') in ('wick', 'ladder', 'majors', 'urovni_st_dv') + urovni.STRATEGIES else d0.get('t') or p['opened'])) / 60)
+                age = round(((boundary or now) - (p['opened'] if d0.get('strategy') in ('wick', 'ladder', 'majors', 'urovni_st_dv', treug.STRATEGY) + urovni.STRATEGIES else d0.get('t') or p['opened'])) / 60)
                 d = 1 if p['side'] == 'LONG' else -1
                 base = (p.get('fair_entry') or p['entry']) if account != 'REAL' else p['entry']
                 mid = (q['bid'] + q['ask']) / 2
@@ -2477,7 +2654,7 @@ class Engine:
                 # над EMA100 4ч» and «X+» removed too; a real trade of theirs still open is closed at market (REMOVED)
                 ruled = d0.get('strategy') in ('pump', 'knife', 'wick', 'storm', 'cascade', 'premium', 'ladder', 'spotopen', 'majors', 'fundshort', 'urovni',
                                              'urovni_st', 'emashort', 'urovni_dv', 'urovni_st_dv', 'urovni_wz', 'urovni_sr',
-                                             'stakan', 'stakan_fade')
+                                             'stakan', 'stakan_fade', treug.STRATEGY)
                 spike = self.spike_close(p, age, mid, base, d) if not ruled else False
                 deep = self.min5_rule(account, p, q, age) if not ruled else None
                 limit = ({'pump': 480, 'storm': 480,
@@ -2491,10 +2668,13 @@ class Engine:
                           'urovni_sr': self.settings.urovni_hold_min,       # owner 8.11 «после роста»
                           'stakan': self.settings.stakan_hold_min,          # owner 8.11 «Лесенка по стакану»
                           'stakan_fade': self.settings.fade_hold_min,
+                          'treug': self.settings.treug_hold_min,            # owner 19.11 «Треугольник v35 / p72»
                           'emashort': self.settings.ema_hold_min}.get(d0.get('strategy'), 240)   # owner 7.11: no timer (30 days)
                          if ruled else self.settings.scalp_time_limit_min)
                 if ruled and d0.get('hold_min'):         # owner 4.11: the timer the trade was opened with
                     limit = int(d0['hold_min'])
+                if d0.get('strategy') == treug.STRATEGY and account == 'REAL':
+                    limit = None                         # owner 19.11: real «Треугольник» — only the take, the owner exits himself
                 # owner 4.11 ~11:56 PC: once, at minute check_min, a trade still against us is closed (paper and
                 # real alike; a trade seen first more than 5 minutes late, e.g. after a restart, is not checked any more)
                 check = int(d0.get('check_min') or 0)
@@ -2510,6 +2690,8 @@ class Engine:
                     reason = f'CHECK_{check}'
                 elif deep:                               # owner 1.11: deep against us at minute 5
                     reason = 'MIN5'
+                elif d0.get('strategy') == treug.STRATEGY:      # owner 19.11 «Треугольник»: paper half at the first target + BE
+                    reason = self.treug_exit(account, sym, p, d, now) if account != 'REAL' else None
                 elif d0.get('strategy') in urovni.STRATEGIES:   # owner 6.11 «Уровни v5т» (+ стакан; 8.11 V+ / X+): zone break / 8 h rule
                     reason = self.urovni_exit(account, sym, p, d, age, boundary, mid)
                 elif ruled or not self.settings.scalp_exit_ai:    # owner 2.11 «1 к 3» / rules: only the stop, the take and the time limit
@@ -2921,6 +3103,7 @@ class Engine:
                     emashort=self.emashort.status() if self.emashort is not None else None,
                     stakan=self.stakan.status() if self.stakan is not None else None,
                     stakan_fade=self.fade.status() if self.fade is not None else None,
+                    treug=self.treug.status() if self.treug is not None else None,
                     cascade=dict(self.cascade.status(), wide=self.wide.status() if self.wide is not None else None)
                     if self.cascade is not None else None,
                     accounts=accounts,

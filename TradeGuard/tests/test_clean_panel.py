@@ -34,7 +34,7 @@ def test_saved_settings_cannot_switch_a_conserved_strategy_on():
 
 def test_paper_opens_no_account(tmp_path):
     p = Paper(Store(tmp_path / 'v.sqlite'), Settings())
-    assert p.accounts == {}
+    assert set(p.accounts) == {'TR'}         # owner 19.11 03:13 PC: only the new «Треугольник v35 / p72» (paper TR)
 
 
 def test_real_choice_of_a_conserved_strategy_is_dropped():
