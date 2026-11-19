@@ -1,0 +1,80 @@
+"""Owner 19.11.2026 («Очистить пульт под новые стратегии»): every old strategy is conserved — nothing runs, nothing shows,
+and real can never open a trade for a conserved strategy, whatever the panel choice or a saved setting says."""
+import asyncio
+
+import pytest
+
+from backend.vivaly import config, real
+from backend.vivaly.config import Settings
+from backend.vivaly.paper import Paper, Store
+from backend.vivaly.real import Real, RealSettings
+
+pytestmark = pytest.mark.clean_panel
+
+OLD = ('scalp', 'contra', 'wick', 'cascade', 'fundshort', 'urovni', 'urovni_st', 'urovni_dv', 'urovni_wz', 'urovni_sr',
+       'emashort', 'stakan', 'stakan_fade')
+
+
+def test_every_old_strategy_is_conserved():
+    assert set(OLD) <= config.CONSERVED
+    assert not config.REAL_ACTIVE                    # nothing may reach real until the owner approves a new strategy
+    assert config.CLEAN_SINCE == 1795039200.0       # 2026-11-19 00:00 PC
+
+
+def test_saved_settings_cannot_switch_a_conserved_strategy_on():
+    # every switch on, as an old saved kv 'settings' could hold it
+    s = Settings(wick=True, cascade=True, fundshort=True, urovni=True, urovni_st=True, urovni_dv=True, urovni_wz=True,
+                 urovni_sr=True, emashort=True, stakan=True, fade=True, scalp_ai=True)
+    assert not any(f() for f in (s.wick_on, s.cascade_on, s.funding_on, s.urovni_on, s.urovni_st_on, s.urovni_dv_on,
+                                 s.urovni_wz_on, s.urovni_sr_on, s.ema_on, s.stakan_on, s.fade_on))
+    assert s.ai_off()
+    assert not Settings(entry_mode='contra').contra()
+    assert Settings().rules_since == config.CLEAN_SINCE
+
+
+def test_paper_opens_no_account(tmp_path):
+    p = Paper(Store(tmp_path / 'v.sqlite'), Settings())
+    assert p.accounts == {}
+
+
+def test_real_choice_of_a_conserved_strategy_is_dropped():
+    r = RealSettings(strategy='some', strategies=['fundshort', 'urovni_st', 'urovni', 'wick'])
+    assert r.strategies == []
+    assert RealSettings(strategy='wick').strategy == 'auto'
+    assert RealSettings(strategy='scalp').strategy == 'auto'
+
+
+@pytest.mark.parametrize('name', OLD + (None, 'new_unknown'))
+def test_real_refuses_every_strategy_outside_the_real_list(name):
+    assert not real.real_allowed(dict(strategy=name) if name else {})
+
+
+def test_real_never_sends_an_order_for_a_conserved_strategy(tmp_path):
+    r = Real(Settings(), path=tmp_path / 'real.sqlite')
+    sent = []
+
+    class Client:
+        async def call(self, *a, **k):
+            sent.append(a)
+            raise AssertionError('no request may reach Binance')
+
+    r.client, r.armed = Client(), True
+    r.limits = RealSettings(active_bots=5, strategy='auto')
+    for name in OLD:
+        assert not asyncio.run(r.enter('ABCUSDT', 'LONG', 2.0, dict(strategy=name)))
+    assert sent == []
+    assert {x['reason'] for x in r.skipped} == {real.TEXT['STRATEGY_NOT_ACTIVE']}
+
+
+def test_real_tab_counts_from_the_clean_panel(tmp_path):
+    r = Real(Settings(), path=tmp_path / 'real.sqlite')
+    assert r.since == config.CLEAN_SINCE
+
+
+def test_engine_real_rules_empty():
+    from types import SimpleNamespace
+    from backend.vivaly import engine
+    eng = SimpleNamespace(settings=Settings(scalp_ai=True), real=SimpleNamespace(limits=RealSettings(strategy='auto')))
+    assert engine.real_rules(eng) == []
+    assert engine.real_strategy(eng) in ('auto', 'none')
+    assert not any(engine.real_follows(eng, k) for k in OLD)

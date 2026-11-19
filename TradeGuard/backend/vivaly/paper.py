@@ -87,8 +87,10 @@ class Store:
 class Paper:
     def __init__(self, store: Store, settings: Settings):
         self.store, self.settings = store, settings
-        self.accounts = {a.name: a for a in settings.accounts}
-        if settings.scalp():
+        # owner 19.11 (config.CONSERVED): with the entry AI conserved its accounts (A / B of 25.10, S / O / F / B versions) are
+        # not opened at all — the panel starts empty for the new strategies; their trades stay in the base
+        self.accounts = {a.name: a for a in settings.accounts} if settings.live('scalp') else {}
+        if settings.scalp() and settings.live('scalp'):
             for a in settings.scalp_accounts():               # owner 28.10: every «Скальп 15» version on its own account
                 self.accounts[a.name] = a
         if settings.wick_on():                                 # owner 3.11: paper account W of «Шпильки» (wick.py)

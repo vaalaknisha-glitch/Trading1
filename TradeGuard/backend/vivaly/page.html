@@ -26,6 +26,10 @@ th{color:var(--muted);font-weight:500;white-space:normal;vertical-align:bottom}t
 .spk-now{position:absolute;left:6px;transform:translateY(-50%);font-size:12px;font-weight:600;border:1px solid var(--line);background:var(--card);border-radius:6px;padding:0 5px;white-space:nowrap}.spk-k{font-size:13px;margin-top:6px;line-height:1.6}
 .spk-h{position:absolute;inset:0;pointer-events:none}.spk-v{position:absolute;top:0;bottom:0;border-left:1px dashed var(--muted)}.spk-c{position:absolute;width:9px;height:9px;margin:-5.5px 0 0 -5.5px;border-radius:50%;background:var(--acc);border:1.5px solid var(--card)}.spk-t{position:absolute;margin:0 8px;font-size:12px;line-height:1.45;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:4px 8px;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,.18);z-index:2}
 .up{color:var(--up)}.down{color:var(--down)}.muted{color:var(--muted)}details summary{cursor:pointer;color:var(--muted)}
+/* owner 19.11: the clean panel — an empty place for the new strategies */
+.empty-st{display:flex;gap:14px;align-items:flex-start;padding:18px 16px;border:1px dashed var(--line);border-radius:12px;background:var(--card);color:var(--muted);font-size:14px;line-height:1.55}
+.empty-st b{display:block;color:var(--text);font-weight:600;font-size:15px;margin-bottom:2px}.empty-st svg{flex:none;color:var(--muted);margin-top:2px}
+td.empty{color:var(--muted);text-align:left!important;padding:12px 6px}
 .tplus{border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:6px;padding:0 7px;margin-right:6px;font:600 13px/20px system-ui;cursor:pointer}.tplus:hover{border-color:var(--acc);color:var(--acc)}
 tr.tx td{white-space:normal;text-align:left;background:var(--bg)}.tx .mini{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 10px 6px}.tx .cv{position:relative;height:380px;touch-action:none;user-select:none}.tx canvas{display:block;width:100%;height:380px}.tx canvas.drag{cursor:grabbing!important}.tx .msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:var(--card);color:var(--muted);font-size:13px;text-align:center;padding:0 20px}.tx .msg[hidden]{display:none}
 .tfs{display:flex;gap:4px;align-items:center;margin:2px 0 6px;flex-wrap:wrap}.tfs button{border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:6px;padding:1px 9px;font:500 12px/18px system-ui;cursor:pointer}.tfs button.on{border-color:var(--acc);color:var(--acc)}.tfs .hint{margin-left:auto;font-size:11px;color:var(--muted)}.tfs .home{margin-left:8px;color:var(--text)}.tfs .home:hover{border-color:var(--acc);color:var(--acc)}.tx .cap{font-size:12px;color:var(--muted);margin:4px 0 0}
@@ -88,6 +92,8 @@ html{color-scheme:light dark;background:var(--bg);scrollbar-color:var(--line) va
   <div class="card" id="contraSignals" data-v="scan" hidden><h2>Сигналы правила <span class="muted">· последние, новые сверху</span></h2><div class="scroll"><table id="signals"></table></div></div>
   <div class="card hero" id="contraNote" data-v="entry" hidden></div>
   <div class="card hero" id="contraNoteExit" data-v="exit" hidden></div>
+  <!-- owner 19.11: the clean panel (config.CONSERVED): one empty-state card per view while no strategy runs -->
+  <div id="cleanNote" hidden></div>
   <div class="grid" id="accounts" data-v="scan"></div>
   <div class="card" data-v="scan"><h2 id="openTitle">Открытые сделки</h2><div class="scroll"><table id="open"></table></div></div>
   <div class="card" data-v="scan"><h2 id="tradesTitle">Закрытые сделки</h2><div class="scroll"><table id="trades"></table></div><div class="pager" data-for="trades"></div></div>
@@ -1389,11 +1395,37 @@ function contraView(s){
   $('signals').innerHTML=`<tr><th>Время</th><th>Монета</th><th>Сторона</th><th title="Размах 28 минут к цене в минуту сигнала">ATR28, %</th><th title="Ход цены за ${set.contra_spike_min||5} мин до входа в сторону пробоя (K2 входит от ${NUM(set.contra_min_spike_pct)} %)">Рывок, %</th><th>Ход 4 ч, %</th><th title="Оборот дня к среднему дневному за неделю">Объём, ×</th><th>Оценщик, %</th><th>Фильтр</th><th>K</th><th>K2</th></tr>`+
     (rec.length?rec.map(r=>`<tr><td>${time(r.t)}</td><td>${coin(r.symbol)}</td><td>${side(r.side)}</td><td>${n(r.atr28_pct,2)}</td><td>${r.spike_pct==null?'—':sgn(r.spike_pct,1)}</td><td>${sgn(r.move4h_pct,1)}</td><td>${n(r.volume_x,1)}</td><td>${pc(r.eval_pct)}</td><td>${LEVEL_T[r.level]||r.level}</td><td>${res(r.taken,r.why)}</td><td>${r.taken2==null&&r.why2==null?'—':res(r.taken2,r.why2)}</td></tr>`).join(''):'<tr><td colspan="11" class="muted">сигналов ещё не было</td></tr>');
 }
+// owner 19.11 01:57 PC («Очистить пульт под новые стратегии»): every old strategy is conserved (config.CONSERVED); while no
+// strategy runs, the three views show an empty place for the new ones instead of the old blocks
+const CLEAN=s=>!s.contra&&AIOFF(s)&&!S_KEYS.some(k=>s[k])&&!Object.keys(s.accounts||{}).length;
+const I_EMPTY='<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 10h18M9 15h6"/></svg>';
+const emptySt=(title,text)=>`<div class="empty-st">${I_EMPTY}<div><b>${title}</b>${text}</div></div>`;
+const ARCH='Старые стратегии законсервированы 19.11: не торгуют ни на бумаге, ни в реале, на пульте их нет; код и история сделок сохранены.';
+function cleanView(s){
+  const set=s.settings||{},np=set.rules_positions??5,mg=(set.rules_deposit??500)/np,el=$('cleanNote');
+  document.querySelectorAll('main>[data-v]').forEach(e=>{if(e.dataset.v!=='scan'||!['openTitle','tradesTitle'].some(id=>e.querySelector('#'+id)))e.hidden=true;});
+  el.hidden=false;el.className='stack';el.style.marginBottom='12px';
+  if(VIEW==='scan'){
+    el.innerHTML=`<div class="rcap"><b>Бумага: ${n(mg,0)} USDT маржи · плечо ${n(set.rules_leverage??10,0)}x · без реинвеста</b><span class="muted">у каждой новой стратегии до ${np} сделок сразу${set.rules_since?` · счёт с ${time(set.rules_since)}`:''}</span></div>`+
+      emptySt('Стратегий пока нет','Когда добавим новую стратегию, здесь появится её плитка: итог, сделки, открытые позиции. '+ARCH);
+    $('openTitle').textContent='Открытые сделки';$('tradesTitle').textContent='Закрытые сделки';
+    $('open').innerHTML='<tr><th>Монета</th><th>Сторона</th><th>Цена входа</th><th>Стоп, %</th><th>Тейк / защита</th><th>Минута</th><th>Сейчас, USDT</th><th>% маржи</th><th>Стратегия / выход</th><th>Открыта</th></tr><tr><td colspan="10" class="empty">открытых сделок нет</td></tr>';
+    $('trades').innerHTML='<tr><th>Монета</th><th>Сторона</th><th>Закрыта по</th><th>Ход цены, %</th><th>Итог, USDT</th><th>% от маржи</th><th>Фандинг, USDT</th><th>Стратегия / выход</th><th>Время</th></tr><tr><td colspan="9" class="empty">сделок пока нет</td></tr>';
+    const pg=document.querySelector('.pager[data-for="trades"]');if(pg)pg.innerHTML='';
+  }else if(VIEW==='entry'){
+    el.innerHTML=emptySt('Вход · новые стратегии','Здесь будет расписано, как и почему входит каждая новая стратегия: сигнал, фильтры, точка входа, стоп. Сейчас стратегий нет. '+ARCH);
+  }else{
+    el.innerHTML=emptySt('Выход · новые стратегии','Здесь будет расписано, как и почему выходит каждая новая стратегия: тейк, стоп, таймер, ведение сделки. Сейчас стратегий нет. '+ARCH)+
+      (set.book_exit===false?'':`<div class="card" style="margin:0"><h2>Защита, которая работает всегда <span class="muted">· для любой сделки, которая окажется открытой на счёте</span></h2><div class="about rule">Безубыток при +${NUM(set.be_price_pct)} % → стоп за ближайшей плотностью стакана → выход по рынку, когда поток в нашу сторону иссяк (правило владельца 10.11, «единый выход»). Сейчас открытых сделок нет — правило ничего не делает.</div></div>`);
+  }
+}
 async function tick(){
   try{const s=await (await fetch('/api/status')).json();chips(s);problems(s);
     const m=s.model,es=((s.training||{}).last_report||{}).exit_scores||{};EXIT_SC=es;
     NOW_EXIT=m?(m.exit_goal?{goal:m.exit_goal,version:m.version}:m.exit_mode==='AI'?{goal:(es.pick||{}).goal||es.objective,version:m.version}:{goal:'RULE'}):null;
-    SCALP=!!s.scalp;SET=s.settings||{};const CONTRA=!!s.contra;{const r=(s.training||{}).last_report||{};YEAR_T=r.year_entry?(r.restarted||0):null;}
+    SCALP=!!s.scalp;SET=s.settings||{};const CONTRA=!!s.contra;
+    if(CLEAN(s)){cleanView(s);return;}      // owner 19.11: no strategy runs — the empty place for the new ones
+    if(!$('cleanNote').hidden){$('cleanNote').hidden=true;document.querySelectorAll('main>[data-v]').forEach(e=>e.hidden=e.dataset.v!==VIEW);}{const r=(s.training||{}).last_report||{};YEAR_T=r.year_entry?(r.restarted||0):null;}
     document.querySelectorAll('[data-old]').forEach(e=>e.hidden=SCALP||CONTRA||e.dataset.v!==VIEW);
     ['contraHero','contraSignals'].forEach(id=>$(id).hidden=!CONTRA||VIEW!=='scan');$('accounts').hidden=CONTRA||VIEW!=='scan';
     $('contraNote').hidden=!CONTRA||VIEW!=='entry';$('contraNoteExit').hidden=!CONTRA||VIEW!=='exit';

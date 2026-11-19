@@ -18,6 +18,32 @@ PORT = 8800
 STOP_GRID_PCT = (0.4, 0.6, 0.9, 1.3, 2.0, 3.0, 4.5, 7.0)
 TIMEFRAMES = (1, 5, 15, 60, 240)
 
+# Owner 19.11.2026 01:57 PC (thread «Очистить пульт под новые стратегии»): every strategy until 19.11 is CONSERVED. Its code,
+# settings, models and trades stay (git branch archive/strategii-2026-11-19; the trades stay in the bases as history), but it
+# does not run: no scanner, no paper account, no entry, no exit, not on the panel, and real never takes it (Real.open refuses
+# every strategy outside REAL_ACTIVE). A saved setting (kv 'settings') cannot switch a conserved strategy on. Bringing one
+# back = remove its key here and add it to REAL_ACTIVE, in its own PR.
+CONSERVED = frozenset({
+    'scalp',          # ИИ входа «1 к 3» (paper S/O/F/B accounts, A/B legacy)
+    'contra',         # «Контр-пробой» (K, K2)
+    'wick',           # «Шпильки + фильтр» (W)
+    'cascade',        # «Каскадный лонг» (L)
+    'fundshort',      # «Шорт после фандинга» (G)
+    'urovni',         # «Уровни v5т» (V)
+    'urovni_st',      # «Уровни v5т + стакан» (X)
+    'urovni_dv',      # «V+» (U)
+    'urovni_wz',      # «V широкие зоны» (P)
+    'urovni_sr',      # «Шорт от уровня после роста» (J)
+    'emashort',       # «Шорт над EMA100 4ч» (E)
+    'stakan',         # «Лесенка по стакану» (C, C2, C3)
+    'stakan_fade',    # «Возврат после съедания стены» (R)
+})
+# The strategies real may take at all (a hard list, checked at the order itself). Empty = real opens nothing, whatever the
+# panel choice. A new strategy joins here only when the owner approves it for real.
+REAL_ACTIVE: frozenset = frozenset()
+# Owner 19.11: the panel's statistics (paper and real) count from here: 2026-11-19 00:00 PC (older trades stay in the bases)
+CLEAN_SINCE = 1795039200.0
+
 
 class Account(BaseModel):
     name: str
@@ -510,7 +536,7 @@ class Settings(BaseModel):
     cascade_share_pct: float = Field(10.0, gt=0, le=100)
 
     def cascade_on(self) -> bool:
-        return self.cascade and self.scalp()
+        return self.cascade and self.scalp() and self.live('cascade')
 
     def cascade_account(self) -> Account:
         return self.rule_account('L')
@@ -552,7 +578,7 @@ class Settings(BaseModel):
     wick_spot_gap_pct: float = Field(2.0, ge=0)
 
     def wick_on(self) -> bool:
-        return self.wick and self.scalp()
+        return self.wick and self.scalp() and self.live('wick')
 
     def wick_stop(self, leverage: float, maintenance: float | None = None) -> float:
         """The emergency stop of «Шпильки + фильтр»: wick_stop_pct, but never beyond the liquidation (ladder_stop_pct),
@@ -600,7 +626,7 @@ class Settings(BaseModel):
     funding_positions: int = Field(1, ge=1, le=10)
 
     def funding_on(self) -> bool:
-        return self.fundshort and self.scalp()
+        return self.fundshort and self.scalp() and self.live('fundshort')
 
     def funding_account(self) -> Account:
         return self.rule_account('G')
@@ -623,7 +649,7 @@ class Settings(BaseModel):
     urovni_positions: int = Field(1, ge=1, le=10)
 
     def urovni_on(self) -> bool:
-        return self.urovni and self.scalp()
+        return self.urovni and self.scalp() and self.live('urovni')
 
     def urovni_account(self) -> Account:
         return self.rule_account('V')
@@ -646,7 +672,7 @@ class Settings(BaseModel):
     urovni_st_positions: int = Field(1, ge=1, le=10)
 
     def urovni_st_on(self) -> bool:
-        return self.urovni_st and self.urovni_on()
+        return self.urovni_st and self.urovni_on() and self.live('urovni_st')
 
     def urovni_st_account(self) -> Account:
         return self.rule_account('X')
@@ -664,7 +690,7 @@ class Settings(BaseModel):
     urovni_dv_positions: int = Field(1, ge=1, le=10)
 
     def urovni_dv_on(self) -> bool:
-        return self.urovni_dv and self.urovni_on()
+        return self.urovni_dv and self.urovni_on() and self.live('urovni_dv')
 
     # Owner 8.11 15:11 PC «V широкие зоны» (urovni.py WideFilter): the setups of «Уровни v5т» (V) taken only when the zone
     # is wider than urovni_wz_min_pct % of the planned entry (the median of year 1 in the check; thread «Перепроверить
@@ -679,7 +705,7 @@ class Settings(BaseModel):
     urovni_wz_positions: int = Field(1, ge=1, le=10)
 
     def urovni_wz_on(self) -> bool:
-        return self.urovni_wz and self.urovni_on()
+        return self.urovni_wz and self.urovni_on() and self.live('urovni_wz')
 
     def urovni_wz_account(self) -> Account:
         return self.rule_account('P')
@@ -703,7 +729,7 @@ class Settings(BaseModel):
     urovni_sr_zone_pct: float = Field(2.94, ge=0)      # the zone (zhi / zlo - 1) must be wider than this
 
     def urovni_sr_on(self) -> bool:
-        return self.urovni_sr and self.urovni_on()
+        return self.urovni_sr and self.urovni_on() and self.live('urovni_sr')
 
     def urovni_sr_account(self) -> Account:
         return self.rule_account('J')
@@ -730,7 +756,7 @@ class Settings(BaseModel):
     ema_in_auto: bool = False                          # owner 7.11: real takes it only when ticked
 
     def ema_on(self) -> bool:
-        return self.emashort and self.scalp()
+        return self.emashort and self.scalp() and self.live('emashort')
 
     def ema_account(self) -> Account:
         return self.rule_account('E')
@@ -783,7 +809,7 @@ class Settings(BaseModel):
     stakan_since: float = Field(1794317400.0, ge=0)   # 2026-11-10 15:30 PC: the fresh start of account C (0 = all history)
 
     def stakan_on(self) -> bool:
-        return self.stakan and self.scalp()
+        return self.stakan and self.scalp() and self.live('stakan')
 
     def stakan_account(self) -> Account:
         return self.rule_account('C')
@@ -830,7 +856,7 @@ class Settings(BaseModel):
     fade_positions: int = Field(5, ge=1, le=10)
 
     def fade_on(self) -> bool:
-        return self.fade and self.scalp()
+        return self.fade and self.scalp() and self.live('stakan_fade')
 
     def fade_account(self) -> Account:
         return self.rule_account('R')
@@ -846,14 +872,19 @@ class Settings(BaseModel):
     rules_deposit: float = Field(500.0, gt=0)
     rules_leverage: int = Field(10, ge=1, le=20)
     rules_positions: int = Field(5, ge=1, le=10)
-    rules_since: float = Field(1794348000.0, ge=0)    # 2026-11-11 00:00 PC (0 = all history)
+    rules_since: float = Field(CLEAN_SINCE, ge=0)    # owner 19.11: 2026-11-19 00:00 PC, the clean panel (was 11.11; 0 = all history)
 
     def rule_account(self, name: str) -> Account:
         return Account(name=name, margin=self.rules_deposit / self.rules_positions, leverage=self.rules_leverage,
                        max_positions=self.rules_positions)
 
     def contra(self) -> bool:
-        return self.entry_mode == 'contra'
+        return self.entry_mode == 'contra' and self.live('contra')
+
+    @staticmethod
+    def live(key: str) -> bool:
+        """Owner 19.11: False for a conserved strategy (CONSERVED) — whatever its own switch or a saved setting says."""
+        return key not in CONSERVED
 
     def contra_account(self) -> Account:
         return Account(name='K', margin=self.contra_margin, leverage=self.contra_leverage, max_positions=self.contra_positions)
@@ -875,8 +906,9 @@ class Settings(BaseModel):
         return self.entry_mode == 'scalp15'
 
     def ai_off(self) -> bool:
-        """Owner 3.11: the entry AI («1 к 3») conserved, only the rules trade."""
-        return self.scalp() and not self.scalp_ai
+        """Owner 3.11: the entry AI («1 к 3») conserved, only the rules trade (owner 19.11: CONSERVED, a saved scalp_ai cannot
+        bring it back)."""
+        return self.scalp() and not (self.scalp_ai and self.live('scalp'))
 
     def scalp_accounts(self) -> list[Account]:
         """Paper accounts of «Скальп 15»: O7, O14, O30 behind the evaluator (owner 30.10), with scalp_eval off two per
