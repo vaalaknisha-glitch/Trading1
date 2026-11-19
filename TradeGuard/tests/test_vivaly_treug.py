@@ -269,6 +269,7 @@ def test_real_rules_and_follows():
 
 
 @pytest.mark.clean_panel
-def test_real_list_still_empty_treug_not_conserved():
-    # owner 19.11: the hard real list stays empty in this change; a separate PR puts «Треугольник» on it
-    assert 'treug' not in config.CONSERVED and not real_mod.real_allowed(dict(strategy='treug'))
+def test_real_list_holds_only_treug():
+    # owner 19.11 03:13 PC: «Треугольник» may reach real (when ticked and armed by the owner); the old ones still may not
+    assert 'treug' not in config.CONSERVED and real_mod.real_allowed(dict(strategy='treug'))
+    assert not real_mod.real_allowed(dict(strategy='wick')) and not real_mod.real_allowed({})

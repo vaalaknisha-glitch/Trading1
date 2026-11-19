@@ -40,7 +40,9 @@ CONSERVED = frozenset({
 })
 # The strategies real may take at all (a hard list, checked at the order itself). Empty = real opens nothing, whatever the
 # panel choice. A new strategy joins here only when the owner approves it for real.
-REAL_ACTIVE: frozenset = frozenset()
+# Owner 19.11.2026 03:13 PC (thread «Добавить треугольник v35 в пульт»): «Треугольник v35 / p72» may reach real — the entry and the
+# take only, the owner sets the stop himself; real still takes it only when ticked in the panel and real is armed by the owner
+REAL_ACTIVE: frozenset = frozenset({'treug'})
 # Owner 19.11: the panel's statistics (paper and real) count from here: 2026-11-19 00:00 PC (older trades stay in the bases)
 CLEAN_SINCE = 1795039200.0
 
