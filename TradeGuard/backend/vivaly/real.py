@@ -37,6 +37,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from .binance import Client, LiveError, quantize
 from . import keystore
+from . import config as cfg
 from .config import HOME, Settings
 from .paper import Store, laddered, stop_reason
 from . import ladder
@@ -69,7 +70,15 @@ TEXT = {'BELOW_EXCHANGE_MINIMUM': 'объём меньше биржевого м
         'ORDER_REJECTED': 'биржа отклонила ордер входа, монета пропущена на 15 мин',
         'LIMIT_WAITING': 'лимитный вход не выставлен: цена ушла',
         'COIN_BUSY': 'по монете уже стоит заявка бота',
-        'TOO_LATE': 'опоздали к расчёту фандинга: ордер ушёл бы позже окна'}
+        'TOO_LATE': 'опоздали к расчёту фандинга: ордер ушёл бы позже окна',
+        'STRATEGY_NOT_ACTIVE': 'стратегия не допущена к реалу (законсервирована или не в списке реала)'}
+
+
+def real_allowed(decision) -> bool:
+    """Owner 19.11: may real open a trade for this decision? Only a strategy on config.REAL_ACTIVE and not conserved; a
+    decision without a strategy name is refused too."""
+    st = decision.get('strategy') if isinstance(decision, dict) else None
+    return bool(st) and st in cfg.REAL_ACTIVE and st not in cfg.CONSERVED
 
 
 class Skip(Exception):
@@ -121,7 +130,8 @@ class RealSettings(BaseModel):
     @field_validator('strategy', mode='before')
     @classmethod
     def _removed(cls, v):
-        return 'auto' if v in REMOVED else v
+        # owner 19.11: a saved choice of a conserved strategy (config.CONSERVED) becomes «Авто» like a removed one
+        return 'auto' if v in REMOVED or v in cfg.CONSERVED else v
 
     @field_validator('strategies', mode='before')
     @classmethod
@@ -130,7 +140,7 @@ class RealSettings(BaseModel):
         out = []
         for x in v or []:
             x = str(x)[:20]
-            if x.replace('_', '').isalnum() and x not in out and x not in REMOVED:
+            if x.replace('_', '').isalnum() and x not in out and x not in REMOVED and x not in cfg.CONSERVED:
                 out.append(x)
         return out
 
@@ -177,6 +187,8 @@ class Real:
         if settings.contra() and self.since is None:
             self.since = time.time()
             self.store.set('contra_since', self.since)
+        # owner 19.11: the real tab counts from the clean panel (config.CLEAN_SINCE); older trades stay in real.sqlite
+        self.since = max(self.since or 0, cfg.CLEAN_SINCE) or None
 
     def pside(self, side):
         return side if self.hedge else 'BOTH'
@@ -511,6 +523,11 @@ class Real:
         mode + leverage the exchange confirmed in the last SETUP_TTL_S is not sent again (the account is the bot's only;
         new settings, a refused order or a leverage error ask again)."""
         started = time.time()
+        # owner 19.11 (thread «Очистить пульт под новые стратегии»): the last gate before any entry order — a strategy that is
+        # conserved, or not on the hard real list (config.REAL_ACTIVE), never reaches Binance, whatever the panel choice,
+        # «Авто» or a saved setting says (an earlier bug: a conserved strategy still entered real)
+        if not real_allowed(decision):
+            raise Skip('STRATEGY_NOT_ACTIVE')
         await self.refresh_exchange()
         info = self.exchange.get(symbol, {})
         if info.get('status') != 'TRADING' or info.get('quoteAsset') != 'USDT':

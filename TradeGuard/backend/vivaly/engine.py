@@ -10,6 +10,7 @@ import time
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 import numpy as np
 from .bars import BarStore, C, COLS, fill
+from . import config as cfg
 from .config import HOME, ROOT, STOP_GRID_PCT, Settings, liquidation_distance
 from .feed import Feed
 from .paper import Paper, Store
@@ -2954,5 +2955,6 @@ class Engine:
                     accounts=accounts,
                     real=dict(connected=self.real.client is not None, armed=self.real.armed, note=self.real.note,
                               positions=len(self.real.state['positions']), settings=self.real.limits.model_dump()), last_round=self.last_round, last_exit=self.last_exit, limit_stats=self.misses.status(),
-                    settings=self.settings.model_dump(), trades=self.store.trades(limit=100, opened_since=self.paper.reinvest_since
-                                                                                 if self.settings.scalp() else None))
+                    settings=self.settings.model_dump(), trades=[t for t in self.store.trades(limit=100, opened_since=max(
+                        (self.paper.reinvest_since if self.settings.scalp() else None) or 0, cfg.CLEAN_SINCE) or None)
+                            if t.get('account') in self.paper.accounts])   # owner 19.11: only the running accounts, clean panel
