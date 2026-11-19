@@ -284,7 +284,9 @@ def hand_position(fake, amt=-0.2, at=None):
 
 
 def test_position_without_record_is_adopted_stopped_and_closed_by_the_exit_ai(setup):
-    """Owner 29.10: the key is the bot's only; INITUSDT stayed open on Binance without a record and without a stop."""
+    """Owner 29.10: the key is the bot's only; INITUSDT stayed open on Binance without a record and without a stop.
+    Owner 19.11 05:48 PC: a position opened by hand keeps the owner's own orders, gets only the emergency stop just before
+    the liquidation (not the «Скальп 15» stop) and the take of the rule (from that rule's stop)."""
     r, fake = setup
     r.stop_hint = lambda sym: 3.0
     seen = []
@@ -296,20 +298,25 @@ def test_position_without_record_is_adopted_stopped_and_closed_by_the_exit_ai(se
     async def go():
         await r.connect('k', 's')
         p = r.state['positions']['ABCUSDT']
-        assert p['side'] == 'SHORT' and float(p['qty']) == 0.2 and p['entry'] == 100.0 and p['stop_pct'] == 3.0
+        emergency = r.settings.ladder_stop_pct(r.limits.leverage, 0.01)
+        assert p['side'] == 'SHORT' and float(p['qty']) == 0.2 and p['entry'] == 100.0
+        assert p['stop_pct'] == pytest.approx(emergency, abs=0.01)
         assert p['opened'] == pytest.approx(opened, abs=0.01) and p['entry_order_id'] == 99 and p['opened_known']
         d = p['decision']
-        assert d['adopted'] and d['target'] == real_mod.ADOPT_TARGET and d['t'] == p['opened'] and seen == ['ABCUSDT']
-        (stop,) = fake.algos.values()                         # the bot's stop only, the hand-made one is cancelled
-        assert stop['side'] == 'BUY' and float(stop['triggerPrice']) == 103.0 and float(stop['quantity']) == 0.2
-        await r.arm(True)                                     # the position is the bot's now: start works
+        assert d['adopted'] and d['owner_stop'] and d['rule_stop_pct'] == 3.0 and d['target'] == real_mod.ADOPT_TARGET
+        assert d['fixed_take_pct'] == r.adopt_take_pct(3.0) and d['t'] == p['opened'] and seen == ['ABCUSDT']
+        assert 'manual-1' in fake.algos                       # the owner's own stop stays
+        ours = [a for k, a in fake.algos.items() if k != 'manual-1']
+        assert len(ours) == 1 and ours[0]['side'] == 'BUY'
+        assert float(ours[0]['triggerPrice']) == pytest.approx(100 * (1 + emergency / 100), abs=0.01)
+        await r.arm(True)                                     # the owner's stop on his own position does not block start
         assert r.armed and r.free_slots() == 0
         fake.price = 98.0
         await r.ai_close('ABCUSDT')
         await r.reconcile()
         (t,) = r.store.trades('REAL')
         assert t['reason'] == 'AI_EXIT' and t['adopted'] and t['pnl'] > 0 and t['exit'] == 98.0
-        assert any(e == 'REAL_ADOPTED' for e in kinds(r)) and 'REAL_ADOPT_ORDERS_CANCELLED' in kinds(r)
+        assert any(e == 'REAL_ADOPTED' for e in kinds(r)) and 'REAL_ADOPT_ORDERS_CANCELLED' not in kinds(r)
     run(go())
 
 
@@ -325,11 +332,38 @@ def test_adopted_position_without_known_opening_counts_as_old_and_stop_stays_ins
         await r.connect('k', 's')
         p = r.state['positions']['ABCUSDT']
         assert not p['opened_known'] and time.time() - p['opened'] >= real_mod.ADOPT_LOOKBACK_S - 5
-        assert p['stop_pct'] == r.settings.scalp_stop_max_pct      # no history: the widest «Скальп 15» stop
-        (stop,) = fake.algos.values()
-        assert stop['side'] == 'SELL' and float(stop['triggerPrice']) == 90.0
+        assert p['decision']['rule_stop_pct'] == r.settings.scalp_stop_max_pct      # no history: the widest rule stop
+        assert p['decision']['owner_stop'] and p['stop_pct'] == r.settings.ladder_stop_pct(r.limits.leverage, 0.01)
     run(go())
     assert real_mod.Real.adopt_stop_pct(r, 'ABCUSDT', 100.0, {'liquidationPrice': '95'}) == 4.0
+    # the emergency stop never beyond the exchange's liquidation price (minus costs and the gap)
+    pct = run(r.adopt_emergency_pct('ABCUSDT', 100.0, {'liquidationPrice': '91'}, 10, 1000.0))
+    assert pct == pytest.approx(9 - r.settings.round_trip_cost() * 100 - r.settings.ladder_liq_gap_pct, abs=0.001)
+
+
+def test_position_taken_over_before_the_fix_moves_to_the_emergency_stop_and_keeps_its_take(setup):
+    """Owner 19.11 (TRUMP 05:35 PC): a hand position taken over with the «Скальп 15» stop gets the emergency stop at the
+    next sync; its take stays."""
+    r, fake = setup
+    r.stop_hint = lambda sym: 3.0
+    hand_position(fake, -0.2, time.time() - 600)
+
+    async def go():
+        await r.connect('k', 's')
+        p = r.state['positions']['ABCUSDT']
+        p['decision'].pop('owner_stop')                       # as it was taken over before the fix
+        p['decision'].pop('fixed_take_pct')
+        p['stop_pct'], p['stop'] = 3.0, 103.0
+        p['take_pct'] = 9.0
+        await r.reconcile()
+        p = r.state['positions']['ABCUSDT']
+        emergency = r.settings.ladder_stop_pct(r.limits.leverage, 0.01)
+        assert p['decision']['owner_stop'] and p['decision']['fixed_take_pct'] == 9.0 and p['take_pct'] == 9.0
+        assert p['stop_pct'] == pytest.approx(emergency, abs=0.01) and p['stop'] > 103.0
+        assert 'REAL_ADOPTED_REFIT' in kinds(r)
+        await r.reconcile()                                   # once only
+        assert kinds(r).count('REAL_ADOPTED_REFIT') == 1
+    run(go())
 
 
 def test_position_resized_by_hand_is_followed_not_stopped(setup):

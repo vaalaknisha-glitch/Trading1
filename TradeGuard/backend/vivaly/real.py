@@ -431,11 +431,14 @@ class Real:
         for r in await self.client.call('GET', '/fapi/v3/positionRisk'):
             if float(r['positionAmt']) and (r['symbol'], r.get('positionSide', 'BOTH')) not in mine:
                 raise LiveError('OTHER_ACCOUNT_POSITIONS', r['symbol'])
-        if any(not str(r.get('clientOrderId', '')).startswith('vv-') for r in await self.client.call('GET', '/fapi/v1/openOrders')):
+        # owner 19.11: the owner's own orders (his stop, his take) on a position he opened by hand are his, not foreign
+        hand = {s for s, p in self.state['positions'].items() if (p.get('decision') or {}).get('owner_stop')}
+        if any(not str(r.get('clientOrderId', '')).startswith('vv-') and r.get('symbol') not in hand
+               for r in await self.client.call('GET', '/fapi/v1/openOrders')):
             raise LiveError('OTHER_ACCOUNT_ORDERS')       # owner 1.11 stage 1c: the bot's own limit orders are fine
         guards = {p.get('guard') for p in self.state['positions'].values()}
         for r in await self.client.call('GET', '/fapi/v1/openAlgoOrders'):
-            if r.get('clientAlgoId') not in guards:
+            if r.get('clientAlgoId') not in guards and r.get('symbol') not in hand:
                 raise LiveError('OTHER_ACCOUNT_ALGO_ORDERS', r.get('symbol', ''))
 
     async def refresh_exchange(self, force=False):
@@ -1147,6 +1150,7 @@ class Real:
             else:
                 p.pop('uncertain', None)
             p['unrealized'] = float(row.get('unRealizedProfit', 0))
+            await self.refit_adopted(p, row)         # owner 19.11: a hand position keeps only the emergency stop
             if p.get('guard') not in algos:
                 p.pop('exchange_stop', None)
                 p.pop('guard', None)
@@ -1196,11 +1200,16 @@ class Real:
         initial = float(row.get('initialMargin') or 0)
         margin = float(row.get('isolatedWallet') or 0) or initial or notional / self.limits.leverage
         leverage = max(1, round(notional / initial)) if initial > 0 else self.limits.leverage
-        stop_pct = self.adopt_stop_pct(symbol, entry, row)
+        # owner 19.11 05:48 PC: a position opened by hand gets the take of the «Скальп 15» rule (scalp_rr x its ATR stop,
+        # as before) but NOT that stop: only the emergency stop just before the liquidation (the owner sets his own stop),
+        # no timer, and the owner's own orders on the coin stay (owner_stop)
+        rule_pct = self.adopt_stop_pct(symbol, entry, row)
+        stop_pct = await self.adopt_emergency_pct(symbol, entry, row, leverage, notional)
         s, d = self.settings, 1 if side == 'LONG' else -1
         stop = entry * (1 - d * stop_pct / 100)
         decision = dict(target=self.adopt_target, recipe=self.adopt_target, version=ADOPT_VERSION, adopted=True,
-                        t=opened or now - ADOPT_LOOKBACK_S, expected_pct=None, stop_pct=stop_pct)
+                        t=opened or now - ADOPT_LOOKBACK_S, expected_pct=None, stop_pct=stop_pct, owner_stop=True,
+                        rule_stop_pct=rule_pct, fixed_take_pct=self.adopt_take_pct(rule_pct))
         p = dict(account='REAL', symbol=symbol, side=side, qty=quantize(abs(amount), lot['stepSize']), entry=entry,
                  opened=decision['t'], entry_order_id=order_id, margin=margin, leverage=leverage,
                  stop_pct=stop_pct, position_side=position_side, stop=stop, initial_stop=stop,
@@ -1226,7 +1235,7 @@ class Real:
             self.note = f'Биржа не подтвердила стоп подхваченной позиции {symbol}: она закрыта, новые входы остановлены'
             await self.close_position(symbol, 'PROTECTION_FAILURE')
             return
-        if symbol in self.state['positions'] and p.get('guard'):
+        if symbol in self.state['positions'] and p.get('guard') and not decision.get('owner_stop'):
             await self.cancel_foreign_orders(p)
 
     async def opening_fill(self, symbol, position_side, amount, now):
@@ -1244,6 +1253,47 @@ class Real:
             if run == want:
                 return float(r['time']) / 1000, r['orderId']
         return None, None
+
+    def adopt_take_pct(self, rule_pct):
+        """Owner 19.11: the take of a position opened by hand, as the «Скальп 15» rule gave it before (ladder.setup with
+        the rule's ATR stop); None = no take."""
+        return ladder.setup(dict(side='LONG', entry=1.0, stop_pct=rule_pct, stop=1 - rule_pct / 100), self.settings).get('take_pct')
+
+    async def adopt_emergency_pct(self, symbol, entry, row, leverage, notional):
+        """Owner 19.11: the emergency stop of a position opened by hand: Settings.ladder_stop_pct (just before the
+        liquidation at its leverage and the coin's maintenance rate), and never beyond the exchange's own liquidation
+        price minus costs and ladder_liq_gap_pct (a hand position may have another margin)."""
+        s = self.settings
+        try:
+            mmr = await self.mmr(symbol, notional)
+        except Exception:
+            mmr = FALLBACK_MMR
+        pct = s.ladder_stop_pct(leverage, mmr)
+        liq = float(row.get('liquidationPrice') or 0)
+        if liq > 0 and entry > 0:
+            pct = min(pct, 100 * abs(entry - liq) / entry - s.round_trip_cost() * 100 - s.ladder_liq_gap_pct)
+        return round(max(0.5, pct), 3)
+
+    async def refit_adopted(self, p, row):
+        """Owner 19.11: a position taken over before this fix (stop of the «Скальп 15» rule, timer) moves to the hand rule
+        once: its take stays where it is, its stop goes to the emergency stop just before the liquidation."""
+        dec = p.get('decision') or {}
+        if not dec.get('adopted') or dec.get('owner_stop'):
+            return
+        lev = p.get('leverage') or self.limits.leverage
+        pct = await self.adopt_emergency_pct(p['symbol'], p['entry'], row, lev, float(p['qty']) * p['entry'])
+        if pct <= float(p['stop_pct']):
+            dec['owner_stop'] = True
+            return
+        d = 1 if p['side'] == 'LONG' else -1
+        if p.get('take_pct') is not None:
+            dec['fixed_take_pct'] = p['take_pct']
+        dec.update(owner_stop=True, rule_stop_pct=p['stop_pct'], stop_pct=pct)
+        p['decision'] = dec
+        p['stop_pct'] = pct
+        p['stop'] = p['initial_stop'] = p['entry'] * (1 - d * pct / 100)
+        self.store.event('REAL_ADOPTED_REFIT', dict(symbol=p['symbol'], stop=p['stop'], stop_pct=pct, take_pct=p.get('take_pct')))
+        self.save()
 
     def adopt_stop_pct(self, symbol, entry, row):
         """Stop of a position taken over: the «Скальп 15» rule (scalp_stop_atr15 x ATR15, scalp_stop_min_pct ..
