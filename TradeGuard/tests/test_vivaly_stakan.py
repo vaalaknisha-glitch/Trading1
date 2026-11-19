@@ -286,7 +286,6 @@ def make_engine(s, paper, st, quotes, armed=False, strategy='stakan', entered=No
                           feed=SimpleNamespace(quotes=quotes, now=lambda: quotes[SYM]['t']), rings={},
                           BOOK_CLOSE_RU=Engine.BOOK_CLOSE_RU)
     eng.book_close = lambda *a: Engine.book_close(eng, *a)
-    eng.book_exit_all = lambda *a: Engine.book_exit_all(eng, *a)
     return eng
 
 
@@ -371,60 +370,12 @@ def test_on_book_row_manages_and_enters(monkeypatch):
     Engine.on_book_row(eng, b'not a row')           # ignored
 
 
-def test_one_exit_for_every_strategy_trail_behind_band_and_flow_slow():
-    """Owner 10.11 19:44 PC: every open trade of every strategy on a coin with the book feed gets the same exit — the stop
-    follows the nearest dense band of our side (stood book_exit_hold_s, only tighter) and, once at break-even, the trade
-    closes when the flow in our direction slows (FLOW_SLOW). Here a long of paper account A (not a book rule)."""
-    s = Settings(**LOOSE, book_exit_hold_s=5)
-    st = stakan.Live(Store(':memory:'), s)
-    paper = Paper(st.store, s)
-    now = warm(st, mid=100.0)                                   # the typical bands need 30 samples
-    quotes = {SYM: dict(bid=99.99, ask=100.01, t=now)}
-    eng = make_engine(s, paper, st, quotes, entered=[])
-    p = paper.open('A', SYM, 'LONG', 99.99, 100.01, 1.5, now, dict(strategy='urovni'))
-    e = p['entry']
-    stop0 = p['stop']
-    # 1. a green band 0.15 % under the price, 200K (>= 3 x the 10K background), stands 5 s -> the stop moves behind it
-    for i in range(0, 8):
-        b, a = background(e)
-        b = b + [(e * 0.9985, 200_000.0)]
-        r = row(now + i, e, b, a, buy=50, sell=50)
-        st.on_row(SYM, r, now + i)
-        act = stakan.manage_any(st, SYM, p, r, now + i)
-        if act:
-            break
-    assert act and act.get('stop') is not None and act['stop'] > stop0 and act['stop'] < e * 0.9985 and i >= 5
-    p['stop'], p['trailed'] = act['stop'], True
-    # 2. +0.4 %: paper puts the stop to break-even; strong buying for 2 minutes, then it dries up -> FLOW_SLOW
-    paper.tick(SYM, e * 1.008, e * 1.0081, now + 10)
-    assert p['be_on'] and s.be_delay_s == 0                      # owner 11.11 01:08: break-even at once, from the first second
-    assert s.flow_exit_delay_s == 300                            # the flow exit not before the 5th minute (owner 10.11 21:12)
-    for i in range(10, 70):
-        b, a = background(e * 1.008)
-        r = row(now + i, e * 1.008, b, a, buy=5, sell=5)
-        st.on_row(SYM, r, now + i)
-        assert stakan.manage_any(st, SYM, p, r, now + i) is None   # a dead flow in the first minutes: no FLOW_SLOW yet
-    now += s.flow_exit_delay_s
-    for i in range(10, 140):
-        b, a = background(e * 1.008)
-        r = row(now + i, e * 1.008, b, a, buy=500, sell=10)
-        st.on_row(SYM, r, now + i)
-        assert stakan.manage_any(st, SYM, p, r, now + i) is None or i < 70
-    for i in range(140, 230):
-        b, a = background(e * 1.008)
-        r = row(now + i, e * 1.008, b, a, buy=5, sell=5)
-        st.on_row(SYM, r, now + i)
-        act = stakan.manage_any(st, SYM, p, r, now + i)
-        if act:
-            break
-    assert act == dict(close='FLOW_SLOW')
-    # the same through the engine's loop over all accounts: paper A closes at the bid, the event has the reason
-    eng.feed.quotes[SYM] = dict(bid=e * 1.0039, ask=e * 1.0041, t=now + i)
-    Engine.book_exit_all(eng, st, SYM, r, now + i)
-    assert SYM not in paper.positions['A']
-    assert '"reason": "FLOW_SLOW"' in paper.store.db.execute("SELECT body FROM trades").fetchone()[0]
-    # book rules (C, R) are not touched here, and book_exit=False switches the loop off
-    assert Settings().book_exit and Settings().book_exit_slow == 0.5 and Settings().book_exit_hold_s == 60
+def test_no_one_exit_for_every_strategy_any_more():
+    """Owner 19.11.2026 02:49 PC: «Защита, которая работает всегда» (10.11: break-even +0.3 %, the stop behind the nearest
+    dense band, FLOW_SLOW for every open trade, paper and real) is removed: no loop over the accounts, no setting."""
+    assert not hasattr(Engine, 'book_exit_all') and not hasattr(stakan, 'manage_any')
+    s = Settings()
+    assert not any(hasattr(s, k) for k in ('book_exit', 'book_exit_slow', 'book_exit_hold_s', 'be_delay_s'))
 
 
 def test_variants_c2_first_approach_only_c3_intact_wall_only():

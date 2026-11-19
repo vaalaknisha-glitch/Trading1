@@ -146,28 +146,6 @@ def trail_stop(c, p, mid, d, own, side_own, thr_own, now, s, hold_s):
     return None
 
 
-def manage_any(live, sym, p, row, now):
-    """Owner 10.11 19:44 PC, the ONE exit of every strategy's open trade (paper or real) on a coin the book feed covers:
-    (1) at break-even (be_price_pct, set by paper.py / real.py) the trade closes when the flow in our direction slows
-    below book_exit_slow of its peak (FLOW_SLOW); (2) the stop follows the nearest dense band of our side that has stood
-    book_exit_hold_s (only tighter). Returns None, dict(close=reason) or dict(stop=level)."""
-    s = live.settings
-    c = live.coins.get(sym)
-    if c is None:
-        return None
-    mid = float(row['mid'])
-    if not mid > 0:
-        return None
-    slow = slow_exit(c, p, row, now, s.book_exit_slow, s.be_price_pct, s.flow_exit_delay_s)
-    if slow:
-        return slow
-    d = 1 if p['side'] == 'LONG' else -1
-    bids, asks = bands(row)
-    own = bids if d == 1 else asks
-    thr_b, thr_a = live.thresholds(c)
-    return trail_stop(c, p, mid, d, own, 'b' if d == 1 else 'a', thr_b if d == 1 else thr_a, now, s, s.book_exit_hold_s)
-
-
 def typical(d):
     """The average band of one side of a row (0 without levels); owner 10.11: a wall is 5-10 x the average band."""
     return float(np.mean(list(d.values()))) if d else 0.0

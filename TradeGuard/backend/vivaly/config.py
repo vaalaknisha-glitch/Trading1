@@ -81,7 +81,9 @@ class Settings(BaseModel):
     # 0 = no floor. Training reports the 48 h test also with STOP_FLOOR_CHECK floors, so the number can be revised.
     stop_floor_atr15: float = Field(2.0, ge=0)
     be_at_r: float = 1.0                  # break-even after +1R (R = distance to the AI stop)
-    # Owner 10.11 17:43 PC: break-even for EVERY trade, paper and real alike (rules and AI): once the price is
+    # Owner 19.11: be_price_pct / be_stop_share / be_near_stop_pct now only set the be_trigger a conserved book rule
+    # (C/R slow_exit) reads; paper and real no longer move any stop to break-even by them.
+    # (History) Owner 10.11 17:43 PC: break-even for EVERY trade, paper and real alike (rules and AI): once the price is
     # be_price_pct % in our favour the stop moves to the entry + the round trip (0 = the old rule alone: +1R, which
     # «Скальп 15» never reaches). Per-second replay 04-10.11: R +0.22 -> +0.12 %/trade, trades not in minus 65 -> 76 %;
     # C 25 -> 40 %. The owner wants the share of trades without a loss, not the mean.
@@ -94,27 +96,13 @@ class Settings(BaseModel):
     # max(be_price_pct, be_stop_share x stop); stop be_near_stop_pct or farther -> be_price_pct as before. 0 = off.
     be_stop_share: float = Field(0.5, ge=0, le=1)      # trigger = this share of the stop distance (near stops)
     be_near_stop_pct: float = Field(3.0, ge=0)         # a stop nearer than this is «near»
-    # Owner 10.11 21:12 PC, recheck of the one exit on the bot's own trades 04-10.11 (42 trades of every strategy but C):
-    # break-even and the flow exit in the FIRST minutes knock the trade out on the entry wiggle (AKE pump short: BE +0.02 at
-    # minute 1, then +9.75 %; HOT funding short: FLOW_SLOW +1.9 at minute 1, +5.4 at minute 5). The same trades with the one
-    # exit armed not before this many seconds: -0.01 -> +0.65 %/trade (2 min +0.60, 10 min +0.42), 74-81 % without a loss.
-    # Applies to break-even (paper and real) and to the flow exit of every strategy; the strategy's own stop runs from the start.
-    # Owner 11.11 01:08 PC (real INITUSDT: -3.9 % in the first minute, the bot would have held to the timer): the break-even
-    # goes up AT ONCE, from the first second — «сохранить депозит» comes first, a lost profit is accepted. 42 own trades
-    # 04-10.11: break-even at once + flow exit from the 5th minute +0.05 %/trade, 81 % without a loss (both from the 5th
-    # minute: +0.65 % but 74 %). The flow exit keeps its own delay below. 0 = at once.
-    be_delay_s: int = Field(0, ge=0)
-    # the FLOW_SLOW close of every strategy (book rules and the one exit) not before this many seconds after the entry: the
+    # (be_delay_s, the delay of the always-on break-even, went with it on 19.11.)
+    # the FLOW_SLOW close of the book rules (conserved C/C2/C3, R) not before this many seconds after the entry: the
     # burst of the first minute would be the peak and the exit would fire at minute 1 (HOT +1.9 instead of +5.4)
     flow_exit_delay_s: int = Field(300, ge=0)
-    # owner 10.11 19:44 PC: ONE exit for every open trade of every strategy (paper and real) on a coin the book feed
-    # covers: break-even by be_price_pct, then the stop follows the nearest dense band of our side (stood book_exit_hold_s,
-    # within stakan_empty_pct of the price, only tighter), and once at break-even the trade closes when the market flow
-    # in our direction over 60 s falls below book_exit_slow of its peak (FLOW_SLOW). C and R keep their own managers
-    # (the same rules plus the wall / ladder). Coins without the book feed keep the old exits.
-    book_exit: bool = True
-    book_exit_slow: float = Field(0.5, ge=0, lt=1)
-    book_exit_hold_s: int = Field(60, ge=1)
+    # Owner 19.11.2026 02:49 PC (thread «Удалить выход «защита, работает всегда»»): the ONE exit for every open trade
+    # (10.11 #323-#337: break-even at +be_price_pct, the stop behind the nearest dense band, FLOW_SLOW) is REMOVED — paper
+    # and real alike, no break-even or book trail on top of a strategy's own exit. A new strategy brings its own exit.
     # Owner 27.10: paper has no loss pause; after ANY closed paper trade (stop, break-even, exit AI, manual) the coin is
     # not entered again in that account for this long (paper 26-27.10: 30 of 283 exit AI closes were reopened on the
     # same coin within 90 s, paying the round trip again). The training portfolio uses the same pause. Real keeps its
