@@ -326,9 +326,13 @@ class Engine:
         if self.treug is not None and (not self.universe or s in self.universe or self.treug.active(s)):
             # owner 20.11 «Треугольник v61»: every 5-minute boundary of a coin with a g66 order / shadow / v61 watch / T6 trade,
             # every hour close of the others; the bars come from Binance klines (a late minute only delays the step)
-            b = self.treug_due(s, t, now)
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:                 # no event loop (a check outside the service): nothing to schedule
+                loop = None
+            b = self.treug_due(s, t, now) if loop is not None else None
             if b is not None:
-                asyncio.get_running_loop().create_task(self.minute_treug(s, b, now))
+                loop.create_task(self.minute_treug(s, b, now))
         if self.cascade is not None and ring is not None and (not self.universe or s in self.universe):
             tt, xx = ring.peek()
             g = self.cascade.minute(s, t, tt, xx)
