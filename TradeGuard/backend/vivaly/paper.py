@@ -117,7 +117,7 @@ class Paper:
         if settings.urovni_sr_on():                            # owner 8.11 «Шорт от уровня после роста»: paper account J
             a = settings.urovni_sr_account()
             self.accounts[a.name] = a
-        if settings.treug_on():                                # owner 19.11 «Треугольник v35 / p72»: paper account TR
+        if settings.treug_on():                                # owner 20.11 «Треугольник v61»: paper account T6 (v35's TR removed)
             a = settings.treug_account()
             self.accounts[a.name] = a
         if settings.ema_on():                                  # owner 7.11 «Шорт над EMA100 4ч»: paper account E (back 11.11)
@@ -193,7 +193,7 @@ class Paper:
         return round(min(dep * share / 100, dep - held), 4)
 
     # owner 10.11 23:35 PC: every rule account — the same margin each trade, no deposit, no reinvest, fresh from rules_since
-    FIXED = ('W', 'L', 'G', 'V', 'X', 'U', 'P', 'J', 'C', 'C2', 'C3', 'R', 'E')
+    FIXED = ('W', 'L', 'G', 'V', 'X', 'U', 'P', 'J', 'C', 'C2', 'C3', 'R', 'E', 'T6')
 
     def fixed(self, account):
         """True for the accounts whose margin never changes: A/B/K of the old AI and every rule account (FIXED)."""

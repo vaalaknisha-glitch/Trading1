@@ -123,7 +123,7 @@ class RealSettings(BaseModel):
     # owner 8.11 15:11 PC: 'urovni_sr' = «Шорт от уровня после роста» (paper J, urovni.py RostFilter)
     # owner 8.11 22:50 PC: 'stakan' = «Лесенка по стакану» (paper C, stakan.py)
     # owner 10.11 14:32 PC: 'stakan_fade' = «Возврат после съедания стены» (paper R, stakan_fade.py)
-    # owner 19.11 03:13 PC: 'treug' = «Треугольник v35 / p72» (paper TR, treug.py): real = the entry and the take only, the owner
+    # owner 19.11 03:13 PC: 'treug' = «Треугольник» (20.11: v61, paper T6, treug.py; v35 / p72 removed): real = the entry and the take only, the owner
     # sets the stop himself (only the emergency stop just before the liquidation)
     strategy: Literal['auto', 'some', 'scalp', 'wick', 'cascade', 'fundshort', 'urovni', 'urovni_st', 'urovni_dv',
                       'urovni_wz', 'urovni_sr', 'stakan', 'stakan_fade', 'emashort', 'treug'] = 'scalp'

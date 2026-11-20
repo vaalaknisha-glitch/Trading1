@@ -1,29 +1,38 @@
-"""Owner 19.11.2026 (thread «Добавить треугольник v35 в пульт»): the research program «Фигуры» v35, config p72, as one
-swappable strategy core («Треугольник v35 / p72»). Everything that decides WHERE the limit, the stop, the first target
-and the take stand is copied VERBATIM from the research code on the PC (E:\\VivaBook\\research\\figury_programma\\kod:
-eng6.py, v10.py, prog12.py, prog35.py md5 7d9a6e31...), only the module prefixes (v10. / eng.) are kept through a small
-namespace. Config p72 = fixes 37, 43, 47, 50, 56, 57, 59, 62, 64, 68, 69, 70, 71, 72, stop 0.35 AD (Run.step of
-prog35.py, the fix-47 branch). Thresholds are the research thread's (not tuned here).
+"""Owner 20.11.2026 04:07 PC (thread «Заменить треугольник v35 на v61 в боте»): strategy v61 «Треугольник: возврат к дальнему
+уровню» as one swappable core. It replaces «Треугольник v35 / p72» (removed 20.11).
 
-Swapping the strategy (v36 and later): write a new module with the same plan() / fast() / VERSION and point
-treug.CORE at it. The live part (treug.py, engine, paper, real) does not change.
+Two layers, both copied from the research code on the PC (E:\\VivaBook\\research\\figury_programma\\kod):
+1. g66 = the triangle program prog33.py (md5 62e9c86a...) config g66 = fixes 37, 43, 47, 50, 56, 57, 59, 62, 64, 65, 66,
+   stop 0.35 AD. Its limit on the flat side is NOT traded: its fill only gives the v61 signal (side, entry, take, sloping line,
+   zones). Its own trade is followed in the shadow (prog12.sim) only to know when the coin is «busy» for the next g66 order,
+   exactly like the research run.
+2. v61 (v56step.py + v61.py / v61s9.py): far level U = the edge of the nearest reversal zone (>= 3 turns) beyond the g66
+   entry within 1 AD; the first touch of U is not traded; after a bounce of >= 0.3 AD a limit ON U; cancelled when U is broken
+   by 0.35 AD, when the fill would come after the apex of the sloping line, or when a 1-hour candle closed more than 0.3 AD
+   beyond the sloping line; exit: stop -9 % of the price (owner's paper setting), take = g66 take, break-even after the first
+   zone level closed beyond, then the stop 0.1 AD behind the previous broken level, time exit after 3 days.
+The helpers marked «verbatim» are character for character the research functions (shared with prog35, same code).
 
-Units: hourly bars (open time, seconds), AD = mean daily range of the previous 14 complete days (daily_ad), 5-minute
-bars for the fill check. All prices absolute."""
+Units: hourly bars (open time, s), AD = mean daily range of the previous 14 complete days (daily_ad), 5-minute bars for the
+g66 fill, 15-minute bars (open time, s) for v61. All prices absolute."""
 import math
 import numpy as np
 
-VERSION = 'v35 / p72'
-FIXES = (37, 43, 47, 50, 56, 57, 59, 62, 64, 68, 69, 70, 71, 72)
-COST = 0.15          # % of the price per trade (round trip), the research sim
-HOLD = 72            # hours a trade is held at most (prog12.HOLD)
-STOP = 0.35          # default stop, AD
+VERSION = 'v61'
+G66 = (37, 43, 47, 50, 56, 57, 59, 62, 64, 65, 66)
+COST = 0.15          # % of the price per trade (round trip), the research g66 sim (busy only)
+HOLD = 72            # hours a g66 trade is held at most (prog12.HOLD)
+STOP = 0.35          # g66 stop, AD
 KEEP_H = 24          # fix 64: the last order lives up to 24 h after the figure was last seen
-MIN_HOURS = 15 * 24  # daily_ad needs 14 complete days before the hour (the research run started after 1500 hours)
-YEAR_H = 366 * 24 + 48   # levels() looks at the daily pivots of the last 366 days
+MIN_HOURS = 15 * 24
+YEAR_H = 366 * 24 + 48
 TRF = 'треугольник: вход от ровной стороны'
 CRMAX = 3
 FBK = False; SHP = False; RET = False; SWG = 0; REAL = False; FLAT = 0.0; EDGE = False; FAR = False
+Q15 = 900            # 15 minutes
+WIN = 288            # v61: bars of 15 min (3 days): the bounce / fill window and the time exit
+STOP_PCT = 9.0       # owner: paper stop -9 % of the price (research v61s9 «S9»)
+FEE = 0.0011         # v61 research: round trip
 
 
 # ---- from eng6.py (verbatim)
@@ -257,43 +266,35 @@ v10 = _NS(typed=typed, tail_levels=tail_levels, daily=daily, rnd=rnd)
 eng = _NS(hourly=hourly, daily_ad=daily_ad)
 
 
-# ---------------------------------------------------------------------- p72 decisions (Run.step of prog35.py for p72)
+
+# ---------------------------------------------------------------------- g66 decisions (Run.step of prog33.py, fix-47 branch)
 def context(T, O, H, L, C, n, a):
     """Levels and zones of the hour n (the research run recomputed them every 6 hours, `(n - n0) % 6 == 0`)."""
     return levels(T, O, H, L, C, n, a), zones(H, L, C, n, a)
 
 
 def plan(T, H, L, C, n, a, LV, Z, state):
-    """The order of p72 for the next hour after the close of hour n (index into the hourly arrays; T = open times, s),
-    or None. state: dict with 'tdone' (set of (side, figure start time) already traded) and 'tfk' (the last order and the
-    open time of its hour, fix 64). Mirrors the fix-47 branch of prog35.Run.step with fix 43 (only this entry)."""
+    """The g66 order for the next hour after the close of hour n, or None. state: 'tdone' (set of (side, figure start time)
+    already filled) and 'tfk' (the last order and the open time of its hour, fix 64). Mirrors prog33.Run.step for g66."""
     px = float(C[n])
     tdone = state.setdefault('tdone', set())
     to = None
-    for q in tfsetups(H, L, C, n, a, True, False, True, 1, True, 0.0, True, True):      # G['TF64'] (fixes 50 56 59 63 64)
+    for q in tfsetups(H, L, C, n, a, True, False, True, 1, True, 0.0, True, True):      # G['TF64']
         key = (int(q['s']), int(T[q['a0']]))
         if key in tdone:
             continue
         if q['ex']['pre'] > 0.3:         # 62 origin
             continue
-        if q['ex']['deep'] > 0.3:        # 68 broken level
+        if q['ex']['stair']:             # 65 stair
             continue
-        if q['ex']['pole'] >= 0.45:      # 69 pole = flag
-            continue
-        if q['ex']['dur'] < 48:          # 70 young
-            continue
-        if q['ex']['s3'] < -0.4:         # 72 channel
-            continue
-        b = q['b']; sd_ = q['s']
-        lm = q['base']                   # 71 entry beyond the level: the farthest tail of its touches
-        zb = [sd_ * (lm - (z[0] if sd_ == 1 else z[1])) for z in Z]; zb = [x for x in zb if 0.2 * a <= x <= 0.6 * a]
-        rk = (min(zb) + 0.05 * a) if zb else 0.35 * a
+        b = q['b']; sd_ = q['s']; lm = q['Lv']
+        sp = q['base'] - sd_ * 0.05 * a; rk = min(max(sd_ * (lm - sp), 0.15 * a), 0.5 * a)
         if sd_ * (q['tgt'] - lm) < 1.5 * rk or sd_ * (px - lm) < 0:
             continue
         to = dict(s=sd_, lim=float(lm), tgt=float(q['tgt']), stv=float(rk / a), key=key, ex=q['ex'], Lv=float(q['Lv']),
                   line=[int(T[b['i']]), float(b['v']), float(b['sl'] / 3600)], a0=int(T[q['a0']]))
         break
-    kp = state.get('tfk')                # 64: the last order lives up to 24 h after the figure was last seen
+    kp = state.get('tfk')
     if to is not None:
         state['tfk'] = (to, int(T[n]))
     elif kp is not None and (int(T[n]) - kp[1]) / 3600 <= KEEP_H and tuple(kp[0]['key']) not in tdone \
@@ -303,13 +304,14 @@ def plan(T, H, L, C, n, a, LV, Z, state):
 
 
 def levels_of(order, LV, Z, a):
-    """Entry, stop, first target (half + break-even, fix 37) and take of a filled order, like prog35 after the fill."""
+    """g66 after the fill: entry, stop, first target (fixes 37 + 66: 0.15 AD before the nearest level / zone border) and
+    take. Used for the shadow trade (busy) only."""
     sd, e = order['s'], float(order['lim'])
     risk = order['stv'] * a
     stop = e - sd * risk
     cand = list(LV) + [float(z[k_]) for z in Z for k_ in (0, 1)]
     c1 = [x for x in cand if sd * (x - e) >= 0.2 * a]
-    t1 = (min(c1, key=lambda x: sd * (x - e)) - sd * 0.05 * a) if c1 else None
+    t1 = (min(c1, key=lambda x: sd * (x - e)) - sd * 0.15 * a) if c1 else None
     if t1 is not None and sd * (t1 - e) > 3 * a:
         t1 = None
     take = float(order['tgt'])
@@ -319,20 +321,178 @@ def levels_of(order, LV, Z, a):
 
 
 def fast(h5, l5, q5, jj, lim, sd, a):
-    """Fix 57: no fill inside a sharp move. True when, before the 5-minute bar jj that touches the limit, the last hour ran
-    >= 0.7 AD towards the limit or the last 15 minutes had >= 3x the usual 15-minute volume (last 24 h)."""
+    """Fix 57: no fill inside a sharp move (the last hour ran >= 0.7 AD to the limit or the last 15 minutes had >= 3x the
+    usual 15-minute volume of the last 24 h) before the 5-minute bar jj that touches the limit."""
     w = slice(jj - 12, jj)
     runv = (lim - l5[w].min()) if sd == -1 else (h5[w].max() - lim)
     v3 = q5[jj - 3:jj].sum(); vb = q5[jj - 291:jj - 3].sum() / 96
     return bool(runv >= 0.7 * a or v3 >= 3 * vb)
 
 
-def replay(B, n0=1500):
-    """The research walk of p72 over a coin's 5-minute history B (rows t, o, h, l, c, volume), with this module's code:
-    the same trades as prog35.run(sym, out, ['p72:37,43,47,50,56,57,59,62,64,68,69,70,71,72']) (checked on ADA and SOL
-    07.2025-10.2026: every trade, price and result equal). For checks of a new version and of other coins."""
+def signal(order, LV, Z, a, hour_t, fill_t):
+    """The g66 fill -> the v61 signal record (v56step: side, entry, take, AD, sloping line, zones within 4 AD) and the
+    shadow g66 trade."""
+    lv = levels_of(order, LV, Z, a)
+    e = lv['entry']
+    zn = [[float(z[0]), float(z[1]), int(z[2])] for z in Z if abs((z[0] + z[1]) / 2 - e) <= 4 * a]
+    rec = dict(sd=int(order['s']), en=e, tk=float(order['tgt']), a=float(a), tn=int(hour_t), t=int(fill_t),
+               ln=[float(order['line'][0]), float(order['line'][1]), float(order['line'][2])], zn=zn,
+               hgt=float(order['ex']['hgt']), a0=int(order['a0']), Lv=float(order['Lv']))
+    sh = dict(s=int(order['s']), e=e, st=lv['stop'], t1=lv['t1'], take=lv['take'], part=False, t0=int(fill_t), q=0)
+    return rec, sh
+
+
+def shadow_step(sh, h, l):
+    """One 5-minute bar of the shadow g66 trade (prog12.sim, bar by bar); True when the trade is over after this bar."""
+    s, q = sh['s'], sh['q']
+    if (s == 1 and l <= sh['st']) or (s == -1 and h >= sh['st']):
+        return True
+    if q > 0:
+        if sh['t1'] is not None and not sh['part'] and ((s == 1 and h >= sh['t1']) or (s == -1 and l <= sh['t1'])):
+            sh['part'] = True; sh['st'] = sh['e']
+        if (s == 1 and h >= sh['take']) or (s == -1 and l <= sh['take']):
+            return True
+    sh['q'] = q + 1
+    return sh['q'] >= HOLD * 12
+
+
+# ---------------------------------------------------------------------- v61 (v56step.zone + v61.py, ban + B1 trailing)
+def zone(zn, sd, en, a):
+    """verbatim v56step.zone: the far level U (edge of the nearest zone with >= 3 turns beyond the entry, within 1 AD)."""
+    c=[z for z in (zn or []) if ((z[0]>en+0.02*a and z[1]<=en+1.0*a) if sd==-1 else (z[1]<en-0.02*a and z[0]>=en-1.0*a)) and z[2]>=3]
+    if not c:return None,0
+    z=min(c,key=lambda z:abs((z[0]+z[1])/2-en));return (z[1] if sd==-1 else z[0]),z[2]
+
+
+def levels61(zn, E, tk, sd, a):
+    """v61.levels(vol=False): mids of the zones (>= 3 turns) between E + 0.2 AD and tk - 0.1 AD, merged closer than 0.15 AD."""
+    lv = [(z[0] + z[1]) / 2 for z in zn if z[2] >= 3]
+    lv = sorted([v for v in lv if sd * (v - E) >= 0.2 * a and sd * (tk - v) > 0.1 * a], key=lambda v: sd * v); out = []
+    for v in lv:
+        if not out or abs(v - out[-1]) > 0.15 * a:
+            out.append(float(v))
+    return out
+
+
+def trail(lv, nb, close, E, s, sd, a):
+    """v61 sim mode B1 at a 15-minute close: (levels closed beyond, new stop). 1st level -> stop to the entry, k-th (k >= 2)
+    -> 0.1 AD behind level k-1; the stop only moves in the profit direction."""
+    while nb < len(lv) and sd * (close - lv[nb]) > 0:
+        nb += 1
+    if nb >= 1:
+        ns = E if nb == 1 else lv[nb - 2] - sd * 0.1 * a
+        if sd * (ns - s) > 0:
+            s = ns
+    return nb, s
+
+
+class Watch:
+    """One v61 signal (a g66 fill) followed over closed 15-minute bars (open time t, high, low, close).
+    phase: 'touch' (wait for the first touch of U before the apex / the take), 'bounce' (>= 0.3 AD away from U), 'limit'
+    (a limit rests ON U), then 'fill' / 'drop'. why = the reason of the end."""
+
+    def __init__(self, rec):
+        sd, a, en = rec['sd'], rec['a'], rec['en']
+        U, nt = zone(rec['zn'], sd, en, a)
+        self.rec = rec
+        self.phase, self.why = ('touch', '') if U is not None else ('drop', 'нет дальнего уровня')
+        self.U = None if U is None else float(U)
+        self.f = self.top = self.e = None
+        self.beyond = -9.0
+        if U is None:
+            return
+        t0, y0, sl = rec['ln']
+        tn = rec['tn']
+        ta = t0 + (U - y0) / sl if sl * sd < 0 and abs(sl) > 0 else tn + 3 * 86400
+        self.ta_raw = float(ta)                                    # v61 ban «after the apex»
+        self.ta = float(min(max(ta, tn + 86400), tn + 7 * 86400))  # v56 window of the first touch
+        self.lv = levels61(rec['zn'], U, rec['tk'], sd, a)
+        self.stop0 = float(U * (1 - sd * STOP_PCT / 100))
+
+    def until(self):
+        """The last moment a resting limit may fill (s): before the 15-minute bar that opens after the apex, and inside the
+        3-day window from the first touch."""
+        nxt = (int(self.ta_raw) // Q15 + 1) * Q15                  # first bar open > ta_raw
+        return min(nxt, self.f + WIN * Q15) if self.f is not None else nxt
+
+    def step(self, t, h, l, c):
+        """One closed 15-minute bar. Returns None or an event: 'touch', 'place' (put the limit on U), 'fill' (the research
+        fill at U in this bar), 'drop' (why in self.why)."""
+        if self.phase in ('drop', 'fill'):
+            return None
+        r = self.rec; sd, a, U, tk = r['sd'], r['a'], self.U, r['tk']
+        if not (np.isfinite(h) and np.isfinite(l)):
+            return None
+        ev = None
+        if self.phase == 'touch':
+            if t < r['tn'] // Q15 * Q15:
+                return None
+            if t >= self.ta:
+                self.phase, self.why = 'drop', 'вершина треугольника: дальний уровень не тронут'
+                return 'drop'
+            if (l <= U) if sd == 1 else (h >= U):
+                self.phase, self.f = 'bounce', int(t); ev = 'touch'
+            elif (h >= tk) if sd == 1 else (l <= tk):
+                self.phase, self.why = 'drop', 'цена дошла до тейка раньше уровня'
+                return 'drop'
+        elif t > self.f:
+            if t >= self.f + WIN * Q15:
+                self.phase, self.why = 'drop', '3 дня без возврата к уровню'
+                return 'drop'
+            if (l <= U - 0.35 * a) if sd == 1 else (h >= U + 0.35 * a):
+                self.phase, self.why = 'drop', 'уровень пробит на 0,35 дневного хода'
+                return 'drop'
+            ex = (h - U) / a if sd == 1 else (U - l) / a
+            if self.top is None:
+                if ex >= 0.3:
+                    self.top = float(ex); self.phase = 'limit'; ev = 'place'
+            elif (l <= U) if sd == 1 else (h >= U):
+                if t > self.ta_raw:
+                    self.phase, self.why = 'drop', 'запрет: вход после вершины треугольника'
+                    return 'drop'
+                if self.beyond > 0.3:
+                    self.phase, self.why = 'drop', 'запрет: часовая свеча закрылась за наклонной линией'
+                    return 'drop'
+                self.phase, self.e = 'fill', int(t)
+                return 'fill'
+        if (int(t) + Q15) % 3600 == 0:                     # the hour closed: 1-hour close beyond the sloping line
+            t0, y0, sl = r['ln']
+            self.beyond = max(self.beyond, float(sd * (c - (y0 + sl * (t - t0))) / a))
+            if self.phase == 'limit' and self.beyond > 0.3:
+                self.phase, self.why = 'drop', 'запрет: часовая свеча закрылась за наклонной линией'
+                return 'drop'
+        return ev
+
+
+def sim61(T, H, L, C, f, E, st0, tk, lv, sd, a):
+    """v61 sim (B1 / S9) from the fill bar f (15-minute arrays): result in USDT per 100 x 10x, code 0 time / 1 stop /
+    2 take / 3 moved stop, exit time."""
+    N = len(T); pos = 1.0; pnl = 0; code = 0; s = st0; nb = 0; j = f
+    for j in range(f, min(N, f + WIN)):
+        if (L[j] <= s) if sd == 1 else (H[j] >= s):
+            pnl += pos * sd * (s - E) / E; pos = 0; code = 1 if s == st0 else 3; break
+        if j > f:
+            if (H[j] >= tk) if sd == 1 else (L[j] <= tk):
+                pnl += pos * sd * (tk - E) / E; pos = 0; code = 2; break
+        if lv:
+            nb, s = trail(lv, nb, C[j], E, s, sd, a)
+    if pos > 0:
+        pnl += pos * sd * (C[j] - E) / E
+    return dict(u=(pnl - FEE) * 1000, c=code, tx=int(T[j]), f=int(T[f]), nb=nb)
+
+
+def bars15(t5, o5, h5, l5, c5):
+    """15-minute bars from 5-minute (or 1-minute) rows, like v56step.load: open time, open, high, low, close."""
+    g = (t5 // Q15).astype(np.int64); u, i = np.unique(g, return_index=True); z = np.r_[i[1:] - 1, len(t5) - 1]
+    return u * Q15, o5[i], np.maximum.reduceat(h5, i), np.minimum.reduceat(l5, i), c5[z]
+
+
+def replay(B, t0=1767225600, n0=1500):
+    """The research walk over a coin's 5-minute history B (rows t, o, h, l, c, quote volume) with this module's code:
+    g66 (prog33.run from T0, busy by the shadow trade) -> v61 Watch -> sim61. For the check against the research files
+    (p13_<coin>.pkl g66 TR, v61s9_u_0.pkl S9). Returns (g66 records, v61 trades incl. the banned ones with why)."""
     T, O, H, L, C, Q, e5 = hourly(B); ad = daily_ad(T, H, L, C); t5, o5, h5, l5, c5, q5 = B.T
-    n1 = len(T) - 80; st = {}; busy = -1; LV = Z = None; out = []
+    n0 = max(int(np.searchsorted(T, t0)), n0); n1 = len(T) - 80; st = {}; busy = -1; LV = Z = None; recs = []
     for n in range(n0, n1):
         a = float(ad[n])
         if not a > 0:
@@ -356,9 +516,27 @@ def replay(B, n0=1500):
         if fast(h5, l5, q5, hit, lim, sd, a):
             st['tdone'].discard(tuple(o['key']))
             continue
-        lv = levels_of(o, LV, Z, a)
-        p, why, jo = sim(t5, h5, l5, c5, hit, sd, lv['entry'], lv['stop'], lv['t1'], lv['take'])
-        out.append(dict(t=int(t5[hit]), side=sd, entry=lv['entry'], stop=lv['stop'], t1=lv['t1'], take=lv['take'], p=p, why=why,
-                        t_out=int(t5[jo])))
-        busy = jo
-    return out
+        rec, sh = signal(o, LV, Z, a, int(T[n]), int(t5[hit]))
+        jo = hit
+        while jo < len(t5) - 1 and not shadow_step(sh, h5[jo], l5[jo]):
+            jo += 1
+        busy = jo if sh['q'] < HOLD * 12 else min(hit + HOLD * 12, len(t5) - 1)
+        recs.append(rec)
+    T15, O15, H15, L15, C15 = bars15(t5, o5, h5, l5, c5)
+    out = []
+    for rec in recs:
+        w = Watch(rec)
+        if w.phase == 'drop':
+            continue
+        k = int(np.searchsorted(T15, rec['tn'], side='right')) - 1
+        ev = None
+        while k < len(T15) - 300 and w.phase not in ('drop', 'fill'):
+            ev = w.step(int(T15[k]), H15[k], L15[k], C15[k]); k += 1
+        if w.f is None:
+            continue
+        r = dict(sd=rec['sd'], tn=rec['tn'], U=w.U, en=rec['en'], tk=rec['tk'], a=rec['a'], f=w.f, why=w.why, lv=w.lv)
+        if w.phase == 'fill':
+            e = k - 1
+            r.update(e=int(T15[e]), S9=sim61(T15, H15, L15, C15, e, w.U, w.stop0, rec['tk'], w.lv, rec['sd'], rec['a']))
+        out.append(r)
+    return recs, out
