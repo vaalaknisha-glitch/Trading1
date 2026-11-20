@@ -246,11 +246,13 @@ const evalReal=s=>((s.settings||{}).scalp_eval)&&((s.settings||{}).scalp_real_ve
 const realOnly=s=>((s.scalp||{}).pick||{}).only||0;   // owner 30.10: the version he chose for real in the panel, 0 = every version
 function pickVer(k){VER=k;TA=null;taN=-1;tick();}
 function accounts(s){
-  if(AIOFF(s)){const set=s.settings||{},np=set.rules_positions??5,mg=(set.rules_deposit??500)/np;
+  if(AIOFF(s)){const set=s.settings||{},one=Object.values(s.accounts||{}).map(a=>a.settings).filter(Boolean),
+    a1=one.length===1?one[0]:null,np=a1?a1.max_positions:(set.rules_positions??5),mg=a1?a1.margin:(set.rules_deposit??500)/np;
+    // 20.11: one paper account (T6) -> its own size (100 USDT x 10x, up to 10 trades), not the generic rules_* numbers
     // owner 11.11 01:27 PC: the size in plain words on top (it was only in the hover tip) and the accounts as tiles, so the
     // open / closed trades are right below without scrolling past one wide card per strategy
     $('accounts').className='rtiles';
-    $('accounts').innerHTML=`<div class="rcap"><b>Бумага: ${n(mg,0)} USDT маржи · плечо ${n(set.rules_leverage??10,0)}x · без реинвеста</b><span class="muted">у каждой стратегии до ${np} сделок сразу${set.rules_since?` · счёт с ${time(set.rules_since)}`:''} · нажмите плитку — ниже её сделки</span></div>`;
+    $('accounts').innerHTML=`<div class="rcap"><b>Бумага: ${n(mg,0)} USDT маржи · плечо ${n(a1?a1.leverage:(set.rules_leverage??10),0)}x · без реинвеста</b><span class="muted">у каждой стратегии до ${np} сделок сразу${set.rules_since?` · счёт с ${time(set.rules_since)}`:''} · нажмите плитку — ниже её сделки</span></div>`;
     S_KEYS.forEach(k=>{ruleCard(s,k);if(k==='stakan'){ruleCard(s,k,'C2','Лесенка: первый подход');ruleCard(s,k,'C3',`Лесенка: стена цела ≥ ${Math.round((set.stakan_intact??0.8)*100)} %`);}});return;}
   if(s.scalp){scalpAccounts(s);S_KEYS.forEach(k=>ruleCard(s,k));return;}
   const list=Object.entries(s.accounts).filter(([k])=>!isSF(k)&&k!=='F');
