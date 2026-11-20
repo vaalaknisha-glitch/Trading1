@@ -40,8 +40,9 @@ CONSERVED = frozenset({
 })
 # The strategies real may take at all (a hard list, checked at the order itself). Empty = real opens nothing, whatever the
 # panel choice. A new strategy joins here only when the owner approves it for real.
-# Owner 19.11.2026 03:13 PC (thread «Добавить треугольник v35 в пульт»): «Треугольник v35 / p72» may reach real — the entry and the
-# take only, the owner sets the stop himself; real still takes it only when ticked in the panel and real is armed by the owner
+# Owner 19.11.2026 03:13 PC: 'treug' may reach real — the entry and the take only, the owner sets the stop himself; real still
+# takes it only when ticked in the panel and real is armed by the owner. Owner 20.11 04:07 PC: 'treug' is now «Треугольник v61»
+# (v35 / p72 removed)
 REAL_ACTIVE: frozenset = frozenset({'treug'})
 # Owner 19.11: the panel's statistics (paper and real) count from here: 2026-11-19 00:00 PC (older trades stay in the bases)
 CLEAN_SINCE = 1795039200.0
@@ -755,22 +756,24 @@ class Settings(BaseModel):
         """The stop of «Шорт над EMA100 4ч»: ema_stop_pct, never beyond the liquidation (ladder_stop_pct)."""
         return round(min(self.ema_stop_pct, self.ladder_stop_pct(leverage, maintenance)), 4)
 
-    # Owner 19.11.2026 03:13 PC «Треугольник v35 / p72» (treug.py, core treug_p72.py = the research program verbatim): the
-    # triangle program as it is now. Paper TR (the rule account: 100 USDT x 10x, 5 trades): its limit, stop, half at the
-    # first target + break-even, take, treug_hold_min. Real (owner: «на реальной торговле вход и тейк, стоп я буду ставить
-    # сам»): the same limit entry and the take only, NO stop of the strategy, no timer, no half; only the emergency stop
+    # Owner 20.11.2026 04:07 PC (thread «Заменить треугольник v35 на v61 в боте»): «Треугольник v61: возврат к дальнему
+    # уровню» (treug.py, core treug_v61.py = the research code) replaces «Треугольник v35 / p72» (paper TR, removed). Paper T6:
+    # up to 10 trades x 100 USDT x 10x (owner), the limit on the far level, stop -9 % of the price, take = the g66 take,
+    # break-even + trailing by the zone levels, treug_hold_min (3 days). Real (owner 20.11: «в реальной торговле вообще стоп
+    # не ставь»): the same limit and the take only, NO stop of the strategy, no timer, no trailing; only the emergency stop
     # just before this coin's liquidation. Coins: the list of 100 with a median daily turnover of at least
     # treug_min_turnover_usdt over 30 days (owner 11.11: tests only on live liquid coins, 48 M a day and more).
     treug: bool = True
     treug_in_auto: bool = False                        # real takes it only when ticked (and once it is on REAL_ACTIVE)
     treug_min_turnover_usdt: float = Field(48e6, ge=0)
-    treug_hold_min: int = Field(4320, ge=60)           # the research HOLD = 72 h
+    treug_hold_min: int = Field(4320, ge=60)           # v61: 288 bars of 15 minutes = 3 days
 
     def treug_on(self) -> bool:
         return self.treug and self.scalp() and self.live('treug')
 
     def treug_account(self) -> Account:
-        return self.rule_account('TR')
+        """Owner 20.11: paper T6 = 10 trades x 100 USDT x 10x (a fresh account; v35's TR is gone with its statistics)."""
+        return Account(name='T6', margin=100.0, leverage=10, max_positions=10)
 
     # Owner 8.11 22:50 PC «Лесенка по стакану» (stakan.py): a rule on the per-second deep book alone (the rows of the deep
     # book recorder over localhost UDP, port stakan_port), no chart levels. Bands of 0.1 % of the price; a dense band =
