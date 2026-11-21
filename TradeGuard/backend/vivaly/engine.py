@@ -2060,7 +2060,7 @@ class Engine:
                 if it.get('symbol') == sym and ((it.get('ctx') or {}).get('decision') or {}).get('wid') == wid}
         if cids:
             try:
-                await self.real.withdraw_limits(only=cids, quiet=True)
+                await self.real.withdraw_own(cids)
             except Exception as exc:
                 self.real.error(exc)
 
@@ -2250,7 +2250,7 @@ class Engine:
         stale = {cid for cid, it in mine.items() if ((it.get('ctx') or {}).get('decision') or {}).get('wid') != want}
         if stale:
             try:
-                await self.real.withdraw_limits(only=stale, quiet=True)
+                await self.real.withdraw_own(stale)
             except Exception as exc:
                 self.real.error(exc)
         if best is None:

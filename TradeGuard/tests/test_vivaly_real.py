@@ -1119,3 +1119,29 @@ def test_no_always_on_breakeven_paper_and_real(tmp_path, monkeypatch):
     for dt in (1, 10, 300, 3600):
         assert paper.tick('ABCUSDT', 105.0, 105.0, float(dt)) == []
     assert not q['be_on'] and q['stop'] == stop
+
+
+def test_strategy_withdrawal_racing_the_limit_expiry_keeps_real_on_owner_21_11(setup, tmp_path):
+    """Owner 21.11 «реал сам выключается»: at 17:55:01 (TRUMPUSDT) and 21:30:01 (PUMPUSDT) PC a «Канал» / «Треугольник»
+    withdrawal of a waiting limit and the limit's own watch_limit at its expiry (the same 5-minute boundary) both resolved
+    the order; the loser hit KeyError(cid) and Engine's real.error() switched entries off. Now the strategy withdraws under
+    the lock and an order already settled is skipped: one miss, entries stay on."""
+    from backend.vivaly import limits
+    from backend.vivaly.paper import Store
+    _, fake = setup
+    s = Settings(scalp_take_min_pct=0.28, scalp_limit_entry=True, scalp_limit_take=True)
+    r = real_mod.Real(s, path=tmp_path / 'r21.sqlite')
+    r.misses = limits.Misses(Store(tmp_path / 'm.sqlite'), s)
+
+    async def go():
+        await r.connect('k', 's')
+        await r.arm(True)
+        assert not await r.enter('ABCUSDT', 'LONG', 4.0, {'model': 'm', 'target': 'scalp15'})
+        (cid,) = list(r.state['intents'])
+        r.state['intents'][cid]['expires'] = time.time()
+        await asyncio.gather(r.watchers[cid], r.withdraw_own({cid}), r.withdraw_own({cid}))
+        assert r.armed and r.store.get('entries_on') and not r.state['intents']
+        assert fake.orders[cid]['status'] == 'CANCELED'
+        assert await r.resolve(cid) is None and await r.settle(cid, {'executedQty': '0'}) is None   # gone: no KeyError
+        assert r.armed
+    run(go())
