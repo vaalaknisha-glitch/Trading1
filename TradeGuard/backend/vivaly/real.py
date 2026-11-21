@@ -218,6 +218,8 @@ class Real:
             return 0
         n = 0
         for cid, it in list(self.state['intents'].items()):
+            if cid not in self.state['intents']:   # 21.11: settled meanwhile (its watch_limit / reconcile): nothing to withdraw
+                continue
             if it.get('limit') and (only is None or cid in only):
                 it['expires'] = 0
                 if quiet and self.misses is not None and self.misses.shadows.pop(cid, None) is not None:
@@ -228,6 +230,17 @@ class Real:
                 except LiveError as exc:
                     self.store.event('REAL_LIMIT_WATCH', dict(symbol=it['symbol'], error=str(exc)[:200]))
         return n
+
+    async def withdraw_own(self, cids):
+        """Owner 21.11 («реал сам выключается»): a strategy («Треугольник», «Канал») withdraws its own waiting limits under
+        the lock, like every other change of the intents. Without it the limit's watch_limit (at its expiry, the same
+        5-minute boundary) settled the order while this withdrawal waited for Binance, the second one hit a KeyError and
+        Engine called real.error(): entries off (21.11 17:55:01 TRUMPUSDT, 21:30:01 PUMPUSDT)."""
+        async with self.lock:
+            cids = {c for c in cids if c in self.state['intents']}
+            if not cids:
+                return 0
+            return await self.withdraw_limits(only=cids, quiet=True)
 
     async def withdraw_wick(self, cids):
         """Owner 5.11 «Шпильки + фильтр»: the «Шпильки» limit of a coin whose spot fell as deep is cancelled now."""
@@ -746,7 +759,9 @@ class Real:
             self.watchers.pop(cid, None)
 
     async def resolve(self, cid):
-        it = self.state['intents'][cid]
+        it = self.state['intents'].get(cid)
+        if it is None:                     # 21.11: already settled by another path (watch_limit, reconcile, withdrawal)
+            return None
         try:
             r = await self.order_status(it, cid)
         except LiveError as exc:
@@ -766,7 +781,9 @@ class Real:
 
     async def settle(self, cid, r):
         """A final order: the intent is done; an entry is booked."""
-        it = self.state['intents'].pop(cid)
+        it = self.state['intents'].pop(cid, None)
+        if it is None:                     # 21.11: settled meanwhile by another path: booked once, nothing more to do
+            return None
         self.save()
         if it.get('limit') and self.misses is not None:      # owner 1.11 stage 1c
             (self.misses.filled if float(r.get('executedQty', 0)) > 0 else self.misses.missed)(cid)
