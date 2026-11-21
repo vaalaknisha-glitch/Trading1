@@ -43,7 +43,9 @@ CONSERVED = frozenset({
 # Owner 19.11.2026 03:13 PC: 'treug' may reach real — the entry and the take only, the owner sets the stop himself; real still
 # takes it only when ticked in the panel and real is armed by the owner. Owner 20.11 04:07 PC: 'treug' is now «Треугольник v61»
 # (v35 / p72 removed)
-REAL_ACTIVE: frozenset = frozenset({'treug'})
+# Owner 21.11 15:14 PC: 'kanal' («Канал: модель 20 %») may reach real too — the limit, the trailing take on Binance, no stop of
+# the strategy (only the emergency stop before the liquidation); only when ticked and armed by the owner
+REAL_ACTIVE: frozenset = frozenset({'treug', 'kanal'})
 # Owner 19.11: the panel's statistics (paper and real) count from here: 2026-11-19 00:00 PC (older trades stay in the bases)
 CLEAN_SINCE = 1795039200.0
 
@@ -774,6 +776,26 @@ class Settings(BaseModel):
     def treug_account(self) -> Account:
         """Owner 20.11: paper T6 = 10 trades x 100 USDT x 10x (a fresh account; v35's TR is gone with its statistics)."""
         return Account(name='T6', margin=100.0, leverage=10, max_positions=10)
+
+    # Owner 21.11.2026 15:14 PC (thread «Разработать стратегию канала»): «Канал: модель 20 %» (kanal.py, core kanal_core.py =
+    # the research code, model kanal_train.py retrained every kanal_train_every_s on strict labels). Paper KN: 10 trades x
+    # 100 USDT x 10x, the limit on the channel line, stop behind the line, take = the first target, kanal_hold_min (3 days).
+    # Real (owner 14:44 PC): the same limit, NO stop of the strategy (only the emergency stop just before this coin's
+    # liquidation), the take as a trailing stop on Binance (activation at the take, callback kanal_trail_cb %), no timer.
+    # The owner chose it knowing the strict check found no edge («все равно поставь»).
+    kanal: bool = True
+    kanal_in_auto: bool = False                        # real takes it only when ticked (and armed)
+    kanal_min_turnover_usdt: float = Field(48e6, ge=0)
+    kanal_hold_min: int = Field(4320, ge=60)           # the research label: 3 days
+    kanal_trail_cb: float = Field(0.1, ge=0.1, le=5)   # Binance callbackRate %, 0.1 = the smallest (best in the 1-minute check)
+    kanal_train_every_s: int = Field(7 * 86400, ge=3600)
+
+    def kanal_on(self) -> bool:
+        return self.kanal and self.scalp() and self.live('kanal')
+
+    def kanal_account(self) -> Account:
+        """Owner 21.11: paper KN = 10 trades x 100 USDT x 10x."""
+        return Account(name='KN', margin=100.0, leverage=10, max_positions=10)
 
     # Owner 8.11 22:50 PC «Лесенка по стакану» (stakan.py): a rule on the per-second deep book alone (the rows of the deep
     # book recorder over localhost UDP, port stakan_port), no chart levels. Bands of 0.1 % of the price; a dense band =

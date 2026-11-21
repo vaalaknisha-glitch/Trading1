@@ -126,7 +126,9 @@ class RealSettings(BaseModel):
     # owner 19.11 03:13 PC: 'treug' = «Треугольник» (20.11: v61, paper T6, treug.py; v35 / p72 removed): real = the entry and the take only, the owner
     # sets the stop himself (only the emergency stop just before the liquidation)
     strategy: Literal['auto', 'some', 'scalp', 'wick', 'cascade', 'fundshort', 'urovni', 'urovni_st', 'urovni_dv',
-                      'urovni_wz', 'urovni_sr', 'stakan', 'stakan_fade', 'emashort', 'treug'] = 'scalp'
+                      'urovni_wz', 'urovni_sr', 'stakan', 'stakan_fade', 'emashort', 'treug', 'kanal'] = 'scalp'
+    # owner 21.11 15:14 PC: 'kanal' = «Канал: модель 20 %» (paper KN, kanal.py): real = the limit and the take as a trailing
+    # stop on Binance (decision['trail_cb']), no stop of the strategy (only the emergency stop before the liquidation)
     strategies: list[str] = Field(default_factory=list, max_length=20)
 
     @field_validator('strategy', mode='before')
@@ -829,6 +831,9 @@ class Real:
         s = self.settings
         if not (laddered(p) and s.scalp_limit_take and ladder.has_take(p) and self.client) or p.get('closing'):
             return
+        if (p.get('decision') or {}).get('trail_cb'):     # owner 21.11 «Канал»: the take as a trailing stop on Binance
+            await self.place_trail(p)
+            return
         long = p['side'] == 'LONG'
         level = quantize(ladder.take_price(p, s), p['tick'], up=long)
         if p.get('take_at') == level and p.get('take_qty') == p['qty'] and p.get('take_order'):
@@ -853,6 +858,35 @@ class Real:
         self.store.event('REAL_TAKE', dict(symbol=p['symbol'], price=level, qty=p['qty'], be=bool(p.get('take_be'))))
         if old:
             await self.cancel_order(p['symbol'], old)
+
+    async def place_trail(self, p):
+        """Owner 21.11 14:44 PC «Канал»: «тейк поставить с помощью трейлинга на Binance». A TRAILING_STOP_MARKET (reduce
+        only) activated at the take price, callback decision['trail_cb'] % (0.1 = the smallest Binance allows; the best in the
+        1-minute check: +0.5 ... +1 USDT a trade against the plain take). Placed once; reconcile places it again when it is
+        gone while the position stays. Refused because the price is already past the activation: closed at market (TAKE)."""
+        if p.get('trail_algo'):
+            return
+        long = p['side'] == 'LONG'
+        level = quantize(ladder.take_price(p, self.settings), p['tick'], up=long)
+        cb = float(p['decision']['trail_cb'])
+        cid = 'vv-tr-' + uuid.uuid4().hex[:24]
+        params = dict(symbol=p['symbol'], side='SELL' if long else 'BUY', algoType='CONDITIONAL', type='TRAILING_STOP_MARKET',
+                      quantity=p['qty'], activatePrice=level, callbackRate=f'{cb:g}', workingType='CONTRACT_PRICE',
+                      positionSide=p['position_side'], clientAlgoId=cid)
+        if p['position_side'] == 'BOTH':
+            params['reduceOnly'] = 'true'
+        try:
+            await self.client.call('POST', '/fapi/v1/algoOrder', params)
+        except LiveError as exc:
+            if exc.code == -2021:                 # the price is already past the activation: take it at market
+                self.store.event('REAL_TAKE_AT_MARKET', dict(symbol=p['symbol'], take=level))
+                await self.close_position(p['symbol'], 'TAKE')
+                return
+            self.store.event('REAL_TAKE_FAILURE', dict(symbol=p['symbol'], error=str(exc)[:200], trail=True))
+            return
+        p.update(trail_algo=cid, take_at=level, take_qty=p['qty'])
+        self.save()
+        self.store.event('REAL_TRAIL_TAKE', dict(symbol=p['symbol'], activate=level, callback=cb, qty=p['qty']))
 
     async def cancel_order(self, symbol, cid):
         try:
@@ -967,6 +1001,8 @@ class Real:
             reason, level = ladder.update(p, price, self.settings, now)
             if reason and self.settings.scalp_limit_take and p.get('take_order'):
                 reason = None                     # owner 1.11 stage 1c: the take order on Binance fills by itself
+            if reason and p.get('trail_algo'):
+                reason = None                     # owner 21.11 «Канал»: the trailing stop on Binance takes the profit
             want = p.get('take_price')
             if self.settings.scalp_limit_take and ladder.has_take(p) and want and level is None \
                     and quantize(want, p['tick'], up=d == 1) != p.get('take_at'):
@@ -1160,6 +1196,8 @@ class Real:
                 try:
                     if p.get('take_order') not in open_:
                         p.pop('take_order', None)
+                    if p.get('trail_algo') and p['trail_algo'] not in algos:
+                        p.pop('trail_algo', None)       # owner 21.11 «Канал»: the trailing take is gone, the position stays
                     await self.place_take(p)
                 except LiveError as exc:
                     self.store.event('REAL_TAKE_FAILURE', dict(symbol=sym, error=str(exc)[:200]))
@@ -1345,6 +1383,8 @@ class Real:
             await self.cancel_algo(p['guard'])
         if p.get('take_order'):                   # owner 1.11 stage 1c: the take order of a closed trade goes too
             await self.cancel_order(p['symbol'], p['take_order'])
+        if p.get('trail_algo'):                   # owner 21.11 «Канал»: the trailing take of a closed trade goes too
+            await self.cancel_algo(p['trail_algo'])
         rates = {}
         for r in fills:
             a = r.get('commissionAsset')
@@ -1368,6 +1408,9 @@ class Real:
         exit_price = sum(float(r['price']) * float(r['qty']) for r in exits) / qty if qty else None
         took = p.get('take_order_id') is not None and any(r['orderId'] == p['take_order_id'] for r in exits)
         reason = p.get('close_reason') or (ladder.take_reason(p) if took else self.closed_by(p, exit_price))
+        if not p.get('close_reason') and p.get('trail_algo') and exit_price and \
+                (1 if p['side'] == 'LONG' else -1) * (exit_price - p['entry']) > 0:
+            reason = 'TAKE_TRAIL'                 # owner 21.11 «Канал»: the trailing take on Binance closed it in profit
         pnl = gross - fees + funding
         d = 1 if p['side'] == 'LONG' else -1
         trade = {k: v for k, v in p.items() if k not in ('closing', 'flat_seen')}

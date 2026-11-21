@@ -58,7 +58,7 @@ def test_settings_account_and_real_list():
     assert (a.name, a.margin, a.leverage, a.max_positions) == ('T6', 100.0, 10, 10)
     assert V.VERSION == 'v61' and V.STOP_PCT == 9.0 and V.G66 == (37, 43, 47, 50, 56, 57, 59, 62, 64, 65, 66)
     assert 'TR' not in Paper(Store(':memory:'), s).accounts and 'T6' in Paper(Store(':memory:'), s).accounts
-    assert config.REAL_ACTIVE == {'treug'} and real_mod.real_allowed(dict(strategy='treug'))
+    assert config.REAL_ACTIVE == {'treug', 'kanal'} and real_mod.real_allowed(dict(strategy='treug'))
     assert RealSettings(strategy='some', strategies=['treug']).strategies == ['treug']
 
 

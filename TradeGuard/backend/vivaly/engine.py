@@ -15,7 +15,7 @@ from .config import HOME, ROOT, STOP_GRID_PCT, Settings, liquidation_distance
 from .feed import Feed
 from .paper import Paper, Store
 from .real import Real
-from . import cascade, cascade_wide, contra, ema_short, features, funding_short, urovni, labels, ladder, limits, procs, rowpool, scalp, scalp_year, spot, stakan, stakan_fade, train, treug, universe, wick
+from . import cascade, cascade_wide, contra, ema_short, features, funding_short, kanal, urovni, labels, ladder, limits, procs, rowpool, scalp, scalp_year, spot, stakan, stakan_fade, train, treug, universe, wick
 
 # owner 29.10: while this file exists the bot starts no training and opens no new trades (saves the PC while the entry /
 # exit AI are reworked); exits of open positions and data recording go on. Resume-Vivaly.bat deletes it.
@@ -123,7 +123,8 @@ def real_rules(eng):
                             ('emashort', getattr(eng, 'emashort', None) is not None),   # owner 7.11 «Шорт над EMA100 4ч» (back 11.11)
                             ('stakan', getattr(eng, 'stakan', None) is not None),   # owner 8.11 «Лесенка по стакану»
                             ('stakan_fade', getattr(eng, 'fade', None) is not None),   # owner 10.11 «Возврат после съедания стены»
-                            ('treug', getattr(eng, 'treug', None) is not None)) if on]   # owner 20.11 «Треугольник v61» (was v35 / p72)   # owner 10.11 «Возврат после съедания стены»
+                            ('treug', getattr(eng, 'treug', None) is not None),
+                            ('kanal', getattr(eng, 'kanal', None) is not None)) if on]   # owner 21.11 «Канал: модель 20 %»   # owner 20.11 «Треугольник v61» (was v35 / p72)   # owner 10.11 «Возврат после съедания стены»
     return out
 
 
@@ -176,6 +177,8 @@ def real_follows(eng, name):
             return False
         if name == 'treug' and not getattr(eng.settings, 'treug_in_auto', False):   # owner 19.11 «Треугольник»: ticked only
             return False
+        if name == 'kanal' and not getattr(eng.settings, 'kanal_in_auto', False):   # owner 21.11 «Канал»: ticked only
+            return False
         return name in real_rules(eng)
     return st == name
 
@@ -194,6 +197,8 @@ class Engine:
     fade = None           # owner 10.11 14:32 PC «Возврат после съедания стены» (stakan_fade.py, paper R)
     spot = None           # owner 5.11 «Шпильки + фильтр»: live spot trades (spot.py)
     treug = None          # owner 20.11 «Треугольник v61: возврат к дальнему уровню» (treug.py, paper T6; v35 removed)
+    kanal = None          # owner 21.11 «Канал: модель 20 %» (kanal.py, paper KN)
+    kanal_trainer = None  # its weekly training (python -m backend.vivaly.kanal_train)
 
     def __init__(self):
         HOME.mkdir(parents=True, exist_ok=True)
@@ -291,6 +296,9 @@ class Engine:
         self.fade = stakan_fade.Live(self.store, self.settings) if self.settings.fade_on() else None
         # owner 20.11 04:07 PC «Треугольник v61» (replaces v35 / p72): g66 signal -> limit on the far level, paper T6; real entry + take
         self.treug = treug.Live(self.store, self.settings) if self.settings.treug_on() else None
+        # owner 21.11 15:14 PC «Канал: модель 20 %» (kanal.py, core kanal_core.py = the research code): paper KN; real: limit +
+        # trailing take on Binance, no stop of the strategy (only the emergency stop before the liquidation)
+        self.kanal = kanal.Live(self.store, self.settings) if self.settings.kanal_on() else None
         # owner 4.11 00:43 PC: «Каскадный лонг» (cascade.py): LONG at market on a dump at the storm start during a crash
         # cascade, paper account L; real on RealSettings.strategy
         self.cascade = cascade.Live(self.store, self.settings) if self.settings.cascade_on() else None
@@ -333,6 +341,16 @@ class Engine:
             b = self.treug_due(s, t, now) if loop is not None else None
             if b is not None:
                 loop.create_task(self.minute_treug(s, b, now))
+        if self.kanal is not None and (not self.universe or s in self.universe or self.kanal_mine(s)):
+            # owner 21.11 «Канал: модель 20 %»: every 15-minute close of a coin of the list, every 5-minute boundary while
+            # the coin has limits (15m / 1h) or a KN order; the bars come from Binance klines
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                loop = None
+            b = self.kanal_due(s, t, now) if loop is not None else None
+            if b is not None:
+                loop.create_task(self.minute_kanal(s, b, now))
         if self.cascade is not None and ring is not None and (not self.universe or s in self.universe):
             tt, xx = ring.peek()
             g = self.cascade.minute(s, t, tt, xx)
@@ -2091,6 +2109,222 @@ class Engine:
             except Exception as exc:
                 self.real.error(exc)
 
+    # ------------------------------------------------------------------ «Канал: модель 20 %» (owner 21.11, kanal.py)
+    def kanal_mine(self, sym):
+        """The coin has a KN paper position / order or a real order / position of «Канал»."""
+        if self.paper.positions.get(kanal.ACCOUNT, {}).get(sym):
+            return True
+        if ((self.real.state['positions'].get(sym) or {}).get('decision') or {}).get('strategy') == kanal.STRATEGY:
+            return True
+        return any(it.get('symbol') == sym and ((it.get('ctx') or {}).get('decision') or {}).get('strategy') == kanal.STRATEGY
+                   for it in (self.real.state or {}).get('intents', {}).values())
+
+    def kanal_five_needed(self, sym, b):
+        """The 5-minute part opening at b needs work: 15-minute limits of its window, 1-hour limits of its hour, a KN order."""
+        k = self.kanal
+        c, h = k.q15.get(sym), k.h1.get(sym)
+        if c is not None and c.orders and c.last is not None and c.last + kanal.Q15 <= b < c.last + 2 * kanal.Q15:
+            return True
+        if h is not None and h.orders and h.last is not None and h.last + kanal.HOUR < b <= h.last + 2 * kanal.HOUR:
+            return True
+        p = self.paper.positions.get(kanal.ACCOUNT, {}).get(sym)
+        return bool(p and p.get('pending')) or any(
+            it.get('symbol') == sym and ((it.get('ctx') or {}).get('decision') or {}).get('strategy') == kanal.STRATEGY
+            for it in (self.real.state or {}).get('intents', {}).values())
+
+    def kanal_due(self, sym, t, now):
+        """on_minute: the first minute that reaches a new 5-minute boundary (every 15-minute close; the other 5-minute
+        boundaries only while the coin needs them). Returns the boundary or None."""
+        k = self.kanal
+        end = (t + 60) // 300 * 300
+        if now - end > 600 or end <= k.done5.get(sym, 0) or sym in k.running:
+            return None
+        if end % kanal.Q15 and not self.kanal_five_needed(sym, end):
+            return None
+        k.done5[sym] = end
+        return end
+
+    async def load_kanal(self, sym, now):
+        """15-minute klines of DAYS15 days (2 pages) and 1-hour klines of DAYS1H days, once; the channels replayed."""
+        k = self.kanal
+        k.loading.add(sym)
+        try:
+            rows, end = [], None
+            need = kanal.DAYS15 * 96
+            while len(rows) < need:
+                kw = dict(symbol=sym, interval='15m', limit=1500)
+                if end is not None:
+                    kw['endTime'] = end
+                part = await self.feed.get('/fapi/v1/klines', weight=10, **kw)
+                if not part:
+                    break
+                rows = part + rows
+                if len(part) < 1500:
+                    break
+                end = int(part[0][0]) - 1
+            h = await self.feed.get('/fapi/v1/klines', weight=5, symbol=sym, interval='1h', limit=kanal.DAYS1H * 24)
+            c15, c1 = kanal.Chan(kanal.Q15), kanal.Chan(kanal.HOUR)
+            c15.put(kanal.kl(rows, now), need)
+            c1.put(kanal.kl(h, now), kanal.DAYS1H * 24)
+            k.q15[sym], k.h1[sym] = c15, c1
+        except Exception as exc:
+            k.failed[sym] = now
+            self.errors['kanal'] = f'{sym}: история: {type(exc).__name__}: {str(exc)[:100]}'
+        finally:
+            k.loading.discard(sym)
+
+    async def kanal_bars(self, sym, chan, interval, step, b, keep):
+        """The closed bars of the chan's timeframe up to b (all since its last bar)."""
+        n = 4 if chan.last is None else int(min(1000, (b - chan.last) // step + 2))
+        rows = await self.feed.get('/fapi/v1/klines', weight=1 if n < 100 else 2 if n < 500 else 5, symbol=sym,
+                                   interval=interval, limit=max(n, 2))
+        chan.put(kanal.kl(rows, b), keep)
+
+    async def minute_kanal(self, sym, b, now):
+        """b: the 5-minute boundary just reached. At a 15-minute close the channels step (at an hour close the 1-hour ones
+        too); then the 5-minute part opening at b: 1-hour fills of the last bars, the model gate, the KN / real limits."""
+        k = self.kanal
+        k.running.add(sym)
+        try:
+            if sym not in k.q15:
+                if not k.need_history(sym, now) or (self.universe and sym not in self.universe):
+                    return
+                await self.load_kanal(sym, now)
+                if sym not in k.q15:
+                    return
+                fresh = True
+            else:
+                fresh = False
+            c, h = k.q15[sym], k.h1[sym]
+            if b % kanal.HOUR == 0 and not fresh:
+                await self.kanal_bars(sym, h, '1h', kanal.HOUR, b, kanal.DAYS1H * 24)
+            if b % kanal.Q15 == 0 and not fresh:
+                await self.kanal_bars(sym, c, '15m', kanal.Q15, b, kanal.DAYS15 * 96)
+            ok, why = k.static_ok(sym, self.universe, self.settings.kanal_min_turnover_usdt)
+            if ok and (fresh or b % kanal.Q15 == 0):
+                await asyncio.to_thread(c.step)              # a fresh coin replays its last bars (~0.2 s)
+                if fresh or b % kanal.HOUR == 0 or h.last is None:
+                    await asyncio.to_thread(h.step)
+                if c.orders:
+                    k.count('orders', now)
+            elif not ok:
+                c.orders, h.orders = [], []
+            if fresh and b % kanal.Q15:
+                return                                       # the first window starts at the next 15-minute close
+            await self.kanal_five(sym, b, now)
+            k.save()
+        except Exception as exc:
+            self.errors['kanal'] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
+        finally:
+            k.running.discard(sym)
+
+    async def kanal_five(self, sym, b, now):
+        k = self.kanal
+        if not self.kanal_five_needed(sym, b):
+            return
+        t5, o5, h5, l5, _, _ = await self.klines(sym, '5m', 300, b - 1800, b)
+        k.five1h(sym, t5, h5, l5)
+        c = k.q15[sym]
+        cand, why = [], 'нет лимиток канала'
+        if c.orders and c.last is not None and c.last + kanal.Q15 <= b < c.last + 2 * kanal.Q15:
+            j = np.flatnonzero(t5 == b - 1800)
+            if len(j):
+                cand, why = k.gate(sym, b, float(o5[j[0]]), self.settings.kanal_min_turnover_usdt, self.universe)
+            else:
+                why = 'нет 5-минутной свечи 30 минут назад'
+        await self.kanal_apply(sym, b, cand, why, now)
+
+    async def kanal_apply(self, sym, b, cand, why, now):
+        """The best passing limit stands for this 5-minute part (paper KN and real when it follows «Канал»); a limit that
+        did not pass again is withdrawn."""
+        k, s = self.kanal, self.settings
+        best = cand[0] if cand else None
+        want = kanal.wid(sym, best[1]) if best else None
+        p = self.paper.positions.get(kanal.ACCOUNT, {}).get(sym)
+        if p and p.get('pending') and (p.get('decision') or {}).get('wid') != want:
+            self.paper.withdraw(kanal.ACCOUNT, sym, now, why or 'другая лимитка канала')
+            k.note(sym, 'лимитка снята: ' + (why or 'другая лимитка'), side=p['side'], price=p.get('limit'))
+            p = None
+        mine = {cid: it for cid, it in (self.real.state or {}).get('intents', {}).items()
+                if it.get('symbol') == sym and ((it.get('ctx') or {}).get('decision') or {}).get('strategy') == kanal.STRATEGY}
+        stale = {cid for cid, it in mine.items() if ((it.get('ctx') or {}).get('decision') or {}).get('wid') != want}
+        if stale:
+            try:
+                await self.real.withdraw_limits(only=stale, quiet=True)
+            except Exception as exc:
+                self.real.error(exc)
+        if best is None:
+            return
+        pu, o, tg, x = best
+        d = o['sd']
+        side = 'LONG' if d == 1 else 'SHORT'
+        e = float(o['lim'])
+        stop_pct = round(abs(e - o['st']) / e * 100, 4)
+        take_pct = round(d * (tg / e - 1) * 100, 4)
+        life = int(o['tn'] + kanal.Q15 - now)
+        if life < 30:
+            return
+        thr = float(k.meta.get('threshold'))
+        dec = dict(target=scalp.TARGET, strategy=kanal.STRATEGY, t=now, model=k.meta.get('trained'), version=kanal.VERSION,
+                   recipe='kanal_m20', expected_pct=None, stop_pct=stop_pct, fixed_take_pct=take_pct, take_pct=take_pct,
+                   hold_min=s.kanal_hold_min, limit_price=e, limit_s=life, fill_through=kanal.FILL_THROUGH, entry_v=e,
+                   stop_v=float(o['st']), take_v=float(tg), wid=want, kind=o['kind'], pu=round(pu, 3), thr=round(thr, 3),
+                   W=float(o['W2']), lo=float(o['lo1']), hi=float(o['hi1']), window=int(o['tn']), part=int(b),
+                   atr1h=k.last_gate.get(sym, {}).get('atr'), x=[round(float(v), 5) for v in x])
+        q = self.feed.quotes.get(sym) if getattr(self, 'feed', None) is not None else None
+        if not (q and 0 < q['bid'] <= q['ask'] and now - q['t'] <= 30):
+            k.note(sym, 'нет свежей цены: лимитка не поставлена', side=side)
+            return
+        if (q['ask'] <= e) if d == 1 else (q['bid'] >= e):
+            k.note(sym, 'цена уже за лимиткой: не ставится (на реале её не примет биржа)', side=side, price=e)
+            return
+        if p is None:
+            if self.paper.open(kanal.ACCOUNT, sym, side, q['bid'], q['ask'], stop_pct, now, dict(dec)):
+                k.count('limit', now)
+                k.note(sym, f'лимитка на линии канала (модель {pu:+.2f}, порог {thr:+.2f})', side=side, price=e, take=tg, stop=o['st'])
+            else:
+                why = self.paper.can_open(kanal.ACCOUNT, sym, stop_pct, now) or 'бумага не открыла'
+                k.note(sym, {'max positions': 'нет свободного места на бумаге (10 сделок)', 'coin pause after a close': 'пауза монеты',
+                             'stop beyond liquidation': 'стоп дальше ликвидации',
+                             'already open': 'монета уже в сделке KN'}.get(why, why), side=side)
+        if self.real.armed and real_follows(self, kanal.STRATEGY) and self.real.free_slots() > 0 \
+                and sym not in self.real.state['positions'] and not (mine.keys() - stale) \
+                and not any(it.get('symbol') == sym for it in self.real.state.get('intents', {}).values()):
+            # owner 21.11 14:44 PC: real = the same limit, no stop of the strategy (only the emergency stop just before this
+            # coin's liquidation), the take as a trailing stop on Binance (activation at the take, kanal_trail_cb %), no timer
+            rd = dict(dec, stop_before_liq=True, owner_stop=True, hold_min=None, trail_cb=s.kanal_trail_cb)
+            try:
+                if await self.real.enter(sym, side, stop_pct, rd):
+                    k.note(sym, 'реал: лимитка на линии канала', side=side, price=e)
+            except Exception as exc:
+                self.real.error(exc)
+
+    async def kanal_loop(self):
+        """The weekly training of the channel model (a process of its own, below normal priority) and the model reload."""
+        k = self.kanal
+        while True:
+            try:
+                now = time.time()
+                k.write_coins(self.universe, now)
+                running = self.kanal_trainer is not None and self.kanal_trainer.poll() is None
+                if not running and k.train_due(now) and not PAUSE.exists() and not TRAIN_PAUSE.exists():
+                    log = open(HOME / 'kanal_train.log', 'a', encoding='utf8')
+                    flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0) | getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0)
+                    try:
+                        self.kanal_trainer = subprocess.Popen([sys.executable, '-m', 'backend.vivaly.kanal_train'], cwd=str(ROOT),
+                                                              stdout=log, stderr=log, creationflags=flags,
+                                                              env=procs.without_blas_limit())
+                    finally:
+                        log.close()
+                    self.store.event('KANAL_TRAIN', dict(started=now))
+                try:
+                    k.load_model()
+                except Exception as exc:
+                    self.errors['kanal'] = 'модель канала: ' + type(exc).__name__ + ': ' + str(exc)[:120]
+            except Exception as exc:
+                self.errors['kanal'] = type(exc).__name__ + ': ' + str(exc)[:160]
+            await asyncio.sleep(60)
+
     # ------------------------------------------------------------------ «Шорт над EMA100 4ч» (owner 7.11, ema_short.py)
     def minute_emashort(self, s, t, row, ring, now):
         """Every closed minute of a coin with a ring: the 4h klines come from Binance once (in the background), then the
@@ -2711,7 +2945,7 @@ class Engine:
                     self.store.event('CLOSE', trade)
                     continue
                 # owner 3.11 «Шпильки»: its timer counts from the fill of the limit, not from the order
-                age = round(((boundary or now) - (p['opened'] if d0.get('strategy') in ('wick', 'ladder', 'majors', 'urovni_st_dv', treug.STRATEGY) + urovni.STRATEGIES else d0.get('t') or p['opened'])) / 60)
+                age = round(((boundary or now) - (p['opened'] if d0.get('strategy') in ('wick', 'ladder', 'majors', 'urovni_st_dv', treug.STRATEGY, kanal.STRATEGY) + urovni.STRATEGIES else d0.get('t') or p['opened'])) / 60)
                 d = 1 if p['side'] == 'LONG' else -1
                 base = (p.get('fair_entry') or p['entry']) if account != 'REAL' else p['entry']
                 mid = (q['bid'] + q['ask']) / 2
@@ -2725,7 +2959,7 @@ class Engine:
                 # над EMA100 4ч» and «X+» removed too; a real trade of theirs still open is closed at market (REMOVED)
                 ruled = d0.get('strategy') in ('pump', 'knife', 'wick', 'storm', 'cascade', 'premium', 'ladder', 'spotopen', 'majors', 'fundshort', 'urovni',
                                              'urovni_st', 'emashort', 'urovni_dv', 'urovni_st_dv', 'urovni_wz', 'urovni_sr',
-                                             'stakan', 'stakan_fade', treug.STRATEGY)
+                                             'stakan', 'stakan_fade', treug.STRATEGY, kanal.STRATEGY)
                 spike = self.spike_close(p, age, mid, base, d) if not ruled else False
                 deep = self.min5_rule(account, p, q, age) if not ruled else None
                 limit = ({'pump': 480, 'storm': 480,
@@ -2740,10 +2974,13 @@ class Engine:
                           'stakan': self.settings.stakan_hold_min,          # owner 8.11 «Лесенка по стакану»
                           'stakan_fade': self.settings.fade_hold_min,
                           'treug': self.settings.treug_hold_min,            # owner 20.11 «Треугольник v61»: 3 days
+                          'kanal': self.settings.kanal_hold_min,            # owner 21.11 «Канал: модель 20 %»: 3 days
                           'emashort': self.settings.ema_hold_min}.get(d0.get('strategy'), 240)   # owner 7.11: no timer (30 days)
                          if ruled else self.settings.scalp_time_limit_min)
                 if ruled and d0.get('hold_min'):         # owner 4.11: the timer the trade was opened with
                     limit = int(d0['hold_min'])
+                if d0.get('strategy') in (treug.STRATEGY, kanal.STRATEGY) and account == 'REAL':
+                    limit = None                         # owner 21.11 real «Канал»: only the trailing take, the owner exits himself
                 if d0.get('strategy') == treug.STRATEGY and account == 'REAL':
                     limit = None                         # owner 19.11: real «Треугольник» — only the take, the owner exits himself
                 if account == 'REAL' and d0.get('adopted') and d0.get('owner_stop'):
@@ -2763,6 +3000,8 @@ class Engine:
                     reason = f'CHECK_{check}'
                 elif deep:                               # owner 1.11: deep against us at minute 5
                     reason = 'MIN5'
+                elif d0.get('strategy') == kanal.STRATEGY:      # owner 21.11 «Канал»: stop / take / 3 days (real: trailing take)
+                    pass
                 elif d0.get('strategy') == treug.STRATEGY:      # owner 20.11 «Треугольник v61»: stop / take / 3 days; trailing in treug_15
                     pass
                 elif d0.get('strategy') in urovni.STRATEGIES:   # owner 6.11 «Уровни v5т» (+ стакан; 8.11 V+ / X+): zone break / 8 h rule
@@ -3126,6 +3365,8 @@ class Engine:
                  self.status_loop(), self.real.loop(), self.gap_repair()]
         if self.fundshort is not None:
             tasks.append(self.fundshort_loop())
+        if self.kanal is not None:
+            tasks.append(self.kanal_loop())
         if self.wide is not None:
             tasks.append(self.wide.loop())
         if self.stakan is not None or self.fade is not None:      # owner 10.11: the deep book rows feed both rules
@@ -3177,6 +3418,7 @@ class Engine:
                     stakan=self.stakan.status() if self.stakan is not None else None,
                     stakan_fade=self.fade.status() if self.fade is not None else None,
                     treug=self.treug.status() if self.treug is not None else None,
+                    kanal=self.kanal.status() if self.kanal is not None else None,
                     cascade=dict(self.cascade.status(), wide=self.wide.status() if self.wide is not None else None)
                     if self.cascade is not None else None,
                     accounts=accounts,
