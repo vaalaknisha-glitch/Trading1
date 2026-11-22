@@ -13,6 +13,28 @@ import threading
 # read by OpenBLAS / MKL when numpy loads in a new process (the running process keeps its own threads)
 BLAS_VARS = ('OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS')
 NORMAL_PRIORITY_CLASS = 0x20
+ABOVE_NORMAL_PRIORITY_CLASS = 0x8000
+
+
+def set_priority(cls):
+    """Windows priority class of this process (no-op elsewhere); True when it was set."""
+    if os.name != 'nt':
+        return False
+    try:
+        kernel = ctypes.windll.kernel32
+        kernel.GetCurrentProcess.restype = ctypes.c_void_p
+        return bool(kernel.SetPriorityClass(ctypes.c_void_p(kernel.GetCurrentProcess()), cls))
+    except (OSError, AttributeError):
+        return False
+
+
+def recorder_priority():
+    """Owner 22.11.2026 (thread «Проверить запись стакана в боте»): the book / flow recorders run above normal. Started by
+    their scheduled tasks (TradeGuard-Deep-Book, -Book-Recorder, -Book-Depth, -Liq-LSR: task priority 7 by default) they got
+    BELOW NORMAL, the same class as the research jobs that load the PC to ~95 %; on 20–22.11 the full-book recorder then
+    missed 5–8 % of all seconds (the same second for every coin: its loop did not get the CPU) and its connections fell on
+    keepalive ping timeouts. They use little CPU, so above normal costs the desktop nothing."""
+    return set_priority(ABOVE_NORMAL_PRIORITY_CLASS)
 
 
 def normal_priority():
