@@ -41,6 +41,7 @@ def test_stale_or_missing_book_gives_no_row():
 
 def test_writer_appends_and_reader_reads_plain_and_gz(tmp_path, monkeypatch):
     monkeypatch.setattr(br, 'OUT', tmp_path)
+    monkeypatch.setattr(br, 'data_root', lambda setting=None: br.HOME)   # 22.11: never the real recordings folder (on the PC it wrote E:\\VivaBook\\book\\AUSDT)
     w = br.Writer(tmp_path)
     s = br.Sampler()
     t0 = float(int(time.mktime(time.strptime('2026-11-01 12:00:00', '%Y-%m-%d %H:%M:%S'))))
@@ -102,6 +103,7 @@ def _rows(n, t0=1_800_000_000.0):
 def test_half_written_row_is_cut_before_the_next_append(tmp_path, monkeypatch):
     """1.11 evening: a power cut in the middle of a write left part of a row; rows appended after it were read shifted."""
     monkeypatch.setattr(br, 'OUT', tmp_path)
+    monkeypatch.setattr(br, 'data_root', lambda setting=None: br.HOME)   # 22.11: never the real recordings folder (on the PC it wrote E:\\VivaBook\\book\\AUSDT)
     rows = _rows(4)
     day = br.day_of(rows[0]['t'])
     path = br.path_of('AUSDT', day)
