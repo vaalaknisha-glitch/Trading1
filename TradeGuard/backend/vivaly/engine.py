@@ -2398,17 +2398,31 @@ class Engine:
         book = self.paper.positions.get(stakan3.ACCOUNT, {})
         syms = set(k.by_sym) | set(book) | {it.get('symbol') for it in (self.real.state or {}).get('intents', {}).values()
                                               if ((it.get('ctx') or {}).get('decision') or {}).get('strategy') == stakan3.STRATEGY}
-        for sym in sorted(x for x in syms if x):
+        # owner 22.11 (thread «Проверить пульт на баги после выкладок»): first every coin's waiting limit is kept / withdrawn,
+        # then the free coins get their limits in the order of the model's expected R (best first) — not alphabetically, so
+        # with the places of paper S3 / real taken the best signals win (alphabetical order gave real 1000BONK and paper A..E)
+        coins = sorted(x for x in syms if x)
+        kept = {}
+        for sym in coins:
             try:
-                await self.stakan3_coin(sym, k.rows(sym), now)
+                kept[sym] = await self.stakan3_keep(sym, k.rows(sym), now)
+            except Exception as exc:
+                self.errors['stakan3'] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
+        def rank(sym):
+            pick = stakan3.best_row(k.rows(sym))
+            return -float(pick[0]['ev'][pick[1]]) if pick else 0.0
+        for sym in sorted((x for x in kept if kept[x] is not None), key=lambda x: (rank(x), x)):
+            try:
+                await self.stakan3_coin(sym, k.rows(sym), now, kept[sym])
             except Exception as exc:
                 self.errors['stakan3'] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
 
-    async def stakan3_coin(self, sym, rows, now):
+    async def stakan3_keep(self, sym, rows, now):
+        """A waiting limit (paper / real) stays while the model is still for it, else withdrawn. None for a coin the service
+        could not compute now (its limit stays, nothing new is placed), else (paper position or None, real intents, stale)."""
         k = self.stakan3
         if sym in getattr(k, 'err_syms', ()):
-            # the service could not compute this coin now (Binance limit, no book): its limit stays, nothing new is placed
-            return
+            return None
         p = self.paper.positions.get(stakan3.ACCOUNT, {}).get(sym)
         if p and p.get('pending'):
             d = p['decision']
@@ -2429,6 +2443,16 @@ class Engine:
                 k.note(sym, 'реал: лимитка снята (модель больше не за неё)')
             except Exception as exc:
                 self.real.error(exc)
+        return p, mine, stale
+
+    async def stakan3_coin(self, sym, rows, now, kept=None):
+        """A free coin gets the best candidate (expected R > 0) as a limit: paper S3 and real when it follows «Стакан v3»."""
+        k = self.stakan3
+        if kept is None:
+            kept = await self.stakan3_keep(sym, rows, now)
+            if kept is None:
+                return
+        p, mine, stale = kept
         pick = stakan3.best_row(rows)
         if pick is None:
             return

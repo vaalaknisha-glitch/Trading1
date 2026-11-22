@@ -145,7 +145,7 @@ def make(tmp_path, armed=False, strategy='stakan3', strategies=None, now=1_795_4
     quotes = {SYM: dict(bid=1.02, ask=1.0201, t=now)}
     eng = SimpleNamespace(settings=s, paper=paper, stakan3=k, real=real, errors={}, store=store, universe=[SYM],
                           feed=SimpleNamespace(quotes=quotes, now=lambda: now), rings={})
-    for name in ('stakan3_cycle', 'stakan3_coin', 'stakan3_real_intents', 'minute_stakan3'):
+    for name in ('stakan3_cycle', 'stakan3_keep', 'stakan3_coin', 'stakan3_real_intents', 'minute_stakan3'):
         setattr(eng, name, getattr(Engine, name).__get__(eng))
     return s, eng, paper, k, entered, withdrawn
 
@@ -310,7 +310,30 @@ def test_e3_filter_shown_in_status(tmp_path):
     st = k.status()
     assert st['service'] == 's3-3' and st['e3'] == dict(file='2026-11-22', thr=0.15, skipped=5)
     assert list(k.e3_day.values()) == [{'skip': 8, 'pass': 2, 'cycles': 2}]       # one PC day, both cycles
+    # owner 22.11 (thread «Проверить пульт на баги»): a restart keeps «за сегодня» and does not count the same file twice
+    k2 = stakan3.Live(k.store, s, path=path)
+    assert list(k2.e3_day.values()) == [{'skip': 8, 'pass': 2, 'cycles': 2}]
+    assert k2.read(now + 900)
+    assert list(k2.e3_day.values()) == [{'skip': 8, 'pass': 2, 'cycles': 2}]
     path.write_text(json.dumps(dict(T=T + 1800, made=now + 1800 - 20, coins=1, syms=[SYM], cand=9, rows=[ROW], plans=['a'], sec=1)))
     os.utime(path, (now + 5, now + 5))
     assert k.read(now + 1800)
     assert k.status()['e3'] is None                                             # a service without the filter: «выключен»
+
+
+def test_free_places_go_to_the_best_expected_r_not_alphabet(tmp_path):
+    """Owner 22.11 (thread «Проверить пульт на баги после выкладок»): with one place left the coin with the best expected R
+    gets it (paper S3 and real), not the first one in the alphabet (real took 1000BONK, paper only A..E coins)."""
+    now = 1_795_400_000
+    T = now // 900 * 900
+    s, eng, paper, k, entered, _ = make(tmp_path, armed=True, strategy='stakan3', now=now)
+    paper.accounts['S3'].max_positions = 1
+    weak = dict(ROW, sym='AAAUSDT', ev=[0.05, 0.1, 0.02])
+    best = dict(ROW, sym='ZZZUSDT', ev=[0.2, 0.9, 0.3])
+    for sym in ('AAAUSDT', 'ZZZUSDT'):
+        eng.feed.quotes[sym] = dict(bid=1.02, ask=1.0201, t=now)
+    signals(tmp_path, [weak, best], now, T)
+    assert k.read(now)
+    asyncio.run(eng.stakan3_cycle(now))
+    assert list(paper.positions['S3']) == ['ZZZUSDT']
+    assert [e[0] for e in entered][:1] == ['ZZZUSDT']

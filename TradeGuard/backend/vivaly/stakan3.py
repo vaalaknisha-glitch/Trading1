@@ -135,8 +135,11 @@ class Live:
         self.by_sym = {}
         self.err_syms = set()
         self.notes = deque(maxlen=80)
-        self.counts = {}
-        self.e3_day = {}             # owner 22.11 22:24 PC: the E3 filter in the panel — per PC day: signals removed / passed
+        # owner 22.11: kept in the base, so a restart of the bot does not zero «за сегодня» (thread «Проверить пульт на баги»)
+        saved = (store.get('stakan3_counts') if store is not None else None) or {}
+        self.counts = dict(saved.get('counts') or {})
+        self.e3_day = dict(saved.get('e3_day') or {})   # owner 22.11 22:24 PC: the E3 filter in the panel — per PC day
+        self.e3_T = saved.get('e3_T')                   # the last boundary counted (a restart re-reads the same file)
         self.error = None
         self.launched = 0.0
 
@@ -161,12 +164,14 @@ class Live:
         self.T = d['T']
         self.error = None
         e3 = d.get('e3')
-        if e3:
+        if e3 and d['T'] != self.e3_T:
+            self.e3_T = d['T']
             day = time.strftime('%Y-%m-%d', time.gmtime(float(d['T']) + 7200))
             c = self.e3_day.setdefault(day, {'skip': 0, 'pass': 0, 'cycles': 0})
             c['skip'] += int(e3.get('skipped') or 0); c['pass'] += len(d.get('rows') or []); c['cycles'] += 1
             for k in sorted(self.e3_day)[:-3]:
                 self.e3_day.pop(k, None)
+            self.keep()
         # owner 22.11 18:45 PC: a coin the service could not compute (Binance limit, no book) keeps its limit as it is
         self.err_syms = set(d.get('errors') or {})
         by = {}
@@ -231,6 +236,14 @@ class Live:
         c[what] = c.get(what, 0) + 1
         for k in sorted(self.counts)[:-3]:
             self.counts.pop(k, None)
+        self.keep()
+
+    def keep(self):
+        try:
+            if self.store is not None:
+                self.store.set('stakan3_counts', dict(counts=self.counts, e3_day=self.e3_day, e3_T=self.e3_T))
+        except Exception:
+            pass
 
     def status(self):
         s = self.sig or {}
