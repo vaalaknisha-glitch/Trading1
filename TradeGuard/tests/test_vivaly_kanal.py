@@ -131,6 +131,23 @@ def test_gate_filters_model_and_ban(tmp_path):
     assert k.gate('BTCUSDT', tn, 1.02, 48e6, None)[1] in ('нет лимиток канала', 'крупная монета')
 
 
+def test_line_below_zero_is_skipped_not_an_error(tmp_path):
+    """Owner 22.11 IDOLUSDT: the lower line of a falling channel wider than the price is below zero (-0.006238...); the take
+    ladder raised «ValueError: expected a positive input» for the whole coin. Now that limit is skipped, the short stays."""
+    s, k = live(tmp_path)
+    tn = 1_790_001_000 // 900 * 900
+    hours(k, SYM, tn)
+    with pytest.raises(ValueError):
+        KC.take1(order(lim=-0.006238222222222224, st=-0.0102, tn=tn), -0.006238222222222224)
+    put15(k, SYM, [order(lim=-0.006238222222222224, st=-0.0102, tn=tn)], tn)
+    cand, why = k.gate(SYM, tn, 1.02, 48e6, [SYM])
+    assert cand == [] and why == 'линия канала ниже нуля'
+    short = order(sd=-1, lim=1.0, st=1.01, tn=tn)
+    put15(k, SYM, [order(lim=-0.006238222222222224, st=-0.0102, tn=tn), short], tn)
+    cand, why = k.gate(SYM, tn, 1.02, 48e6, [SYM])
+    assert [c[1]['sd'] for c in cand] == [-1]
+
+
 def test_one_hour_fills_from_five_minute_bars(tmp_path):
     s, k = live(tmp_path)
     c = kanal.Chan(3600)

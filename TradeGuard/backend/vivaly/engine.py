@@ -2223,6 +2223,8 @@ class Engine:
                 return                                       # the first window starts at the next 15-minute close
             await self.kanal_five(sym, b, now)
             k.save()
+            if str(self.errors.get('kanal', '')).startswith(sym + ': '):
+                self.errors.pop('kanal', None)               # this coin works again: its old error leaves «Есть проблемы»
         except Exception as exc:
             self.errors['kanal'] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
         finally:
