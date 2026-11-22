@@ -2406,6 +2406,9 @@ class Engine:
 
     async def stakan3_coin(self, sym, rows, now):
         k = self.stakan3
+        if sym in getattr(k, 'err_syms', ()):
+            # the service could not compute this coin now (Binance limit, no book): its limit stays, nothing new is placed
+            return
         p = self.paper.positions.get(stakan3.ACCOUNT, {}).get(sym)
         if p and p.get('pending'):
             d = p['decision']

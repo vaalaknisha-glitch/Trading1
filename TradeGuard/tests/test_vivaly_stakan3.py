@@ -275,3 +275,19 @@ def test_real_ladder_of_takes_and_be(tmp_path):
     r.client.status[p['s3_rungs'][1]['cid']] = 'FILLED'
     asyncio.run(r.s3_sync(p, 34.0))
     assert p['stop'] == pytest.approx(1.01) and p['s3']['k'] == 2
+
+
+def test_coin_the_service_could_not_compute_keeps_its_limit(tmp_path):
+    """22.11 18:45 PC: Binance limited the service (429 / 418); a coin with an error in the file is not «no longer wanted»."""
+    now = 1_795_400_000
+    T = now // 900 * 900
+    s, eng, paper, k, _, _ = make(tmp_path, now=now)
+    signals(tmp_path, [ROW], now, T)
+    k.read(now)
+    asyncio.run(eng.stakan3_cycle(now))
+    p = paper.positions['S3'][SYM]
+    path = tmp_path / 'stakan3' / 'signals.json'
+    path.write_text(json.dumps(dict(T=T + 900, made=now + 880, syms=[SYM], rows=[], errors={SYM: 'binance wait'})))
+    assert k.read(now + 900)
+    asyncio.run(eng.stakan3_cycle(now + 900))
+    assert paper.positions['S3'][SYM] is p
