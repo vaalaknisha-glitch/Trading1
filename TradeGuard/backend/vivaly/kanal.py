@@ -297,6 +297,12 @@ class Live:
         rows = []
         for o in c.orders:
             e = o['lim']
+            if e <= 0:
+                # owner 22.11 IDOLUSDT: after a pump the falling channel is wider than the price, its lower line for the next
+                # bar is below zero (-0.0062); such a limit can never fill (the research replay never filled it either), and
+                # the take ladder (log10 of the price) raised ValueError for the whole coin. Skipped, the other side stays.
+                why = 'линия канала ниже нуля'
+                continue
             if e >= PRICE_MAX:
                 why = f'цена {e:g} ≥ {PRICE_MAX:g}'
                 continue
