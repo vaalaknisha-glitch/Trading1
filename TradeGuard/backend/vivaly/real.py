@@ -159,6 +159,7 @@ def s3(p):
 class Real:
     RETRY_NET_S = 60             # saved key not connected: no internet / Binance down -> try again in 1 min
     RETRY_OTHER_S = 600          # any other refusal (key, IP, permissions) -> in 10 min
+    RETRY_LIMIT_S = 60           # owner 22.11: Binance -1003 / 429 / 418 (IP over its weight) -> in 1 min, or Binance's Retry-After
 
     def __init__(self, settings: Settings, path=None):
         self.settings = settings
@@ -1629,9 +1630,19 @@ class Real:
                 except Exception as exc:
                     if self.client is None:
                         net = isinstance(exc, LiveError) and exc.unknown
-                        next_try = time.time() + (self.RETRY_NET_S if net else self.RETRY_OTHER_S)
-                        self.note = f'Сохранённый ключ не подключился ({exc}); пробую снова через {1 if net else 10} мин' + \
-                            self.managed_note()
+                        limited = isinstance(exc, LiveError) and getattr(exc, 'rate_limited', False)
+                        if limited:
+                            # owner 22.11 19:01 PC: the IP limit lifts by itself in a minute (or after Binance's own
+                            # Retry-After for a ban); waiting 10 min kept «Запустить» grey long after it was over
+                            wait = self.RETRY_LIMIT_S if exc.retry_after is None else \
+                                min(self.RETRY_OTHER_S, max(self.RETRY_LIMIT_S, exc.retry_after + 5))
+                            next_try = time.time() + wait
+                            self.note = f'Binance временно ограничил запросы с этого ПК ({exc}); ключ подключится сам ' \
+                                        f'через {max(1, round(wait / 60))} мин' + self.managed_note()
+                        else:
+                            next_try = time.time() + (self.RETRY_NET_S if net else self.RETRY_OTHER_S)
+                            self.note = f'Сохранённый ключ не подключился ({exc}); пробую снова через {1 if net else 10} мин' + \
+                                self.managed_note()
             await asyncio.sleep(wait)
             if not self.client:
                 continue

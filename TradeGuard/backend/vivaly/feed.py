@@ -22,6 +22,10 @@ KLINES_MONTHLY = 'https://data.binance.vision/data/futures/um/monthly/klines'
 CANDLE_COLS = ('open', 'high', 'low', 'close', 'volume', 'quote_volume', 'trades', 'taker_buy_base', 'taker_buy_quote')
 # Binance shares 2400 weight/min per IP between all bots on the PC; this bot keeps itself well below half of it.
 WEIGHT_PER_MIN = 900
+# Owner 22.11 19:01 PC: the bot's own budget does not see the other programs on the PC (book recorders, the «Стакан v3»
+# service): when Binance says the IP already used more than this in the current minute, the bot waits for the next one,
+# so the IP never reaches 2400 and real's key is not refused with -1003.
+IP_WEIGHT_SOFT = 1800
 # Streams per route are spread over several connections (Binance advises splitting the traffic): until 27.10 one
 # connection carried all 200 quote streams and every drop (2-3 a minute that day) left all 100 coins without quotes.
 CONNECTIONS = {'public': 4, 'market': 2}
@@ -117,8 +121,12 @@ class Feed:
     async def get(self, path, weight=1, **params):
         await self.weight.take(weight)
         for attempt in range(3):
+            hold = getattr(self, 'ip_hold_until', 0.0) - time.time()
+            if hold > 0:
+                await asyncio.sleep(hold)
             try:
                 r = await self.client.get(path, params=params)
+                self.note_ip_weight(getattr(r, 'headers', None) or {})
                 if r.status_code in (418, 429):
                     await asyncio.sleep(min(120, float(r.headers.get('Retry-After', 30))))
                     continue
@@ -129,6 +137,16 @@ class Feed:
                     raise
                 await asyncio.sleep(2 ** attempt)
         raise RuntimeError('rate limited')
+
+    def note_ip_weight(self, headers):
+        """Binance's weight of the whole IP this minute (all programs on the PC): above IP_WEIGHT_SOFT -> next minute."""
+        try:
+            used = int(headers.get('x-mbx-used-weight-1m') or 0)
+        except (TypeError, ValueError, AttributeError):
+            return
+        if used > IP_WEIGHT_SOFT:
+            now = time.time()
+            self.ip_hold_until = now - now % 60 + 61
 
     async def clock(self):
         t0 = time.time()
