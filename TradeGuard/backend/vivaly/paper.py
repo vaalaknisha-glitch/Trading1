@@ -123,6 +123,9 @@ class Paper:
         if settings.kanal_on():                                # owner 21.11 «Канал: модель 20 %»: paper account KN
             a = settings.kanal_account()
             self.accounts[a.name] = a
+        if settings.stakan3_on():                              # owner 22.11 «Стакан v3: 104 монеты»: paper account S3
+            a = settings.stakan3_account()
+            self.accounts[a.name] = a
         if settings.ema_on():                                  # owner 7.11 «Шорт над EMA100 4ч»: paper account E (back 11.11)
             a = settings.ema_account()
             self.accounts[a.name] = a
@@ -196,7 +199,7 @@ class Paper:
         return round(min(dep * share / 100, dep - held), 4)
 
     # owner 10.11 23:35 PC: every rule account — the same margin each trade, no deposit, no reinvest, fresh from rules_since
-    FIXED = ('W', 'L', 'G', 'V', 'X', 'U', 'P', 'J', 'C', 'C2', 'C3', 'R', 'E', 'T6', 'KN')
+    FIXED = ('W', 'L', 'G', 'V', 'X', 'U', 'P', 'J', 'C', 'C2', 'C3', 'R', 'E', 'T6', 'KN', 'S3')
 
     def fixed(self, account):
         """True for the accounts whose margin never changes: A/B/K of the old AI and every rule account (FIXED)."""
