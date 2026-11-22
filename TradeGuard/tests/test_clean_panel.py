@@ -17,7 +17,7 @@ OLD = ('scalp', 'contra', 'wick', 'cascade', 'fundshort', 'urovni', 'urovni_st',
 
 def test_every_old_strategy_is_conserved():
     assert set(OLD) <= config.CONSERVED
-    assert config.REAL_ACTIVE == {'treug', 'kanal'}  # owner 19.11 / 20.11 «Треугольник» (v61); 21.11 «Канал: модель 20 %»
+    assert config.REAL_ACTIVE == {'treug', 'kanal', 'stakan3'}  # owner 19.11 / 20.11 «Треугольник» (v61); 21.11 «Канал»; 22.11 «Стакан v3»
     assert config.CLEAN_SINCE == 1795039200.0       # 2026-11-19 00:00 PC
 
 
@@ -34,7 +34,7 @@ def test_saved_settings_cannot_switch_a_conserved_strategy_on():
 
 def test_paper_opens_no_account(tmp_path):
     p = Paper(Store(tmp_path / 'v.sqlite'), Settings())
-    assert set(p.accounts) == {'T6', 'KN'}   # owner 20.11 «Треугольник v61» T6; 21.11 «Канал: модель 20 %» KN
+    assert set(p.accounts) == {'T6', 'KN', 'S3'}   # owner 20.11 «Треугольник v61» T6; 21.11 «Канал» KN; 22.11 «Стакан v3» S3
 
 
 def test_real_choice_of_a_conserved_strategy_is_dropped():

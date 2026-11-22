@@ -126,7 +126,9 @@ class RealSettings(BaseModel):
     # owner 19.11 03:13 PC: 'treug' = «Треугольник» (20.11: v61, paper T6, treug.py; v35 / p72 removed): real = the entry and the take only, the owner
     # sets the stop himself (only the emergency stop just before the liquidation)
     strategy: Literal['auto', 'some', 'scalp', 'wick', 'cascade', 'fundshort', 'urovni', 'urovni_st', 'urovni_dv',
-                      'urovni_wz', 'urovni_sr', 'stakan', 'stakan_fade', 'emashort', 'treug', 'kanal'] = 'scalp'
+                      'urovni_wz', 'urovni_sr', 'stakan', 'stakan_fade', 'emashort', 'treug', 'kanal', 'stakan3'] = 'scalp'
+    # owner 22.11 17:43 PC: 'stakan3' = «Стакан v3: 104 монеты» (paper S3, stakan3.py): real = the limit, a ladder of post-only
+    # reduce-only takes at the levels (equal parts), BE / pull-up / ½ at BE by plan, emergency stop 9 %, 24 h (s3_* below)
     # owner 21.11 15:14 PC: 'kanal' = «Канал: модель 20 %» (paper KN, kanal.py): real = the limit and the take as a trailing
     # stop on Binance (decision['trail_cb']), no stop of the strategy (only the emergency stop before the liquidation)
     strategies: list[str] = Field(default_factory=list, max_length=20)
@@ -147,6 +149,11 @@ class RealSettings(BaseModel):
             if x.replace('_', '').isalnum() and x not in out and x not in REMOVED and x not in cfg.CONSERVED:
                 out.append(x)
         return out
+
+
+def s3(p):
+    """Owner 22.11: a «Стакан v3» trade (its takes are the ladder of levels, stakan3.py)."""
+    return (p.get('decision') or {}).get('strategy') == 'stakan3'
 
 
 class Real:
@@ -839,6 +846,12 @@ class Real:
             self.note = f'Биржа не подтвердила стоп по {symbol}: сделка закрыта, новые входы остановлены'
             await self.close_position(symbol, 'PROTECTION_FAILURE')
             return
+        if s3(p):                           # owner 22.11 «Стакан v3»: the ladder of takes at the levels
+            try:
+                await self.s3_place(p)
+            except LiveError as exc:
+                self.store.event('REAL_TAKE_FAILURE', dict(symbol=symbol, error=str(exc)[:200], s3=True))
+            return
         await self.place_take(p)
 
     async def place_take(self, p):
@@ -1130,6 +1143,136 @@ class Real:
             self.save()
         self.last_sync = 0
 
+    # ------------------------------------------------------------------ owner 22.11 «Стакан v3»: the ladder of takes
+    async def s3_place(self, p):
+        """After the fill: the ladder state (stakan3.ladder_state) and a post-only reduce-only limit at every level."""
+        from . import stakan3 as S3
+        if p.get('s3') is None:
+            p['s3'] = S3.ladder_state(p['decision'], p['entry'], p['opened'])
+            p['s3_qty0'] = p['qty']
+            p['s3_rungs'] = [dict(price=x, cid=None, qty=None, done=False) for x in p['s3']['lv']]
+            self.save()
+        await self.s3_orders(p)
+
+    def s3_qtys(self, p):
+        """The size of every level not yet taken: original size x the ladder's part (the last level: what is left)."""
+        L, rungs = p['s3'], p['s3_rungs']
+        rest = [i for i, r in enumerate(rungs) if not r['done']]
+        left = Decimal(p['qty'])
+        out = {}
+        for j, i in enumerate(rest):
+            if j == len(rest) - 1:
+                q = left
+            else:
+                q = min(left, Decimal(quantize(float(p['s3_qty0']) * L['w'], p['step'])))
+            out[i] = q
+            left -= q
+        return out
+
+    async def s3_order(self, p, price, qty, tag):
+        """One reduce-only limit (post-only; when the price is already past it: an ordinary limit that fills at once)."""
+        long = p['side'] == 'LONG'
+        level = quantize(price, p['tick'], up=long)
+        for tif in ('GTX', 'GTC'):
+            cid = 'vv-s3' + tag + '-' + uuid.uuid4().hex[:20]
+            params = dict(symbol=p['symbol'], side='SELL' if long else 'BUY', type='LIMIT', timeInForce=tif, price=level,
+                          quantity=format(qty, 'f'), positionSide=p['position_side'], newClientOrderId=cid)
+            if p['position_side'] == 'BOTH':
+                params['reduceOnly'] = 'true'
+            try:
+                await self.client.call('POST', '/fapi/v1/order', params)
+                return cid
+            except LiveError as exc:
+                if exc.code == -5022 and tif == 'GTX':       # the price is already past the level: take it now
+                    continue
+                self.store.event('REAL_TAKE_FAILURE', dict(symbol=p['symbol'], error=str(exc)[:200], s3=True, price=level))
+                return None
+        return None
+
+    async def s3_orders(self, p):
+        """Every level not taken and without an order gets one (its size from s3_qtys); an order of another size is replaced."""
+        if p.get('closing') or not self.client:
+            return
+        for i, q in self.s3_qtys(p).items():
+            r = p['s3_rungs'][i]
+            if q <= 0:
+                continue
+            if r.get('cid') and r.get('qty') == format(q, 'f'):
+                continue
+            if r.get('cid'):
+                await self.cancel_order(p['symbol'], r['cid'])
+                r['cid'] = None
+            cid = await self.s3_order(p, r['price'], q, 't%d' % (i + 1))
+            r.update(cid=cid, qty=format(q, 'f') if cid else None)
+            if cid:
+                self.store.event('REAL_TAKE', dict(symbol=p['symbol'], price=r['price'], qty=format(q, 'f'), level=i + 1, s3=True))
+        self.save()
+
+    async def s3_sync(self, p, amount):
+        """Reconcile of a «Стакан v3» trade: which takes filled (the stop then moves by the plan: BE after the first level,
+        the previous level from the second), the ½ at BE of plan 2, the size of what is left."""
+        if p.get('s3') is None:
+            await self.s3_place(p)
+            return
+        L, rungs = p['s3'], p['s3_rungs']
+        changed = False
+        for r in rungs + ([p['s3_resc']] if p.get('s3_resc') else []):
+            if r.get('done') or not r.get('cid'):
+                continue
+            try:
+                o = await self.client.call('GET', '/fapi/v1/order', dict(symbol=p['symbol'], origClientOrderId=r['cid']))
+            except LiveError as exc:
+                if exc.code == -2013:
+                    r['cid'] = None
+                    continue
+                raise
+            st = o.get('status')
+            if st == 'FILLED':
+                r['done'] = True
+                changed = True
+                self.store.event('REAL_S3_TAKE', dict(symbol=p['symbol'], price=r['price'], qty=o.get('executedQty'),
+                                                      rescue=r is p.get('s3_resc')))
+            elif st in ('CANCELED', 'EXPIRED', 'REJECTED', 'EXPIRED_IN_MATCH'):
+                r['cid'] = None
+        if abs(amount) < float(p['qty']):
+            p['qty'] = quantize(abs(amount), p['step'])
+            p.pop('exchange_stop', None)           # protect() places the stop again for the smaller size
+        k = sum(1 for r in rungs if r['done'])
+        if p.get('s3_resc', {}).get('done') and not L['resc']:
+            # ½ closed at break-even: the rest spread over the same levels (sim_ladder: w = (1 - done) / nlv)
+            L['resc'] = True
+            L['done'] += 0.5
+            L['w'] = (1.0 - L['done']) / L['nlv']
+            for r in rungs:
+                if r.get('cid') and not r['done']:
+                    await self.cancel_order(p['symbol'], r['cid'])
+                    r['cid'] = None
+        if k != L['k']:
+            L['k'] = k
+            d = 1 if p['side'] == 'LONG' else -1
+            stop = p['stop']
+            if L['be'] == 1 and k >= 1:
+                stop = max(stop, L['bep']) if d == 1 else min(stop, L['bep'])
+            if L['pull'] == 1 and k >= 2:
+                pv = L['lv'][k - 2]
+                stop = max(stop, pv) if d == 1 else min(stop, pv)
+            if stop != p['stop']:
+                p['stop'], p['be_on'] = stop, True
+                p.pop('exchange_stop', None)
+                self.store.event('REAL_LADDER', dict(symbol=p['symbol'], stop=stop, rung=k, s3=True))
+        # plan 2: a trade >= 3 zones against before any level closes ½ at the entry + 0.10 % when the price comes back
+        if L['rescue'] == 1 and not L['resc'] and not p.get('s3_resc') and k == 0:
+            d = 1 if p['side'] == 'LONG' else -1
+            adv = (L['e'] - p['worst']) if d == 1 else (p['worst'] - L['e'])
+            if adv >= L['R3']:
+                q = Decimal(quantize(float(p['s3_qty0']) * 0.5, p['step']))
+                if 0 < q < Decimal(p['qty']):
+                    cid = await self.s3_order(p, L['bep'], q, 'r')
+                    p['s3_resc'] = dict(price=L['bep'], cid=cid, qty=format(q, 'f'), done=False)
+                    self.store.event('REAL_S3_RESCUE', dict(symbol=p['symbol'], price=L['bep'], qty=format(q, 'f')))
+        self.save()
+        await self.s3_orders(p)
+
     async def reconcile(self):
         """Balance, open positions, fills of closed trades, missing stops. Every ~20 s and before entries."""
         if not self.client:
@@ -1159,6 +1302,12 @@ class Real:
                 p['qty'] = quantize(abs(amount), p['step'])
                 await self.close_position(sym, p.get('close_reason') or 'AI_EXIT')
                 continue
+            if s3(p) and not p.get('closing'):
+                # owner 22.11 «Стакан v3»: a smaller position = takes of the ladder filled (not a change by hand)
+                try:
+                    await self.s3_sync(p, amount)
+                except LiveError as exc:
+                    self.store.event('REAL_TAKE_FAILURE', dict(symbol=sym, error=str(exc)[:200], s3=True))
             expected = float(p['qty']) * (1 if p['side'] == 'LONG' else -1)
             if any(it.get('symbol') == sym for it in self.state['intents'].values()):
                 # owner 5.11 «Лесенка Шпилек»: a rung of this coin is still waiting; one that filled just now is booked by
@@ -1402,6 +1551,9 @@ class Real:
             await self.cancel_order(p['symbol'], p['take_order'])
         if p.get('trail_algo'):                   # owner 21.11 «Канал»: the trailing take of a closed trade goes too
             await self.cancel_algo(p['trail_algo'])
+        for r in (p.get('s3_rungs') or []) + [p.get('s3_resc')]:     # owner 22.11 «Стакан v3»: its takes left on the coin
+            if r and r.get('cid') and not r.get('done'):
+                await self.cancel_order(p['symbol'], r['cid'])
         rates = {}
         for r in fills:
             a = r.get('commissionAsset')

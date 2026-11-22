@@ -45,7 +45,9 @@ CONSERVED = frozenset({
 # (v35 / p72 removed)
 # Owner 21.11 15:14 PC: 'kanal' («Канал: модель 20 %») may reach real too — the limit, the trailing take on Binance, no stop of
 # the strategy (only the emergency stop before the liquidation); only when ticked and armed by the owner
-REAL_ACTIVE: frozenset = frozenset({'treug', 'kanal'})
+# Owner 22.11 17:43 PC: 'stakan3' («Стакан v3: 104 монеты») may reach real — the limit, the ladder of limit takes, BE and
+# pull-up, ½ at BE; no stop of the strategy (only the emergency stop before the liquidation); only when ticked and armed
+REAL_ACTIVE: frozenset = frozenset({'treug', 'kanal', 'stakan3'})
 # Owner 19.11: the panel's statistics (paper and real) count from here: 2026-11-19 00:00 PC (older trades stay in the bases)
 CLEAN_SINCE = 1795039200.0
 
@@ -54,7 +56,7 @@ class Account(BaseModel):
     name: str
     margin: float = Field(gt=0)          # USDT per trade
     leverage: float = Field(ge=1, le=50)
-    max_positions: int = Field(10, ge=1, le=10)
+    max_positions: int = Field(10, ge=1, le=50)
 
 
 class Settings(BaseModel):
@@ -796,6 +798,24 @@ class Settings(BaseModel):
     def kanal_account(self) -> Account:
         """Owner 21.11: paper KN = 10 trades x 100 USDT x 10x."""
         return Account(name='KN', margin=100.0, leverage=10, max_positions=10)
+
+    # Owner 22.11.2026 17:43 PC (thread «Обучить XGBoost на паттернах 2026 (v3)»): «Стакан v3» (stakan3.py). The model runs
+    # on the owner's PC (stakan3_live.py, the research code with xgboost on the GPU) and writes the signals every 15 minutes;
+    # the bot starts it when it is not running. Paper S3: stakan3_positions x 100 USDT x 10x. Real: the same limit and
+    # ladder of takes, no stop of the strategy, 24 h; only when ticked and armed by the owner.
+    stakan3: bool = True
+    stakan3_in_auto: bool = False                      # real takes it only when ticked (and armed)
+    stakan3_positions: int = Field(30, ge=1, le=50)
+    stakan3_python: str = r'E:\VivaBook\venv_ii\Scripts\python.exe'
+    stakan3_script: str = r'E:\VivaBook\research\idealnye_2026\kod\stakan3_live.py'
+    stakan3_autostart: bool = True                     # the bot starts the PC service when its signals are stale
+
+    def stakan3_on(self) -> bool:
+        return self.stakan3 and self.scalp() and self.live('stakan3')
+
+    def stakan3_account(self) -> Account:
+        """Owner 22.11: paper S3 = stakan3_positions trades x 100 USDT x 10x."""
+        return Account(name='S3', margin=100.0, leverage=10, max_positions=self.stakan3_positions)
 
     # Owner 8.11 22:50 PC «Лесенка по стакану» (stakan.py): a rule on the per-second deep book alone (the rows of the deep
     # book recorder over localhost UDP, port stakan_port), no chart levels. Bands of 0.1 % of the price; a dense band =
