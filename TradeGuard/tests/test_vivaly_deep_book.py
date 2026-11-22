@@ -173,3 +173,17 @@ def test_non_latin_symbols_are_never_dynamic(tmp_path):
     m2 = db.Movers(fixed=[], n=3)
     m2.load(p, t0 + 60)
     assert m2.slots == ['AUSDT']
+
+
+def test_rest_guard_holds_snapshots_after_429_418_and_high_weight():
+    """22.11 18:45–19:02 PC: 429 then 418 (IP ban); the recorder asked again every 10 s. Now it waits Retry-After."""
+    g = db.RestGuard()
+    now = 1_800_000_000.0
+    assert g.wait_s(now) == 0
+    assert g.refused(429, {'Retry-After': '30'}, now) == 60          # at least 60 s
+    assert g.wait_s(now + 1) == 59
+    assert g.refused(418, {'Retry-After': '120'}, now + 61) == 240    # repeated: doubled
+    assert g.bans == 1 and g.wait_s(now + 300) > 0
+    g.ok({'X-MBX-USED-WEIGHT-1M': '2000'}, now + 400)
+    assert g.strikes == 0 and g.wait_s(now + 401) > 0                 # the IP's weight this minute is high
+    assert g.wait_s(now + 400 + 61) == 0                              # next minute: counter starts again

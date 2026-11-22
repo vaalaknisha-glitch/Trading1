@@ -42,6 +42,7 @@ import socket
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -495,10 +496,57 @@ class Writer:
         return n
 
 
-def fetch_snapshot(symbol):
+WEIGHT_SOFT = 1500       # 22.11: no snapshot while Binance counts more than this weight this minute for the IP (bot + all)
+
+
+class RestGuard:
+    """22.11 (thread «Проверить запись стакана в боте»): 18:45–19:02 PC Binance answered 429, then 418 (IP ban, the bot's REST
+    too) after a burst of other programs; this recorder kept asking every 10 s (56 refused snapshots), and a client that
+    does not back off gets a longer ban. Now: after a 429/418 no snapshot for its Retry-After (at least 60 s, doubled while
+    it repeats), and none while X-MBX-USED-WEIGHT-1M of the last answer is above WEIGHT_SOFT in the same minute — the same
+    rules as book_depth.py / liq_lsr.py."""
+    def __init__(self):
+        self.used, self.used_at, self.hold_until, self.strikes, self.bans = 0, 0.0, 0.0, 0, 0
+
+    def wait_s(self, now):
+        if now < self.hold_until:
+            return self.hold_until - now
+        if self.used > WEIGHT_SOFT and int(now // 60) == int(self.used_at // 60):
+            return 60 - now % 60 + 1
+        return 0.0
+
+    def ok(self, headers, now):
+        self.strikes = 0
+        try:
+            self.used = int(headers.get('X-MBX-USED-WEIGHT-1M') or headers.get('x-mbx-used-weight-1m') or 0)
+            self.used_at = now
+        except (TypeError, ValueError, AttributeError):
+            pass
+
+    def refused(self, code, headers, now):
+        """A 429/418 answer: hold the snapshots; returns the seconds held."""
+        try:
+            wait = float((headers or {}).get('Retry-After') or 60)
+        except (TypeError, ValueError, AttributeError):
+            wait = 60.0
+        self.strikes += 1
+        self.bans += code == 418
+        hold = min(3600.0, max(60.0, wait) * 2 ** (self.strikes - 1))
+        self.hold_until = now + hold
+        return hold
+
+
+def fetch_snapshot(symbol, guard=None):
     req = urllib.request.Request(REST.format(urllib.parse.quote(symbol)), headers={'User-Agent': 'vivaly-deep-book'})
-    with urllib.request.urlopen(req, timeout=20) as r:
-        return json.loads(r.read().decode())
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            if guard is not None:
+                guard.ok(r.headers, time.time())
+            return json.loads(r.read().decode())
+    except urllib.error.HTTPError as exc:
+        if guard is not None and exc.code in (418, 429):
+            guard.refused(exc.code, exc.headers, time.time())
+        raise
 
 
 def listed_perps():
@@ -571,6 +619,7 @@ class Recorder:
         self.started, self.paused, self.pause_reason = time.time(), None, None
         self.day = day_of(time.time())
         self.snapshots = 0
+        self.rest = RestGuard()                     # 22.11: Retry-After after 429/418, Binance's weight count
         self.listed = None
         # owner 8.11 22:50 PC «Лесенка по стакану»: every row also goes to the bot over localhost UDP (stakan.py), the
         # port from the bot's settings file (data/vivaly/settings.json: stakan_port), 8806 without it; nobody listening is fine
@@ -753,16 +802,21 @@ class Recorder:
                 need.pop(0)
             if not need:
                 continue
+            wait = self.rest.wait_s(time.time())
+            if wait > 0:                           # 22.11: Binance refused or the IP's weight is high: hold
+                await asyncio.sleep(min(wait, 30))
+                continue
             sym = need.pop(0)
             b = self.sampler.book(sym)
             if not b.buffer:                       # wait for the first buffered event, then snapshot
                 need.append(sym)
                 continue
             try:
-                snap = await asyncio.to_thread(fetch_snapshot, sym)
+                snap = await asyncio.to_thread(fetch_snapshot, sym, self.rest)
             except Exception as exc:
                 self.errors['rest'] = f'{sym} {type(exc).__name__}: {str(exc)[:160]}'
-                self.log(f'snapshot {sym}: {self.errors["rest"]}')
+                held = self.rest.hold_until - time.time()
+                self.log(f'snapshot {sym}: {self.errors["rest"]}' + (f'; snapshots held {held:.0f} s' if held > 0 else ''))
                 need.append(sym)
                 await asyncio.sleep(10)
                 continue
@@ -863,7 +917,8 @@ class Recorder:
                           paused_reason=self.pause_reason, day=self.day,
                           data_dir=str(self.data) if self.data else None, disk_free_gb=free_gb(self.root),
                           udp=dict(port=self.port, sent=self.sent),      # 8.11: rows sent to the bot (stakan.py)
-                          late_s=self.late, writer=dict(pending=self.writer.pending, slow=self.writer.slow,
+                          late_s=self.late, rest=dict(used_1m=self.rest.used, held_s=max(0, round(self.rest.hold_until - now)),
+                                                      bans=self.rest.bans), writer=dict(pending=self.writer.pending, slow=self.writer.slow,
                                                         error=self.writer.error),          # 22.11
                           model=dict(coins=len(model := model_coins(self.root)),
                                      missing=[x for x in model if x not in self.fixed]))
