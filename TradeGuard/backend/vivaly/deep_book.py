@@ -36,6 +36,7 @@ Nothing in the trading bot reads these files.
 import asyncio
 import json
 import os
+import queue
 import shutil
 import socket
 import sys
@@ -57,7 +58,8 @@ FIXED = ['BTCUSDT', 'ETHUSDT', 'XRPUSDT', 'ADAUSDT', 'LTCUSDT', 'TRXUSDT', 'XLMU
          'TIAUSDT', 'ONDOUSDT', 'ARBUSDT', 'INJUSDT', 'BCHUSDT', 'TRUMPUSDT', 'DOTUSDT', 'XMRUSDT', 'FETUSDT',
          'PENGUUSDT', 'APTUSDT', 'OPUSDT']
 N_DYNAMIC = 13
-FIXED_MAX = 117          # 10.11: FIXED + the bot's list (100), the connections for it are opened at the start (spare ones idle)
+FIXED_MAX = 156          # 10.11: FIXED + the bot's list (100), the connections for it are opened at the start (spare ones idle);
+                         # 22.11: + the coins of the «Стакан v3» model (104, model_coins): 12 connections of 13 per kind
 UNIVERSE_EVERY_S = 600   # how often the bot's list is read again
 DYNAMIC_EVERY_S = 600
 DYNAMIC_HOLD_S = 2 * 3600
@@ -94,6 +96,22 @@ FLUSH_EVERY_S = 10
 STATUS_EVERY_S = 10
 DISK_MIN_GB = 20
 STALL_EXIT_S = 600
+
+
+LATE_LOG_S = 2.0         # 22.11: the per-second loop woke this late (seconds skipped): written to the log
+
+
+def model_coins(root=None):
+    """Owner 22.11.2026 (thread «Проверить запись стакана в боте»): the coins of the «Стакан v3» model must all be recorded,
+    its service (stakan3_live.py on the PC) reads this recorder's files and lists its coins (`syms`) in every signals file
+    `<recordings dir>/stakan3/signals.json`. Until 22.11 the recorder took only FIXED + the bot's list: 20–22 of the 104
+    model coins were recorded only while a dynamic slot held them (21.11: STX 0.6 %, POL 0.7 % of the day), the model saw
+    82 coins. [] when there is no such file."""
+    try:
+        p = (root or data_root() or HOME) / 'stakan3' / 'signals.json'
+        return [s for s in json.loads(p.read_text(encoding='utf8')).get('syms') or [] if isinstance(s, str)]
+    except (OSError, ValueError, AttributeError, TypeError):
+        return []
 
 
 def read(path):
@@ -390,18 +408,80 @@ def compress_day(day, out=None, log=None):
 
 
 class Writer:
+    """Rows to the day files. 22.11: `flush()` (synchronous, the shutdown and the tests) or, while recording, `hand_over()`:
+    the buffer goes to a writer thread, so a slow drive (E is a USB SSD; research reads it at full speed) never holds up
+    the per-second loop and the websockets (on 20–22.11 the loop lost whole seconds and connections their keepalive)."""
     def __init__(self, out, log=None):
         self.out, self.buffer, self.last_flush, self.written = out, {}, time.time(), 0
         self.log, self.checked = log, set()
+        self.queue, self.thread, self.error, self.done_at, self.slow, self.pending = queue.Queue(), None, None, None, 0, 0
+        self.lock = threading.Lock()
 
     def add(self, symbol, row):
         self.buffer.setdefault((symbol, day_of(row['t'])), []).append(row)
 
+    def hand_over(self, force=False):
+        """The buffer to the writer thread (started on first use); True when something was handed over."""
+        if not force and time.time() - self.last_flush < FLUSH_EVERY_S:
+            return False
+        self.last_flush = time.time()
+        if not self.buffer:
+            return False
+        buf, self.buffer = self.buffer, {}
+        if self.thread is None or not self.thread.is_alive():
+            self.thread = threading.Thread(target=self._work, name='deep-book-writer', daemon=True)
+            self.thread.start()
+        if self.queue.qsize() > 60:                # ~10 min the drive could not keep up: the oldest part is dropped
+            try:
+                self.queue.get_nowait()
+                with self.lock:
+                    self.pending -= 1
+            except queue.Empty:
+                pass
+            if self.log:
+                self.log('writer: the drive does not keep up, 10 s of rows dropped')
+        with self.lock:
+            self.pending += 1
+        self.queue.put(buf)
+        return True
+
+    def _work(self):
+        while True:
+            buf = self.queue.get()
+            t0 = time.time()
+            try:
+                self.write(buf)
+                self.error, self.done_at = None, time.time()
+            except OSError as exc:                 # the drive went away in the middle of a write: these rows are lost
+                self.error = f'{type(exc).__name__}: {str(exc)[:160]}'
+                if self.log:
+                    self.log(f'write: {self.error}')
+            with self.lock:
+                self.pending -= 1
+            if time.time() - t0 > 5:
+                self.slow += 1
+                if self.log:
+                    self.log(f'writer: a 10 s part took {time.time() - t0:.1f} s (slow drive)')
+
+    def wait(self, timeout=30):
+        """Until the writer thread has written everything handed over (shutdown, day change)."""
+        end = time.time() + timeout
+        while self.pending > 0:
+            if time.time() > end:
+                return False
+            time.sleep(0.05)
+        return True
+
     def flush(self, force=False):
         if not force and time.time() - self.last_flush < FLUSH_EVERY_S:
             return 0
+        buf, self.buffer = self.buffer, {}
+        self.last_flush = time.time()
+        return self.write(buf)
+
+    def write(self, buf):
         n = 0
-        for (symbol, day), rows in list(self.buffer.items()):
+        for (symbol, day), rows in list(buf.items()):
             path = self.out / symbol / f'{day}.f32'
             path.parent.mkdir(parents=True, exist_ok=True)
             if path not in self.checked:
@@ -410,8 +490,7 @@ class Writer:
             with path.open('ab') as f:
                 f.write(np.array(rows, DTYPE).tobytes())
             n += len(rows)
-            del self.buffer[(symbol, day)]
-        self.last_flush = time.time()
+            del buf[(symbol, day)]
         self.written += n
         return n
 
@@ -434,11 +513,12 @@ def listed_perps():
         return None
 
 
-def fixed_coins(listed=None, bot=None, limit=FIXED_MAX):
-    """The fixed coins: FIXED first, then the bot's list (`universe.json`; `bot` when given) in its order, without repeats,
-    only Latin names Binance trades now (`listed`; None: every name), at most `limit`."""
+def fixed_coins(listed=None, bot=None, limit=FIXED_MAX, model=None):
+    """The fixed coins: FIXED first, then the «Стакан v3» model's coins (`model_coins()`; `model` when given), then the bot's
+    list (`universe.json`; `bot` when given) in its order, without repeats, only Latin names Binance trades now (`listed`;
+    None: every name), at most `limit` (so the cap never cuts a model coin before a bot coin)."""
     out = []
-    for s in list(FIXED) + list(universe() if bot is None else bot):
+    for s in list(FIXED) + list(model_coins() if model is None else model) + list(universe() if bot is None else bot):
         if s in out or not isinstance(s, str) or not s.isascii() or (listed is not None and s not in listed):
             continue
         out.append(s)
@@ -456,6 +536,26 @@ def bot_port(default=8806):
         return default
 
 
+def slot_layout(old, new, size=FIXED_MAX):
+    """22.11: every fixed coin keeps its place (its connection) while it stays in the list. Until 22.11 the groups were
+    cut from the list in its order, so one coin coming or going in the middle shifted every later coin to another
+    connection: all those connections reconnected and all their books were synced again (13 coins a connection, one
+    snapshot each 1.5 s). Now a gone coin frees its place and a new one takes the first free place. `old` / the result:
+    a list of `size` places, a symbol or None."""
+    keep = set(new)
+    out = [s if s in keep else None for s in (list(old) + [None] * size)[:size]]
+    have = set(s for s in out if s)
+    free = (i for i, s in enumerate(out) if s is None)
+    for s in new:
+        if s not in have:
+            i = next(free, None)
+            if i is None:
+                break
+            out[i] = s
+            have.add(s)
+    return out
+
+
 class Recorder:
     def __init__(self):
         OUT.mkdir(parents=True, exist_ok=True)
@@ -463,7 +563,8 @@ class Recorder:
         self.root = data_root()                     # read once: a new place needs a restart (the watchdog does it)
         self.data = data_dir(self.root) if self.root is not None else None
         self.sampler, self.writer = Sampler(), Writer(self.data or OUT / DATA_NAME, log=self.log)
-        self.fixed, self.movers = [], Movers()
+        self.fixed, self.layout, self.movers = [], [], Movers()
+        self.late = 0                               # 22.11: seconds the per-second loop skipped (woke too late)
         self.movers.load(OUT / 'dynamic.json', time.time())
         self.last_t, self.progress_at = 0.0, time.time()
         self.ws_state, self.errors, self.changed = {}, {}, {}
@@ -496,10 +597,18 @@ class Recorder:
         the bot's list grows into it), then one for the dynamic slots."""
         return -(-FIXED_MAX // STREAMS_PER_CONNECTION) + 1
 
+    def set_fixed(self, coins):
+        """The fixed coins and their places (slot_layout): a coin keeps its connection while it stays."""
+        self.layout = slot_layout(getattr(self, 'layout', None) or [], coins)
+        self.fixed = [s for s in self.layout if s]
+
     def group(self, part):
         fixed_parts = self.parts() - 1
         if part < fixed_parts:
-            return self.fixed[part * STREAMS_PER_CONNECTION:(part + 1) * STREAMS_PER_CONNECTION]
+            layout = getattr(self, 'layout', None)
+            if not layout or [s for s in layout if s] != list(self.fixed):   # set directly (tests): places in list order
+                layout = list(self.fixed)
+            return [s for s in layout[part * STREAMS_PER_CONNECTION:(part + 1) * STREAMS_PER_CONNECTION] if s]
         return [s for s in self.movers.slots if s not in self.fixed][:STREAMS_PER_CONNECTION]
 
     def streams(self, kind, part):
@@ -575,11 +684,11 @@ class Recorder:
     def refresh_fixed(self):
         """10.11: the bot's list again; only the connections whose group changed reconnect, gone coins' books are dropped."""
         new = fixed_coins(self.listed)
-        if new == self.fixed:
+        if set(new) == set(self.fixed):
             return False
         old_groups = [self.group(p) for p in range(self.parts() - 1)]
         gone = [s for s in self.fixed if s not in new]
-        self.fixed = new
+        self.set_fixed(new)
         self.movers.fixed = set(new)
         self.movers.held = {s: t for s, t in self.movers.held.items() if s not in self.movers.fixed}
         for s in gone:
@@ -593,7 +702,9 @@ class Recorder:
                     ev = self.changed.get(f'{kind}{p}')
                     if ev:
                         ev.set()
-        self.log(f'fixed coins: {len(new)} (bot list read again); out: {", ".join(gone) or "-"}')
+        added = [s for s in self.fixed if s not in sum(old_groups, [])]
+        self.log(f'fixed coins: {len(self.fixed)} (model + bot list read again); in: {", ".join(added) or "-"}; '
+                 f'out: {", ".join(gone) or "-"}')
         return True
 
     async def dynamic_loop(self):
@@ -666,6 +777,11 @@ class Recorder:
             t = float(int(time.time()))
             if t <= self.last_t:
                 continue
+            if self.last_t and t - self.last_t > 1:       # 22.11: the loop woke too late, these seconds have no row
+                skipped = int(t - self.last_t - 1)
+                self.late += skipped
+                if skipped >= LATE_LOG_S:
+                    self.log(f'loop late: {skipped} s without rows (CPU or a blocked loop)')
             self.last_t = t
             if self.disk_low():
                 self.sampler.flow.clear()
@@ -676,14 +792,11 @@ class Recorder:
                 if r is not None:
                     self.writer.add(s, r)
                     self.publish(s, r)
-            try:
-                if self.writer.flush():
-                    self.progress_at = time.time()
-            except OSError as exc:                 # the drive went away in the middle of a write: pause, keep running
-                self.writer.buffer.clear()
-                self.errors['write'] = f'{type(exc).__name__}: {str(exc)[:160]}'
-                self.log(f'write: {self.errors["write"]}')
-                continue
+            self.writer.hand_over()                # 22.11: written by the writer thread, the loop never waits for the drive
+            if self.writer.done_at and self.writer.done_at > self.progress_at:
+                self.progress_at = self.writer.done_at
+            if self.writer.error:
+                self.errors['write'] = self.writer.error
             n += 1
             if n % 60 == 0:
                 for b in self.sampler.books.values():
@@ -692,12 +805,12 @@ class Recorder:
             day = day_of(t)
             if day != self.day:
                 old, self.day = self.day, day
-                try:
-                    self.writer.flush(force=True)
-                except OSError:
-                    self.writer.buffer.clear()
-                threading.Thread(target=lambda: self.log(f'compressed {old}: {compress_day(old, self.writer.out, self.log)} files'),
-                                 daemon=True).start()
+                self.writer.hand_over(force=True)
+
+                def compress(old=old):
+                    self.writer.wait(300)          # yesterday's last rows are on the drive first
+                    self.log(f'compressed {old}: {compress_day(old, self.writer.out, self.log)} files')
+                threading.Thread(target=compress, daemon=True).start()
 
     def publish(self, symbol, row):
         """The row to the bot (stakan.py) over UDP; a bot that is not running just drops it."""
@@ -749,7 +862,11 @@ class Recorder:
                           ws=dict(self.ws_state), errors=dict(self.errors), paused=self.paused,
                           paused_reason=self.pause_reason, day=self.day,
                           data_dir=str(self.data) if self.data else None, disk_free_gb=free_gb(self.root),
-                          udp=dict(port=self.port, sent=self.sent))      # 8.11: rows sent to the bot (stakan.py)
+                          udp=dict(port=self.port, sent=self.sent),      # 8.11: rows sent to the bot (stakan.py)
+                          late_s=self.late, writer=dict(pending=self.writer.pending, slow=self.writer.slow,
+                                                        error=self.writer.error),          # 22.11
+                          model=dict(coins=len(model := model_coins(self.root)),
+                                     missing=[x for x in model if x not in self.fixed]))
             tmp = OUT / 'status.tmp'
             try:
                 tmp.write_text(json.dumps(status), encoding='utf8')
@@ -759,8 +876,14 @@ class Recorder:
 
     async def run(self):
         self.listed = await asyncio.to_thread(listed_perps)
-        self.fixed = fixed_coins(self.listed)
+        self.set_fixed(fixed_coins(self.listed))
         self.movers.fixed = set(self.fixed)
+        self.movers.held = {s: t for s, t in self.movers.held.items() if s not in self.movers.fixed}
+        self.movers.slots = [s for s in self.movers.slots if s not in self.movers.fixed]
+        model = model_coins(self.root)
+        missing = [s for s in model if s not in self.fixed]
+        self.log(f'model «Стакан v3»: {len(model)} coins, {len(model) - len(missing)} fixed'
+                 + (f', not recorded (not listed / no room): {", ".join(missing)}' if missing else ''))
         self.movers.allowed = self.listed
         if self.listed:
             self.movers.slots = [s for s in self.movers.slots if s in self.listed]
@@ -768,7 +891,7 @@ class Recorder:
         if skipped:
             self.log(f'not listed on Binance futures, skipped: {", ".join(skipped)}')
         tasks = [self.stream(kind, part) for kind in ('depth', 'trades') for part in range(self.parts())]
-        self.log(f'start: {len(self.fixed)} fixed (FIXED + the bot list) + {N_DYNAMIC} dynamic coins, {len(tasks) + 1} connections, '
+        self.log(f'start: {len(self.fixed)} fixed (FIXED + model + the bot list) + {N_DYNAMIC} dynamic coins, {len(tasks) + 1} connections, '
                  f'files in {self.data}')
         today = self.day
         if not storage_problem(self.root, DISK_MIN_GB):
@@ -782,11 +905,14 @@ class Recorder:
 
 
 def main():
+    from .procs import recorder_priority
+    recorder_priority()          # 22.11: above normal, not the scheduled task's below normal
     with Lock(OUT / 'recorder.lock'):
         rec = Recorder()
         try:
             asyncio.run(rec.run())
         finally:
+            rec.writer.wait(30)
             rec.writer.flush(force=True)
 
 
