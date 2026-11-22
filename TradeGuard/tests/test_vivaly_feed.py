@@ -162,3 +162,19 @@ def test_round_without_candles_is_not_silent(tmp_path, monkeypatch):
     assert e.last_round['t'] == boundary and 'пропущен' in e.last_round['note'] and e.last_round['late_candles'] == 1
     row = json.loads((tmp_path / 'rounds.log').read_text(encoding='utf8'))
     assert row['skipped'] and row['coins'] == 0 and row['late_candles'] == 1
+
+
+def test_feed_waits_for_next_minute_when_the_ip_weight_is_high_22_11():
+    """Owner 22.11 19:01 PC: Binance -1003 refused real's key while the bot, the recorders and the «Стакан v3» service
+    together pushed the IP towards 2400. The feed reads Binance's IP-wide counter and holds its calls to the next minute."""
+    import time as _t
+    from backend.vivaly import feed as feed_mod
+    f = feed_mod.Feed.__new__(feed_mod.Feed)
+    f.note_ip_weight({'x-mbx-used-weight-1m': '900'})
+    assert getattr(f, 'ip_hold_until', 0.0) == 0.0
+    f.note_ip_weight({'x-mbx-used-weight-1m': str(feed_mod.IP_WEIGHT_SOFT + 1)})
+    now = _t.time()
+    assert now < f.ip_hold_until <= now - now % 60 + 61.5
+    f.ip_hold_until = 0.0
+    f.note_ip_weight({})                       # no header: nothing changes
+    assert f.ip_hold_until == 0.0

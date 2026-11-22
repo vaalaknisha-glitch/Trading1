@@ -685,6 +685,39 @@ def test_saved_key_is_connected_again_when_the_internet_comes_back(setup, monkey
     run(go())
 
 
+def test_ip_rate_limit_retries_the_saved_key_soon_not_in_10_min_22_11(setup, monkeypatch, tmp_path):
+    """Owner 22.11 19:01 PC: Binance -1003 (the PC's IP over its weight) refused the saved key and real waited 10 min with
+    «Запустить» grey long after the limit was over. A rate limit is retried after 1 min (or Binance's Retry-After)."""
+    _, fake = setup
+    monkeypatch.setattr(real_mod.keystore, 'saved', lambda: True)
+    monkeypatch.setattr(real_mod.keystore, 'load', lambda: ('k', 's'))
+    limited = {'on': True, 'ra': None}
+    call = fake.call
+
+    async def maybe(method, path, params=None, signed=True):
+        if limited['on']:
+            raise LiveError(-1003, status=429, retry_after=limited['ra'])
+        return await call(method, path, params, signed)
+    fake.call = maybe
+
+    async def go():
+        r = real_mod.Real(Settings(), path=tmp_path / 'real1.sqlite')
+        r.RETRY_LIMIT_S = 0                         # the test does not wait the real minute
+        await _loop_for(r, 0.05)
+        assert r.client is None and 'временно ограничил' in r.note and 'через 1 мин' in r.note
+        limited['on'] = False                       # the limit is over: the next try connects by itself
+        await _loop_for(r, 0.1)
+        assert r.client is not None
+        assert LiveError(-1003).rate_limited and LiveError(418, status=418).rate_limited
+        assert not LiveError(-2015).rate_limited and not LiveError('NETWORK').rate_limited
+        limited['on'], limited['ra'] = True, '300'  # a ban with Retry-After 300 s: wait it out, do not hammer Binance
+        r2 = real_mod.Real(Settings(), path=tmp_path / 'real2.sqlite')
+        await _loop_for(r2, 0.05)
+        assert r2.client is None and 'через 5 мин' in r2.note
+        await r.disconnect()
+    run(go())
+
+
 def half_exits(fake, times):
     """Exit market orders fill only half of the asked quantity (`times` of them)."""
     real_call, left = fake.call, [times]

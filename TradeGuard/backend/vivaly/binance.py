@@ -14,9 +14,14 @@ import httpx
 UNKNOWN_CODES=(-1000,-1001,-1006,-1007)
 
 class LiveError(Exception):
-    def __init__(self,code='NETWORK',detail='',status=None):
+    def __init__(self,code='NETWORK',detail='',status=None,retry_after=None):
         self.code=code;self.detail=detail
         self.unknown=code=='NETWORK' or code in UNKNOWN_CODES or (status or 0)>=500
+        # Owner 22.11 19:01 PC: -1003 / HTTP 429 / 418 = Binance limits the PC's IP for a while (too many requests from all
+        # programs on the PC together). Temporary: the saved key is tried again soon, after Binance's Retry-After.
+        self.rate_limited=code in (-1003,429,418) or status in (429,418)
+        try:self.retry_after=max(0.0,float(retry_after)) if retry_after not in (None,'') else None
+        except (TypeError,ValueError):self.retry_after=None
         # Never include signed URL, query, request or raw exchange message: detail is only error type + method + path.
         super().__init__(f'Binance: {code}'+(f' ({detail})' if detail else ''))
 
@@ -61,7 +66,7 @@ class Client:
             # request before acting on it, so one retry with a fresh clock offset is safe for orders too.
             if code==-1021 and signed and not retried:
                 await self.clock();params.pop('signature',None);return await self.call(method,path,params,signed,retried=True)
-            raise LiveError(code,status=r.status_code)
+            raise LiveError(code,status=r.status_code,retry_after=r.headers.get('Retry-After'))
         return body
     async def clock(self):
         # Keep the offset from the fastest of up to three round trips: a slow one skews the midpoint.
