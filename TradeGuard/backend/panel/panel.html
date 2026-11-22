@@ -251,7 +251,9 @@ dl.dd dt{color:var(--muted);font-size:13px;padding-right:0}dl.dd dd{font-size:14
                   <button data-v="stakan3" role="option"><b>«Стакан v3: 104 монеты»</b><small>модель XGBoost по посекундному стакану, потоку и ликвидациям (сервис на ПК) · лимитка у уровня, лесенка тейков лимитками, БУ и перетяжка · реал: стопа стратегии нет, 24 ч · бумага S3</small></button>
                   <div class="sdd-empty" id="rcStratEmpty">Стратегий пока нет. Новые появятся в этом списке, когда будут готовы.</div>
                 </div></div></div>
-            <select id="rcStrat" hidden><option value="auto">Авто</option><option value="some">Несколько</option></select>
+            <select id="rcStrat" hidden><option value="auto">Авто</option><option value="some">Несколько</option><option value="treug">treug</option><option value="kanal">kanal</option><option value="stakan3">stakan3</option></select>
+            <!-- owner 22.11 18:46 PC: every button of #rcStratMenu needs its <option> here: one tick = that strategy (rPickSet sets the select
+                 to it); without the option the value was empty, «Сохранить» sent 'scalp' (conserved → «Авто») and real followed nothing -->
             <div class="fn" id="rcStratNote"></div></div>
           <div class="fld wide3" id="rcVarFld" style="display:none"><span>Вход (какие сигналы «Контр-пробоя» берёт реал)</span><div class="seg" data-for="rcVar"><button data-v="base">Стандартный — все сигналы (как бумага K)</button><button data-v="spike">С фильтром «рывок» (как бумага K2)</button></div>
             <select id="rcVar" hidden><option value="base">стандартный</option><option value="spike">с фильтром</option></select>
@@ -896,7 +898,7 @@ $('#rcPos').addEventListener('click',e=>{const b=e.target.closest('[data-close]'
 
 Сейчас ${(p.unrealized>0?'+':'')+num(p.unrealized)} USDT. Остальные сделки и новые входы продолжат работать.`))rPost('/close_one',{symbol:p.symbol},`${coin(p.symbol)}: закрываю по рынку.`);});
 $('#rcClose').onclick=()=>{if(confirm('Закрыть ВСЕ сделки бота по рынку и остановить новые входы?'))rPost('/close_all',{},'Сделки закрыты, новые входы остановлены.');};
-const rVals=()=>({margin_usdt:+$('#rcMargin').value,leverage:Math.round(+$('#rcLev').value),active_bots:Math.round(+$('#rcBots').value),margin_mode:$('#rcMode').value,stop_after_stop:$('#rcAfter').value==='1',entry_variant:$('#rcVar').value||'base',strategy:$('#rcStrat').value||'scalp',strategies:$('#rcStrat').value==='some'?rPick:[]});
+const rVals=()=>({margin_usdt:+$('#rcMargin').value,leverage:Math.round(+$('#rcLev').value),active_bots:Math.round(+$('#rcBots').value),margin_mode:$('#rcMode').value,stop_after_stop:$('#rcAfter').value==='1',entry_variant:$('#rcVar').value||'base',strategy:$('#rcStrat').value||'auto',strategies:$('#rcStrat').value==='some'?rPick:[]});
 const rValsOk=v=>v.margin_usdt>0&&v.leverage>=1&&v.leverage<=125&&v.active_bots>=1&&v.active_bots<=10;
 $('#rcSave').onclick=()=>{const v=rVals();
   if(!rValsOk(v))return rMsg('Проверьте значения: маржа больше 0, плечо 1–125, сделок 1–10.','bad');

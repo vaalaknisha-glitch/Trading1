@@ -78,3 +78,18 @@ def test_engine_real_rules_empty():
     assert engine.real_rules(eng) == []
     assert engine.real_strategy(eng) in ('auto', 'none')
     assert not any(engine.real_follows(eng, k) for k in OLD)
+
+
+def test_every_real_strategy_button_has_its_option_owner_22_11():
+    """Owner 22.11 18:46 PC: one tick + «Сохранить» saved «Авто» (real followed nothing): the hidden select #rcStrat had no
+    option for the ticked strategy, its value became empty and the panel sent 'scalp' (conserved -> 'auto')."""
+    import re
+    from pathlib import Path
+    html = (Path(__file__).parents[1] / 'backend' / 'panel' / 'panel.html').read_text(encoding='utf8')
+    menu = html[html.index('id="rcStratMenu"'):html.index('id="rcStratEmpty"')]
+    keys = re.findall(r'<button data-v="(\w+)" role="option">', menu)
+    sel = re.search(r'<select id="rcStrat" hidden>(.*?)</select>', html).group(1)
+    opts = re.findall(r'<option value="(\w+)">', sel)
+    assert keys and set(keys) <= set(opts), set(keys) - set(opts)
+    for k in keys:                                     # and the backend keeps that one strategy as chosen
+        assert k in config.REAL_ACTIVE and RealSettings(strategy=k).strategy == k
