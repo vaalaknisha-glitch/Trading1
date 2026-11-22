@@ -1178,3 +1178,25 @@ def test_strategy_withdrawal_racing_the_limit_expiry_keeps_real_on_owner_21_11(s
         assert await r.resolve(cid) is None and await r.settle(cid, {'executedQty': '0'}) is None   # gone: no KeyError
         assert r.armed
     run(go())
+
+
+def test_waiting_limit_entry_does_not_block_the_start_23_11(setup):
+    """Owner 23.11 (thread «Проверить пульт на баги после выкладок»): after Restart-Vivaly real did not come back on
+    («UNRESOLVED_ORDER») because a «Стакан v3» limit entry (lives up to 4 h) was still waiting on Binance. A resting limit
+    is a known order: the start goes on; an order of unknown result still blocks it."""
+    r, fake = setup
+
+    async def go():
+        await r.connect('k', 's')
+        now = time.time()
+        r.state['intents']['vv-el-wait'] = dict(kind='entry', symbol='ABCUSDT', created=now, ctx={}, limit=True,
+                                                expires=now + 3600)
+        await r.arm(True)
+        assert r.armed and 'vv-el-wait' in r.state['intents']
+        r.disarm()
+        r.state['intents']['vv-x-unknown'] = dict(kind='entry', symbol='ABCUSDT', created=now, ctx={})
+        r.resolve = lambda cid: asyncio.sleep(0)            # its result is still unknown
+        with pytest.raises(LiveError):
+            await r.arm(True)
+        assert not r.armed
+    run(go())
