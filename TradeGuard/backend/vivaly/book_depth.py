@@ -567,6 +567,8 @@ class Recorder:
 
 
 def main():
+    from .procs import recorder_priority
+    recorder_priority()          # 22.11: above normal, not the scheduled task's below normal
     with Lock(OUT / 'recorder.lock'):
         asyncio.run(Recorder().run())
 

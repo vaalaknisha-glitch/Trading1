@@ -143,8 +143,9 @@ def test_recorder_connections_fixed_then_dynamic(monkeypatch, tmp_path):
     rec = db.Recorder()
     rec.fixed = list(db.FIXED)
     rec.movers.slots = ['AUSDT', 'BTCUSDT', 'CUSDT']
-    assert rec.parts() == 4 and len(rec.group(0)) == 13 and len(rec.group(2)) == 11
-    assert rec.group(3) == ['AUSDT', 'CUSDT'] and rec.symbols[-2:] == ['AUSDT', 'CUSDT'] and len(rec.symbols) == 39
+    last = rec.parts() - 1                     # 22.11: FIXED_MAX places in groups of 13, then the dynamic connection
+    assert last * db.STREAMS_PER_CONNECTION >= db.FIXED_MAX and len(rec.group(0)) == 13 and len(rec.group(2)) == 11
+    assert rec.group(3) == [] and rec.group(last) == ['AUSDT', 'CUSDT'] and rec.symbols[-2:] == ['AUSDT', 'CUSDT'] and len(rec.symbols) == 39
     assert rec.data == tmp_path / 'E' / db.DATA_NAME and rec.disk_low()           # E folder missing: paused
 
 
