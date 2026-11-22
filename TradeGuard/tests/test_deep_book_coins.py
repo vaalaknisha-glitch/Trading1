@@ -8,12 +8,12 @@ from backend.vivaly import deep_book
 
 def test_fixed_coins_is_fixed_plus_the_bot_list_latin_listed_capped():
     bot = ['AAAUSDT', 'BTCUSDT', '牛来USDT', 'BBBUSDT', 'CCCUSDT']
-    got = deep_book.fixed_coins(listed=None, bot=bot)
+    got = deep_book.fixed_coins(listed=None, bot=bot, model=[])        # 22.11: not the PC's real model list
     assert got[:len(deep_book.FIXED)] == list(deep_book.FIXED)             # FIXED first, in its order
     assert got[len(deep_book.FIXED):] == ['AAAUSDT', 'BBBUSDT', 'CCCUSDT']  # then the bot's list without repeats / non-Latin
     listed = {'BTCUSDT', 'AAAUSDT'}
-    assert deep_book.fixed_coins(listed=listed, bot=bot) == ['BTCUSDT', 'AAAUSDT']   # only what Binance trades now
-    assert deep_book.fixed_coins(listed=None, bot=bot, limit=3) == list(deep_book.FIXED[:3])
+    assert deep_book.fixed_coins(listed=listed, bot=bot, model=[]) == ['BTCUSDT', 'AAAUSDT']   # only what Binance trades now
+    assert deep_book.fixed_coins(listed=None, bot=bot, limit=3, model=[]) == list(deep_book.FIXED[:3])
     assert deep_book.FIXED_MAX >= len(deep_book.FIXED) + 80                 # room for the bot's ~100 coins
 
 
