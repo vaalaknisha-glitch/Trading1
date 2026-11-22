@@ -15,7 +15,7 @@ from .config import HOME, ROOT, STOP_GRID_PCT, Settings, liquidation_distance
 from .feed import Feed
 from .paper import Paper, Store
 from .real import Real
-from . import cascade, cascade_wide, contra, ema_short, features, funding_short, kanal, urovni, labels, ladder, limits, procs, rowpool, scalp, scalp_year, spot, stakan, stakan_fade, train, treug, universe, wick
+from . import cascade, cascade_wide, contra, ema_short, features, funding_short, kanal, urovni, labels, ladder, limits, procs, rowpool, scalp, scalp_year, spot, stakan, stakan3, stakan_fade, train, treug, universe, wick
 
 # owner 29.10: while this file exists the bot starts no training and opens no new trades (saves the PC while the entry /
 # exit AI are reworked); exits of open positions and data recording go on. Resume-Vivaly.bat deletes it.
@@ -124,7 +124,8 @@ def real_rules(eng):
                             ('stakan', getattr(eng, 'stakan', None) is not None),   # owner 8.11 «Лесенка по стакану»
                             ('stakan_fade', getattr(eng, 'fade', None) is not None),   # owner 10.11 «Возврат после съедания стены»
                             ('treug', getattr(eng, 'treug', None) is not None),
-                            ('kanal', getattr(eng, 'kanal', None) is not None)) if on]   # owner 21.11 «Канал: модель 20 %»   # owner 20.11 «Треугольник v61» (was v35 / p72)   # owner 10.11 «Возврат после съедания стены»
+                            ('kanal', getattr(eng, 'kanal', None) is not None),
+                            ('stakan3', getattr(eng, 'stakan3', None) is not None)) if on]   # owner 22.11 «Стакан v3»   # owner 21.11 «Канал: модель 20 %»   # owner 20.11 «Треугольник v61» (was v35 / p72)   # owner 10.11 «Возврат после съедания стены»
     return out
 
 
@@ -179,6 +180,8 @@ def real_follows(eng, name):
             return False
         if name == 'kanal' and not getattr(eng.settings, 'kanal_in_auto', False):   # owner 21.11 «Канал»: ticked only
             return False
+        if name == 'stakan3' and not getattr(eng.settings, 'stakan3_in_auto', False):   # owner 22.11 «Стакан v3»: ticked only
+            return False
         return name in real_rules(eng)
     return st == name
 
@@ -198,6 +201,7 @@ class Engine:
     spot = None           # owner 5.11 «Шпильки + фильтр»: live spot trades (spot.py)
     treug = None          # owner 20.11 «Треугольник v61: возврат к дальнему уровню» (treug.py, paper T6; v35 removed)
     kanal = None          # owner 21.11 «Канал: модель 20 %» (kanal.py, paper KN)
+    stakan3 = None        # owner 22.11 «Стакан v3: 104 монеты» (stakan3.py, paper S3; the model runs on the PC)
     kanal_trainer = None  # its weekly training (python -m backend.vivaly.kanal_train)
 
     def __init__(self):
@@ -299,6 +303,9 @@ class Engine:
         # owner 21.11 15:14 PC «Канал: модель 20 %» (kanal.py, core kanal_core.py = the research code): paper KN; real: limit +
         # trailing take on Binance, no stop of the strategy (only the emergency stop before the liquidation)
         self.kanal = kanal.Live(self.store, self.settings) if self.settings.kanal_on() else None
+        # owner 22.11 17:43 PC «Стакан v3» (stakan3.py): the signals of the PC service (XGBoost on the per-second book, flow and
+        # liquidations of 104 coins) -> a limit, the ladder of takes, BE / pull-up / ½ at BE, 24 h; paper S3, real when ticked
+        self.stakan3 = stakan3.Live(self.store, self.settings) if self.settings.stakan3_on() else None
         # owner 4.11 00:43 PC: «Каскадный лонг» (cascade.py): LONG at market on a dump at the storm start during a crash
         # cascade, paper account L; real on RealSettings.strategy
         self.cascade = cascade.Live(self.store, self.settings) if self.settings.cascade_on() else None
@@ -325,6 +332,8 @@ class Engine:
         now = self.feed.now()
         for trade in self.paper.bar(s, t, row[C['open']], row[C['high']], row[C['low']], now):
             self.store.event('CLOSE', trade)
+        if self.stakan3 is not None:
+            self.minute_stakan3(s, t, float(row[C['high']]), float(row[C['low']]), now)
         if self.wick is not None:
             self.wick.minute(s, t, row[C['close']])
         if self.urovni is not None and ring is not None and (not self.universe or s in self.universe):
@@ -420,8 +429,9 @@ class Engine:
         await self.spot_follow()
 
     def extra_coins(self):
-        """Coins the feed watches outside the list of 100 (none since «Шпильки на крупных монетах» was removed 10.11)."""
-        return []
+        """Coins the feed watches outside the list of 100: owner 22.11 «Стакан v3» trades the 104 coins of its model."""
+        st3 = getattr(self, 'stakan3', None)
+        return st3.coins() if st3 is not None else []
 
     async def spot_follow(self):
         """Owner 5.11 «Шпильки + фильтр»: the spot pairs of the coins the feed watches."""
@@ -2327,6 +2337,138 @@ class Engine:
                 self.errors['kanal'] = type(exc).__name__ + ': ' + str(exc)[:160]
             await asyncio.sleep(60)
 
+    # ------------------------------------------------------------------ «Стакан v3» (owner 22.11, stakan3.py)
+    def minute_stakan3(self, sym, t, h, l, now):
+        """Every closed minute of a paper S3 trade: the ladder of the research (v3book100.sim_ladder) — an equal part closed
+        by limit at each level (the last closes the rest), BE / pull-up of the stop, ½ at BE of plan 2. Its stop itself
+        (the emergency 9 %, then BE / the levels) is the paper's own (Paper.bar before, Paper.tick on every quote)."""
+        p = self.paper.positions.get(stakan3.ACCOUNT, {}).get(sym)
+        if not p or p.get('pending'):
+            return
+        try:
+            if p.get('s3') is None:
+                p['s3'] = stakan3.ladder_state(p['decision'], p['entry'], p['opened'])
+                p['s3_qty0'] = p['qty']
+            q0 = float(p['s3_qty0'])
+            for a in stakan3.minute(p['s3'], int(t), h, l, p['stop']):
+                if a[0] == 'stop':
+                    p['stop'], p['be_on'] = a[1], True
+                    self.store.event('LADDER', dict(account=stakan3.ACCOUNT, symbol=sym, t=now, stop=a[1], rung=p['s3']['k'], s3=True))
+                    continue
+                price, frac = a[1], a[2]
+                reason = a[3] if a[0] == 'part' else 'RESCUE_BE'
+                cur = q0 * frac / p['qty'] if p['qty'] > 0 else 1.0
+                if cur >= 0.999:
+                    trade = self.paper.close(stakan3.ACCOUNT, sym, price, reason, now, slip=False, maker=True)
+                    self.store.event('CLOSE', trade)
+                    self.stakan3.count('close', now)
+                    return
+                self.paper.partial(stakan3.ACCOUNT, sym, price, cur, reason, now, maker=True)
+            self.paper.save()
+        except Exception as exc:
+            self.errors['stakan3'] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
+
+    async def stakan3_loop(self):
+        """Every 5 s: the signals file of the PC service (started here when it does not run); at a new 15-minute boundary
+        every coin's limit is kept / withdrawn / placed (paper S3, and real when it follows «Стакан v3»)."""
+        k = self.stakan3
+        coins = None
+        while True:
+            try:
+                now = time.time()
+                k.launch(now)
+                if k.read(now):
+                    if k.coins() != coins:
+                        coins = k.coins()
+                        await self.follow_held()
+                    await self.stakan3_cycle(now)
+            except Exception as exc:
+                self.errors['stakan3'] = type(exc).__name__ + ': ' + str(exc)[:160]
+            await asyncio.sleep(5)
+
+    def stakan3_real_intents(self, sym):
+        return {cid: it for cid, it in (self.real.state or {}).get('intents', {}).items()
+                if it.get('symbol') == sym and ((it.get('ctx') or {}).get('decision') or {}).get('strategy') == stakan3.STRATEGY}
+
+    async def stakan3_cycle(self, now):
+        """v3sim.run at one 15-minute boundary: a waiting limit stays while a candidate of the same side within 0.15 zone has
+        an expected R > 0 for its plan (else withdrawn); a free coin gets the best candidate (expected R > 0) as a limit
+        living 4 h; one order / trade per coin."""
+        k = self.stakan3
+        book = self.paper.positions.get(stakan3.ACCOUNT, {})
+        syms = set(k.by_sym) | set(book) | {it.get('symbol') for it in (self.real.state or {}).get('intents', {}).values()
+                                              if ((it.get('ctx') or {}).get('decision') or {}).get('strategy') == stakan3.STRATEGY}
+        for sym in sorted(x for x in syms if x):
+            try:
+                await self.stakan3_coin(sym, k.rows(sym), now)
+            except Exception as exc:
+                self.errors['stakan3'] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
+
+    async def stakan3_coin(self, sym, rows, now):
+        k = self.stakan3
+        p = self.paper.positions.get(stakan3.ACCOUNT, {}).get(sym)
+        if p and p.get('pending'):
+            d = p['decision']
+            if not stakan3.keeps(rows, d['side_n'], d['entry_v'], d['buf'], d['plan']):
+                self.paper.withdraw(stakan3.ACCOUNT, sym, now, 'модель больше не за эту лимитку')
+                k.note(sym, 'лимитка снята: модель больше не за неё', side=p['side'], price=p.get('limit'))
+                k.count('withdrawn', now)
+                p = None
+        mine = self.stakan3_real_intents(sym)
+        stale = set()
+        for cid, it in mine.items():
+            d = (it.get('ctx') or {}).get('decision') or {}
+            if not stakan3.keeps(rows, d.get('side_n'), d.get('entry_v'), d.get('buf'), d.get('plan')):
+                stale.add(cid)
+        if stale:
+            try:
+                await self.real.withdraw_own(stale)
+                k.note(sym, 'реал: лимитка снята (модель больше не за неё)')
+            except Exception as exc:
+                self.real.error(exc)
+        pick = stakan3.best_row(rows)
+        if pick is None:
+            return
+        r, plan = pick
+        sd = int(r['side'])
+        side = 'LONG' if sd > 0 else 'SHORT'
+        e = float(r['entry'])
+        dec = dict(target=scalp.TARGET, strategy=stakan3.STRATEGY, t=now, model=(k.sig or {}).get('model'),
+                   version=stakan3.VERSION, recipe='stakan3_pool_mkt', expected_pct=None, stop_pct=stakan3.ESTOP_PCT,
+                   no_take=True, hold_min=stakan3.HOLD_MIN, limit_price=e, limit_s=stakan3.VALID_S,
+                   fill_through=stakan3.THROUGH, entry_v=e, side_n=sd, buf=float(r['buf']), plan=int(plan),
+                   plan_ru=stakan3.PLAN_RU[int(plan)], lv=[float(x) for x in r['lv']], ev=[float(x) for x in r['ev']],
+                   kind=r.get('kind'), T=k.T)
+        q = self.feed.quotes.get(sym) if getattr(self, 'feed', None) is not None else None
+        fresh = q and 0 < q['bid'] <= q['ask'] and now - q['t'] <= 30
+        busy = p is not None or bool(self.paper.positions.get(stakan3.ACCOUNT, {}).get(sym))
+        if not busy:
+            if not fresh:
+                k.note(sym, 'нет свежей цены: лимитка не поставлена', side=side)
+            elif (q['ask'] <= e) if sd > 0 else (q['bid'] >= e):
+                k.note(sym, 'цена уже за лимиткой: не ставится', side=side, price=e)
+            elif self.paper.open(stakan3.ACCOUNT, sym, side, q['bid'], q['ask'], stakan3.ESTOP_PCT, now, dict(dec)):
+                k.count('limit', now)
+                k.note(sym, f'лимитка (ожидание {dec["ev"][plan]:+.2f} R, {stakan3.PLAN_RU[plan]})', side=side, price=e,
+                       levels=dec['lv'])
+            else:
+                why = self.paper.can_open(stakan3.ACCOUNT, sym, stakan3.ESTOP_PCT, now) or 'бумага не открыла'
+                k.note(sym, {'max positions': f'нет свободного места на бумаге ({self.settings.stakan3_positions} сделок)',
+                             'coin pause after a close': 'пауза монеты', 'stop beyond liquidation': 'стоп дальше ликвидации',
+                             'already open': 'монета уже в сделке S3'}.get(why, why), side=side)
+        if fresh and self.real.armed and real_follows(self, stakan3.STRATEGY) and self.real.free_slots() > 0 \
+                and sym not in self.real.state['positions'] and not (mine.keys() - stale) \
+                and not any(it.get('symbol') == sym for it in self.real.state.get('intents', {}).values()) \
+                and not ((q['ask'] <= e) if sd > 0 else (q['bid'] >= e)):
+            # owner 22.11 17:43 PC: real = the same limit and ladder of limit takes (real.s3_*), no stop of the strategy
+            # (only the emergency stop just before this coin's liquidation), closed at market after 24 h
+            rd = dict(dec, stop_before_liq=True)
+            try:
+                if await self.real.enter(sym, side, stakan3.ESTOP_PCT, rd):
+                    k.note(sym, 'реал: лимитка', side=side, price=e)
+            except Exception as exc:
+                self.real.error(exc)
+
     # ------------------------------------------------------------------ «Шорт над EMA100 4ч» (owner 7.11, ema_short.py)
     def minute_emashort(self, s, t, row, ring, now):
         """Every closed minute of a coin with a ring: the 4h klines come from Binance once (in the background), then the
@@ -2947,7 +3089,7 @@ class Engine:
                     self.store.event('CLOSE', trade)
                     continue
                 # owner 3.11 «Шпильки»: its timer counts from the fill of the limit, not from the order
-                age = round(((boundary or now) - (p['opened'] if d0.get('strategy') in ('wick', 'ladder', 'majors', 'urovni_st_dv', treug.STRATEGY, kanal.STRATEGY) + urovni.STRATEGIES else d0.get('t') or p['opened'])) / 60)
+                age = round(((boundary or now) - (p['opened'] if d0.get('strategy') in ('wick', 'ladder', 'majors', 'urovni_st_dv', treug.STRATEGY, kanal.STRATEGY, stakan3.STRATEGY) + urovni.STRATEGIES else d0.get('t') or p['opened'])) / 60)
                 d = 1 if p['side'] == 'LONG' else -1
                 base = (p.get('fair_entry') or p['entry']) if account != 'REAL' else p['entry']
                 mid = (q['bid'] + q['ask']) / 2
@@ -2961,7 +3103,7 @@ class Engine:
                 # над EMA100 4ч» and «X+» removed too; a real trade of theirs still open is closed at market (REMOVED)
                 ruled = d0.get('strategy') in ('pump', 'knife', 'wick', 'storm', 'cascade', 'premium', 'ladder', 'spotopen', 'majors', 'fundshort', 'urovni',
                                              'urovni_st', 'emashort', 'urovni_dv', 'urovni_st_dv', 'urovni_wz', 'urovni_sr',
-                                             'stakan', 'stakan_fade', treug.STRATEGY, kanal.STRATEGY)
+                                             'stakan', 'stakan_fade', treug.STRATEGY, kanal.STRATEGY, stakan3.STRATEGY)
                 spike = self.spike_close(p, age, mid, base, d) if not ruled else False
                 deep = self.min5_rule(account, p, q, age) if not ruled else None
                 limit = ({'pump': 480, 'storm': 480,
@@ -2977,6 +3119,7 @@ class Engine:
                           'stakan_fade': self.settings.fade_hold_min,
                           'treug': self.settings.treug_hold_min,            # owner 20.11 «Треугольник v61»: 3 days
                           'kanal': self.settings.kanal_hold_min,            # owner 21.11 «Канал: модель 20 %»: 3 days
+                          'stakan3': stakan3.HOLD_MIN,                      # owner 22.11 «Стакан v3»: 24 h, paper and real
                           'emashort': self.settings.ema_hold_min}.get(d0.get('strategy'), 240)   # owner 7.11: no timer (30 days)
                          if ruled else self.settings.scalp_time_limit_min)
                 if ruled and d0.get('hold_min'):         # owner 4.11: the timer the trade was opened with
@@ -3002,6 +3145,8 @@ class Engine:
                     reason = f'CHECK_{check}'
                 elif deep:                               # owner 1.11: deep against us at minute 5
                     reason = 'MIN5'
+                elif d0.get('strategy') == stakan3.STRATEGY:    # owner 22.11 «Стакан v3»: the ladder (minute_stakan3 / real), 24 h
+                    pass
                 elif d0.get('strategy') == kanal.STRATEGY:      # owner 21.11 «Канал»: stop / take / 3 days (real: trailing take)
                     pass
                 elif d0.get('strategy') == treug.STRATEGY:      # owner 20.11 «Треугольник v61»: stop / take / 3 days; trailing in treug_15
@@ -3369,6 +3514,8 @@ class Engine:
             tasks.append(self.fundshort_loop())
         if self.kanal is not None:
             tasks.append(self.kanal_loop())
+        if self.stakan3 is not None:
+            tasks.append(self.stakan3_loop())
         if self.wide is not None:
             tasks.append(self.wide.loop())
         if self.stakan is not None or self.fade is not None:      # owner 10.11: the deep book rows feed both rules
@@ -3421,6 +3568,7 @@ class Engine:
                     stakan_fade=self.fade.status() if self.fade is not None else None,
                     treug=self.treug.status() if self.treug is not None else None,
                     kanal=self.kanal.status() if self.kanal is not None else None,
+                    stakan3=self.stakan3.status() if self.stakan3 is not None else None,
                     cascade=dict(self.cascade.status(), wide=self.wide.status() if self.wide is not None else None)
                     if self.cascade is not None else None,
                     accounts=accounts,
