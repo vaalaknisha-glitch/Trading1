@@ -136,6 +136,7 @@ class Live:
         self.err_syms = set()
         self.notes = deque(maxlen=80)
         self.counts = {}
+        self.e3_day = {}             # owner 22.11 22:24 PC: the E3 filter in the panel — per PC day: signals removed / passed
         self.error = None
         self.launched = 0.0
 
@@ -159,6 +160,13 @@ class Live:
             return False
         self.T = d['T']
         self.error = None
+        e3 = d.get('e3')
+        if e3:
+            day = time.strftime('%Y-%m-%d', time.gmtime(float(d['T']) + 7200))
+            c = self.e3_day.setdefault(day, {'skip': 0, 'pass': 0, 'cycles': 0})
+            c['skip'] += int(e3.get('skipped') or 0); c['pass'] += len(d.get('rows') or []); c['cycles'] += 1
+            for k in sorted(self.e3_day)[:-3]:
+                self.e3_day.pop(k, None)
         # owner 22.11 18:45 PC: a coin the service could not compute (Binance limit, no book) keeps its limit as it is
         self.err_syms = set(d.get('errors') or {})
         by = {}
@@ -231,4 +239,5 @@ class Live:
                     cand=s.get('cand'), signals=len(s.get('rows') or []), sec=s.get('sec'), plans=list(PLAN_RU),
                     stale_s=round(self.stale(now)) if self.sig else None, error=self.error, notes=list(self.notes)[:40],
                     counts=self.counts, valid_min=VALID_S // 60, hold_min=HOLD_MIN, estop_pct=ESTOP_PCT,
-                    positions=self.settings.stakan3_positions)
+                    positions=self.settings.stakan3_positions, service=s.get('version'), e3=s.get('e3'),
+                    e3_today=self.e3_day.get(time.strftime('%Y-%m-%d', time.gmtime(now + 7200))))
