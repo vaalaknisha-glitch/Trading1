@@ -347,7 +347,11 @@ class Real:
                 raise LiveError('STOPPED_WHILE_STARTING')
             if any(p.get('uncertain') for p in self.state['positions'].values()):
                 raise LiveError('POSITION_CHANGED_OUTSIDE')
-            if self.state['intents']:
+            # owner 23.11 (thread «Проверить пульт на баги после выкладок»): a limit entry still resting on Binance (a «Стакан v3»
+            # limit lives up to 4 h) is a known order, watched by watch_limit — it no longer blocks the start / the resume after
+            # a restart; only an order of unknown result does
+            now = time.time()
+            if any(not (it.get('limit') and it.get('expires', 0) > now) for it in self.state['intents'].values()):
                 raise LiveError('UNRESOLVED_ORDER')
             await self.ensure_exclusive()
             self.armed = True
