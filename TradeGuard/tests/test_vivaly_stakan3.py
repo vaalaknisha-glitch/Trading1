@@ -3,6 +3,7 @@ signals, the bot keeps / withdraws / places the limits like the research sim (v3
 research (v3book100.sim_ladder): equal parts by limit at the levels, BE / pull-up, ½ at BE, emergency stop 9 %, 24 h."""
 import asyncio
 import json
+import os
 import random
 from types import SimpleNamespace
 
@@ -291,3 +292,25 @@ def test_coin_the_service_could_not_compute_keeps_its_limit(tmp_path):
     assert k.read(now + 900)
     asyncio.run(eng.stakan3_cycle(now + 900))
     assert paper.positions['S3'][SYM] is p
+
+
+def test_e3_filter_shown_in_status(tmp_path):
+    """owner 22.11 22:24 PC: the panel shows the E3 filter of the service (threshold, removed last cycle and today)"""
+    now = 1_795_400_000
+    T = now // 900 * 900
+    s, eng, paper, k, entered, _ = make(tmp_path, now=now)
+    path = tmp_path / 'stakan3' / 'signals.json'
+    path.parent.mkdir(exist_ok=True)
+    for i, skipped in enumerate((3, 5)):
+        path.write_text(json.dumps(dict(T=T + 900 * i, made=now + 900 * i - 20, version='s3-3', model='2026-11-22', coins=1,
+                                        syms=[SYM], cand=9, rows=[ROW], plans=['a', 'b', 'c'], sec=20,
+                                        e3=dict(file='2026-11-22', thr=0.15, skipped=skipped), e3_skipped=[])))
+        os.utime(path, (now + i, now + i))
+        assert k.read(now + 900 * i)
+    st = k.status()
+    assert st['service'] == 's3-3' and st['e3'] == dict(file='2026-11-22', thr=0.15, skipped=5)
+    assert list(k.e3_day.values()) == [{'skip': 8, 'pass': 2, 'cycles': 2}]       # one PC day, both cycles
+    path.write_text(json.dumps(dict(T=T + 1800, made=now + 1800 - 20, coins=1, syms=[SYM], cand=9, rows=[ROW], plans=['a'], sec=1)))
+    os.utime(path, (now + 5, now + 5))
+    assert k.read(now + 1800)
+    assert k.status()['e3'] is None                                             # a service without the filter: «выключен»
