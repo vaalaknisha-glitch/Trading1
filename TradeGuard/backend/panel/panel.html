@@ -420,22 +420,26 @@ const RFOL=(v,st,n)=>{const on=k=>k==='scalp'?!!(v&&v.scalp)&&!AOFF(v):!!(v&&v[k
 function renderSumRules(v,R,set){
   const AA=v.accounts||{},c1=x=>`<dt>${x[0]}</dt><dd>${x[1]}${x[2]?`<small>${x[2]}</small>`:''}</dd>`;
   const np=set.rules_positions??5,mg=(set.rules_deposit??500)/np,lev=set.rules_leverage??10;
-  const hz=$('#sumAccSz');if(hz)hz.textContent=` · каждая стратегия: ${num(mg,0)} USDT маржи, плечо ${num(lev,0)}x, без реинвеста, до ${np} сделок${set.rules_since?` · с ${dtm(set.rules_since)}`:''}`;
+  const hz=$('#sumAccSz');if(hz)hz.textContent=` · каждая стратегия: ${num(mg,0)} USDT маржи, плечо ${num(lev,0)}x, без реинвеста${set.rules_since?` · с ${dtm(set.rules_since)}`:''}`;
   const row=n=>{const A=AA[n],s=A.settings,all=A.all||{},td=A.today||{},used=(all.trades||0)*s.margin,avgM=used?all.pnl/used*100:null;
     return `<tr><td><b>${esc(A.title?`${n} · «${A.title}»`:n)}</b><small>комиссии ${num(all.fees||0)} · фандинг ${num(all.funding||0,2)}</small></td>`+
-      `<td>${all.trades?sgn(all.pnl,''):'—'}</td><td>${td.trades?sgn(td.pnl,''):'—'}</td><td>${avgM==null?'—':sgp(avgM)}</td><td>${all.trades||'—'}</td><td>${all.trades?Math.round(100*(all.wins||0)/all.trades)+' %':'—'}</td><td>${(A.positions||[]).length} из ${s.max_positions}</td></tr>`;};
+      `<td>${all.trades?sgn(all.pnl,''):'—'}</td><td>${td.trades?sgn(td.pnl,''):'—'}</td><td>${avgM==null?'—':sgp(avgM)}</td><td>${all.trades||'—'}</td><td>${all.trades?Math.round(100*(all.wins||0)/all.trades)+' %':'—'}</td><td>${(()=>{const ps=A.positions||[],wt=ps.filter(p=>p.pending).length;return `${ps.length} из ${s.max_positions}${wt?`<small>из них лимиток ждёт: ${wt}</small>`:''}`;})()}</td></tr>`;};
   const names=Object.keys(AA).filter(n=>AA[n]&&AA[n].settings);
   $('#sumAcc').innerHTML=`<table class="sm"><thead><tr><th>Счёт</th><th>Итог, USDT</th><th>Сегодня, USDT</th><th>В среднем на сделку, % маржи</th><th>Сделок</th><th>В плюс</th><th>Открыто</th></tr></thead><tbody>`+
     (names.length?names.map(row).join(''):'<tr><td colspan="7" class="sm-empty">Новых стратегий пока нет — их счета появятся здесь</td></tr>')+'</tbody></table>';
   const st=((R||{}).settings||{}).strategy;
-  const realLine=!R?'нет связи со сканером':!R.armed?'выключен':'включён, но стратегий для реала нет — сделок не будет';
+  // owner 22.11 (thread «Проверить пульт на баги после выкладок»): the running strategies and whom real follows, from the status
+  const SK={treug:'T6',kanal:'KN',stakan3:'S3'},run=Object.keys(SK).filter(k=>v[k]),tt=k=>esc((v[k]&&v[k].title)||k);
+  const fol=run.filter(k=>RFOL(v,st,k));
+  const realLine=!R?'нет связи со сканером':fol.length?`${R.armed?'включён':'выключен'} · входит по ${fol.map(k=>'«'+tt(k)+'»').join(', ')}`:
+    !R.armed?'выключен':'включён, но выбранная стратегия сейчас не работает — сделок не будет';
   $('#sumAi').innerHTML='<dl class="dd">'+[
-    ['Стратегии','пока нет','место для новых: каждая появится здесь своей строкой — как входит и как выходит'],
-    ['Реал',realLine,`выбор — вкладка «Реальная торговля» (${st==='some'?'«Выбрать стратегии»':'«Авто»'}); сумма и плечо — ваши`],
+    ['Стратегии',run.length?run.map(k=>`${SK[k]} · «${tt(k)}»`).join('<br>'):'пока нет',run.length?'как входит и выходит каждая — вкладки «Вход» и «Выход»':'место для новых: каждая появится здесь своей строкой — как входит и как выходит'],
+    ['Реал',realLine,`выбор — вкладка «Реальная торговля» (${st==='some'?'галочки стратегий':st==='auto'?'«Авто»':'одна выбранная стратегия'}); сумма и плечо — ваши`],
     ['Архив','13 стратегий законсервированы 19.11','не торгуют ни на бумаге, ни в реале и на пульте не показываются; код, настройки и история сделок сохранены'],
   ].map(c1).join('')+'</dl>';
   const f=x=>num(x*100,3).replace(/0+$/,'').replace(/,$/,'');
-  const L=[['Бумага',`каждая новая стратегия: ${np} × ${num(mg,0)} USDT, ${num(lev,0)}x, без реинвеста`,`статистика с ${set.rules_since?dtm(set.rules_since):'—'}`],
+  const L=[['Бумага',`каждая стратегия: ${num(mg,0)} USDT на сделку, ${num(lev,0)}x, без реинвеста; сколько сделок сразу — у каждой своё (столбец «Открыто»)`,`статистика с ${set.rules_since?dtm(set.rules_since):'—'}`],
     ['Монеты',`топ-${set.universe_size} по волатильности`,`оборот от ${num((set.min_turnover_usdt||0)/1e6,0)} млн USDT в сутки`],
     ['Комиссии',`${f(set.taker_fee)} % + ${f(set.slippage)} % проскальзывание`,'на каждую сторону, во всех итогах; тейк лимиткой — комиссия мейкера']];
   $('#sumSet').innerHTML=`<div class="two-dd"><dl class="dd">${L.slice(0,2).map(c1).join('')}</dl><dl class="dd">${L.slice(2).map(c1).join('')}</dl></div>`;
