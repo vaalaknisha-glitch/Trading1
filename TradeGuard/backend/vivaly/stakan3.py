@@ -133,6 +133,7 @@ class Live:
         self.sig = None              # the last signals file
         self.T = None                # its 15-minute boundary, once traded
         self.by_sym = {}
+        self.err_syms = set()
         self.notes = deque(maxlen=80)
         self.counts = {}
         self.error = None
@@ -158,6 +159,8 @@ class Live:
             return False
         self.T = d['T']
         self.error = None
+        # owner 22.11 18:45 PC: a coin the service could not compute (Binance limit, no book) keeps its limit as it is
+        self.err_syms = set(d.get('errors') or {})
         by = {}
         for r in d.get('rows') or []:
             by.setdefault(r['sym'], []).append(r)
