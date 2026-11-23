@@ -374,3 +374,65 @@ def test_free_places_go_to_the_best_expected_r_not_alphabet(tmp_path):
     asyncio.run(eng.stakan3_cycle(now))
     assert list(paper.positions['S3']) == ['ZZZUSDT']
     assert [e[0] for e in entered][:1] == ['ZZZUSDT']
+
+
+
+def _closed(tmp_path, fills, cids):
+    """A «Стакан v3» short closed on Binance; the closing orders carry these client IDs (by order ID)."""
+    r = real_mod.Real(Settings(), path=tmp_path / 'real.sqlite')
+    c = Client()
+    r.client = c
+    dec = dict(target='scalp15', strategy='stakan3', no_take=True, side_n=1, lv=[0.99, 0.98], plan=1, buf=0.01)
+    p = dict(symbol=SYM, side='SHORT', qty='100', entry=1.0, tick='0.0001', step='1', position_side='BOTH', account='REAL',
+             opened=1_795_400_000, stop=1.09, worst=1.0, decision=dec, exchange_stop='x', entry_order_id=1, margin=10.0,
+             be_on=False, guard='vv-s-abc')
+    r.state['positions'][SYM] = p
+    asyncio.run(r.s3_place(p))
+    base = c.call
+    t0 = p['opened'] * 1000
+    rows = [dict(orderId=1, side='SELL', qty='100', price='1.0', commission='0', commissionAsset='USDT', realizedPnl='0', time=t0)]
+    rows += [dict(orderId=o, side='BUY', qty=q, price=px, commission='0', commissionAsset='USDT',
+                  realizedPnl=str(round(float(q) * (1 - float(px)), 6)), time=t0 + 60_000 * (k + 1)) for k, (o, q, px) in enumerate(fills)]
+
+    async def call(method, path, params=None, signed=True):
+        if path == '/fapi/v1/userTrades':
+            return rows
+        if path == '/fapi/v1/income':
+            return []
+        if method == 'GET' and path == '/fapi/v1/order' and 'orderId' in (params or {}):
+            if params['orderId'] not in cids:
+                raise real_mod.LiveError(-2013, 'Order does not exist')
+            return dict(orderId=params['orderId'], clientOrderId=cids[params['orderId']], status='FILLED')
+        return await base(method, path, params, signed)
+    c.call = call
+    asyncio.run(r.book_close(p, p['opened'] + 300))
+    (t,) = r.store.trades('REAL')
+    return t
+
+
+def test_real_closed_by_its_last_take_is_booked_as_take(tmp_path):
+    """Owner 23.11 18:47 PC («А кем закрыта если не ботом?»): ADA / AAVE / XLM shorts closed by the bot's own ladder takes
+    (client IDs vv-s3t…) were booked «закрыта не ботом». Now: «тейк»."""
+    t = _closed(tmp_path, [(11, '50', '0.99'), (12, '50', '0.98')], {11: 'vv-s3t1-aa', 12: 'vv-s3t2-bb'})
+    assert t['reason'] == 'TAKE' and t['pnl'] > 0
+
+
+def test_real_exchange_stop_after_a_take_is_a_stop(tmp_path):
+    """23.11 15:58 PC ENA / PENGU / XPL: the bot's exchange stop (vv-s-…) filled 0.4 % before its level in a squeeze, after
+    a take: a stop, not «закрыта не ботом» (the average exit of all fills is far from the stop)."""
+    t = _closed(tmp_path, [(11, '30', '0.99'), (13, '70', '1.085')], {11: 'vv-s3t1-aa', 13: 'vv-s-abc'})
+    assert t['reason'] == 'STOP' and t['pnl'] < 0
+
+
+def test_real_closed_in_the_binance_app_stays_not_by_the_bot(tmp_path):
+    """23.11 03:27 PC AAVE / PEPE / BONK / SHIB: closed on the Binance site (web_…) near the entry: «закрыта не ботом»."""
+    t = _closed(tmp_path, [(14, '100', '0.995')], {14: 'web_vOfs549wXcaQJwqX2ttQ'})
+    assert t['reason'] == 'EXCHANGE_CLOSE'
+
+
+def test_real_liquidation_and_unknown_order(tmp_path):
+    """Binance liquidation (autoclose-…) = «ликвидация»; when Binance does not answer the order query: the old rule."""
+    (tmp_path / 'a').mkdir()
+    (tmp_path / 'b').mkdir()
+    assert _closed(tmp_path / 'a', [(15, '100', '1.095')], {15: 'autoclose-1795400000'})['reason'] == 'LIQUIDATION'
+    assert _closed(tmp_path / 'b', [(16, '100', '0.97')], {})['reason'] == 'EXCHANGE_CLOSE'

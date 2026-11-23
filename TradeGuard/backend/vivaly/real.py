@@ -163,6 +163,22 @@ def s3(p):
     return (p.get('decision') or {}).get('strategy') == 'stakan3'
 
 
+def by_client_id(p, cid):
+    """Owner 23.11 18:47 PC: the reason of a close the bot did not send itself, from the client ID of the closing order.
+    Its «Стакан v3» ladder takes (vv-s3…) = тейк; its exchange stop (vv-s-…, Binance sends the triggered stop with the same
+    ID) = стоп / безубыток; a liquidation by Binance (autoclose-…) = ликвидация. Anything else (web_…, ios_…,
+    android_… = the Binance site or app) stays for closed_by(): a profit far from the stop is «закрыта не ботом»."""
+    if not cid:
+        return None
+    if cid.startswith('vv-s3'):
+        return 'TAKE'
+    if cid.startswith('vv-s-'):
+        return stop_reason(p)
+    if cid.startswith('autoclose'):
+        return 'LIQUIDATION'
+    return None
+
+
 class Real:
     RETRY_NET_S = 60             # saved key not connected: no internet / Binance down -> try again in 1 min
     RETRY_OTHER_S = 600          # any other refusal (key, IP, permissions) -> in 10 min
@@ -1596,7 +1612,10 @@ class Real:
         qty = sum(float(r['qty']) for r in exits)
         exit_price = sum(float(r['price']) * float(r['qty']) for r in exits) / qty if qty else None
         took = p.get('take_order_id') is not None and any(r['orderId'] == p['take_order_id'] for r in exits)
-        reason = p.get('close_reason') or (ladder.take_reason(p) if took else self.closed_by(p, exit_price))
+        reason = p.get('close_reason') or (ladder.take_reason(p) if took else None)
+        if reason is None:
+            # owner 23.11 «А кем закрыта если не ботом?»: Binance itself says who sent the last closing order (its client ID)
+            reason = by_client_id(p, await self.closer_id(p, exits)) or self.closed_by(p, exit_price)
         if not p.get('close_reason') and p.get('trail_algo') and exit_price and \
                 (1 if p['side'] == 'LONG' else -1) * (exit_price - p['entry']) > 0:
             reason = 'TAKE_TRAIL'                 # owner 21.11 «Канал»: the trailing take on Binance closed it in profit
@@ -1625,6 +1644,18 @@ class Real:
             self.store.event('REAL_STOPPED_AFTER_STOP', dict(symbol=p['symbol'], pnl=pnl, reason=reason))
         self.save()
         self.store.event('REAL_CLOSE', dict(symbol=p['symbol'], reason=reason, pnl=pnl))
+
+    async def closer_id(self, p, exits):
+        """Client ID of the order that made the last closing fill (one query; None when Binance does not answer)."""
+        if not exits:
+            return None
+        last = max(exits, key=lambda r: (r.get('time') or 0, r['orderId']))
+        try:
+            o = await self.client.call('GET', '/fapi/v1/order', dict(symbol=p['symbol'], orderId=last['orderId']))
+        except LiveError:
+            return None
+        cid = (o or {}).get('clientOrderId') if isinstance(o, dict) else None
+        return str(cid) if cid else None
 
     @staticmethod
     def closed_by(p, exit_price):
