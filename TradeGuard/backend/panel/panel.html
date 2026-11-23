@@ -229,7 +229,7 @@ dl.dd dt{color:var(--muted);font-size:13px;padding-right:0}dl.dd dd{font-size:14
         <div class="rc-set">
           <label class="fld"><span>Маржа на сделку</span><div class="inp"><button class="st" data-d="-1" tabindex="-1">−</button><input type="number" id="rcMargin" min="1" step="1"><em>USDT</em><button class="st" data-d="1" tabindex="-1">+</button></div></label>
           <label class="fld"><span>Плечо</span><div class="inp"><button class="st" data-d="-1" tabindex="-1">−</button><input type="number" id="rcLev" min="1" max="125" step="1"><em>x</em><button class="st" data-d="1" tabindex="-1">+</button></div></label>
-          <label class="fld"><span>Сделок одновременно</span><div class="inp"><button class="st" data-d="-1" tabindex="-1">−</button><input type="number" id="rcBots" min="1" max="10" step="1"><em>из 10</em><button class="st" data-d="1" tabindex="-1">+</button></div></label>
+          <label class="fld"><span>Сделок одновременно</span><div class="inp"><button class="st" data-d="-1" tabindex="-1">−</button><input type="number" id="rcBots" min="1" max="30" step="1"><em>из 30</em><button class="st" data-d="1" tabindex="-1">+</button></div></label>
           <div class="wide2">
             <div class="fld"><span>Маржа</span><div class="seg" data-for="rcMode"><button data-v="ISOLATED">Изолированная</button><button data-v="CROSSED" data-c="warn">Кросс</button></div>
               <select id="rcMode" hidden><option value="ISOLATED">изолированная</option><option value="CROSSED">кросс</option></select></div>
@@ -890,7 +890,7 @@ $('#rcArm').onclick=()=>{if(!rv)return;
   // owner 11.11 01:27 PC: strategies ticked and «Запустить» pressed without «Сохранить» — the ticks were silently ignored
   // (arm used the saved choice); now the start saves what is on the screen first and names the strategies in the question
   const dirty=rDirty(),S=dirty?rVals():(rv.settings||{});
-  if(dirty&&!rValsOk(S))return rMsg('Проверьте значения: маржа больше 0, плечо 1–125, сделок 1–10.','bad');
+  if(dirty&&!rValsOk(S))return rMsg('Проверьте значения: маржа больше 0, плечо 1–125, сделок 1–30.','bad');
   const nm=k=>{const b=$('#rcStratMenu button[data-v="'+k+'"]');return b?b.querySelector('b').textContent:k;};
   const strat=viv&&viv.contra?'':S.strategy==='auto'?'\nСтратегии: «Авто» — все стратегии, которые туда входят.':S.strategy==='some'?`\nСтратегии: ${(S.strategies||[]).map(nm).join(', ')}.`:S.strategy?`\nСтратегия: ${nm(S.strategy)}.`:'';
   if(!confirm(`Запустить РЕАЛЬНУЮ торговлю на настоящие деньги?\n\nМаржа ${S.margin_usdt} USDT × плечо ${S.leverage}x (${S.margin_mode==='CROSSED'?'кросс':'изолированная'}), до ${S.active_bots} сделок одновременно.${S.stop_after_stop?'\nПосле стопа бот остановится.':''}${strat}${viv&&viv.contra?'\nВход: '+(S.entry_variant==='spike'?'с фильтром «рывок» (как бумага K2)':'стандартный, все сигналы (как бумага K)')+'.':''}${dirty?'\n\nИзменения на экране сначала будут сохранены.':''}`))return;
@@ -903,9 +903,9 @@ $('#rcPos').addEventListener('click',e=>{const b=e.target.closest('[data-close]'
 Сейчас ${(p.unrealized>0?'+':'')+num(p.unrealized)} USDT. Остальные сделки и новые входы продолжат работать.`))rPost('/close_one',{symbol:p.symbol},`${coin(p.symbol)}: закрываю по рынку.`);});
 $('#rcClose').onclick=()=>{if(confirm('Закрыть ВСЕ сделки бота по рынку и остановить новые входы?'))rPost('/close_all',{},'Сделки закрыты, новые входы остановлены.');};
 const rVals=()=>({margin_usdt:+$('#rcMargin').value,leverage:Math.round(+$('#rcLev').value),active_bots:Math.round(+$('#rcBots').value),margin_mode:$('#rcMode').value,stop_after_stop:$('#rcAfter').value==='1',entry_variant:$('#rcVar').value||'base',strategy:$('#rcStrat').value||'auto',strategies:$('#rcStrat').value==='some'?rPick:[]});
-const rValsOk=v=>v.margin_usdt>0&&v.leverage>=1&&v.leverage<=125&&v.active_bots>=1&&v.active_bots<=10;
+const rValsOk=v=>v.margin_usdt>0&&v.leverage>=1&&v.leverage<=125&&v.active_bots>=1&&v.active_bots<=30;
 $('#rcSave').onclick=()=>{const v=rVals();
-  if(!rValsOk(v))return rMsg('Проверьте значения: маржа больше 0, плечо 1–125, сделок 1–10.','bad');
+  if(!rValsOk(v))return rMsg('Проверьте значения: маржа больше 0, плечо 1–125, сделок 1–30.','bad');
   rPost('/settings',v,'Параметры сохранены.').then(ok=>{if(ok){rFilled=false;renderReal();}});};
 loadReal(); setInterval(()=>{if(!document.hidden&&(tabOn('real')||tabOn('sum')))loadReal();},5000);
 booted=true;

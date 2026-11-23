@@ -250,9 +250,19 @@ class Client:
     async def call(self, method, path, params=None, signed=True):
         q = dict(params or {})
         self.sent.append((method, path, q))
+        if method == 'POST' and path == '/fapi/v1/order':
+            self.open_ids.add(q.get('newClientOrderId'))
+        if method == 'DELETE' and path == '/fapi/v1/order':
+            self.open_ids.discard(q.get('origClientOrderId'))
+        if method == 'GET' and path == '/fapi/v1/openOrders':
+            return [dict(clientOrderId=c) for c in self.open_ids if self.status.get(c, 'NEW') == 'NEW']
         if method == 'GET' and path == '/fapi/v1/order':
             return dict(status=self.status.get(q['origClientOrderId'], 'NEW'), executedQty='0')
         return {}
+
+    @property
+    def open_ids(self):
+        return self.__dict__.setdefault('_open', set())
 
 
 def test_real_ladder_of_takes_and_be(tmp_path):
@@ -273,9 +283,36 @@ def test_real_ladder_of_takes_and_be(tmp_path):
     asyncio.run(r.s3_sync(p, 67.0))
     assert p['qty'] == '67' and p['stop'] == pytest.approx(1.001) and 'exchange_stop' not in p and p['s3']['k'] == 1
     assert not [q for m, path, q in r.client.sent if m == 'POST']               # the other two orders stay as they are
+    # owner 23.11 (up to 30 real trades): one openOrders per coin, a query by client ID only for the take that left the book
+    asks = [q for m, path, q in r.client.sent if m == 'GET' and path == '/fapi/v1/order']
+    assert [q['origClientOrderId'] for q in asks] == [p['s3_rungs'][0]['cid']]
+    assert sum(1 for m, path, q in r.client.sent if path == '/fapi/v1/openOrders') == 1
     r.client.status[p['s3_rungs'][1]['cid']] = 'FILLED'
     asyncio.run(r.s3_sync(p, 34.0))
     assert p['stop'] == pytest.approx(1.01) and p['s3']['k'] == 2
+
+
+def test_real_takes_kept_when_open_orders_fails(tmp_path):
+    """openOrders refused: every waiting take is asked by its client ID, as before 23.11 (nothing is lost)."""
+    r = real_mod.Real(Settings(), path=tmp_path / 'real.sqlite')
+    r.client = Client()
+    dec = dict(target='scalp15', strategy='stakan3', no_take=True, side_n=1, lv=[1.01, 1.02, 1.03], plan=1, buf=0.01)
+    p = dict(symbol=SYM, side='LONG', qty='100', entry=1.0, tick='0.0001', step='1', position_side='BOTH', opened=1_795_400_000,
+             stop=0.91, worst=1.0, decision=dec, exchange_stop='x')
+    r.state['positions'][SYM] = p
+    asyncio.run(r.s3_place(p))
+    base = r.client.call
+
+    async def call(method, path, params=None, signed=True):
+        if path == '/fapi/v1/openOrders':
+            raise real_mod.LiveError(-1003, 'too many requests')
+        return await base(method, path, params, signed)
+    r.client.call = call
+    r.client.status[p['s3_rungs'][0]['cid']] = 'FILLED'
+    r.client.sent.clear()
+    asyncio.run(r.s3_sync(p, 67.0))
+    assert p['s3']['k'] == 1 and p['stop'] == pytest.approx(1.001)
+    assert len([q for m, path, q in r.client.sent if m == 'GET' and path == '/fapi/v1/order']) == 3
 
 
 def test_coin_the_service_could_not_compute_keeps_its_limit(tmp_path):

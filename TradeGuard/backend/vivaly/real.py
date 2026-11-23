@@ -1,6 +1,6 @@
 """Real trading of the new AI on Binance USDT-M (owner 25.10.2026: switch real to the new AI as soon as it is ready).
 
-Owner's parameters: margin per trade (USDT), leverage, «активные боты» = how many positions at once (max 10, always
+Owner's parameters: margin per trade (USDT), leverage, «активные боты» = how many positions at once (max 30 since owner 23.11; was 10; always
 different coins). Default 10 USDT, 1x, 1. The AI never lowers leverage or margin: a trade whose AI stop is beyond
 liquidation is skipped. Every position has a stop on the exchange from the first second (the AI stop); at +1R it is
 moved to break-even (entry + both fees; not with «Скальп 15»). The exit AI may close earlier. After any trade the coin is
@@ -74,6 +74,13 @@ TEXT = {'BELOW_EXCHANGE_MINIMUM': 'объём меньше биржевого м
         'STRATEGY_NOT_ACTIVE': 'стратегия не допущена к реалу (законсервирована или не в списке реала)'}
 
 
+def watch_every(every, waiting):
+    """Owner 23.11 03:04 PC (up to 30 real trades at once): each waiting limit entry asks Binance about itself; with many
+    waiting at once the pause grows so that all of them together stay ~160 order queries a minute (weight 1 each):
+    up to 4 limits every 1.5 s as before, 30 limits every ~11 s each (was 1.5 s = 1200 a minute, near the IP limit)."""
+    return min(15.0, every * max(1.0, waiting / 4.0))
+
+
 def real_allowed(decision) -> bool:
     """Owner 19.11: may real open a trade for this decision? Only a strategy on config.REAL_ACTIVE and not conserved; a
     decision without a strategy name is refused too."""
@@ -96,7 +103,7 @@ class RealSettings(BaseModel):
     model_config = ConfigDict(extra='forbid', allow_inf_nan=False)
     margin_usdt: float = Field(10, gt=0, le=100000)
     leverage: int = Field(1, ge=1, le=125, strict=True)
-    active_bots: int = Field(1, ge=1, le=10, strict=True)
+    active_bots: int = Field(1, ge=1, le=30, strict=True)   # owner 23.11 03:04 PC: up to 30 (was 10)
     margin_mode: Literal['ISOLATED', 'CROSSED'] = 'ISOLATED'
     stop_after_stop: bool = Field(False, strict=True)
     # owner 1.11: which «Контр-пробой» variant real follows: 'base' = every signal (like paper K), 'spike' = only signals
@@ -750,7 +757,7 @@ class Real:
         waits) until it is filled or expired; reconcile does the same for a watch that died (e.g. a restart)."""
         try:
             while True:
-                await asyncio.sleep(every)
+                await asyncio.sleep(watch_every(every, sum(1 for x in self.state['intents'].values() if x.get('limit'))))
                 async with self.lock:
                     it = self.state['intents'].get(cid)
                     if not it or not self.client:
@@ -1221,8 +1228,16 @@ class Real:
             return
         L, rungs = p['s3'], p['s3_rungs']
         changed = False
+        # owner 23.11 03:04 PC (up to 30 real trades at once): ONE openOrders call per coin (weight 1) instead of one order
+        # query per waiting take (up to 5 per trade every ~20 s); only a take no longer open is asked by its client ID
+        try:
+            live = {o.get('clientOrderId') for o in (await self.client.call('GET', '/fapi/v1/openOrders', {'symbol': p['symbol']}) or [])}
+        except LiveError:
+            live = set()
         for r in rungs + ([p['s3_resc']] if p.get('s3_resc') else []):
             if r.get('done') or not r.get('cid'):
+                continue
+            if r['cid'] in live:                   # still on the book (NEW or PARTIALLY_FILLED): nothing to do, as before
                 continue
             try:
                 o = await self.client.call('GET', '/fapi/v1/order', dict(symbol=p['symbol'], origClientOrderId=r['cid']))

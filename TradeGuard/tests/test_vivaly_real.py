@@ -257,7 +257,9 @@ def test_settings_only_when_stopped_and_flat(setup):
             await r.configure(dict(margin_usdt=5, leverage=1, active_bots=1))
         await r.arm(False)
         with pytest.raises(ValueError):
-            await r.configure(dict(margin_usdt=5, leverage=1, active_bots=11))
+            await r.configure(dict(margin_usdt=5, leverage=1, active_bots=31))      # owner 23.11: up to 30 (was 10)
+        await r.configure(dict(margin_usdt=6, leverage=10, active_bots=30))
+        assert r.limits.active_bots == 30 and r.free_slots() == 30
         await r.configure(dict(margin_usdt=5, leverage=2, active_bots=2))
         assert r.limits.leverage == 2
     run(go())
@@ -1200,3 +1202,11 @@ def test_waiting_limit_entry_does_not_block_the_start_23_11(setup):
             await r.arm(True)
         assert not r.armed
     run(go())
+
+
+def test_waiting_limits_poll_slower_when_many_23_11():
+    """owner 23.11 03:04 PC: up to 30 real trades; 30 waiting limits must not ask Binance 1200 times a minute"""
+    from backend.vivaly.real import watch_every
+    assert watch_every(1.5, 1) == watch_every(1.5, 4) == 1.5           # few limits: as before
+    assert 30 * 60 / watch_every(1.5, 30) <= 170                         # all 30 together ~160 queries a minute
+    assert watch_every(1.5, 100) == 15.0
