@@ -34,7 +34,7 @@ def test_saved_settings_cannot_switch_a_conserved_strategy_on():
 
 def test_paper_opens_no_account(tmp_path):
     p = Paper(Store(tmp_path / 'v.sqlite'), Settings())
-    assert set(p.accounts) == {'T6', 'KN', 'S3'}   # owner 20.11 «Треугольник v61» T6; 21.11 «Канал» KN; 22.11 «Стакан v3» S3
+    assert set(p.accounts) == {'T6', 'KN', 'S3', 'PZ'}   # owner 20.11 «Треугольник v61» T6; 21.11 «Канал» KN; 22.11 «Стакан v3» S3; 25.11 «Поджатие» PZ
 
 
 def test_real_choice_of_a_conserved_strategy_is_dropped():

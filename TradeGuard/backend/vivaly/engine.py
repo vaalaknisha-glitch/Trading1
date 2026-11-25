@@ -15,7 +15,7 @@ from .config import HOME, ROOT, STOP_GRID_PCT, Settings, liquidation_distance
 from .feed import Feed
 from .paper import Paper, Store
 from .real import Real
-from . import cascade, cascade_wide, contra, ema_short, features, funding_short, kanal, urovni, labels, ladder, limits, procs, rowpool, scalp, scalp_year, spot, stakan, stakan3, stakan_fade, train, treug, universe, wick
+from . import cascade, cascade_wide, contra, ema_short, features, funding_short, kanal, podzhatie, urovni, labels, ladder, limits, procs, rowpool, scalp, scalp_year, spot, stakan, stakan3, stakan_fade, train, treug, universe, wick
 
 # owner 29.10: while this file exists the bot starts no training and opens no new trades (saves the PC while the entry /
 # exit AI are reworked); exits of open positions and data recording go on. Resume-Vivaly.bat deletes it.
@@ -201,6 +201,7 @@ class Engine:
     spot = None           # owner 5.11 «Шпильки + фильтр»: live spot trades (spot.py)
     treug = None          # owner 20.11 «Треугольник v61: возврат к дальнему уровню» (treug.py, paper T6; v35 removed)
     kanal = None          # owner 21.11 «Канал: модель 20 %» (kanal.py, paper KN)
+    podz = None           # owner 25.11 «Поджатие (ProScalping)» (podzhatie.py, paper PZ only)
     stakan3 = None        # owner 22.11 «Стакан v3: 104 монеты» (stakan3.py, paper S3; the model runs on the PC)
     kanal_trainer = None  # its weekly training (python -m backend.vivaly.kanal_train)
 
@@ -303,6 +304,8 @@ class Engine:
         # owner 21.11 15:14 PC «Канал: модель 20 %» (kanal.py, core kanal_core.py = the research code): paper KN; real: limit +
         # trailing take on Binance, no stop of the strategy (only the emergency stop before the liquidation)
         self.kanal = kanal.Live(self.store, self.settings) if self.settings.kanal_on() else None
+        # owner 25.11 ~18:30 PC «Поджатие (ProScalping)» (podzhatie.py, step 42 v1): paper PZ only, real never takes it
+        self.podz = podzhatie.Live(self.store, self.settings) if self.settings.podz_on() else None
         # owner 22.11 17:43 PC «Стакан v3» (stakan3.py): the signals of the PC service (XGBoost on the per-second book, flow and
         # liquidations of 104 coins) -> a limit, the ladder of takes, BE / pull-up / ½ at BE, 24 h; paper S3, real when ticked
         self.stakan3 = stakan3.Live(self.store, self.settings) if self.settings.stakan3_on() else None
@@ -360,6 +363,18 @@ class Engine:
             b = self.kanal_due(s, t, now) if loop is not None else None
             if b is not None:
                 loop.create_task(self.minute_kanal(s, b, now))
+        if self.podz is not None:
+            # owner 25.11 «Поджатие»: every closed minute of a PZ trade (+3R half, +1R break-even); every 15-minute close
+            # of a coin of the list: the check of the bar just closed (bars from Binance klines)
+            if self.paper.positions.get(podzhatie.ACCOUNT, {}).get(s):
+                self.minute_podz_manage(s, t, float(row[C['high']]), float(row[C['low']]), now)
+            if (int(t) + 60) % podzhatie.Q15 == 0 and (not self.universe or s in self.universe) and s not in self.podz.running:
+                try:
+                    loop = asyncio.get_running_loop()
+                except RuntimeError:
+                    loop = None
+                if loop is not None and now - (int(t) + 60) < 120:
+                    loop.create_task(self.minute_podz(s, int(t) + 60, now))
         if self.cascade is not None and ring is not None and (not self.universe or s in self.universe):
             tt, xx = ring.peek()
             g = self.cascade.minute(s, t, tt, xx)
@@ -2496,6 +2511,116 @@ class Engine:
             except Exception as exc:
                 self.real.error(exc)
 
+    # ------------------------------------------------------------------ «Поджатие (ProScalping)» (owner 25.11, podzhatie.py)
+    def minute_podz_manage(self, sym, t, h, l, now):
+        """A closed minute of a PZ trade: +3R -> half closed by limit (maker), +1R -> the stop to the entry (research sim).
+        The stop / liquidation (Paper.bar, Paper.tick), the +6R take (resting limit) and the 24 h timer are the paper's."""
+        p = self.paper.positions.get(podzhatie.ACCOUNT, {}).get(sym)
+        if not p or p.get('pending') or t < p['opened']:
+            return
+        try:
+            for what, price in podzhatie.manage(p, h, l):
+                if what == 'half':
+                    self.paper.partial(podzhatie.ACCOUNT, sym, price, 0.5, 'HALF_3R', now, maker=True)
+                    self.podz.note(sym, 'половина закрыта на +3R', side=p['side'], price=price)
+                elif what == 'be':
+                    d = 1 if p['side'] == 'LONG' else -1
+                    if d * (price - p['stop']) > 0:
+                        p['stop'], p['be_on'] = price, True
+                        self.store.event('LADDER', dict(account=podzhatie.ACCOUNT, symbol=sym, t=now, stop=price, rung=1, pz=True))
+                        self.podz.note(sym, 'стоп в безубыток (+1R)', side=p['side'], price=price)
+            self.paper.save()
+            self.podz.save()
+        except Exception as exc:
+            self.errors['podzhatie'] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
+
+    async def minute_podz(self, sym, b, now):
+        """b: the 15-minute close just reached. History once (15m KEEP15 bars + 1h DAYS1H days), then the new 15m bars and the
+        hourly bars once an hour; the research check of the bar just closed; a signal -> PZ at market."""
+        k = self.podz
+        k.running.add(sym)
+        try:
+            c = k.coins.get(sym)
+            if c is None:
+                if not k.need_history(sym, now):
+                    return
+                k.loading.add(sym)
+                try:
+                    r15 = await self.feed.get('/fapi/v1/klines', weight=2, symbol=sym, interval='15m', limit=podzhatie.KEEP15)
+                    r1 = await self.feed.get('/fapi/v1/klines', weight=5, symbol=sym, interval='1h', limit=podzhatie.DAYS1H * 24)
+                except Exception as exc:
+                    k.failed[sym] = now
+                    self.errors['podzhatie'] = f'{sym}: история: {type(exc).__name__}: {str(exc)[:100]}'
+                    return
+                finally:
+                    k.loading.discard(sym)
+                c = podzhatie.Coin()
+                c.rows = podzhatie.kl(r15, b)
+                c.h1, c.h1_t = podzhatie.kl(r1, b), now
+                k.coins[sym] = c
+            else:
+                r15 = await self.feed.get('/fapi/v1/klines', weight=1, symbol=sym, interval='15m', limit=4)
+                c.rows = podzhatie.merge(c.rows, podzhatie.kl(r15, b), podzhatie.KEEP15)
+                if now - c.h1_t >= 3600:
+                    r1 = await self.feed.get('/fapi/v1/klines', weight=1, symbol=sym, interval='1h', limit=3)
+                    c.h1 = podzhatie.merge(c.h1, podzhatie.kl(r1, b), podzhatie.DAYS1H * 24)
+                    c.h1_t = now
+            if not len(c.rows) or int(c.rows[-1, 0]) + podzhatie.Q15 != b:
+                return                                   # the bar just closed is not there yet
+            g, why = k.check(sym, now, self.settings.podz_min_turnover_usdt)
+            if g is None:
+                if why:
+                    k.why[sym] = why
+                return
+            k.count('signal', now)
+            await self.enter_podz(sym, g, now)
+            k.save()
+            if str(self.errors.get('podzhatie', '')).startswith(sym + ': '):
+                self.errors.pop('podzhatie', None)
+        except Exception as exc:
+            self.errors['podzhatie'] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
+        finally:
+            k.running.discard(sym)
+
+    async def enter_podz(self, sym, g, now):
+        """A «Поджатие» signal: PZ at market (paper only). Stop = the research stop for the real entry price, leverage 10x
+        lowered so the stop lies before the liquidation, take +6R (resting limit), 24 h."""
+        k, s = self.podz, self.settings
+        side = 'LONG' if g['side'] == 1 else 'SHORT'
+        if PAUSE.exists():
+            k.note(sym, 'пауза владельца (pause.flag): без входа', side=side)
+            return
+        q = self.feed.quotes.get(sym) if getattr(self, 'feed', None) is not None else None
+        if not (q and 0 < q['bid'] <= q['ask'] and now - q['t'] <= 30):
+            k.note(sym, 'нет свежей цены: без входа', side=side)
+            return
+        e = (q['ask'] if g['side'] == 1 else q['bid']) * (1 + g['side'] * s.slippage)
+        st = podzhatie.stop_from(g, e)
+        if st is None:
+            k.note(sym, 'цена уже за стопом: без входа', side=side, price=e)
+            return
+        R = abs(e - st)
+        stop_pct = round(R / e * 100, 4)
+        lev = podzhatie.leverage_for(stop_pct, s.round_trip_cost(), s.maintenance_margin)
+        take_pct = round(podzhatie.TAKE_R * stop_pct, 4)
+        dec = dict(target=scalp.TARGET, strategy=podzhatie.STRATEGY, market=True, t=now, model=None, version=podzhatie.VERSION,
+                   recipe='podzhatie_v1', expected_pct=None, stop_pct=stop_pct, fixed_take_pct=take_pct, take_pct=take_pct,
+                   hold_min=podzhatie.HOLD_MIN, leverage=lev, entry_v=e, stop_v=st, r_v=R,
+                   take_v=e + g['side'] * podzhatie.TAKE_R * R, half_v=e + g['side'] * podzhatie.HALF_R * R,
+                   level=g['level'], signal_t=g['t'], signal_price=g['close'], rng_pct=g['rng_pct'], imp=g['imp'],
+                   impx=g['impx'], touches=g['touches'], sq=g['sq'])
+        p = self.paper.open(podzhatie.ACCOUNT, sym, side, q['bid'], q['ask'], stop_pct, now, dec)
+        if p:
+            p['decision']['entry_v'] = p['entry']          # the paper's own fill (with its slippage) is the R base
+            k.count('paper', now)
+            k.note(sym, f'вход по рынку: стоп {stop_pct:.2f} %, плечо {lev}x, тейк +6R', side=side, price=p['entry'],
+                   stop=st, take=dec['take_v'])
+        else:
+            why = self.paper.can_open(podzhatie.ACCOUNT, sym, stop_pct, now, lev) or 'бумага не открыла'
+            k.note(sym, {'max positions': 'нет свободного места на бумаге (10 сделок)', 'coin pause after a close': 'пауза монеты',
+                         'stop beyond liquidation': 'стоп дальше ликвидации', 'already open': 'монета уже в сделке PZ'}.get(why, why),
+                   side=side)
+
     # ------------------------------------------------------------------ «Шорт над EMA100 4ч» (owner 7.11, ema_short.py)
     def minute_emashort(self, s, t, row, ring, now):
         """Every closed minute of a coin with a ring: the 4h klines come from Binance once (in the background), then the
@@ -3116,7 +3241,7 @@ class Engine:
                     self.store.event('CLOSE', trade)
                     continue
                 # owner 3.11 «Шпильки»: its timer counts from the fill of the limit, not from the order
-                age = round(((boundary or now) - (p['opened'] if d0.get('strategy') in ('wick', 'ladder', 'majors', 'urovni_st_dv', treug.STRATEGY, kanal.STRATEGY, stakan3.STRATEGY) + urovni.STRATEGIES else d0.get('t') or p['opened'])) / 60)
+                age = round(((boundary or now) - (p['opened'] if d0.get('strategy') in ('wick', 'ladder', 'majors', 'urovni_st_dv', treug.STRATEGY, kanal.STRATEGY, stakan3.STRATEGY, podzhatie.STRATEGY) + urovni.STRATEGIES else d0.get('t') or p['opened'])) / 60)
                 d = 1 if p['side'] == 'LONG' else -1
                 base = (p.get('fair_entry') or p['entry']) if account != 'REAL' else p['entry']
                 mid = (q['bid'] + q['ask']) / 2
@@ -3130,7 +3255,7 @@ class Engine:
                 # над EMA100 4ч» and «X+» removed too; a real trade of theirs still open is closed at market (REMOVED)
                 ruled = d0.get('strategy') in ('pump', 'knife', 'wick', 'storm', 'cascade', 'premium', 'ladder', 'spotopen', 'majors', 'fundshort', 'urovni',
                                              'urovni_st', 'emashort', 'urovni_dv', 'urovni_st_dv', 'urovni_wz', 'urovni_sr',
-                                             'stakan', 'stakan_fade', treug.STRATEGY, kanal.STRATEGY, stakan3.STRATEGY)
+                                             'stakan', 'stakan_fade', treug.STRATEGY, kanal.STRATEGY, stakan3.STRATEGY, podzhatie.STRATEGY)
                 spike = self.spike_close(p, age, mid, base, d) if not ruled else False
                 deep = self.min5_rule(account, p, q, age) if not ruled else None
                 limit = ({'pump': 480, 'storm': 480,
@@ -3147,6 +3272,7 @@ class Engine:
                           'treug': self.settings.treug_hold_min,            # owner 20.11 «Треугольник v61»: 3 days
                           'kanal': self.settings.kanal_hold_min,            # owner 21.11 «Канал: модель 20 %»: 3 days
                           'stakan3': stakan3.HOLD_MIN,                      # owner 22.11 «Стакан v3»: 24 h, paper and real
+                          podzhatie.STRATEGY: podzhatie.HOLD_MIN,           # owner 25.11 «Поджатие»: 24 h (paper only)
                           'emashort': self.settings.ema_hold_min}.get(d0.get('strategy'), 240)   # owner 7.11: no timer (30 days)
                          if ruled else self.settings.scalp_time_limit_min)
                 if ruled and d0.get('hold_min'):         # owner 4.11: the timer the trade was opened with
@@ -3596,6 +3722,7 @@ class Engine:
                     treug=self.treug.status() if self.treug is not None else None,
                     kanal=self.kanal.status() if self.kanal is not None else None,
                     stakan3=self.stakan3.status() if self.stakan3 is not None else None,
+                    podzhatie=self.podz.status() if self.podz is not None else None,
                     cascade=dict(self.cascade.status(), wide=self.wide.status() if self.wide is not None else None)
                     if self.cascade is not None else None,
                     accounts=accounts,
