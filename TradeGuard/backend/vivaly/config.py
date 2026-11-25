@@ -812,6 +812,21 @@ class Settings(BaseModel):
         """Owner 25.11: paper PZ = 10 trades x 100 USDT x 10x (a trade's own leverage may be lower: decision['leverage'])."""
         return Account(name='PZ', margin=100.0, leverage=10, max_positions=10)
 
+    # Owner 25.11.2026 ~18:30 PC (card «Бумажные боты 1+2»): «Ложный перелом» (lozhnyj.py) on PAPER only: LP = the 20 coins of
+    # the models' training, LP2 = 17 liquid coins outside it; 10 trades x 100 USDT x 10x each. The signals come from the PC
+    # service lozhnyj_script (the research code: breaks, 38 features, the month's XGBoost models, E10L); the bot starts it
+    # with stakan3_python when its lock is stale. Real never takes it (not in REAL_ACTIVE, not in engine.real_rules).
+    lozhnyj: bool = True
+    lozhnyj_autostart: bool = True
+    lozhnyj_script: str = r'E:\VivaBook\research\idealnye_2026\kod\lozhnyj_live.py'
+
+    def lozhnyj_on(self) -> bool:
+        return self.lozhnyj and self.scalp() and self.live('lozhnyj')
+
+    def lozhnyj_accounts(self) -> list:
+        """Owner 25.11: paper LP (the 20 training coins) and LP2 (17 coins outside the training), 10 x 100 USDT x 10x each."""
+        return [Account(name=n, margin=100.0, leverage=10, max_positions=10) for n in ('LP', 'LP2')]
+
     # Owner 22.11.2026 17:43 PC (thread «Обучить XGBoost на паттернах 2026 (v3)»): «Стакан v3» (stakan3.py). The model runs
     # on the owner's PC (stakan3_live.py, the research code with xgboost on the GPU) and writes the signals every 15 minutes;
     # the bot starts it when it is not running. Paper S3: stakan3_positions x 100 USDT x 10x. Real: the same limit and
