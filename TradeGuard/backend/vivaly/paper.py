@@ -126,6 +126,9 @@ class Paper:
         if settings.stakan3_on():                              # owner 22.11 «Стакан v3: 104 монеты»: paper account S3
             a = settings.stakan3_account()
             self.accounts[a.name] = a
+        if settings.podz_on():                                 # owner 25.11 «Поджатие (ProScalping)»: paper account PZ
+            a = settings.podz_account()
+            self.accounts[a.name] = a
         if settings.ema_on():                                  # owner 7.11 «Шорт над EMA100 4ч»: paper account E (back 11.11)
             a = settings.ema_account()
             self.accounts[a.name] = a
@@ -199,7 +202,7 @@ class Paper:
         return round(min(dep * share / 100, dep - held), 4)
 
     # owner 10.11 23:35 PC: every rule account — the same margin each trade, no deposit, no reinvest, fresh from rules_since
-    FIXED = ('W', 'L', 'G', 'V', 'X', 'U', 'P', 'J', 'C', 'C2', 'C3', 'R', 'E', 'T6', 'KN', 'S3')
+    FIXED = ('W', 'L', 'G', 'V', 'X', 'U', 'P', 'J', 'C', 'C2', 'C3', 'R', 'E', 'T6', 'KN', 'S3', 'PZ')
 
     def fixed(self, account):
         """True for the accounts whose margin never changes: A/B/K of the old AI and every rule account (FIXED)."""
@@ -229,8 +232,10 @@ class Paper:
     def paused(self, account, symbol, now):
         return self.pauses.get(f'{account}:{symbol}', 0) > now
 
-    def can_open(self, account, symbol, stop_pct, now):
+    def can_open(self, account, symbol, stop_pct, now, leverage=None):
+        """leverage: a trade's own (owner 25.11 «Поджатие»: decision['leverage'], lower than the account's), else the account's."""
         a = self.accounts[account]
+        lev = leverage or a.leverage
         book = self.positions[account]
         if symbol in book:
             return 'already open'
@@ -238,13 +243,14 @@ class Paper:
             return 'max positions'
         if self.paused(account, symbol, now):
             return 'coin pause after a close'
-        liq = liquidation_distance(a.leverage, self.settings.maintenance_margin) if a.leverage > 1 else 1.0
+        liq = liquidation_distance(lev, self.settings.maintenance_margin) if lev > 1 else 1.0
         if stop_pct / 100 + self.settings.round_trip_cost() >= liq:
             return 'stop beyond liquidation'
         return None
 
     def open(self, account, symbol, side, bid, ask, stop_pct, now, decision):
-        if self.can_open(account, symbol, stop_pct, now) or not 0 < bid <= ask:
+        lev = (decision or {}).get('leverage') or self.accounts[account].leverage
+        if self.can_open(account, symbol, stop_pct, now, lev) or not 0 < bid <= ask:
             return None
         s, a = self.settings, self.accounts[account]
         d = 1 if side == 'LONG' else -1
@@ -252,12 +258,12 @@ class Paper:
         margin = self.stake(account, decision)
         if margin < 1.0:             # owner 3.11 «Шпильки»: the whole deposit is in open trades
             return None
-        qty = margin * a.leverage / entry
+        qty = margin * lev / entry
         dist = stop_pct / 100
-        p = dict(account=account, symbol=symbol, side=side, entry=entry, qty=qty, margin=margin, leverage=a.leverage,
+        p = dict(account=account, symbol=symbol, side=side, entry=entry, qty=qty, margin=margin, leverage=lev,
                  opened=now, stop=entry * (1 - d * dist), initial_stop=entry * (1 - d * dist), stop_pct=stop_pct,
                  be_trigger=entry * (1 + d * s.be_dist(dist)), be_stop=entry * (1 + d * s.round_trip_cost()), be_on=False,
-                 liquidation=entry * (1 - d * liquidation_distance(a.leverage, s.maintenance_margin)) if a.leverage > 1 else None,
+                 liquidation=entry * (1 - d * liquidation_distance(lev, s.maintenance_margin)) if lev > 1 else None,
                  best=(bid + ask) / 2, worst=entry, entry_fee=entry * qty * s.taker_fee, funding=0.0, last_quote=now,
                  decision=decision, unrealized=-entry * qty * s.taker_fee, fair_entry=(bid + ask) / 2)
         dec = decision or {}
@@ -265,10 +271,10 @@ class Paper:
             # owner 1.11 stage 1c: a limit at the best price of our side, living scalp_limit_entry_s; maker fee, no slippage
             # owner 3.11 «Шпильки»: the rule brings its own price far below the bid and its own lifetime
             limit = float(dec['limit_price']) if dec.get('limit_price') else bid if d == 1 else ask
-            qty = margin * a.leverage / limit
+            qty = margin * lev / limit
             p.update(entry=limit, qty=qty, stop=limit * (1 - d * dist), initial_stop=limit * (1 - d * dist),
                      be_trigger=limit * (1 + d * s.be_dist(dist)), be_stop=limit * (1 + d * s.round_trip_cost()),
-                     liquidation=limit * (1 - d * liquidation_distance(a.leverage, s.maintenance_margin)) if a.leverage > 1 else None,
+                     liquidation=limit * (1 - d * liquidation_distance(lev, s.maintenance_margin)) if lev > 1 else None,
                      worst=limit, best=limit, entry_fee=limit * qty * s.maker_fee, unrealized=-limit * qty * s.maker_fee,
                      fee_in=s.maker_fee, pending=True, limit=limit, placed=now,
                      expires=now + (dec.get('limit_s') or s.scalp_limit_entry_s))

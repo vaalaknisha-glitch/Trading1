@@ -799,6 +799,19 @@ class Settings(BaseModel):
         """Owner 21.11: paper KN = 10 trades x 100 USDT x 10x."""
         return Account(name='KN', margin=100.0, leverage=10, max_positions=10)
 
+    # Owner 25.11.2026 ~18:30 PC (card «Бумажные боты 1+2»): «Поджатие (ProScalping)» (podzhatie.py, step 42 v1) on PAPER
+    # only: account PZ = 10 trades x 100 USDT, 10x lowered per trade so the stop lies before the liquidation. Real never takes
+    # it (not in REAL_ACTIVE, not in engine.real_rules).
+    podzhatie: bool = True
+    podz_min_turnover_usdt: float = Field(48e6, ge=0)
+
+    def podz_on(self) -> bool:
+        return self.podzhatie and self.scalp() and self.live('podzhatie')
+
+    def podz_account(self) -> Account:
+        """Owner 25.11: paper PZ = 10 trades x 100 USDT x 10x (a trade's own leverage may be lower: decision['leverage'])."""
+        return Account(name='PZ', margin=100.0, leverage=10, max_positions=10)
+
     # Owner 22.11.2026 17:43 PC (thread «Обучить XGBoost на паттернах 2026 (v3)»): «Стакан v3» (stakan3.py). The model runs
     # on the owner's PC (stakan3_live.py, the research code with xgboost on the GPU) and writes the signals every 15 minutes;
     # the bot starts it when it is not running. Paper S3: stakan3_positions x 100 USDT x 10x. Real: the same limit and
