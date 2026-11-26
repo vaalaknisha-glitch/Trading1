@@ -12,21 +12,24 @@ from backend.vivaly.real import Real, RealSettings
 pytestmark = pytest.mark.clean_panel
 
 OLD = ('scalp', 'contra', 'wick', 'cascade', 'fundshort', 'urovni', 'urovni_st', 'urovni_dv', 'urovni_wz', 'urovni_sr',
-       'emashort', 'stakan', 'stakan_fade')
+       'emashort', 'stakan', 'stakan_fade',
+       'treug', 'kanal', 'stakan3', 'podzhatie', 'lozhnyj')   # owner 27.11 00:44 PC: T6 / KN / S3 / PZ / LP / LP2 conserved too
 
 
 def test_every_old_strategy_is_conserved():
     assert set(OLD) <= config.CONSERVED
-    assert config.REAL_ACTIVE == {'treug', 'kanal', 'stakan3'}  # owner 19.11 / 20.11 «Треугольник» (v61); 21.11 «Канал»; 22.11 «Стакан v3»
+    assert config.REAL_ACTIVE == frozenset()        # owner 27.11 00:44 PC: «Треугольник», «Канал», «Стакан v3» conserved, real takes nothing
     assert config.CLEAN_SINCE == 1795039200.0       # 2026-11-19 00:00 PC
 
 
 def test_saved_settings_cannot_switch_a_conserved_strategy_on():
     # every switch on, as an old saved kv 'settings' could hold it
     s = Settings(wick=True, cascade=True, fundshort=True, urovni=True, urovni_st=True, urovni_dv=True, urovni_wz=True,
-                 urovni_sr=True, emashort=True, stakan=True, fade=True, scalp_ai=True)
+                 urovni_sr=True, emashort=True, stakan=True, fade=True, scalp_ai=True, treug=True, kanal=True, stakan3=True,
+                 podzhatie=True, lozhnyj=True)
     assert not any(f() for f in (s.wick_on, s.cascade_on, s.funding_on, s.urovni_on, s.urovni_st_on, s.urovni_dv_on,
-                                 s.urovni_wz_on, s.urovni_sr_on, s.ema_on, s.stakan_on, s.fade_on))
+                                 s.urovni_wz_on, s.urovni_sr_on, s.ema_on, s.stakan_on, s.fade_on, s.treug_on, s.kanal_on,
+                                 s.stakan3_on, s.podz_on, s.lozhnyj_on))
     assert s.ai_off()
     assert not Settings(entry_mode='contra').contra()
     assert Settings().rules_since == config.CLEAN_SINCE
@@ -34,7 +37,7 @@ def test_saved_settings_cannot_switch_a_conserved_strategy_on():
 
 def test_paper_opens_no_account(tmp_path):
     p = Paper(Store(tmp_path / 'v.sqlite'), Settings())
-    assert set(p.accounts) == {'T6', 'KN', 'S3', 'PZ', 'LP', 'LP2'}   # owner 20.11 T6; 21.11 KN; 22.11 S3; 25.11 «Поджатие» PZ, «Ложный перелом» LP / LP2
+    assert set(p.accounts) == set()   # owner 27.11 00:44 PC: T6, KN, S3, PZ, LP, LP2 conserved (all in minus)
 
 
 def test_real_choice_of_a_conserved_strategy_is_dropped():
@@ -42,6 +45,8 @@ def test_real_choice_of_a_conserved_strategy_is_dropped():
     assert r.strategies == []
     assert RealSettings(strategy='wick').strategy == 'auto'
     assert RealSettings(strategy='scalp').strategy == 'auto'
+    assert RealSettings(strategy='stakan3').strategy == 'auto'       # owner 27.11: the saved real choice of 26.11 was stakan3
+    assert RealSettings(strategy='some', strategies=['treug', 'kanal', 'stakan3']).strategies == []
 
 
 @pytest.mark.parametrize('name', OLD + (None, 'new_unknown'))
@@ -90,6 +95,6 @@ def test_every_real_strategy_button_has_its_option_owner_22_11():
     keys = re.findall(r'<button data-v="(\w+)" role="option">', menu)
     sel = re.search(r'<select id="rcStrat" hidden>(.*?)</select>', html).group(1)
     opts = re.findall(r'<option value="(\w+)">', sel)
-    assert keys and set(keys) <= set(opts), set(keys) - set(opts)
+    assert set(keys) <= set(opts), set(keys) - set(opts)     # owner 27.11: no strategy for real now, the list is empty
     for k in keys:                                     # and the backend keeps that one strategy as chosen
         assert k in config.REAL_ACTIVE and RealSettings(strategy=k).strategy == k

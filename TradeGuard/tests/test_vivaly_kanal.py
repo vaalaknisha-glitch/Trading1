@@ -274,8 +274,7 @@ def test_trailing_refused_past_the_activation_closes_at_market(tmp_path, monkeyp
     assert closed == [(SYM, 'TAKE')] and not p.get('trail_algo')
 
 
-@pytest.mark.clean_panel
-def test_settings_account_and_real_list():
+def test_settings_account_and_real_list():      # owner 27.11: conserved in production; checked as if live (conftest)
     s = Settings()
     assert s.kanal and s.kanal_on() and not s.kanal_in_auto and s.kanal_hold_min == 3 * 24 * 60 and s.kanal_trail_cb == 0.1
     a = s.kanal_account()

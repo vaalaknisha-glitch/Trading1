@@ -228,8 +228,7 @@ def test_real_when_ticked_only(tmp_path):
     assert withdrawn == [{'c1'}]
 
 
-@pytest.mark.clean_panel
-def test_settings_account_and_real_list():
+def test_settings_account_and_real_list():      # owner 27.11: conserved in production; checked as if live (conftest)
     s = Settings()
     assert s.stakan3 and s.stakan3_on() and not s.stakan3_in_auto and s.stakan3_positions == 30
     a = s.stakan3_account()
