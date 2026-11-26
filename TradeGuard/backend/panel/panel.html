@@ -245,13 +245,11 @@ dl.dd dt{color:var(--muted);font-size:13px;padding-right:0}dl.dd dd{font-size:14
               <div class="sdd-one"><button class="sdd-btn" id="rcStratBtn" aria-haspopup="listbox" aria-expanded="false"><span id="rcStratLbl">Выбрать стратегии</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>
                 <div class="sdd-menu" id="rcStratMenu" role="listbox" aria-multiselectable="true" hidden><div class="sdd-hint">Отметьте одну или несколько стратегий, потом «Сохранить» или сразу «Запустить» — выбор сохранится сам</div>
                   <!-- owner 19.11: the old strategies are conserved (backend config.CONSERVED); a new strategy gets its button here:
-                       <button data-v="<key>" role="option"><b>«Название»</b><small>как входит · как бумага N</small></button> -->
-                  <button data-v="treug" role="option"><b>«Треугольник v61: возврат к дальнему уровню»</b><small>лимитка на дальнем уровне после касания и отскока · реал: вход и тейк, стопа стратегии и таймера нет · бумага T6</small></button>
-                  <button data-v="kanal" role="option"><b>«Канал: модель 20 %»</b><small>лимитка на линии 15-минутного канала, модель отбирает лучшие 20 % · реал: вход и тейк трейлингом на Binance, стопа стратегии и таймера нет · бумага KN</small></button>
-                  <button data-v="stakan3" role="option"><b>«Стакан v3: 104 монеты»</b><small>модель XGBoost по посекундному стакану, потоку и ликвидациям (сервис на ПК) · лимитка у уровня, лесенка тейков лимитками, БУ и перетяжка · реал: стопа стратегии нет, 24 ч · бумага S3</small></button>
+                       <button data-v="<key>" role="option"><b>«Название»</b><small>как входит · как бумага N</small></button>
+                       owner 27.11: T6 / KN / S3 conserved too (all in minus), their buttons removed -->
                   <div class="sdd-empty" id="rcStratEmpty">Стратегий пока нет. Новые появятся в этом списке, когда будут готовы.</div>
                 </div></div></div>
-            <select id="rcStrat" hidden><option value="auto">Авто</option><option value="some">Несколько</option><option value="treug">treug</option><option value="kanal">kanal</option><option value="stakan3">stakan3</option></select>
+            <select id="rcStrat" hidden><option value="auto">Авто</option><option value="some">Несколько</option></select>
             <!-- owner 22.11 18:46 PC: every button of #rcStratMenu needs its <option> here: one tick = that strategy (rPickSet sets the select
                  to it); without the option the value was empty, «Сохранить» sent 'scalp' (conserved → «Авто») and real followed nothing -->
             <div class="fn" id="rcStratNote"></div></div>

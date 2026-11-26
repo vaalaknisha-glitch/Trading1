@@ -37,6 +37,14 @@ CONSERVED = frozenset({
     'emashort',       # «Шорт над EMA100 4ч» (E)
     'stakan',         # «Лесенка по стакану» (C, C2, C3)
     'stakan_fade',    # «Возврат после съедания стены» (R)
+    # Owner 27.11.2026 00:44 PC (thread «Убрать минусовые стратегии из пульта»): «там все в минусе и результаты плохие» — the
+    # five strategies of 20–25.11 are conserved the same way (code, settings, models and trades stay; their PC services
+    # stakan3_live.py / lozhnyj_live.py are not started by the bot any more, the S3 nightly retrain goes with its service)
+    'treug',          # «Треугольник v61: возврат к дальнему уровню» (T6)
+    'kanal',          # «Канал: модель 20 %» (KN, weekly kanal_train)
+    'stakan3',        # «Стакан v3: 104 монеты» (S3, PC service stakan3_live.py)
+    'podzhatie',      # «Поджатие (ProScalping)» (PZ)
+    'lozhnyj',        # «Ложный перелом» (LP, LP2, PC service lozhnyj_live.py)
 })
 # The strategies real may take at all (a hard list, checked at the order itself). Empty = real opens nothing, whatever the
 # panel choice. A new strategy joins here only when the owner approves it for real.
@@ -47,7 +55,8 @@ CONSERVED = frozenset({
 # the strategy (only the emergency stop before the liquidation); only when ticked and armed by the owner
 # Owner 22.11 17:43 PC: 'stakan3' («Стакан v3: 104 монеты») may reach real — the limit, the ladder of limit takes, BE and
 # pull-up, ½ at BE; no stop of the strategy (only the emergency stop before the liquidation); only when ticked and armed
-REAL_ACTIVE: frozenset = frozenset({'treug', 'kanal', 'stakan3'})
+# Owner 27.11 00:44 PC: treug / kanal / stakan3 conserved (see CONSERVED) -> real takes nothing until a new strategy is approved
+REAL_ACTIVE: frozenset = frozenset()
 # Owner 19.11: the panel's statistics (paper and real) count from here: 2026-11-19 00:00 PC (older trades stay in the bases)
 CLEAN_SINCE = 1795039200.0
 
