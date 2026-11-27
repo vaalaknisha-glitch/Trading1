@@ -15,7 +15,7 @@ from .config import HOME, ROOT, STOP_GRID_PCT, Settings, liquidation_distance
 from .feed import Feed
 from .paper import Paper, Store
 from .real import Real
-from . import cascade, cascade_wide, contra, ema_short, features, funding_short, kanal, lozhnyj, podzhatie, urovni, labels, ladder, limits, procs, rowpool, scalp, scalp_year, spot, stakan, stakan3, stakan_fade, train, treug, universe, wick
+from . import cascade, cascade_wide, contra, ema_short, features, funding_short, kanal, lozhnyj, ns29, podzhatie, urovni, labels, ladder, limits, procs, rowpool, scalp, scalp_year, spot, stakan, stakan3, stakan_fade, train, treug, universe, wick
 
 # owner 29.10: while this file exists the bot starts no training and opens no new trades (saves the PC while the entry /
 # exit AI are reworked); exits of open positions and data recording go on. Resume-Vivaly.bat deletes it.
@@ -125,7 +125,8 @@ def real_rules(eng):
                             ('stakan_fade', getattr(eng, 'fade', None) is not None),   # owner 10.11 «Возврат после съедания стены»
                             ('treug', getattr(eng, 'treug', None) is not None),
                             ('kanal', getattr(eng, 'kanal', None) is not None),
-                            ('stakan3', getattr(eng, 'stakan3', None) is not None)) if on]   # owner 22.11 «Стакан v3»   # owner 21.11 «Канал: модель 20 %»   # owner 20.11 «Треугольник v61» (was v35 / p72)   # owner 10.11 «Возврат после съедания стены»
+                            ('stakan3', getattr(eng, 'stakan3', None) is not None),
+                            ('ns29', getattr(eng, 'ns29', None) is not None)) if on]   # owner 27.11 «Нейросеть НС-29»   # owner 22.11 «Стакан v3»   # owner 21.11 «Канал: модель 20 %»   # owner 20.11 «Треугольник v61» (was v35 / p72)   # owner 10.11 «Возврат после съедания стены»
     return out
 
 
@@ -182,6 +183,8 @@ def real_follows(eng, name):
             return False
         if name == 'stakan3' and not getattr(eng.settings, 'stakan3_in_auto', False):   # owner 22.11 «Стакан v3»: ticked only
             return False
+        if name == 'ns29' and not getattr(eng.settings, 'ns29_in_auto', False):   # owner 27.11 «Нейросеть НС-29»: ticked only
+            return False
         return name in real_rules(eng)
     return st == name
 
@@ -203,6 +206,7 @@ class Engine:
     kanal = None          # owner 21.11 «Канал: модель 20 %» (kanal.py, paper KN)
     podz = None           # owner 25.11 «Поджатие (ProScalping)» (podzhatie.py, paper PZ only)
     lozhnyj = None        # owner 25.11 «Ложный перелом» (lozhnyj.py, paper LP / LP2 only)
+    ns29 = None           # owner 27.11 «Нейросеть НС-29» (ns29.py, paper NS29; the net runs on the PC)
     stakan3 = None        # owner 22.11 «Стакан v3: 104 монеты» (stakan3.py, paper S3; the model runs on the PC)
     kanal_trainer = None  # its weekly training (python -m backend.vivaly.kanal_train)
 
@@ -312,6 +316,9 @@ class Engine:
         # owner 22.11 17:43 PC «Стакан v3» (stakan3.py): the signals of the PC service (XGBoost on the per-second book, flow and
         # liquidations of 104 coins) -> a limit, the ladder of takes, BE / pull-up / ½ at BE, 24 h; paper S3, real when ticked
         self.stakan3 = stakan3.Live(self.store, self.settings) if self.settings.stakan3_on() else None
+        # owner 27.11 02:14 PC «Нейросеть НС-29» (ns29.py): the signals of the PC service (the 5 nets of step 96/97) -> market
+        # entry, stop k x ATR(1h) <= 9 %, take 2 stops, 48 h; paper NS29, real when ticked
+        self.ns29 = ns29.Live(self.store, self.settings) if self.settings.ns29_on() else None
         # owner 4.11 00:43 PC: «Каскадный лонг» (cascade.py): LONG at market on a dump at the storm start during a crash
         # cascade, paper account L; real on RealSettings.strategy
         self.cascade = cascade.Live(self.store, self.settings) if self.settings.cascade_on() else None
@@ -450,7 +457,9 @@ class Engine:
         """Coins the feed watches outside the list of 100: owner 22.11 «Стакан v3» trades the 104 coins of its model."""
         st3 = getattr(self, 'stakan3', None)
         lp = getattr(self, 'lozhnyj', None)           # owner 25.11 «Ложный перелом»: its 37 coins (LP / LP2)
-        return list(dict.fromkeys((st3.coins() if st3 is not None else []) + (lp.coins() if lp is not None else [])))
+        nn = getattr(self, 'ns29', None)              # owner 27.11 «Нейросеть НС-29»: its 30 coins
+        return list(dict.fromkeys((st3.coins() if st3 is not None else []) + (lp.coins() if lp is not None else [])
+                                  + (nn.coins() if nn is not None else [])))
 
     async def spot_follow(self):
         """Owner 5.11 «Шпильки + фильтр»: the spot pairs of the coins the feed watches."""
@@ -2515,6 +2524,69 @@ class Engine:
             except Exception as exc:
                 self.real.error(exc)
 
+    # ------------------------------------------------------------------ «Нейросеть НС-29» (owner 27.11, ns29.py)
+    async def ns29_loop(self):
+        """Every 5 s: the PC service is started when it does not run; a new fresh signals file -> every passing E1 signal
+        on a free coin enters at market (paper NS29, and real when it follows «Нейросеть НС-29»)."""
+        k = self.ns29
+        coins = None
+        while True:
+            try:
+                now = time.time()
+                k.launch(now)
+                if k.read(now):
+                    if k.coins() != coins:
+                        coins = k.coins()
+                        await self.follow_held()
+                    await self.ns29_cycle(now)
+            except Exception as exc:
+                self.errors['ns29'] = type(exc).__name__ + ': ' + str(exc)[:160]
+            await asyncio.sleep(5)
+
+    async def ns29_cycle(self, now):
+        """sim97 at one 15-minute boundary (exit E1): the best estimate first; one trade per coin until it ends."""
+        k, s = self.ns29, self.settings
+        if PAUSE.exists():
+            k.note('', 'пауза владельца (pause.flag): без входов')
+            return
+        for r in k.todo():
+            sym = r['sym']
+            try:
+                await self.ns29_coin(sym, r, now)
+            except Exception as exc:
+                self.errors['ns29'] = f'{sym}: {type(exc).__name__}: {str(exc)[:120]}'
+
+    async def ns29_coin(self, sym, r, now):
+        k, s = self.ns29, self.settings
+        side = 'LONG' if int(r['side']) > 0 else 'SHORT'
+        dec = ns29.decision(r, now, k.T, (k.sig or {}).get('model'))
+        q = self.feed.quotes.get(sym) if getattr(self, 'feed', None) is not None else None
+        if not (q and 0 < q['bid'] <= q['ask'] and now - q['t'] <= 30):
+            k.note(sym, 'нет свежей цены: вход пропущен', side=side, bv=r['bv'])
+            return
+        k.count('signal', now)
+        stop = s.ns29_stop(dec['stop_pct'], s.ns29_account().leverage)
+        why = None
+        if self.paper.positions.get(ns29.ACCOUNT, {}).get(sym):
+            why = 'монета уже в сделке NS29'
+        elif self.paper.open(ns29.ACCOUNT, sym, side, q['bid'], q['ask'], stop, now, dict(dec, stop_pct=stop)):
+            k.count('paper', now)
+            why = f'вход по рынку (оценка {r["bv"]:+.2f} %, стоп {stop:.2f} %, тейк {dec["take_pct"]:.2f} %)'
+        else:
+            w = self.paper.can_open(ns29.ACCOUNT, sym, stop, now) or 'бумага не открыла'
+            why = {'max positions': f'нет свободного места на бумаге ({s.ns29_positions} сделок)',
+                   'coin pause after a close': 'пауза монеты', 'stop beyond liquidation': 'стоп дальше ликвидации',
+                   'already open': 'монета уже в сделке NS29'}.get(w, w)
+        if self.real.armed and real_follows(self, ns29.STRATEGY) and self.real.free_slots() > 0 \
+                and sym not in self.real.state['positions']:
+            try:
+                if await self.real.enter(sym, side, dec['stop_pct'], dict(dec)):
+                    why += ' + реал'
+                    k.count('real', now)
+            except Exception as exc:
+                self.real.error(exc)
+        k.note(sym, why, side=side, price=q['ask'] if side == 'LONG' else q['bid'], bv=r['bv'])
+
     # ------------------------------------------------------------------ «Ложный перелом» (owner 25.11, lozhnyj.py)
     async def lozhnyj_loop(self):
         """Every 5 s: the PC service is started when it does not run; a fresh signals file -> every passing break not handled
@@ -3317,7 +3389,7 @@ class Engine:
                 # над EMA100 4ч» and «X+» removed too; a real trade of theirs still open is closed at market (REMOVED)
                 ruled = d0.get('strategy') in ('pump', 'knife', 'wick', 'storm', 'cascade', 'premium', 'ladder', 'spotopen', 'majors', 'fundshort', 'urovni',
                                              'urovni_st', 'emashort', 'urovni_dv', 'urovni_st_dv', 'urovni_wz', 'urovni_sr',
-                                             'stakan', 'stakan_fade', treug.STRATEGY, kanal.STRATEGY, stakan3.STRATEGY, podzhatie.STRATEGY, lozhnyj.STRATEGY)
+                                             'stakan', 'stakan_fade', treug.STRATEGY, kanal.STRATEGY, stakan3.STRATEGY, podzhatie.STRATEGY, lozhnyj.STRATEGY, ns29.STRATEGY)
                 spike = self.spike_close(p, age, mid, base, d) if not ruled else False
                 deep = self.min5_rule(account, p, q, age) if not ruled else None
                 limit = ({'pump': 480, 'storm': 480,
@@ -3336,6 +3408,7 @@ class Engine:
                           'stakan3': stakan3.HOLD_MIN,                      # owner 22.11 «Стакан v3»: 24 h, paper and real
                           podzhatie.STRATEGY: podzhatie.HOLD_MIN,           # owner 25.11 «Поджатие»: 24 h (paper only)
                           lozhnyj.STRATEGY: lozhnyj.HOLD_MIN,               # owner 25.11 «Ложный перелом»: 72 h from the fill
+                          ns29.STRATEGY: ns29.HOLD_MIN,                     # owner 27.11 «Нейросеть НС-29»: 48 h, paper and real
                           'emashort': self.settings.ema_hold_min}.get(d0.get('strategy'), 240)   # owner 7.11: no timer (30 days)
                          if ruled else self.settings.scalp_time_limit_min)
                 if ruled and d0.get('hold_min'):         # owner 4.11: the timer the trade was opened with
@@ -3734,6 +3807,8 @@ class Engine:
             tasks.append(self.stakan3_loop())
         if self.lozhnyj is not None:
             tasks.append(self.lozhnyj_loop())
+        if self.ns29 is not None:
+            tasks.append(self.ns29_loop())
         if self.wide is not None:
             tasks.append(self.wide.loop())
         if self.stakan is not None or self.fade is not None:      # owner 10.11: the deep book rows feed both rules
@@ -3789,6 +3864,7 @@ class Engine:
                     stakan3=self.stakan3.status() if self.stakan3 is not None else None,
                     podzhatie=self.podz.status() if self.podz is not None else None,
                     lozhnyj=self.lozhnyj.status() if self.lozhnyj is not None else None,
+                    ns29=self.ns29.status() if self.ns29 is not None else None,
                     cascade=dict(self.cascade.status(), wide=self.wide.status() if self.wide is not None else None)
                     if self.cascade is not None else None,
                     accounts=accounts,

@@ -18,7 +18,7 @@ OLD = ('scalp', 'contra', 'wick', 'cascade', 'fundshort', 'urovni', 'urovni_st',
 
 def test_every_old_strategy_is_conserved():
     assert set(OLD) <= config.CONSERVED
-    assert config.REAL_ACTIVE == frozenset()        # owner 27.11 00:44 PC: «Треугольник», «Канал», «Стакан v3» conserved, real takes nothing
+    assert config.REAL_ACTIVE == {'ns29'}           # owner 27.11 00:44 PC: T6 / KN / S3 conserved; 02:14 PC «Нейросеть НС-29» may reach real
     assert config.CLEAN_SINCE == 1795039200.0       # 2026-11-19 00:00 PC
 
 
@@ -37,7 +37,7 @@ def test_saved_settings_cannot_switch_a_conserved_strategy_on():
 
 def test_paper_opens_no_account(tmp_path):
     p = Paper(Store(tmp_path / 'v.sqlite'), Settings())
-    assert set(p.accounts) == set()   # owner 27.11 00:44 PC: T6, KN, S3, PZ, LP, LP2 conserved (all in minus)
+    assert set(p.accounts) == {'NS29'}   # owner 27.11 00:44 PC: T6, KN, S3, PZ, LP, LP2 conserved; 02:14 PC «Нейросеть НС-29» NS29
 
 
 def test_real_choice_of_a_conserved_strategy_is_dropped():

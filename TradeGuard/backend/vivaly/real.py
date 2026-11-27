@@ -133,7 +133,10 @@ class RealSettings(BaseModel):
     # owner 19.11 03:13 PC: 'treug' = «Треугольник» (20.11: v61, paper T6, treug.py; v35 / p72 removed): real = the entry and the take only, the owner
     # sets the stop himself (only the emergency stop just before the liquidation)
     strategy: Literal['auto', 'some', 'scalp', 'wick', 'cascade', 'fundshort', 'urovni', 'urovni_st', 'urovni_dv',
-                      'urovni_wz', 'urovni_sr', 'stakan', 'stakan_fade', 'emashort', 'treug', 'kanal', 'stakan3'] = 'scalp'
+                      'urovni_wz', 'urovni_sr', 'stakan', 'stakan_fade', 'emashort', 'treug', 'kanal', 'stakan3',
+                      'ns29'] = 'scalp'
+    # owner 27.11 02:14 PC: 'ns29' = «Нейросеть НС-29» (paper NS29, ns29.py): real = market entry, stop k x ATR(1h) <= 9 %
+    # (never beyond the liquidation at the owner's leverage), take 2 stops as a resting limit, closed at market after 48 h
     # owner 22.11 17:43 PC: 'stakan3' = «Стакан v3: 104 монеты» (paper S3, stakan3.py): real = the limit, a ladder of post-only
     # reduce-only takes at the levels (equal parts), BE / pull-up / ½ at BE by plan, emergency stop 9 %, 24 h (s3_* below)
     # owner 21.11 15:14 PC: 'kanal' = «Канал: модель 20 %» (paper KN, kanal.py): real = the limit and the take as a trailing

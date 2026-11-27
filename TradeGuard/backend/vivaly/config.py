@@ -56,7 +56,10 @@ CONSERVED = frozenset({
 # Owner 22.11 17:43 PC: 'stakan3' («Стакан v3: 104 монеты») may reach real — the limit, the ladder of limit takes, BE and
 # pull-up, ½ at BE; no stop of the strategy (only the emergency stop before the liquidation); only when ticked and armed
 # Owner 27.11 00:44 PC: treug / kanal / stakan3 conserved (see CONSERVED) -> real takes nothing until a new strategy is approved
-REAL_ACTIVE: frozenset = frozenset()
+# Owner 27.11.2026 02:14 PC (thread «Запустить НС-29 в пульте на бумаге и реале»): 'ns29' («Нейросеть НС-29») may reach real —
+# entry at market, stop k x ATR(1h) <= 9 % (never beyond the liquidation), take 2 stops as a resting limit, 48 h; only when
+# ticked in the panel and armed by the owner (never in «Авто»)
+REAL_ACTIVE: frozenset = frozenset({'ns29'})
 # Owner 19.11: the panel's statistics (paper and real) count from here: 2026-11-19 00:00 PC (older trades stay in the bases)
 CLEAN_SINCE = 1795039200.0
 
@@ -853,6 +856,30 @@ class Settings(BaseModel):
     def stakan3_account(self) -> Account:
         """Owner 22.11: paper S3 = stakan3_positions trades x 100 USDT x 10x."""
         return Account(name='S3', margin=100.0, leverage=10, max_positions=self.stakan3_positions)
+
+    # Owner 27.11.2026 02:14 PC (thread «Запустить НС-29 в пульте на бумаге и реале»): «Нейросеть НС-29» (ns29.py). The net
+    # runs on the owner's PC (scripts/ns29_live.py with the research venv: torch, the 5 nets y97s*) and writes the signals
+    # every 15 minutes; the bot starts it when it is not running. Paper NS29: ns29_positions x 100 USDT x 10x. Real: the same
+    # market entry, stop, take and 48 h; only when ticked and armed by the owner.
+    ns29: bool = True
+    ns29_in_auto: bool = False                         # real takes it only when ticked (and armed), never in «Авто»
+    ns29_positions: int = Field(30, ge=1, le=50)
+    ns29_python: str = r'E:\VivaBook\venv_ii\Scripts\python.exe'
+    ns29_script: str = r'C:\Trading\TradeGuard\scripts\ns29_live.py'
+    ns29_signals: str = r'E:\VivaBook\ns29\signals.json'
+    ns29_autostart: bool = True                        # the bot starts the PC service when its lock is stale
+    ns29_skip: list[str] = Field(default_factory=lambda: ['TON'])   # thread «Найти идеальные быстрые сделки»: TON stands in Nov
+
+    def ns29_on(self) -> bool:
+        return self.ns29 and self.scalp() and self.live('ns29')
+
+    def ns29_account(self) -> Account:
+        """Owner 27.11: paper NS29 = ns29_positions trades x 100 USDT x 10x (the research: 100 USDT x 10x a trade)."""
+        return Account(name='NS29', margin=100.0, leverage=10, max_positions=self.ns29_positions)
+
+    def ns29_stop(self, stop_pct: float, leverage: float = 10, maintenance: float | None = None) -> float:
+        """The net's stop (k x ATR(1h), at most 9 %), never beyond the liquidation (ladder_stop_pct)."""
+        return round(min(float(stop_pct), self.ladder_stop_pct(leverage, maintenance)), 4)
 
     # Owner 8.11 22:50 PC «Лесенка по стакану» (stakan.py): a rule on the per-second deep book alone (the rows of the deep
     # book recorder over localhost UDP, port stakan_port), no chart levels. Bands of 0.1 % of the price; a dense band =
