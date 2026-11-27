@@ -18,7 +18,7 @@ def _old_strategies_live(request, monkeypatch):
     monkeypatch.setattr(config, 'REAL_ACTIVE', frozenset({
         'scalp', 'contra', 'wick', 'cascade', 'fundshort', 'urovni', 'urovni_st', 'urovni_dv', 'urovni_wz', 'urovni_sr',
         'emashort', 'stakan', 'stakan_fade', 'knife', 'pump', 'storm', 'premium', 'ladder', 'spotopen', 'majors',
-        'urovni_st_dv', 'treug', 'kanal', 'stakan3'}))   # owner 27.11: the three of 20–22.11 that real could take
+        'urovni_st_dv', 'treug', 'kanal', 'stakan3', 'ns29'}))   # owner 27.11: the three of 20–22.11 + «Нейросеть НС-29» that real could take
     monkeypatch.setattr(config, 'CLEAN_SINCE', 0.0)
     from backend.vivaly import real
     monkeypatch.setattr(real, 'real_allowed', lambda decision: True)   # old tests: AI decisions carry no strategy name

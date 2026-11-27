@@ -11,7 +11,7 @@ from backend.vivaly.config import Settings
 from backend.vivaly.paper import Paper, Store
 from backend.vivaly.real import RealSettings
 
-pytestmark = pytest.mark.clean_panel
+# owner 27.11 11:22 PC: «Нейросеть НС-29» conserved (config.CONSERVED) — its code is checked as if it ran (conftest)
 NOW = 1_795_600_000.0
 T = int(NOW // 900 * 900)
 
@@ -36,7 +36,7 @@ def test_account_and_real_list():
     a = s.ns29_account()
     assert (a.name, a.margin, a.leverage, a.max_positions) == ('NS29', 100.0, 10, 30)
     assert 'NS29' in Paper(Store(':memory:'), s).accounts
-    assert config.REAL_ACTIVE == {'ns29'} and real.real_allowed(dict(strategy='ns29'))
+    assert 'ns29' in config.REAL_ACTIVE and real.real_allowed(dict(strategy='ns29'))
     assert RealSettings(strategy='ns29').strategy == 'ns29'
     assert RealSettings(strategy='some', strategies=['ns29']).strategies == ['ns29']
     assert s.ns29_skip == ['TON']

@@ -45,6 +45,10 @@ CONSERVED = frozenset({
     'stakan3',        # «Стакан v3: 104 монеты» (S3, PC service stakan3_live.py)
     'podzhatie',      # «Поджатие (ProScalping)» (PZ)
     'lozhnyj',        # «Ложный перелом» (LP, LP2, PC service lozhnyj_live.py)
+    # Owner 27.11.2026 11:22 PC (thread «Обсуждение бота»): «Бумажный бот тоже выключи … можешь его удалить из трейдинговой
+    # панели» — the net is conserved the same way (code, the 5 nets, settings and the NS29 trades stay; the bot does not start
+    # the PC service ns29_live.py any more)
+    'ns29',           # «Нейросеть НС-29» (NS29, PC service ns29_live.py)
 })
 # The strategies real may take at all (a hard list, checked at the order itself). Empty = real opens nothing, whatever the
 # panel choice. A new strategy joins here only when the owner approves it for real.
@@ -59,7 +63,8 @@ CONSERVED = frozenset({
 # Owner 27.11.2026 02:14 PC (thread «Запустить НС-29 в пульте на бумаге и реале»): 'ns29' («Нейросеть НС-29») may reach real —
 # entry at market, stop k x ATR(1h) <= 9 % (never beyond the liquidation), take 2 stops as a resting limit, 48 h; only when
 # ticked in the panel and armed by the owner (never in «Авто»)
-REAL_ACTIVE: frozenset = frozenset({'ns29'})
+# Owner 27.11 11:22 PC: 'ns29' conserved too (see CONSERVED; real was never armed for it) -> real takes nothing again
+REAL_ACTIVE: frozenset = frozenset()
 # Owner 19.11: the panel's statistics (paper and real) count from here: 2026-11-19 00:00 PC (older trades stay in the bases)
 CLEAN_SINCE = 1795039200.0
 

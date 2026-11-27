@@ -246,11 +246,10 @@ dl.dd dt{color:var(--muted);font-size:13px;padding-right:0}dl.dd dd{font-size:14
                 <div class="sdd-menu" id="rcStratMenu" role="listbox" aria-multiselectable="true" hidden><div class="sdd-hint">Отметьте одну или несколько стратегий, потом «Сохранить» или сразу «Запустить» — выбор сохранится сам</div>
                   <!-- owner 19.11: the old strategies are conserved (backend config.CONSERVED); a new strategy gets its button here:
                        <button data-v="<key>" role="option"><b>«Название»</b><small>как входит · как бумага N</small></button>
-                       owner 27.11: T6 / KN / S3 conserved too (all in minus), their buttons removed -->
-                  <button data-v="ns29" role="option"><b>«Нейросеть НС-29»</b><small>нейросеть на ПК (5 сетей, 30 монет), лучшие 3 % её оценок, ~4 сделки в день · вход по рынку, стоп 3 ATR часа (не больше 9 %), тейк 2 стопа лимиткой, через 48 ч по рынку · бумага NS29</small></button>
+                       owner 27.11: T6 / KN / S3 conserved too (all in minus), their buttons removed; 11:22 PC «Нейросеть НС-29» too -->
                   <div class="sdd-empty" id="rcStratEmpty">Стратегий пока нет. Новые появятся в этом списке, когда будут готовы.</div>
                 </div></div></div>
-            <select id="rcStrat" hidden><option value="auto">Авто</option><option value="some">Несколько</option><option value="ns29">ns29</option></select>
+            <select id="rcStrat" hidden><option value="auto">Авто</option><option value="some">Несколько</option></select>
             <!-- owner 22.11 18:46 PC: every button of #rcStratMenu needs its <option> here: one tick = that strategy (rPickSet sets the select
                  to it); without the option the value was empty, «Сохранить» sent 'scalp' (conserved → «Авто») and real followed nothing -->
             <div class="fn" id="rcStratNote"></div></div>
