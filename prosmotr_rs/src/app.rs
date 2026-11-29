@@ -40,6 +40,9 @@ pub struct Settings {
     pub ly_fx: bool,
     #[serde(default = "yes")]
     pub ly_hz: bool,
+    /// order of strategies and versions: 0 = newest first, 1 = oldest first, 2 = by name
+    #[serde(default)]
+    pub sort_mode: u8,
 }
 
 impl Default for Settings {
@@ -65,6 +68,7 @@ impl Default for Settings {
             ly_fig: true,
             ly_fx: true,
             ly_hz: true,
+            sort_mode: 0,
         }
     }
 }
@@ -151,6 +155,8 @@ pub struct App {
     settings_draft: Option<Settings>,
     confirm_clear: bool,
     dd_search: String,
+    grp_search: String,
+    maximize_frames: u8,
     fly_open: Option<usize>,
     group_tool: [Tool; 8],
     hover_bar: Option<usize>,
@@ -316,6 +322,8 @@ impl App {
             settings_draft: None,
             confirm_clear: false,
             dd_search: String::new(),
+            grp_search: String::new(),
+            maximize_frames: 0,
             fly_open: None,
             group_tool: [Tool::None, Tool::Line, Tool::Chan, Tool::Fib, Tool::VProf, Tool::Long, Tool::Pen, Tool::Text],
             hover_bar: None,
@@ -352,17 +360,52 @@ impl App {
         }
     }
 
-    fn groups(&self) -> Vec<(String, usize)> {
-        let mut g: Vec<(String, usize)> = vec![];
+    /// strategies (groups) with number of versions and the time of the newest version file
+    fn groups(&self) -> Vec<(String, usize, u64)> {
+        let mut g: Vec<(String, usize, u64)> = vec![];
         for v in &self.cat.versions {
             if let Some(x) = g.iter_mut().find(|x| x.0 == v.group) {
                 x.1 += 1;
+                x.2 = x.2.max(v.mt);
             } else {
-                g.push((v.group.clone(), 1));
+                g.push((v.group.clone(), 1, v.mt));
             }
         }
-        g.sort_by_key(|x| GROUP_ORDER.iter().position(|o| *o == x.0).unwrap_or(99));
+        match self.s.sort_mode {
+            1 => g.sort_by(|a, b| a.2.cmp(&b.2).then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase()))),
+            2 => g.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase())),
+            _ => g.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase()))),
+        }
         g
+    }
+
+    /// versions in the chosen order (newest / oldest / by name)
+    fn sort_versions(&self, v: &mut Vec<Version>) {
+        match self.s.sort_mode {
+            1 => v.sort_by(|a, b| a.mt.cmp(&b.mt).then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))),
+            2 => v.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase())),
+            _ => v.sort_by(|a, b| b.mt.cmp(&a.mt).then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))),
+        }
+    }
+
+    /// small «Новые / Старые / А–Я» switch inside the dropdowns; true when changed
+    fn sort_switch(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut ch = false;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.label(RichText::new("Порядок").size(12.0).color(FAINT));
+            ui.add_space(4.0);
+            for (m, nm, tip) in [(0u8, "Новые сверху", "Сначала то, что обновлялось последним"), (1, "Старые сверху", "Сначала самое старое"), (2, "А–Я", "По названию")] {
+                if seg_button(ui, self.s.sort_mode == m, nm).on_hover_text(tip).clicked() && self.s.sort_mode != m {
+                    self.s.sort_mode = m;
+                    ch = true;
+                }
+            }
+        });
+        if ch {
+            self.save_settings();
+        }
+        ch
     }
 
     fn select_version(&mut self, key: &str, ctx: &egui::Context) {
@@ -850,6 +893,26 @@ fn trunc(s: &str, n: usize) -> String {
     }
 }
 
+/// text of a dropdown button: cut with «…» by real width so it never runs past the button, plus «▾»
+fn fit_text(p: &egui::Painter, r: Rect, s: &str, col: Color32) {
+    let font = FontId::proportional(13.0);
+    let maxw = (r.width() - 36.0).max(20.0);
+    let width = |t: &str| p.layout_no_wrap(t.to_string(), font.clone(), col).size().x;
+    let mut t = s.to_string();
+    if width(&t) > maxw {
+        let ch: Vec<char> = s.chars().collect();
+        let (mut lo, mut hi) = (0usize, ch.len());
+        while lo < hi {
+            let mid = (lo + hi + 1) / 2;
+            let c: String = ch[..mid].iter().collect::<String>() + "…";
+            if width(&c) <= maxw { lo = mid } else { hi = mid - 1 }
+        }
+        t = ch[..lo].iter().collect::<String>().trim_end().to_string() + "…";
+    }
+    p.with_clip_rect(r.shrink(2.0)).text(pos2(r.left() + 10.0, r.center().y), Align2::LEFT_CENTER, t, font, col);
+    p.text(pos2(r.right() - 12.0, r.center().y), Align2::CENTER_CENTER, "▾", FontId::proportional(12.0), MUTED);
+}
+
 fn card(ui: &mut egui::Ui, w: f32, title: &str, val: &str, sub: &str, col: Color32) {
     let (r, _) = ui.allocate_exact_size(vec2(w, 62.0), Sense::hover());
     let p = ui.painter();
@@ -1215,15 +1278,50 @@ impl App {
             ui.horizontal_centered(|ui| {
                 // strategy
                 let groups = self.groups();
+                let tz = self.tz();
                 let cur_g = groups.iter().find(|g| g.0 == self.group).map(|g| format!("{}  ({})", g.0, g.1)).unwrap_or_else(|| "—".into());
                 ui.label(RichText::new("Стратегия").color(FAINT).size(12.0));
                 let mut new_group: Option<String> = None;
-                egui::ComboBox::from_id_salt("grp").width(230.0).selected_text(RichText::new(cur_g).size(13.0).color(TEXT)).show_ui(ui, |ui| {
-                    for (g, n) in &groups {
-                        if ui.selectable_label(*g == self.group, format!("{g}  ({n})")).clicked() {
-                            new_group = Some(g.clone());
-                        }
+                let gw = 260.0;
+                let gpid = ui.make_persistent_id("grp_popup");
+                let gbtn = ui.add(egui::Button::new("").min_size(vec2(gw, 30.0)).fill(CARD2));
+                fit_text(ui.painter(), gbtn.rect, &cur_g, TEXT);
+                if gbtn.clicked() {
+                    ui.memory_mut(|m| m.toggle_popup(gpid));
+                    self.grp_search.clear();
+                }
+                egui::popup::popup_below_widget(ui, gpid, &gbtn, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+                    ui.set_min_width(640.0);
+                    ui.add(egui::TextEdit::singleline(&mut self.grp_search).hint_text("поиск стратегии по названию…").desired_width(f32::INFINITY)).request_focus();
+                    ui.add_space(4.0);
+                    let mut groups = groups.clone();
+                    if self.sort_switch(ui) {
+                        groups = self.groups();
                     }
+                    ui.add_space(2.0);
+                    let q = self.grp_search.to_lowercase();
+                    let pool: Vec<&(String, usize, u64)> = groups.iter().filter(|g| q.is_empty() || g.0.to_lowercase().contains(&q)).collect();
+                    egui::ScrollArea::vertical().max_height(620.0).min_scrolled_height(560.0).show(ui, |ui| {
+                        if pool.is_empty() {
+                            ui.label(RichText::new("ничего не найдено").color(MUTED));
+                        }
+                        for (g, n, mt) in pool {
+                            let on = *g == self.group;
+                            let (rr, r) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click());
+                            if on || r.hovered() {
+                                ui.painter().rect_filled(rr, 4.0, if on { ACCENT_BG } else { HOVER });
+                            }
+                            let date = if *mt > 0 { fmt_dt(*mt as i64, tz) } else { String::new() };
+                            let tr = rr.shrink2(vec2(8.0, 0.0));
+                            ui.painter().text(pos2(tr.right(), tr.center().y), Align2::RIGHT_CENTER, &date, FontId::proportional(12.0), MUTED);
+                            let txt = Rect::from_min_max(tr.min, pos2(tr.right() - 110.0, tr.max.y));
+                            ui.painter().with_clip_rect(txt).text(pos2(txt.left(), txt.center().y), Align2::LEFT_CENTER, format!("{g}  ({n})"), FontId::proportional(13.0), TEXT);
+                            if r.clicked() {
+                                new_group = Some(g.clone());
+                                ui.memory_mut(|m| m.close_popup());
+                            }
+                        }
+                    });
                 });
                 if let Some(g) = new_group {
                     if g != self.group {
@@ -1235,8 +1333,10 @@ impl App {
                 }
                 ui.add_space(8.0);
                 ui.label(RichText::new("Версия").color(FAINT).size(12.0));
-                let vers: Vec<Version> = self.cat.versions.iter().filter(|v| v.group == self.group).cloned().collect();
-                let all_vers: Vec<Version> = self.cat.versions.clone();
+                let mut vers: Vec<Version> = self.cat.versions.iter().filter(|v| v.group == self.group).cloned().collect();
+                let mut all_vers: Vec<Version> = self.cat.versions.clone();
+                self.sort_versions(&mut vers);
+                self.sort_versions(&mut all_vers);
                 let vlabel = |v: &Version| -> String {
                     if v.title.ends_with("сделок)") || v.title.contains("сделок,") || v.n == 0 {
                         v.title.clone()
@@ -1245,12 +1345,11 @@ impl App {
                     }
                 };
                 let cur_v = vers.iter().find(|v| v.key == self.version).map(|v| vlabel(v)).unwrap_or_else(|| self.version.clone());
-                let w = (ui.available_width() - 330.0).clamp(300.0, 720.0);
+                let w = (ui.available_width() - 440.0).clamp(160.0, 720.0);
                 let mut new_v: Option<String> = None;
                 let pid = ui.make_persistent_id("ver_popup");
                 let btn = ui.add(egui::Button::new("").min_size(vec2(w, 30.0)).fill(CARD2));
-                ui.painter().with_clip_rect(btn.rect.shrink(2.0)).text(pos2(btn.rect.left() + 10.0, btn.rect.center().y), Align2::LEFT_CENTER, trunc(&cur_v, ((w - 40.0) / 6.8) as usize), FontId::proportional(13.0), TEXT);
-                ui.painter().text(pos2(btn.rect.right() - 12.0, btn.rect.center().y), Align2::CENTER_CENTER, "▾", FontId::proportional(12.0), MUTED);
+                fit_text(ui.painter(), btn.rect, &cur_v, TEXT);
                 if btn.clicked() {
                     ui.memory_mut(|m| m.toggle_popup(pid));
                     self.dd_search.clear();
@@ -1258,9 +1357,15 @@ impl App {
                 egui::popup::popup_below_widget(ui, pid, &btn, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
                     ui.set_min_width(w.max(560.0));
                     ui.add(egui::TextEdit::singleline(&mut self.dd_search).hint_text("поиск версии (по всем стратегиям)…").desired_width(f32::INFINITY)).request_focus();
+                    ui.add_space(4.0);
+                    if self.sort_switch(ui) {
+                        self.sort_versions(&mut vers);
+                        self.sort_versions(&mut all_vers);
+                    }
+                    ui.add_space(2.0);
                     let q = self.dd_search.to_lowercase();
                     let pool: Vec<&Version> = if q.is_empty() { vers.iter().collect() } else { all_vers.iter().filter(|v| vlabel(v).to_lowercase().contains(&q) || v.key.to_lowercase().contains(&q)).collect() };
-                    egui::ScrollArea::vertical().max_height(560.0).show(ui, |ui| {
+                    egui::ScrollArea::vertical().max_height(620.0).min_scrolled_height(560.0).show(ui, |ui| {
                         if pool.is_empty() {
                             ui.label(RichText::new("ничего не найдено").color(MUTED));
                         }
@@ -1271,7 +1376,12 @@ impl App {
                                 ui.painter().rect_filled(rr, 4.0, if on { ACCENT_BG } else { HOVER });
                             }
                             let txt = if q.is_empty() { vlabel(v) } else { format!("{}  ·  {}", v.group, vlabel(v)) };
-                            ui.painter().with_clip_rect(rr).text(pos2(rr.left() + 8.0, rr.center().y), Align2::LEFT_CENTER, txt, FontId::proportional(13.0), TEXT);
+                            let tr = rr.shrink2(vec2(8.0, 0.0));
+                            if v.mt > 0 {
+                                ui.painter().text(pos2(tr.right(), tr.center().y), Align2::RIGHT_CENTER, fmt_dt(v.mt as i64, tz), FontId::proportional(12.0), MUTED);
+                            }
+                            let tx = Rect::from_min_max(tr.min, pos2(tr.right() - 110.0, tr.max.y));
+                            ui.painter().with_clip_rect(tx).text(pos2(tx.left(), tx.center().y), Align2::LEFT_CENTER, txt, FontId::proportional(13.0), TEXT);
                             if r.clicked() {
                                 new_v = Some(v.key.clone());
                                 ui.memory_mut(|m| m.close_popup());
@@ -1538,7 +1648,8 @@ impl App {
     }
 
     fn chart_bar(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
+        // wraps to a 2nd line when the chart is narrow, so buttons never sit on top of each other
+        ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             ui.label(RichText::new("Время").size(12.0).color(FAINT));
             ui.add_space(4.0);
@@ -1600,17 +1711,24 @@ impl App {
             if ch {
                 self.save_settings();
             }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if seg_button(ui, self.chart.auto_y, "авто").on_hover_text("Автоматический масштаб цены").clicked() {
-                    self.chart.auto_y = !self.chart.auto_y;
+            let right = |ui: &mut egui::Ui, me: &mut Self| {
+                if seg_button(ui, me.chart.auto_y, "авто").on_hover_text("Автоматический масштаб цены").clicked() {
+                    me.chart.auto_y = !me.chart.auto_y;
                 }
-                if seg_button(ui, self.chart.log, "лог").on_hover_text("Логарифмическая шкала").clicked() {
-                    self.chart.log = !self.chart.log;
+                if seg_button(ui, me.chart.log, "лог").on_hover_text("Логарифмическая шкала").clicked() {
+                    me.chart.log = !me.chart.log;
                 }
-                if let Some(s) = self.sel {
+                if let Some(s) = me.sel {
                     ui.label(RichText::new(format!("{} из {}", s + 1, n)).color(MUTED).size(12.5));
                 }
-            });
+            };
+            // right-hand group needs ~170 px; if there is no room it goes to the next line instead of overlapping
+            if ui.available_size_before_wrap().x >= 175.0 {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| right(ui, self));
+            } else {
+                ui.end_row();
+                right(ui, self);
+            }
         });
     }
 
@@ -2500,6 +2618,12 @@ impl eframe::App for App {
                 Msg::Trades(k, mt, r) => self.on_trades(k, mt, r),
                 Msg::Candles(s, b) => self.on_candles(s, b),
             }
+        }
+        // open maximized: some Windows setups ignore the start flag, so ask again on the first frames
+        if self.maximize_frames < 3 {
+            self.maximize_frames += 1;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+            ctx.request_repaint();
         }
         self.check_updates(ctx);
         self.keys(ctx);

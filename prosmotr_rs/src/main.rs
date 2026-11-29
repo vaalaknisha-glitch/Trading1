@@ -15,7 +15,7 @@ fn main() -> eframe::Result<()> {
         });
     let mut vp = egui::ViewportBuilder::default()
         .with_title("Vivaly T-Bot · Просмотр сделок")
-        .with_inner_size([1900.0, 1040.0])
+        .with_inner_size([1600.0, 900.0])
         .with_min_inner_size([1000.0, 600.0])
         .with_maximized(true);
     if let Some(i) = icon {

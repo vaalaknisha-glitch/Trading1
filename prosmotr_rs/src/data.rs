@@ -14,6 +14,8 @@ pub struct Version {
     pub n: usize,
     pub group: String,
     pub listed: bool,
+    /// when the version file d/<key>.js was last written (unix seconds), for «новые сверху»
+    pub mt: u64,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -432,7 +434,9 @@ pub fn load_catalog(root: &Path) -> Catalog {
                 let title = so(o, "t");
                 let g = so(o, "g");
                 seen.insert(key.clone());
+                let mt = version_file(root, &key).map(|p| mtime(&p)).unwrap_or(0);
                 versions.push(Version {
+                    mt,
                     group: if g.is_empty() { group_of(&key, &title) } else { g },
                     title: if title.is_empty() { key.clone() } else { title },
                     desc: so(o, "d"),
@@ -482,6 +486,7 @@ pub fn load_catalog(root: &Path) -> Catalog {
             title: key.clone(),
             group: group_of(&key, &key),
             listed: false,
+            mt: mtime(&d.join(n)),
             ..Default::default()
         };
         if let Ok(t) = std::fs::read_to_string(d.join(format!("{key}.meta.json"))) {
