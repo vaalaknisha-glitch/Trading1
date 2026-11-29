@@ -156,7 +156,8 @@ pub struct App {
     confirm_clear: bool,
     dd_search: String,
     grp_search: String,
-    maximize_frames: u8,
+    maximize_frames: u16,
+    started: Instant,
     fly_open: Option<usize>,
     group_tool: [Tool; 8],
     hover_bar: Option<usize>,
@@ -324,6 +325,7 @@ impl App {
             dd_search: String::new(),
             grp_search: String::new(),
             maximize_frames: 0,
+            started: Instant::now(),
             fly_open: None,
             group_tool: [Tool::None, Tool::Line, Tool::Chan, Tool::Fib, Tool::VProf, Tool::Long, Tool::Pen, Tool::Text],
             hover_bar: None,
@@ -2619,11 +2621,36 @@ impl eframe::App for App {
                 Msg::Candles(s, b) => self.on_candles(s, b),
             }
         }
-        // open maximized: some Windows setups ignore the start flag, so ask again on the first frames
-        if self.maximize_frames < 3 {
+        // open maximized. Two Windows traps: eframe shows the window only after the first frames
+        // (that resets a maximize sent earlier), and with display scaling (e.g. 120 %) the window is
+        // maximized first and then shrunk by the scale change (Ivan 30.11: 1600×920 on 1920×1080).
+        // So: ask to maximize, then check the real size; if it is smaller than the monitor,
+        // un-maximize and maximize again (Windows then uses the right scale). Max ~4 s, then leave it.
+        if self.maximize_frames < 400 {
+            let (maxed, mon, inner) = ctx.input(|i| (i.viewport().maximized, i.viewport().monitor_size, i.viewport().inner_rect));
+            let age = self.started.elapsed().as_secs_f32();
+            let full = match (mon, inner) {
+                (Some(m), Some(r)) => r.width() >= m.x * 0.95 && r.height() >= m.y * 0.85,
+                _ => true,
+            };
             self.maximize_frames += 1;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
-            ctx.request_repaint();
+            if age < 0.8 {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+            } else if maxed == Some(true) && full {
+                self.maximize_frames = 400;
+            } else if age < 4.0 {
+                // alternate: un-maximize on one frame, maximize on the next
+                let on = self.maximize_frames % 2 == 0;
+                if !on && maxed == Some(true) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
+                } else {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+                }
+            } else {
+                self.maximize_frames = 400;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+            }
+            ctx.request_repaint_after(std::time::Duration::from_millis(120));
         }
         self.check_updates(ctx);
         self.keys(ctx);
