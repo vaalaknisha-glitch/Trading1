@@ -1,6 +1,6 @@
 """python -m backend.panel {open|serve}
 
-One local page: summary, scanner (the new AI, PAPER), real trading, service.
+One local page: summary, scanner (the new AI, PAPER), real trading, «Сильные ходы» (analytics, read only), service.
 Also posts closed real trades to the owner's Telegram group when that is switched on (telegram_trades.py)
 and plays a sound on the PC when a trade opens or closes (sound_alerts.py).
 It only READS the bots' reports and databases (SQLite in read-only mode) and the scanner API.
@@ -36,6 +36,10 @@ CTRL = DATA / "control"
 RESTART = {"vivaly": "vivaly.restart"}
 BRAND_DIR = Path(__file__).with_name("brand")  # Vivaly T-Bot logo, style: docs/BRAND.md
 BRAND = {"favicon.ico": "image/x-icon", "icon.svg": "image/svg+xml", "icon-512.png": "image/png"}
+# «Сильные ходы» (owner 29.11): the page is silnyj_hod.html next to this file, its data is written every minute by
+# scripts/silnyj_hod_live.py (a separate process on the PC; the panel only reads the file)
+SH_DIR = Path(os.environ.get("VIVALY_SILNYJ_HOD") or r"E:\VivaBook\silnyj_hod")
+SH_PAGE = Path(__file__).with_name("silnyj_hod.html")
 
 
 def _age(ms: float | None) -> float | None:
@@ -105,6 +109,13 @@ class Handler(BaseHTTPRequestHandler):
             name = "favicon.ico" if path == "/favicon.ico" else path.removeprefix("/brand/")
             if name in BRAND:
                 return self._send(200, (BRAND_DIR / name).read_bytes(), BRAND[name])
+        if path in ("/sh", "/sh/"):
+            return self._send(200, SH_PAGE.read_bytes(), "text/html; charset=utf-8")
+        if path == "/sh/dannye.js":       # missing file -> the page says the script has not written data yet
+            try:
+                return self._send(200, (SH_DIR / "dannye.js").read_bytes(), "application/javascript; charset=utf-8")
+            except OSError:
+                return self._send(404, b"", "application/javascript; charset=utf-8")
         if path == "/api/summary":
             return self._json(summary())
         if path == "/api/telegram/avatar.png":  # to save and set as the bot's photo in @BotFather
