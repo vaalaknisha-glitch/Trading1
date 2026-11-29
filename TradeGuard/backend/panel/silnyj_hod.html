@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Сильные ходы</title>
+<style>
+:root{--bg:#f7f6f2;--card:#fff;--text:#1d1d1b;--muted:#6b6a65;--line:#e4e2dc;--accent:#2f5bd3;--ok:#1a7f4b;--bad:#b42318;--warn:#b45309;--hot:#fff4d6;--hot2:#ffe2a8;--soft:#f1efe9}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#141413;--card:#1e1e1c;--text:#ecebe6;--muted:#a3a29b;--line:#33322f;--accent:#7c9cff;--ok:#4cc38a;--bad:#f07a6e;--warn:#fbbf24;--hot:#3a3220;--hot2:#55431c;--soft:#262624}}
+:root[data-theme="dark"]{--bg:#141413;--card:#1e1e1c;--text:#ecebe6;--muted:#a3a29b;--line:#33322f;--accent:#7c9cff;--ok:#4cc38a;--bad:#f07a6e;--warn:#fbbf24;--hot:#3a3220;--hot2:#55431c;--soft:#262624}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:13px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
+.wrap{padding:12px 16px;max-width:2000px;margin:0 auto}
+h1{font-size:18px;margin:0}
+.top{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:baseline;margin-bottom:10px}
+.muted{color:var(--muted)}
+.stale{color:var(--bad);font-weight:600}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-bottom:10px}
+.mk{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:6px 18px}
+.mk ul{margin:4px 0 0;padding-left:18px}
+.nn{border-style:dashed}
+.ctl{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-bottom:8px}
+input[type=search]{padding:4px 8px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--text);width:160px}
+.tw{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:8px}
+table{border-collapse:collapse;width:100%;white-space:nowrap}
+th,td{padding:4px 7px;border-bottom:1px solid var(--line);text-align:right;vertical-align:top}
+th{position:sticky;top:0;background:var(--card);font-weight:600;cursor:pointer;user-select:none;font-size:12px}
+th small{display:block;font-weight:400;color:var(--muted)}
+td:first-child,th:first-child{text-align:left;position:sticky;left:0;background:inherit}
+tr{background:var(--card)}
+tr.h1{background:var(--hot)} tr.h2{background:var(--hot2)}
+tr.row:hover{outline:1px solid var(--accent);cursor:pointer}
+.up{color:var(--ok)} .dn{color:var(--bad)} .fl{color:var(--muted)}
+.tag{display:inline-block;padding:0 5px;border-radius:4px;font-size:11px;background:var(--soft);color:var(--muted)}
+.tag.m{color:var(--accent)}
+.nnc{color:var(--muted);font-style:italic}
+.det td{text-align:left;white-space:normal;background:var(--soft)}
+.det .g{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:8px 24px}
+.det ol{margin:4px 0;padding-left:20px}
+.det h4{margin:4px 0;font-size:12px;color:var(--muted);font-weight:600}
+.bar{display:inline-block;height:6px;border-radius:3px;background:var(--accent);vertical-align:middle;margin-left:4px;opacity:.6}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <h1>Сильные ходы</h1>
+    <span id="age" class="muted">загрузка…</span>
+    <span id="src" class="muted"></span>
+  </div>
+  <div class="card"><div class="mk" id="mk"></div></div>
+  <div class="card nn" id="nn"></div>
+  <div class="ctl">
+    <input type="search" id="q" placeholder="Монета">
+    <label><input type="checkbox" id="only"> только толчки от 1 % (4 ч)</label>
+    <span class="muted">Строка жёлтая: толчок от 2 %, ярче: ход 5 % уже есть. Клик по строке: «почему» и подробности. Клик по заголовку: сортировка.</span>
+  </div>
+  <div class="tw"><table id="t"><thead></thead><tbody></tbody></table></div>
+  <p class="muted">Только факты (скрипт), не сигнал на вход. Решение о входе принимает Иван. База толчков: Т25 v3, все толчки 1 % и 2 % за 2026 (до 25.11) по 103 монетам, старт известен в момент толчка (без подглядывания). Исход за 4 ч после касания: до 5 % от старта первыми / назад к старту первыми / ни то ни другое. Метка «с рынком»: BTC или остальные монеты (без самой монеты) прошли в ту же сторону с момента старта ≥2 % (окно 4 ч) или ≥3 % (окно сутки); «рынок + свой»: ход монеты минус 1,5 × рынок ≥5 %; иначе «свой» (как в Т25).</p>
+</div>
+<script>
+const $=s=>document.querySelector(s);
+let D=null, sortKey='push', sortDir=-1, open=new Set();
+const f1=(x,s=true)=>x==null?'—':((s&&x>0?'+':'')+x.toFixed(1)).replace('.',',')+' %';
+const fp=p=>{if(p==null)return'—';if(p>=1000)return Math.round(p).toLocaleString('ru-RU');if(p>=10)return p.toFixed(2);return (+p.toPrecision(4)).toString()};
+const fu=x=>x==null?'—':x>=1e6?(x/1e6).toFixed(1).replace('.',',')+' млн $':x>=1e3?Math.round(x/1e3)+' тыс $':Math.round(x)+' $';
+const hm=ms=>new Date(ms).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'});
+const cls=x=>x==null?'':x>0?'up':x<0?'dn':'fl';
+const ar=t=>!t?'<span class="fl">—</span>':t.s==='up'?'<span class="up">↑</span>':t.s==='down'?'<span class="dn">↓</span>':'<span class="fl">→</span>';
+const maT=t=>!t?'':`MA50 ${f1(t.ma50)}, MA200 ${f1(t.ma200)}`;
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+const bz=b=>`${Math.round(b.reach5)} / ${Math.round(b.back)} / ${Math.round(b.neither)} %`;
+function pushCell(p){if(!p)return'—';const a=p.side>0?'↑':'↓',k=p.side>0?'up':'dn';
+  return `<span class="${k}">${a} ${f1(p.now,false)} / ${f1(p.max,false)}</span><br><span class="muted">${hm(p.t0)}</span> <span class="tag ${p.typ!=='свой'?'m':''}">${p.typ}</span>`}
+function bazaCell(p){if(!p)return'—';if(p.max>=5)return'<b>ход 5 % есть</b>';if(!p.baza)return'<span class="muted">толчок &lt;1 %</span>';
+  return `${bz(p.baza)}<br><span class="muted">цель ${fp(p.target5)}</span>`}
+// signal card (owner 29.11 04:19 PC): an external «signal» from prognoz.json wins; otherwise the script's push entry
+function sig(c){
+  const e=c.prognoz&&c.prognoz.signal;
+  if(e) return Object.assign({ist:'сеть / стратегия'},e);
+  const p=c.push;
+  if(!p||p.max<1||p.max>=5) return null;
+  return {ist:'толчок (скрипт)',side:p.side,vhod:p.vhod2,stop9:p.stop9,cel:p.target5,
+    hod_pct:p.side>0?(p.target5/p.vhod2-1)*100:(1-p.target5/p.vhod2)*100,
+    prichiny:(c.pochemu||[]).slice(0,4).map(x=>x[1]),
+    istoriya:p.baza?{text:`после толчка 2 % за 4 ч в 2026: до 5 % от старта ${Math.round(p.baza.reach5)} %, назад к старту ${Math.round(p.baza.back)} %, ни то ни другое ${Math.round(p.baza.neither)} % (${p.baza.n.toLocaleString('ru-RU')} шт.)`}:null};
+}
+// how far the price is already past the entry in the trade's direction, % (null = no side)
+function passed(c,g){if(!g||!g.vhod||!g.side)return null;return g.side>0?(c.price/g.vhod-1)*100:(1-c.price/g.vhod)*100}
+function sigCard(c){
+  const g=sig(c);
+  const row=(k,v)=>`<div><span class="muted">${k}:</span> ${v}</div>`;
+  if(!g) return `<h4>Карточка сигнала</h4><div class="muted">Сейчас нет: толчка от 1 % нет (или ход 5 % уже прошёл), прогноза сети нет.</div>`;
+  const side=g.side>0?'<span class="up">лонг</span>':g.side<0?'<span class="dn">шорт</span>':'сторона неясна';
+  return `<h4>Карточка сигнала <span class="tag">${esc(g.ist)}</span></h4>`+
+    row('Сторона',side)+
+    row('Вход',g.zona?`зона ${fp(g.zona[0])}–${fp(g.zona[1])}`:(g.vhod?`${fp(g.vhod)}${g.ist.startsWith('толчок')?' (касание старта ±2 %, стоп-ордером)':''}`:'—'))+
+    (passed(c,g)>0?row('Сейчас',`цена уже прошла вход на ${f1(passed(c,g),false)}: вход на этом месте хуже базы`):'')+
+    row('Ожидаемый ход',`${g.hod_pct!=null?f1(g.hod_pct,false):'—'}${g.cel?` до ${fp(g.cel)}`:''}${g.vremya?`, ${esc(g.vremya)}`:''}`)+
+    row('Аварийный стоп −9 %',fp(g.stop9))+
+    row('Безубыток',g.bezubytok?fp(g.bezubytok):'<span class="nnc">от стратегии выхода (скоро)</span>')+
+    row('Трейлинг',g.trejling?esc(g.trejling):'<span class="nnc">от стратегии выхода (скоро)</span>')+
+    row('Почему',(g.prichiny||[]).length?'<ol>'+g.prichiny.map(x=>`<li>${esc(x)}</li>`).join('')+'</ol>':'—')+
+    row('История похожих',g.istoriya?(g.istoriya.text?esc(g.istoriya.text):`${g.istoriya.popadanij_pct} % попаданий из ${g.istoriya.n}, у случайного входа ${g.istoriya.sluchaj_pct} %`):'—')+
+    `<div class="muted">Решение о входе и выходе — ваше.</div>`;
+}
+const COLS=[
+ ['coin','Монета','',c=>c.coin,c=>`<b>${c.coin}</b>`],
+ ['price','Цена','',c=>c.price,c=>fp(c.price)],
+ ['ch4','4 ч','сутки',c=>c.ch['4h'],c=>`<span class="${cls(c.ch['4h'])}">${f1(c.ch['4h'])}</span><br><span class="muted">${f1(c.ch['24h'])}</span>`],
+ ['push','Толчок 4 ч','от старта: сейчас / макс',c=>c.push?c.push.max:-1,c=>pushCell(c.push)],
+ ['baza','База 2026 за 4 ч','до +5 % / назад / ничего',c=>c.push&&c.push.baza?c.push.baza.reach5:-1,c=>bazaCell(c.push)],
+ ['push24','Толчок сутки','от старта: сейчас / макс',c=>c.push24?c.push24.max:-1,c=>pushCell(c.push24)+(c.push24&&c.push24.baza?`<br><span class="muted">${bz(c.push24.baza)}</span>`:'')],
+ ['vh','Вход','зона / стоп −9 %',c=>{const g=sig(c);return g&&g.vhod?1:0},c=>{const g=sig(c);if(!g||!g.vhod)return'<span class="muted">—</span>';
+   const pr=passed(c,g);return `${g.zona?fp(g.zona[0])+'–'+fp(g.zona[1]):fp(g.vhod)}${pr!=null&&pr>0?` <span class="tag">пройден</span>`:''}<br><span class="muted">стоп ${fp(g.stop9)}</span>`}],
+ ['trend','Тренд','1D 4H 1H',c=>{const t=c.trend,v=x=>x?x.s==='up'?1:x.s==='down'?-1:0:0;return v(t['1d'])*4+v(t['4h'])*2+v(t['1h'])},c=>`${ar(c.trend['1d'])} ${ar(c.trend['4h'])} ${ar(c.trend['1h'])}`],
+ ['r7','7 дн','0–100',c=>c.r7?c.r7.pos:-1,c=>c.r7?Math.round(c.r7.pos)+`<span class="bar" style="width:${Math.max(2,c.r7.pos*.4)}px"></span>`:'—'],
+ ['r30','30 дн','0–100, середина',c=>c.r30?c.r30.pos:-1,c=>c.r30?Math.round(c.r30.pos)+`<span class="bar" style="width:${Math.max(2,c.r30.pos*.4)}px"></span><br><span class="muted">${fp(c.r30.mid)}</span>`:'—'],
+ ['lu','Уровень ↑','до него',c=>c.levels.up?c.levels.up.dist:99,c=>{const l=c.levels.up;return l?`${f1(l.dist,false)}<br><span class="muted">${l.src}</span>`:'—'}],
+ ['ld','Уровень ↓','до него',c=>c.levels.down?c.levels.down.dist:99,c=>{const l=c.levels.down;return l?`${f1(l.dist,false)}<br><span class="muted">${l.src}</span>`:'—'}],
+ ['rsi','RSI','1H / 4H',c=>c.ind&&c.ind.rsi_1h!=null?c.ind.rsi_1h:50,c=>{const i=c.ind||{},k=v=>v==null?'—':`<span class="${v>=70?'dn':v<=30?'up':''}">${Math.round(v)}</span>`;return `${k(i.rsi_1h)}<br>${k(i.rsi_4h)}`}],
+ ['sz','Сжатие','сутки к норме',c=>c.szhatie??9,c=>c.szhatie==null?'—':`<span class="${c.szhatie<=.6?'up':''}">${c.szhatie.toFixed(2).replace('.',',')}</span>`],
+ ['ob','Объём','час к норме',c=>c.obem??0,c=>c.obem==null?'—':`<span class="${c.obem>=2?'up':''}">×${c.obem.toFixed(1).replace('.',',')}</span>`],
+ ['oi','OI','1 ч / 24 ч',c=>c.oi?c.oi.ch1h??0:0,c=>c.oi?`<span class="${cls(c.oi.ch1h)}">${f1(c.oi.ch1h)}</span><br><span class="muted">${f1(c.oi.ch24h)}</span>`:'—'],
+ ['fu','Фандинг','',c=>c.funding??0,c=>c.funding==null?'—':`<span class="${Math.abs(c.funding)>=.05?(c.funding>0?'dn':'up'):''}">${(c.funding>0?'+':'')+c.funding.toFixed(3).replace('.',',')} %</span>`],
+ ['ls','L/S','топы / толпа',c=>c.lsr_top?c.lsr_top.v:0,c=>`${c.lsr_top?c.lsr_top.v.toFixed(2).replace('.',','):'—'}<br><span class="muted">${c.lsr_crowd?c.lsr_crowd.v.toFixed(2).replace('.',','):'—'}</span>`],
+ ['pk','Покупки','доля, час',c=>c.pokupki??50,c=>c.pokupki==null?'—':`<span class="${c.pokupki>=55?'up':c.pokupki<=45?'dn':''}">${Math.round(c.pokupki)} %</span>`],
+ ['lq','Ликвидации','час: лонги / шорты',c=>c.liq?c.liq.long+c.liq.short:0,c=>c.liq?`<span class="dn">${fu(c.liq.long)}</span><br><span class="up">${fu(c.liq.short)}</span>`:'—'],
+ ['nn','Прогноз сети','шанс ≥5 %, старт, сторона',c=>c.prognoz&&c.prognoz.p5!=null?c.prognoz.p5:-1,c=>{const p=c.prognoz;if(!p)return'<span class="nnc">скоро</span>';
+   const st=p.start?Object.entries(p.start).sort((a,b)=>b[1]-a[1])[0]:null;
+   return `${p.p5!=null?Math.round(p.p5)+' %':'—'}${p.p5_obychno!=null?` <span class="muted">(обычно ${Math.round(p.p5_obychno)})</span>`:''}<br><span class="muted">${st?st[0]:''}${p.up!=null?`, вверх ${Math.round(p.up)} %`:''}</span>`}],
+];
+
+function head(){
+  $('#t thead').innerHTML='<tr>'+COLS.map(c=>`<th data-k="${c[0]}">${c[1]}${sortKey===c[0]?(sortDir>0?' ▲':' ▼'):''}<small>${c[2]||'&nbsp;'}</small></th>`).join('')+'</tr>';
+  document.querySelectorAll('#t th').forEach(th=>th.onclick=()=>{const k=th.dataset.k;sortDir=sortKey===k?-sortDir:(k==='coin'?1:-1);sortKey=k;render()});
+}
+
+function detail(c){
+  const pr=c.prognoz, r=c.r30, lv=c.levels;
+  const why=(c.pochemu||[]).map(x=>`<li>${esc(x[1])}</li>`).join('')||'<li class="muted">ничего заметного</li>';
+  const levs=['up','down'].map(k=>{const l=lv[k];if(!l)return'';const a=Object.entries(l.all).map(([s,v])=>`${s} ${fp(v)}`).join(', ');return `<div>${k==='up'?'Сверху':'Снизу'}: ${a}</div>`}).join('');
+  const w=c.wall?Object.entries(c.wall).map(([k,v])=>`<div>Стена ${k==='up'?'продаж сверху':'покупок снизу'}: ${fp(v.p)} (${f1(v.dist,false)}), ${fu(v.usd)}</div>`).join(''):'<div class="muted">Стены смотрим только у 12 монет с самым сильным толчком, раз в 5 минут.</div>';
+  const tr=['1d','4h','1h'].map(k=>`<div>${k.toUpperCase()}: ${ar(c.trend[k])} ${maT(c.trend[k])}</div>`).join('');
+  const nn=pr?`<h4>Прогноз сети</h4><div>Шанс хода ≥5 %: ${pr.p5!=null?Math.round(pr.p5)+' %':'—'}${pr.p5_obychno!=null?`, обычно у этой монеты ${Math.round(pr.p5_obychno)} %`:''}</div>
+    ${pr.start?`<div>Старт: ${Object.entries(pr.start).map(([k,v])=>`${k} ${Math.round(v)} %`).join(', ')}</div>`:''}
+    ${pr.razmer?`<div>Размер: медиана ${f1(pr.razmer.med,false)} (20–80 %: ${f1(pr.razmer.p20,false)} … ${f1(pr.razmer.p80,false)})</div>`:''}
+    ${pr.up!=null?`<div>Вверх ${Math.round(pr.up)} %, вниз ${Math.round(100-pr.up)} %${pr.up>=45&&pr.up<=55?' — сторона неясна':''}</div>`:''}
+    ${pr.dlit_h!=null?`<div>Длительность до пика: ${pr.dlit_h} ч</div>`:''}
+    ${pr.sbyvalos?`<div>Сбывалось в 2026: ${pr.sbyvalos.prognoz} %, у случайной минуты ${pr.sbyvalos.sluchaj} %</div>`:''}
+    ${pr.pochemu?`<ol>${pr.pochemu.map(x=>`<li>${esc(x[1])} (${x[0]} %)</li>`).join('')}</ol>`:''}`
+    :'<h4>Прогноз сети</h4><div class="nnc">Появится после обучения сети Т25: шанс хода ≥5 %, через сколько, размер, сторона, длительность и вклад каждой причины.</div>';
+  return `<tr class="det"><td colspan="${COLS.length}"><div class="g">
+   <div>${sigCard(c)}</div>
+   <div><h4>Почему (факты, сильные сверху)</h4><ol>${why}</ol>
+     <h4>Индикаторы</h4><div>RSI 1H ${c.ind&&c.ind.rsi_1h!=null?Math.round(c.ind.rsi_1h):'—'}, 4H ${c.ind&&c.ind.rsi_4h!=null?Math.round(c.ind.rsi_4h):'—'}; MFI 1H ${c.ind&&c.ind.mfi_1h!=null?Math.round(c.ind.mfi_1h):'—'}</div>
+     <div>MACD 1H: гистограмма ${c.ind&&c.ind.macd_1h?(c.ind.macd_1h.hist>0?'+':'')+c.ind.macd_1h.hist.toFixed(3).replace('.',',')+' % '+(c.ind.macd_1h.ch>0?'растёт':'падает'):'—'}; 4H: ${c.ind&&c.ind.macd_4h?(c.ind.macd_4h.hist>0?'+':'')+c.ind.macd_4h.hist.toFixed(3).replace('.',',')+' % '+(c.ind.macd_4h.ch>0?'растёт':'падает'):'—'}</div></div>
+   <div><h4>Тренд</h4>${tr}<h4>Диапазон</h4>
+     <div>7 дней: ${c.r7?`${fp(c.r7.lo)} – ${fp(c.r7.hi)}, позиция ${Math.round(c.r7.pos)}, середина ${fp(c.r7.mid)}`:'—'}</div>
+     <div>30 дней: ${r?`${fp(r.lo)} – ${fp(r.hi)}, позиция ${Math.round(r.pos)}, середина ${fp(r.mid)}`:'—'}</div>
+     ${c.fib?`<div>Фибо 30 дней: 0,382 = ${fp(c.fib['0.382'])}, 0,5 = ${fp(c.fib['0.5'])}, 0,618 = ${fp(c.fib['0.618'])}</div>`:''}</div>
+   <div><h4>Уровни</h4>${levs||'—'}${w}
+     ${[['Толчок за 4 ч',c.push],['Толчок за сутки',c.push24]].map(([t,p])=>!p?'':`<h4>${t}</h4><div>${p.side>0?'Вверх':'Вниз'} от ${fp(p.p0)} в ${hm(p.t0)}: сейчас ${f1(p.now,false)}, максимум ${f1(p.max,false)}; цель 5 % = ${fp(p.target5)}</div>
+       <div>${p.typ}: BTC ${f1(p.btc)}, остальные монеты ${f1(p.idx)} с момента старта</div>
+       ${p.baza?`<div>База 2026, толчки ${p.lvl} % (${p.baza.n.toLocaleString('ru-RU')} шт.), исход за 4 ч: до 5 % от старта ${p.baza.reach5.toFixed(1).replace('.',',')} %, назад к старту ${p.baza.back.toFixed(1).replace('.',',')} %, ни то ни другое ${p.baza.neither.toFixed(1).replace('.',',')} %</div>`:''}
+       <div class="muted">Другая сторона: ${p.other.side>0?'вверх':'вниз'} ${f1(p.other.now,false)} / ${f1(p.other.max,false)}</div>`).join('')}</div>
+   <div>${nn}<h4>Участники</h4>
+     <div>OI: за час ${f1(c.oi&&c.oi.ch1h)}, за сутки ${f1(c.oi&&c.oi.ch24h)}</div>
+     <div>L/S крупных: ${c.lsr_top?`${c.lsr_top.v} (${f1(c.lsr_top.ch1h)} за час)`:'нет записи'}; толпы: ${c.lsr_crowd?`${c.lsr_crowd.v} (${f1(c.lsr_crowd.ch1h)})`:'нет записи'}</div>
+     <div>Волатильность к норме: ${c.volat==null?'—':'×'+c.volat.toFixed(1).replace('.',',')}</div></div>
+  </div></td></tr>`;
+}
+
+function render(){
+  if(!D)return;
+  const age=(Date.now()-D.time)/1000;
+  $('#age').innerHTML=`данные ${new Date(D.time).toLocaleTimeString('ru-RU')} · ${age>180?`<span class="stale">устарели на ${Math.round(age/60)} мин — скрипт не работает?</span>`:'обновляется раз в минуту'} · ${D.coins.length} монет`;
+  $('#src').textContent=`база: ${D.sources.baza}; ликвидации ${D.sources.liq?'есть':'нет записи'}; L/S ${D.sources.lsr?'из записей':'нет'}${D.bad.length?'; нет данных: '+D.bad.join(', '):''}`;
+  const m=D.market;
+  $('#mk').innerHTML=`<div><b>Рынок</b><ul>${m.facts.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></div>`+
+   (m.btc?`<div><b>BTC ${fp(m.btc.price)}</b><ul><li>1 ч ${f1(m.btc.ch['1h'])}, 4 ч ${f1(m.btc.ch['4h'])}, сутки ${f1(m.btc.ch['24h'])}</li>
+     <li>Тренд 1D ${ar(m.btc.trend['1d'])} 4H ${ar(m.btc.trend['4h'])} 1H ${ar(m.btc.trend['1h'])}</li>
+     <li>Диапазон 7 дн: позиция ${m.btc.r7?Math.round(m.btc.r7.pos):'—'}, 30 дн: ${m.btc.r30?Math.round(m.btc.r30.pos):'—'} (середина ${m.btc.r30?fp(m.btc.r30.mid):'—'})</li>
+     ${m.btc.push?`<li>Толчок ${m.btc.push.side>0?'вверх':'вниз'} ${f1(m.btc.push.now,false)} от ${hm(m.btc.push.t0)}</li>`:''}</ul></div>`:'');
+  const pm=D.prognoz;
+  $('#nn').innerHTML=pm&&pm.est?`<b>Прогноз сети</b> (${pm.model||''}, ${new Date(pm.time*1000).toLocaleTimeString('ru-RU')}): ${pm.market?esc(pm.market.text||('шанс сильного хода рынка '+Math.round(pm.market.p5)+' %')):'по рынку нет'}`
+    :'<b>Прогноз сети:</b> <span class="nnc">пока нет. Место оставлено: шанс сильного хода рынка и каждой монеты, через сколько, размер, сторона, длительность, причины. Подключится после обучения сети Т25.</span>';
+  const q=$('#q').value.trim().toUpperCase(), only=$('#only').checked;
+  const col=COLS.find(c=>c[0]===sortKey)||COLS[3];
+  const rows=D.coins.filter(c=>(!q||c.coin.includes(q))&&(!only||(c.push&&c.push.max>=1)))
+    .sort((a,b)=>{const x=col[3](a),y=col[3](b);return (x>y?1:x<y?-1:0)*sortDir});
+  head();
+  $('#t tbody').innerHTML=rows.map(c=>{const mx=c.push?c.push.max:0;const h=mx>=5?'h2':mx>=2?'h1':'';
+    return `<tr class="row ${h}" data-s="${c.sym}">${COLS.map(k=>`<td>${k[4](c)}</td>`).join('')}</tr>`+(open.has(c.sym)?detail(c):'')}).join('');
+  document.querySelectorAll('#t tr.row').forEach(tr=>tr.onclick=()=>{const s=tr.dataset.s;open.has(s)?open.delete(s):open.add(s);render()});
+}
+
+function load(){
+  const s=document.createElement('script');
+  s.src='dannye.js?'+Date.now();
+  s.onload=()=>{D=window.SH_DATA;s.remove();render()};
+  s.onerror=()=>{s.remove();$('#age').innerHTML='<span class="stale">нет файла dannye.js — скрипт silnyj_hod_live.py ещё не записал данные</span>'};
+  document.head.appendChild(s);
+}
+$('#q').oninput=render; $('#only').onchange=render;
+load(); setInterval(load,30000); setInterval(render,15000);
+</script>
+</body>
+</html>
