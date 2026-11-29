@@ -17,6 +17,11 @@ Every minute it computes, for every coin of coins_103.txt, the script part of th
     taker buy share of the last hour, liquidations of the last hour (longs / shorts);
   - market block: BTC, equal-weight index of the coins, breadth (how many coins moved >= 2 % in 4 h), liquidations;
   - indicators as facts: RSI 1H / 4H, MACD 1H / 4H histogram, MFI 1H;
+  - flags of the threads (29.11), each with its reason and the hit rate of that thread's honest check: «скоро ход»
+    (T33 4 h volume >= 3x / 10x, T39 MFI 4H > 72 and MFI 5m < 10 / > 90, T40 strong sellers z 1 h / 4 h and price-flow
+    divergence), side context (T29 v3 BTC reversal), entry hooks still under the robustness check (T33 volume 10x by
+    spike colour, T36 1D deviation from EMA20 > 2 sigma) marked «проверяется»; exit of the card = T42 (stop -9 %,
+    breakeven after +2 % by close, trail 3 % from the best close);
   - «почему»: the notable facts of the coin as short sentences, strongest first;
   - signal card frame (owner 29.11 04:19 PC: entry point, % of the move, where and why to enter, all written out;
     the decision stays his): from the script only the push entry (touch of start ±2 %), target 5 %, emergency stop
@@ -81,6 +86,10 @@ BAZA_FALLBACK = {(240, 1, 1): (7.79, 59.26, 32.95, 187904), (240, 1, 2): (22.28,
                  (240, -1, 1): (6.87, 57.98, 35.15, 190702), (240, -1, 2): (19.68, 36.27, 44.05, 112543),
                  (1440, 1, 1): (6.5, 56.06, 37.44, 84158), (1440, 1, 2): (16.27, 29.24, 54.49, 68917),
                  (1440, -1, 1): (6.9, 58.41, 34.69, 78767), (1440, -1, 2): (16.04, 32.14, 51.81, 68993)}
+
+
+# T42 exit (Ivan 29.11): emergency stop -9 %, breakeven after +2 % by close (fees covered), trail 3 % from the best close
+VYHOD_T42 = {"stop": 9.0, "be_trig": 2.0, "be_fee": 0.14, "trail": 3.0}
 
 
 def kline_weight(limit: int) -> int:
@@ -530,6 +539,167 @@ def load_baza(path: Path | None):
     return baza, src
 
 
+# ---------------------------------------------------------------- flags from the threads' results (29.11, Upravlenie SH 08:29 PC)
+# Each flag = reason + hit rate on the thread's own honest check (2026, exam >= 26.11 never read). Text only, no entries.
+FLAG_SRC = {
+    "obem": "Т33 (вертикальный объём, случайные минуты 2026 до 25.11)",
+    "mfi4": "Т39 (MFI, проверка сен–25.11)",
+    "mfi5": "Т39 (MFI, сигналы S2, вся выборка 2026)",
+    "prod": "Т40 (перевес потока, проверка сен–25.11)",
+    "div": "Т40 (дивергенция цены и потока, 2026)",
+    "btc": "Т29 v3 (разворот BTC, проверка сен–25.11)",
+    "t33": "Т33 (объём 4 ч ≥10× по цвету всплеска)",
+    "t36": "Т36 (1D отклонение от EMA20 > 2σ, продолжение)",
+}
+# T33 A3: next 4 h from a random minute: active move (>= 5 % one side) / chop (neither side 2 %), by 4 h volume ratio
+OBEM_STAT = [(10, 75.7, 1.6), (5, 49.2, 9.6), (3, 32.3, 20.9)]
+OBEM_BASE = (14.0, 44.5)
+EXPECT_TXT = "если ход будет: размер обычно около 10 % (Т25), сторона ≈50/50 — направление эти флаги не дают"
+
+
+def window_ratio(m1, h1, w=240):
+    """T33 vertical volume: quote volume of the last w minutes / median of the same window over the previous 7 days
+    (here from hourly bars: rolling w/60-hour sums over the 168 closed hours before the window)."""
+    k = w // 60
+    if len(m1) < w or len(h1) < 168 + k + 2:
+        return None
+    now = sum(b[5] for b in m1[-w:])
+    hv = [b[5] for b in h1[:-1]]                 # closed hours
+    hv = hv[-(168 + k + k):-k] if len(hv) >= 168 + 2 * k else hv[:-k]
+    sums = [sum(hv[i:i + k]) for i in range(len(hv) - k + 1)]
+    med = median(sums)
+    return now / med if med else None
+
+
+def bars5(m1):
+    """5-minute bars from 1-minute bars (closed 5-minute bars only + the forming one)."""
+    out = []
+    for b in m1:
+        t = b[0] - b[0] % 300_000
+        if out and out[-1][0] == t:
+            o = out[-1]
+            o[2], o[3], o[4], o[5], o[6] = max(o[2], b[2]), min(o[3], b[3]), b[4], o[5] + b[5], o[6] + b[6]
+        else:
+            out.append([t, b[1], b[2], b[3], b[4], b[5], b[6]])
+    return out
+
+
+def imb_z(m1, h1, w):
+    """T40: taker imbalance (buy - sell) / (buy + sell) of the last w minutes, z vs its own 30-day mean / std
+    (norm from hourly bars: w/60-hour windows over the 720 closed hours before)."""
+    k = w // 60
+    if len(m1) < w or len(h1) < 200:
+        return None
+    q = sum(b[5] for b in m1[-w:])
+    if q <= 0:
+        return None
+    imb = (2 * sum(b[6] for b in m1[-w:]) - q) / q
+    hb = h1[:-1][-720:]
+    xs = []
+    for i in range(len(hb) - k + 1):
+        qq = sum(b[5] for b in hb[i:i + k])
+        if qq > 0:
+            xs.append((2 * sum(b[6] for b in hb[i:i + k]) - qq) / qq)
+    if len(xs) < 100:
+        return None
+    mu = sum(xs) / len(xs)
+    sd = (sum((x - mu) ** 2 for x in xs) / len(xs)) ** 0.5
+    return (imb - mu) / sd if sd > 0 else None
+
+
+def ema_dev_z(d1, n=20, look=200):
+    """T36: (close / EMA20 - 1) in sigmas of the previous `look` daily deviations; for the last closed day and now."""
+    if len(d1) < n + 102:
+        return None, None
+    closes = [b[4] for b in d1]
+    e = ema(closes, n)
+    dev = [c / m - 1 for c, m in zip(closes[n - 1:], e)]
+
+    def z(i):                                   # i indexes dev; std of dev[i-look:i] (past only)
+        past = dev[max(0, i - look):i]
+        if len(past) < 100:
+            return None
+        mu = sum(past) / len(past)
+        sd = (sum((x - mu) ** 2 for x in past) / len(past)) ** 0.5
+        return dev[i] / sd if sd > 0 else None
+    return z(len(dev) - 2), z(len(dev) - 1)
+
+
+def flagi(o, m1, h1, h4, d1, btc_m1):
+    """Flags of the threads for one coin: list of dicts {k, gr (skoro / storona / vhod), side, txt, hit, src, status}."""
+    F = []
+    r = window_ratio(m1, h1, 240)
+    o["obem4h"] = r2(r)
+    if r is not None and r >= 3:
+        k, hod, pila = next(x for x in OBEM_STAT if r >= x[0])
+        F.append({"k": "obem", "gr": "skoro", "txt": f"Объём 4 ч ×{r:.1f} к норме 7 дней".replace(".", ","),
+                  "hit": f"за 4 ч ход ≥5 % в {hod:.0f} %, пила {pila:.0f} % (у случайной минуты {OBEM_BASE[0]:.0f} % и "
+                         f"{OBEM_BASE[1]:.0f} %)", "sila": hod, "status": "проверено"})
+    m4 = mfi(h4[:-1])                          # closed 4H bars (T39: value known at the bar close)
+    o["mfi_4h"] = m4
+    if m4 is not None and m4 > 72:
+        F.append({"k": "mfi4", "gr": "skoro", "txt": f"MFI 4H {m4:.0f} (выше 72)",
+                  "hit": "активный ход ≥5 % за 4 ч в 33 % (обычно 19 %), сторона 50/50", "sila": 33, "status": "проверено"})
+    m5 = mfi(bars5(m1)[:-1])                   # closed 5-minute bars
+    o["mfi_5m"] = m5
+    if m5 is not None and (m5 < 10 or m5 > 90):
+        F.append({"k": "mfi5", "gr": "skoro", "txt": f"MFI 5м {m5:.0f} ({'ниже 10' if m5 < 10 else 'выше 90'})",
+                  "hit": "старт хода ≥5 % в ближайший час в 13,5 % (у случайной минуты 5,6 %)", "sila": 13.5,
+                  "status": "проверено"})
+    z60, z240 = imb_z(m1, h1, 60), imb_z(m1, h1, 240)
+    o["potok_z"] = {"60": r2(z60), "240": r2(z240)}
+    if (z60 is not None and z60 <= -1.35) or (z240 is not None and z240 <= -1.44):
+        F.append({"k": "prod", "gr": "skoro", "txt": f"Сильный перевес продавцов: z за 1 ч {fmt_z(z60)}, за 4 ч {fmt_z(z240)}",
+                  "hit": "активный ход ≥5 % за 4 ч в 20 % (обычно 9 %), пила 15–18 % (обычно 35 %); сторона не задана",
+                  "sila": 20, "status": "проверено"})
+    ch60, ch240 = o["ch"].get("1h"), o["ch"].get("4h")
+    for w, ch, z, thr in ((60, ch60, z60, 1.0), (240, ch240, z240, 2.0)):
+        if ch is None or z is None:
+            continue
+        if (ch <= -thr and z >= 1.5) or (ch >= thr and z <= -1.5):
+            who = "покупатели" if z > 0 else "продавцы"
+            F.append({"k": "div", "gr": "skoro", "txt": f"Дивергенция {w} мин: цена {fmt_pct(ch)}, а перевешивают {who} (z {fmt_z(z)})",
+                      "hit": "ход ≥5 % за 4 ч в 11–13 % (у случайной минуты 10–12 %) — слабо", "sila": 12,
+                      "status": "проверено"})
+            break
+    # side context: T29 v3 BTC reversal for the coin's 4 h push
+    p = o.get("push")
+    if p and p["lvl"] == 2 and p["max"] < 5 and btc_m1 and o["sym"] != "BTCUSDT":
+        t = {b[0]: b[4] for b in btc_m1}
+        b0, bb = t.get(p["t0"]), t.get(p["t0"] - 240 * 60_000)
+        if b0 and bb and p.get("btc") is not None:
+            before = pct(b0, bb) * p["side"]          # BTC 4 h before the push, in the push's direction
+            if before <= -1 and p["btc"] * p["side"] > 0.5:
+                F.append({"k": "btc", "gr": "storona", "side": p["side"],
+                          "txt": f"Разворот BTC в сторону толчка: за 4 ч до старта BTC {fmt_pct(before * p['side'])}, "
+                                 f"с начала толчка {fmt_pct(p['btc'])}",
+                          "hit": "до +5 % от старта 29 % (все толчки 22 %), назад к старту 33 % (39 %)", "sila": 29,
+                          "status": "проверено"})
+    # entry hooks under robustness check
+    if r is not None and r >= 10:
+        side = 1 if (m1[-1][4] >= m1[-240][1]) else -1
+        F.append({"k": "t33", "gr": "vhod", "side": side,
+                  "txt": f"Объём 4 ч ≥10×, всплеск {'зелёный → лонг' if side == 1 else 'красный → шорт'}",
+                  "hit": "проверяется на устойчивость (итог ≈11:00)", "status": "проверяется"})
+    zc, zn = ema_dev_z(d1)
+    o["ema20_z"] = {"vchera": r2(zc), "sejchas": r2(zn)}
+    if zc is not None and abs(zc) > 2:
+        side = 1 if zc > 0 else -1
+        F.append({"k": "t36", "gr": "vhod", "side": side,
+                  "txt": f"1D: отклонение от EMA20 {zc:+.1f}σ на закрытии дня → {'лонг' if side == 1 else 'шорт'} по продолжению"
+                         .replace(".", ","),
+                  "hit": "проверяется на устойчивость (итог ≈11:00); на подборе и проверке ход ≥5 % за сутки у 57 % "
+                         "против 40 % у случайного", "status": "проверяется"})
+    for f in F:
+        f["src"] = FLAG_SRC[f["k"]]
+    return F
+
+
+def fmt_z(z):
+    return "—" if z is None else f"{z:+.1f}".replace(".", ",")
+
+
+
 # ---------------------------------------------------------------- the coin card
 MARKET_THR = {240: 2.0, 1440: 3.0}     # same rule as T25 v2 (T30 review 29.11): window 4 h 2 %, 24 h 3 %
 
@@ -555,6 +725,9 @@ def push_ctx(sym, m1, n, btc_m1, idx_from, baza):
     p["target5"] = p["p0"] * (1.05 if p["side"] == 1 else 0.95)
     p["vhod2"] = p["p0"] * (1.02 if p["side"] == 1 else 0.98)    # T25 v3 entry: touch of start ±2 % (stop order there)
     p["stop9"] = p["vhod2"] * (0.91 if p["side"] == 1 else 1.09)  # emergency stop -9 % (liquidation at 10x)
+    sd = p["side"]                                                 # T42 exit on the push entry
+    p["be_trig"] = p["vhod2"] * (1 + sd * VYHOD_T42["be_trig"] / 100)
+    p["be"] = p["vhod2"] * (1 + sd * VYHOD_T42["be_fee"] / 100)
     if lvl and p["max"] < 5:
         r = baza.get((n, p["side"], lvl))
         if r:
@@ -637,6 +810,8 @@ def coin_context(sym, bars, oi, fund, lsr_top, lsr_crowd, liq, wall, idx_from, b
     out["funding"] = fund
     out["lsr_top"], out["lsr_crowd"] = lsr_top, lsr_crowd
     out["liq"] = {k: round(v) for k, v in liq.items()} if liq else None
+    out["flagi"] = flagi(out, m1, h1, h4, d1, btc_m1)
+    out["skoro"] = sum(1 for f in out["flagi"] if f["gr"] == "skoro")
     out["pochemu"] = pochemu(out)
     return out
 
@@ -707,6 +882,9 @@ def pochemu(o):
         lv = (o.get("levels") or {}).get(key)
         if lv and lv["dist"] is not None and lv["dist"] <= 1:
             f.append([40, f"Уровень {name} в {lv['dist']:.1f} % ({lv['src']}, {fmt_price(lv['p'])})".replace(".", ",", 1)])
+    for fl in o.get("flagi") or []:
+        if fl["gr"] != "vhod":
+            f.append([60 if fl["gr"] == "skoro" else 55, f"{fl['txt']} — {fl['hit']} ({fl['src']})"])
     f.sort(key=lambda x: -x[0])
     return [[round(a), b] for a, b in f]
 
@@ -739,6 +917,11 @@ def market_block(ctx, btc, liq_tot, liq_all):
                  f"толчок 2–5 % у {p2}")
     facts.append(f"Ликвидации за час (все монеты Binance): лонгов {fmt_usd(liq_all.get('long'))}, "
                  f"шортов {fmt_usd(liq_all.get('short'))}")
+    sk = sorted((c for c in coins if c.get("skoro")), key=lambda c: -c["skoro"])
+    m["skoro"] = [[c["coin"], c["skoro"]] for c in sk[:15]]
+    m["expect"] = EXPECT_TXT
+    if sk:
+        facts.append(f"Флаги «скоро ход» у {len(sk)} монет: " + ", ".join(f"{c['coin']} ({c['skoro']})" for c in sk[:8]))
     m["facts"] = facts
     return m
 
@@ -920,7 +1103,7 @@ class Service:
                 c["prognoz"] = (pr or {}).get("coins", {}).get(s)
                 coins.append(c)
         data = {"version": VERSION, "time": int(time.time() * 1000), "cycle_s": round(took, 1), "coins": coins,
-                "market": mk, "prognoz": {"est": bool(pr), "time": pr.get("time") if pr else None,
+                "market": mk, "vyhod_t42": VYHOD_T42, "prognoz": {"est": bool(pr), "time": pr.get("time") if pr else None,
                                           "market": pr.get("market") if pr else None,
                                           "model": pr.get("model") if pr else None},
                 "sources": {"baza": self.baza_src, "liq": liq_ok, "lsr": bool(self.rec),

@@ -243,3 +243,49 @@ def test_panel_tab_serves_page_and_data(tmp_path, monkeypatch):
         assert 'data-tab="sh"' in html and 'data-src="/sh/"' in html
     finally:
         srv.shutdown()
+
+
+def _flat(n, step, q=1e6, tb=0.5, price=100.0, t_end=NOW):
+    return [[t_end - (n - 1 - i) * step, price, price * 1.001, price * 0.999, price, q, q * tb] for i in range(n)]
+
+
+def test_flag_volume_and_sellers():
+    h1 = _flat(800, 3_600_000, q=60e6)
+    m1 = _flat(1500, 60_000, q=1e6)
+    assert abs(sh.window_ratio(m1, h1) - 1.0) < 1e-9                 # same volume as the 7-day norm
+    hot = m1[:-240] + [b[:5] + [12e6, 12e6 * 0.2] for b in m1[-240:]]  # 4 h at 12x, sellers dominate
+    assert sh.window_ratio(hot, h1) == 12.0
+    rnd = random.Random(1)
+    h1n = [b[:6] + [b[5] * (0.5 + rnd.gauss(0, 0.03))] for b in h1]
+    assert sh.imb_z(hot, h1n, 60) < -5 and sh.imb_z(hot, h1n, 240) < -5
+    o = {"sym": "XUSDT", "ch": {"1h": 0.1, "4h": 0.2, "24h": 0.0}, "push": None}
+    F = sh.flagi(o, hot, h1n, _flat(300, 14_400_000), _flat(300, 86_400_000), None)
+    ks = {f["k"]: f for f in F}
+    assert "76 %" in ks["obem"]["hit"] and ks["obem"]["status"] == "проверено"
+    assert ks["prod"]["gr"] == "skoro" and ks["t33"]["status"] == "проверяется"
+    assert all(f["src"] for f in F)
+
+
+def test_flag_ema_dev_and_btc_reversal():
+    rnd = random.Random(2)
+    closes = [100 * (1 + rnd.gauss(0, 0.01)) for _ in range(298)] + [130, 131]
+    d1 = [[i, c, c * 1.01, c * 0.99, c, 1e6, 5e5] for i, c in enumerate(closes)]
+    zc, zn = sh.ema_dev_z(d1)
+    assert zc > 2 and zn > 2
+    t0 = NOW - 60 * 60_000
+    btc = [[NOW - (300 - i) * 60_000, 0, 0, 0, 100.0, 1, 0] for i in range(300)]
+    btc = [b[:4] + [102.0 if b[0] <= t0 - 240 * 60_000 else 100.0 if b[0] <= t0 else 101.0] + b[5:] for b in btc]
+    o = {"sym": "XUSDT", "ch": {"1h": 0.0, "4h": 0.0, "24h": 0.0},
+         "push": {"lvl": 2, "max": 3.0, "side": 1, "t0": t0, "btc": 1.0}}
+    F = sh.flagi(o, _flat(1500, 60_000), _flat(800, 3_600_000, q=60e6), _flat(300, 14_400_000), d1, btc)
+    ks = {f["k"]: f for f in F}
+    assert ks["btc"]["gr"] == "storona" and ks["btc"]["side"] == 1 and "29 %" in ks["btc"]["hit"]
+    assert ks["t36"]["side"] == 1 and ks["t36"]["status"] == "проверяется"
+
+
+def test_t42_exit_on_push_card(tmp_path):
+    _, d, _ = run(tmp_path)
+    p = next(c for c in d["coins"] if c["sym"] == "PUMPUSDT")["push"]
+    assert abs(p["be_trig"] / p["vhod2"] - 1.02) < 1e-9 and abs(p["be"] / p["vhod2"] - 1.0014) < 1e-9
+    assert d["vyhod_t42"] == {"stop": 9.0, "be_trig": 2.0, "be_fee": 0.14, "trail": 3.0}
+    assert all("flagi" in c and "skoro" in c for c in d["coins"])

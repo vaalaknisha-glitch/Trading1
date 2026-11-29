@@ -53,14 +53,15 @@ tr.row:hover{outline:1px solid var(--accent);cursor:pointer}
   <div class="ctl">
     <input type="search" id="q" placeholder="Монета">
     <label><input type="checkbox" id="only"> только толчки от 1 % (4 ч)</label>
-    <span class="muted">Строка жёлтая: толчок от 2 %, ярче: ход 5 % уже есть. Клик по строке: «почему» и подробности. Клик по заголовку: сортировка.</span>
+    <label><input type="checkbox" id="onlyf"> только с флагами</label>
+    <span class="muted">Строка жёлтая: толчок от 2 % или флаг «скоро ход» (⚡); ярче: ход 5 % уже есть или два флага «скоро ход». Клик по строке: «почему» и подробности. Клик по заголовку: сортировка.</span>
   </div>
   <div class="tw"><table id="t"><thead></thead><tbody></tbody></table></div>
   <p class="muted">Только факты (скрипт), не сигнал на вход. Решение о входе принимает Иван. База толчков: Т25 v3, все толчки 1 % и 2 % за 2026 (до 25.11) по 103 монетам, старт известен в момент толчка (без подглядывания). Исход за 4 ч после касания: до 5 % от старта первыми / назад к старту первыми / ни то ни другое. Метка «с рынком»: BTC или остальные монеты (без самой монеты) прошли в ту же сторону с момента старта ≥2 % (окно 4 ч) или ≥3 % (окно сутки); «рынок + свой»: ход монеты минус 1,5 × рынок ≥5 %; иначе «свой» (как в Т25).</p>
 </div>
 <script>
 const $=s=>document.querySelector(s);
-let D=null, sortKey='push', sortDir=-1, open=new Set();
+let D=null, sortKey='fl', sortDir=-1, open=new Set();
 const f1=(x,s=true)=>x==null?'—':((s&&x>0?'+':'')+x.toFixed(1)).replace('.',',')+' %';
 const fp=p=>{if(p==null)return'—';if(p>=1000)return Math.round(p).toLocaleString('ru-RU');if(p>=10)return p.toFixed(2);return (+p.toPrecision(4)).toString()};
 const fu=x=>x==null?'—':x>=1e6?(x/1e6).toFixed(1).replace('.',',')+' млн $':x>=1e3?Math.round(x/1e3)+' тыс $':Math.round(x)+' $';
@@ -82,12 +83,23 @@ function sig(c){
   const p=c.push;
   if(!p||p.max<1||p.max>=5) return null;
   return {ist:'толчок (скрипт)',side:p.side,vhod:p.vhod2,stop9:p.stop9,cel:p.target5,
+    bezubytok:p.be,bezubytok_txt:p.be_trig?`после закрытия свечи на +2 % от входа (${fp(p.be_trig)}) стоп на ${fp(p.be)} — вход + комиссии (Т42)`:null,
+    trejling:D&&D.vyhod_t42?`${String(D.vyhod_t42.trail).replace('.',',')} % от лучшего закрытия после безубытка (Т42)`:null,
     hod_pct:p.side>0?(p.target5/p.vhod2-1)*100:(1-p.target5/p.vhod2)*100,
     prichiny:(c.pochemu||[]).slice(0,4).map(x=>x[1]),
     istoriya:p.baza?{text:`после толчка 2 % за 4 ч в 2026: до 5 % от старта ${Math.round(p.baza.reach5)} %, назад к старту ${Math.round(p.baza.back)} %, ни то ни другое ${Math.round(p.baza.neither)} % (${p.baza.n.toLocaleString('ru-RU')} шт.)`}:null};
 }
 // how far the price is already past the entry in the trade's direction, % (null = no side)
 function passed(c,g){if(!g||!g.vhod||!g.side)return null;return g.side>0?(c.price/g.vhod-1)*100:(1-c.price/g.vhod)*100}
+function flagBlock(c){
+  const F=c.flagi||[];
+  const G={skoro:'Скоро ход',storona:'Контекст стороны',vhod:'Зацепки по входу'};
+  const vals=`<div class="muted">Объём 4 ч ×${c.obem4h!=null?c.obem4h.toFixed(1).replace('.',','):'—'} · MFI 4H ${c.mfi_4h!=null?Math.round(c.mfi_4h):'—'} · MFI 5м ${c.mfi_5m!=null?Math.round(c.mfi_5m):'—'} · поток z 1 ч ${c.potok_z&&c.potok_z['60']!=null?c.potok_z['60'].toFixed(1).replace('.',','):'—'}, 4 ч ${c.potok_z&&c.potok_z['240']!=null?c.potok_z['240'].toFixed(1).replace('.',','):'—'} · 1D от EMA20 ${c.ema20_z&&c.ema20_z.vchera!=null?c.ema20_z.vchera.toFixed(1).replace('.',',')+'σ':'—'}</div>`;
+  if(!F.length) return `<h4>Флаги тредов</h4><div class="muted">Сейчас ни одного.</div>${vals}`;
+  return `<h4>Флаги тредов</h4>`+Object.keys(G).map(g=>{const L=F.filter(f=>f.gr===g);if(!L.length)return'';
+    return `<div><b>${G[g]}</b><ul style="margin:2px 0 4px;padding-left:18px">${L.map(f=>`<li>${esc(f.txt)}. <span class="muted">${esc(f.hit)} — ${esc(f.src)}</span>${f.status==='проверяется'?' <span class="tag">проверяется</span>':''}</li>`).join('')}</ul></div>`}).join('')+
+    (F.some(f=>f.gr==='skoro')&&D&&D.market&&D.market.expect?`<div class="muted">${esc(D.market.expect)}</div>`:'')+vals;
+}
 function sigCard(c){
   const g=sig(c);
   const row=(k,v)=>`<div><span class="muted">${k}:</span> ${v}</div>`;
@@ -99,7 +111,7 @@ function sigCard(c){
     (passed(c,g)>0?row('Сейчас',`цена уже прошла вход на ${f1(passed(c,g),false)}: вход на этом месте хуже базы`):'')+
     row('Ожидаемый ход',`${g.hod_pct!=null?f1(g.hod_pct,false):'—'}${g.cel?` до ${fp(g.cel)}`:''}${g.vremya?`, ${esc(g.vremya)}`:''}`)+
     row('Аварийный стоп −9 %',fp(g.stop9))+
-    row('Безубыток',g.bezubytok?fp(g.bezubytok):'<span class="nnc">от стратегии выхода (скоро)</span>')+
+    row('Безубыток',g.bezubytok_txt?esc(g.bezubytok_txt):g.bezubytok?fp(g.bezubytok):'<span class="nnc">от стратегии выхода (скоро)</span>')+
     row('Трейлинг',g.trejling?esc(g.trejling):'<span class="nnc">от стратегии выхода (скоро)</span>')+
     row('Почему',(g.prichiny||[]).length?'<ol>'+g.prichiny.map(x=>`<li>${esc(x)}</li>`).join('')+'</ol>':'—')+
     row('История похожих',g.istoriya?(g.istoriya.text?esc(g.istoriya.text):`${g.istoriya.popadanij_pct} % попаданий из ${g.istoriya.n}, у случайного входа ${g.istoriya.sluchaj_pct} %`):'—')+
@@ -112,6 +124,9 @@ const COLS=[
  ['push','Толчок 4 ч','от старта: сейчас / макс',c=>c.push?c.push.max:-1,c=>pushCell(c.push)],
  ['baza','База 2026 за 4 ч','до +5 % / назад / ничего',c=>c.push&&c.push.baza?c.push.baza.reach5:-1,c=>bazaCell(c.push)],
  ['push24','Толчок сутки','от старта: сейчас / макс',c=>c.push24?c.push24.max:-1,c=>pushCell(c.push24)+(c.push24&&c.push24.baza?`<br><span class="muted">${bz(c.push24.baza)}</span>`:'')],
+ ['fl','Флаги','скоро ход / сторона / вход',c=>(c.skoro||0)*10+((c.flagi||[]).length),c=>{const F=c.flagi||[];if(!F.length)return'<span class="muted">—</span>';
+   const n=g=>F.filter(f=>f.gr===g).length,sk=n('skoro'),st=F.find(f=>f.gr==='storona'),vh=F.filter(f=>f.gr==='vhod');
+   return `${sk?`<b class="${sk>=2?'up':''}">⚡${sk}</b> `:''}${st?`<span class="${st.side>0?'up':'dn'}">${st.side>0?'↑':'↓'}BTC</span> `:''}${vh.length?`<span class="tag">вход: проверяется</span>`:''}`}],
  ['vh','Вход','зона / стоп −9 %',c=>{const g=sig(c);return g&&g.vhod?1:0},c=>{const g=sig(c);if(!g||!g.vhod)return'<span class="muted">—</span>';
    const pr=passed(c,g);return `${g.zona?fp(g.zona[0])+'–'+fp(g.zona[1]):fp(g.vhod)}${pr!=null&&pr>0?` <span class="tag">пройден</span>`:''}<br><span class="muted">стоп ${fp(g.stop9)}</span>`}],
  ['trend','Тренд','1D 4H 1H',c=>{const t=c.trend,v=x=>x?x.s==='up'?1:x.s==='down'?-1:0:0;return v(t['1d'])*4+v(t['4h'])*2+v(t['1h'])},c=>`${ar(c.trend['1d'])} ${ar(c.trend['4h'])} ${ar(c.trend['1h'])}`],
@@ -152,7 +167,7 @@ function detail(c){
     ${pr.pochemu?`<ol>${pr.pochemu.map(x=>`<li>${esc(x[1])} (${x[0]} %)</li>`).join('')}</ol>`:''}`
     :'<h4>Прогноз сети</h4><div class="nnc">Появится после обучения сети Т25: шанс хода ≥5 %, через сколько, размер, сторона, длительность и вклад каждой причины.</div>';
   return `<tr class="det"><td colspan="${COLS.length}"><div class="g">
-   <div>${sigCard(c)}</div>
+   <div>${sigCard(c)}${flagBlock(c)}</div>
    <div><h4>Почему (факты, сильные сверху)</h4><ol>${why}</ol>
      <h4>Индикаторы</h4><div>RSI 1H ${c.ind&&c.ind.rsi_1h!=null?Math.round(c.ind.rsi_1h):'—'}, 4H ${c.ind&&c.ind.rsi_4h!=null?Math.round(c.ind.rsi_4h):'—'}; MFI 1H ${c.ind&&c.ind.mfi_1h!=null?Math.round(c.ind.mfi_1h):'—'}</div>
      <div>MACD 1H: гистограмма ${c.ind&&c.ind.macd_1h?(c.ind.macd_1h.hist>0?'+':'')+c.ind.macd_1h.hist.toFixed(3).replace('.',',')+' % '+(c.ind.macd_1h.ch>0?'растёт':'падает'):'—'}; 4H: ${c.ind&&c.ind.macd_4h?(c.ind.macd_4h.hist>0?'+':'')+c.ind.macd_4h.hist.toFixed(3).replace('.',',')+' % '+(c.ind.macd_4h.ch>0?'растёт':'падает'):'—'}</div></div>
@@ -178,7 +193,7 @@ function render(){
   $('#age').innerHTML=`данные ${new Date(D.time).toLocaleTimeString('ru-RU')} · ${age>180?`<span class="stale">устарели на ${Math.round(age/60)} мин — скрипт не работает?</span>`:'обновляется раз в минуту'} · ${D.coins.length} монет`;
   $('#src').textContent=`база: ${D.sources.baza}; ликвидации ${D.sources.liq?'есть':'нет записи'}; L/S ${D.sources.lsr?'из записей':'нет'}${D.bad.length?'; нет данных: '+D.bad.join(', '):''}`;
   const m=D.market;
-  $('#mk').innerHTML=`<div><b>Рынок</b><ul>${m.facts.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></div>`+
+  $('#mk').innerHTML=`<div><b>Рынок</b><ul>${m.facts.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>${m.skoro&&m.skoro.length&&m.expect?`<div class="muted">${esc(m.expect)}</div>`:''}</div>`+
    (m.btc?`<div><b>BTC ${fp(m.btc.price)}</b><ul><li>1 ч ${f1(m.btc.ch['1h'])}, 4 ч ${f1(m.btc.ch['4h'])}, сутки ${f1(m.btc.ch['24h'])}</li>
      <li>Тренд 1D ${ar(m.btc.trend['1d'])} 4H ${ar(m.btc.trend['4h'])} 1H ${ar(m.btc.trend['1h'])}</li>
      <li>Диапазон 7 дн: позиция ${m.btc.r7?Math.round(m.btc.r7.pos):'—'}, 30 дн: ${m.btc.r30?Math.round(m.btc.r30.pos):'—'} (середина ${m.btc.r30?fp(m.btc.r30.mid):'—'})</li>
@@ -188,10 +203,10 @@ function render(){
     :'<b>Прогноз сети:</b> <span class="nnc">пока нет. Место оставлено: шанс сильного хода рынка и каждой монеты, через сколько, размер, сторона, длительность, причины. Подключится после обучения сети Т25.</span>';
   const q=$('#q').value.trim().toUpperCase(), only=$('#only').checked;
   const col=COLS.find(c=>c[0]===sortKey)||COLS[3];
-  const rows=D.coins.filter(c=>(!q||c.coin.includes(q))&&(!only||(c.push&&c.push.max>=1)))
+  const rows=D.coins.filter(c=>(!q||c.coin.includes(q))&&(!only||(c.push&&c.push.max>=1))&&(!$('#onlyf').checked||(c.flagi||[]).length))
     .sort((a,b)=>{const x=col[3](a),y=col[3](b);return (x>y?1:x<y?-1:0)*sortDir});
   head();
-  $('#t tbody').innerHTML=rows.map(c=>{const mx=c.push?c.push.max:0;const h=mx>=5?'h2':mx>=2?'h1':'';
+  $('#t tbody').innerHTML=rows.map(c=>{const mx=c.push?c.push.max:0;const h=mx>=5||(c.skoro||0)>=2?'h2':mx>=2||(c.skoro||0)>=1?'h1':'';
     return `<tr class="row ${h}" data-s="${c.sym}">${COLS.map(k=>`<td>${k[4](c)}</td>`).join('')}</tr>`+(open.has(c.sym)?detail(c):'')}).join('');
   document.querySelectorAll('#t tr.row').forEach(tr=>tr.onclick=()=>{const s=tr.dataset.s;open.has(s)?open.delete(s):open.add(s);render()});
 }
@@ -203,7 +218,7 @@ function load(){
   s.onerror=()=>{s.remove();$('#age').innerHTML='<span class="stale">нет файла dannye.js — скрипт silnyj_hod_live.py ещё не записал данные</span>'};
   document.head.appendChild(s);
 }
-$('#q').oninput=render; $('#only').onchange=render;
+$('#q').oninput=render; $('#only').onchange=render; $('#onlyf').onchange=render;
 load(); setInterval(load,30000); setInterval(render,15000);
 </script>
 </body>
