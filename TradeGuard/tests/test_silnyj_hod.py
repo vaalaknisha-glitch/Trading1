@@ -183,6 +183,27 @@ def test_helpers():
         assert sh.load_baza(v3)[0][(240, 1, 2)] == baza[(240, 1, 2)]
 
 
+def test_move_type_as_t25_v2():
+    assert sh.move_type(1, 6, 2.5, 0.1, 240) == "с рынком"
+    assert sh.move_type(1, 6, 2.5, 0.1, 1440) == "свой"            # 24 h window needs 3 %
+    assert sh.move_type(1, 12, 3.0, 1.0, 240) == "рынок + свой"     # 12 - 1.5 x 3 >= 5
+    assert sh.move_type(-1, 6, None, -2.2, 240) == "с рынком" and sh.move_type(-1, 6, 2.5, None, 240) == "свой"
+
+
+def test_baza_file_is_reloaded_when_changed(tmp_path):
+    f = tmp_path / "v3_svodka.json"
+    f.write_text(json.dumps({"itog": [{"N": 240, "side": 1, "lvl": 2, "do5_pct": 20.0, "vozvrat_pct": 40.0,
+                                       "nichego_pct": 40.0, "n": 5}]}))
+    sv = sh.Service(["BTCUSDT"], tmp_path, None, f, api=FakeApi())
+    assert sv.baza[(240, 1, 2)][0] == 20.0
+    import os
+    f.write_text(json.dumps({"itog": [{"N": 240, "side": 1, "lvl": 2, "do5_pct": 18.0, "vozvrat_pct": 45.0,
+                                       "nichego_pct": 37.0, "n": 6}]}))
+    os.utime(f, (time.time() + 5, time.time() + 5))
+    sv.reload_baza()
+    assert sv.baza[(240, 1, 2)][:2] == (18.0, 45.0)
+
+
 def test_indicators():
     up = [100 + i for i in range(80)]
     assert sh.rsi(up) == 100.0 and sh.rsi([100 - i * 0.5 for i in range(80)]) < 5

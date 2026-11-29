@@ -531,6 +531,18 @@ def load_baza(path: Path | None):
 
 
 # ---------------------------------------------------------------- the coin card
+MARKET_THR = {240: 2.0, 1440: 3.0}     # same rule as T25 v2 (T30 review 29.11): window 4 h 2 %, 24 h 3 %
+
+
+def move_type(side, move, btc, idx, n):
+    """«с рынком» when BTC or the other coins went the same way >= MARKET_THR[n] % since the start; «рынок + свой»
+    when on top of that the coin's own move minus 1.5 x the market is still >= 5 %; else «свой»."""
+    mk = max([x * side for x in (btc, idx) if x is not None], default=None)
+    if mk is None or mk < MARKET_THR.get(n, 2.0):
+        return "свой"
+    return "рынок + свой" if move - 1.5 * mk >= 5 else "с рынком"
+
+
 def push_ctx(sym, m1, n, btc_m1, idx_from, baza):
     """The stronger side's push in window n (minutes) with type and the T25 v3 base rate of its level."""
     pu, pd = push(m1, 1, n), push(m1, -1, n)
@@ -552,9 +564,8 @@ def push_ctx(sym, m1, n, btc_m1, idx_from, baza):
         b0 = next((b[4] for b in btc_m1 if b[0] == p["t0"]), None)
         btc = pct(btc_m1[-1][4], b0)
     idx = idx_from(p["t0"], sym)         # index of the OTHER coins (T30 audit: a coin's own +500 % moved its index)
-    same = [x for x in (btc, idx) if x is not None and x * p["side"] >= 2]
     p["btc"], p["idx"] = r2(btc), r2(idx)
-    p["typ"] = "с рынком" if same else "свой"
+    p["typ"] = move_type(p["side"], p["max"], btc, idx, n)
     p["other"] = {"side": q["side"], "now": q["now"], "max": q["max"]}
     return p
 
@@ -751,10 +762,27 @@ class Service:
         self.depth = {}              # sym -> walls
         self.bad = set()
         self.liqs = Liqs(rec_root)
+        self.baza_path = baza_path
         self.baza, self.baza_src = load_baza(baza_path)
+        self.baza_mtime = self._mtime(baza_path)
         self.cycle = 0
         self.last_hist = 0
         self.prognoz_path = out / "prognoz.json"
+
+    @staticmethod
+    def _mtime(p):
+        try:
+            return p.stat().st_mtime if p else None
+        except OSError:
+            return None
+
+    def reload_baza(self):
+        """T25 recomputes v3_svodka.json from time to time: a new file is taken without a restart."""
+        m = self._mtime(self.baza_path)
+        if m != self.baza_mtime:
+            self.baza, self.baza_src = load_baza(self.baza_path)
+            self.baza_mtime = m
+            log(self.out, f"baza reloaded: {self.baza_src}")
 
     # ---- fetching
     def _klines(self, sym, tf):
@@ -929,6 +957,7 @@ class Service:
 
     def run_once(self):
         t0 = time.time()
+        self.reload_baza()
         self.fetch()
         ctx, mk, liq_ok = self.compute()
         if self.cycle % 5 == 0:      # walls of the hottest coins (used from the next cycle)

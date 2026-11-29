@@ -56,7 +56,7 @@ tr.row:hover{outline:1px solid var(--accent);cursor:pointer}
     <span class="muted">Строка жёлтая: толчок от 2 %, ярче: ход 5 % уже есть. Клик по строке: «почему» и подробности. Клик по заголовку: сортировка.</span>
   </div>
   <div class="tw"><table id="t"><thead></thead><tbody></tbody></table></div>
-  <p class="muted">Только факты (скрипт), не сигнал на вход. Решение о входе принимает Иван. База толчков: Т25 v3, все толчки 1 % и 2 % за 2026 (до 25.11) по 103 монетам, старт известен в момент толчка (без подглядывания). Исход за 4 ч после касания: до 5 % от старта первыми / назад к старту первыми / ни то ни другое. Метка «с рынком»: BTC или остальные монеты (без самой монеты) прошли ≥2 % в ту же сторону с момента старта.</p>
+  <p class="muted">Только факты (скрипт), не сигнал на вход. Решение о входе принимает Иван. База толчков: Т25 v3, все толчки 1 % и 2 % за 2026 (до 25.11) по 103 монетам, старт известен в момент толчка (без подглядывания). Исход за 4 ч после касания: до 5 % от старта первыми / назад к старту первыми / ни то ни другое. Метка «с рынком»: BTC или остальные монеты (без самой монеты) прошли в ту же сторону с момента старта ≥2 % (окно 4 ч) или ≥3 % (окно сутки); «рынок + свой»: ход монеты минус 1,5 × рынок ≥5 %; иначе «свой» (как в Т25).</p>
 </div>
 <script>
 const $=s=>document.querySelector(s);
@@ -72,7 +72,7 @@ const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',
 
 const bz=b=>`${Math.round(b.reach5)} / ${Math.round(b.back)} / ${Math.round(b.neither)} %`;
 function pushCell(p){if(!p)return'—';const a=p.side>0?'↑':'↓',k=p.side>0?'up':'dn';
-  return `<span class="${k}">${a} ${f1(p.now,false)} / ${f1(p.max,false)}</span><br><span class="muted">${hm(p.t0)}</span> <span class="tag ${p.typ==='с рынком'?'m':''}">${p.typ}</span>`}
+  return `<span class="${k}">${a} ${f1(p.now,false)} / ${f1(p.max,false)}</span><br><span class="muted">${hm(p.t0)}</span> <span class="tag ${p.typ!=='свой'?'m':''}">${p.typ}</span>`}
 function bazaCell(p){if(!p)return'—';if(p.max>=5)return'<b>ход 5 % есть</b>';if(!p.baza)return'<span class="muted">толчок &lt;1 %</span>';
   return `${bz(p.baza)}<br><span class="muted">цель ${fp(p.target5)}</span>`}
 // signal card (owner 29.11 04:19 PC): an external «signal» from prognoz.json wins; otherwise the script's push entry
