@@ -218,7 +218,7 @@ pub fn parse_trade(v: &Value, tz: i64) -> Option<Trade> {
     let o = v.as_object()?;
     let leg = parse_leg(o);
     let mut x = Trade {
-        sym: so(o, "sym"),
+        sym: norm_sym(&so(o, "sym")),
         typ: so(o, "typ"),
         src: so(o, "src"),
         brk: o.get("brk").filter(|b| !b.is_null()).map(s),
@@ -505,6 +505,15 @@ pub fn load_catalog(root: &Path) -> Catalog {
         versions.push(v);
     }
     Catalog { versions, qv, stamp: catalog_stamp(root) }
+}
+
+/// candles live in k5\<COIN> without the quote: «SOLUSDT» from some threads = «SOL»
+pub fn norm_sym(s: &str) -> String {
+    let u = s.trim().to_uppercase();
+    match u.strip_suffix("USDT") {
+        Some(b) if !b.is_empty() => b.to_string(),
+        _ => u,
+    }
 }
 
 pub fn version_file(root: &Path, key: &str) -> Option<PathBuf> {
