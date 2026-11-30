@@ -162,6 +162,8 @@ pub struct App {
     group_tool: [Tool; 8],
     hover_bar: Option<usize>,
     sort: Option<(u8, bool)>,
+    /// extra list columns (meta «cols» or network forecast): title, per-trade (text, sort value)
+    xcols: Vec<(String, Vec<(String, f64)>)>,
 }
 
 fn exe_dir() -> PathBuf {
@@ -293,6 +295,7 @@ impl App {
             load_err: None,
             span_days: 1.0,
             has_nt: false,
+            xcols: vec![],
             multi_period: false,
             f: Filters::default(),
             o_sym: vec![],
@@ -457,6 +460,8 @@ impl App {
         }
         self.span_days = if b > a { ((b - a) as f64 / 86400.0).max(1.0) } else { 1.0 };
         self.has_nt = t.iter().any(|x| x.nt != 0);
+        let mcols = self.cat.versions.iter().find(|v| v.key == self.trades_key).map(|v| v.cols.clone()).unwrap_or_default();
+        self.xcols = crate::razbor::list_cols(t, &mcols);
         let mut pp = [false; 3];
         for x in t.iter() {
             pp[per(x.leg.t)] = true;
@@ -621,6 +626,11 @@ impl App {
                     6 => x.leg.p.partial_cmp(&y.leg.p).unwrap_or(Equal),
                     7 => x.nt.cmp(&y.nt),
                     8 => qv(x).partial_cmp(&qv(y)).unwrap_or(Equal),
+                    c if c >= 20 => {
+                        let col = self.xcols.get((c - 20) as usize);
+                        let v = |i: usize| col.and_then(|cc| cc.1.get(i)).map(|z| z.1).filter(|z| !z.is_nan()).unwrap_or(f64::NEG_INFINITY);
+                        v(*a).partial_cmp(&v(*b)).unwrap_or(Equal)
+                    }
                     _ => Equal,
                 }
                 .then(x.leg.t.cmp(&y.leg.t));
@@ -1573,6 +1583,10 @@ impl App {
         if has_nt {
             tb = tb.column(Column::initial(44.0));
         }
+        let xcols = self.xcols.clone();
+        for _ in &xcols {
+            tb = tb.column(Column::initial(118.0).at_least(60.0).clip(true));
+        }
         tb = tb.column(Column::initial(62.0)).min_scrolled_height(0.0).max_scroll_height(f32::INFINITY);
         if self.scroll_to {
             if let Some(s) = self.sel {
@@ -1604,6 +1618,9 @@ impl App {
             if has_nt {
                 h.col(|ui| hdr(ui, "Кас.", 7));
             }
+            for (j, (nm, _)) in xcols.iter().enumerate() {
+                h.col(|ui| hdr(ui, nm, 20 + j as u8));
+            }
             h.col(|ui| hdr(ui, "Оборот", 8));
         })
         .body(|body| {
@@ -1626,6 +1643,12 @@ impl App {
                 if has_nt {
                     row.col(|ui| lbl(ui, RichText::new(if x.nt != 0 { x.nt.to_string() } else { String::new() }).size(12.5)));
                 }
+                for (_, col) in xcols.iter() {
+                    let (txt, v) = col.get(self.rows[i]).cloned().unwrap_or_default();
+                    let c = if v.is_nan() || v == 0.0 { TEXT } else if v > 0.0 { GREEN } else { RED };
+                    let c = if txt.contains(" / ") { TEXT } else { c };
+                    row.col(|ui| lbl(ui, RichText::new(txt).size(12.5).color(c)));
+                }
                 row.col(|ui| lbl(ui, RichText::new(qv.map(|v| format!("{:.0}", v)).unwrap_or_default()).size(12.0).color(MUTED)));
                 if row.response().clicked() {
                     clicked = Some(i);
@@ -1635,7 +1658,7 @@ impl App {
         if let Some(c) = sort_click {
             self.sort = match self.sort {
                 Some((k, asc)) if k == c => Some((k, !asc)),
-                _ => Some((c, c != 6)),
+                _ => Some((c, c != 6 && c < 20)),
             };
             self.apply_filters();
             if !self.rows.is_empty() {
@@ -1826,12 +1849,45 @@ impl App {
                     if let Some(q) = x.q {
                         b.push(("Случайный вход здесь".into(), format!("{} USDT", signed(self.usd(q))), pn(q)));
                     }
-                    let sig = if !x.src.is_empty() { x.src.clone() } else { x.fig.clone() };
-                    if !sig.is_empty() {
-                        b.push(("Сигнал".into(), sig, MUTED));
-                    }
                 }
                 cell_strip(ui, b);
+                let sig = if rn { String::new() } else if !x.src.is_empty() { x.src.clone() } else { x.fig.clone() };
+                let nn = !rn && crate::razbor::has_nn(&x);
+                if nn || !sig.is_empty() {
+                    ui.add_space(4.0);
+                    let maxh = (ui.ctx().screen_rect().height() * 0.42).max(220.0);
+                    egui::ScrollArea::vertical().id_salt("razbor_sc").max_height(maxh).auto_shrink([false, true]).show(ui, |ui| {
+                        // side by side when there is room, otherwise the text goes under the table
+                        let side = !nn || ui.available_width() >= 760.0 + 26.0 + 440.0;
+                        let body = |ui: &mut egui::Ui| {
+                            if nn {
+                                ui.vertical(|ui| {
+                                    crate::razbor::nn_table(ui, &x, pct(y.stop).abs(), pct(y.take).abs());
+                                });
+                                if side {
+                                    ui.add_space(26.0);
+                                } else {
+                                    ui.add_space(8.0);
+                                }
+                            }
+                            if !sig.is_empty() {
+                                let w = (ui.available_width() - 14.0).clamp(200.0, 980.0);
+                                ui.vertical(|ui| {
+                                    ui.set_max_width(w);
+                                    crate::razbor::signal_block(ui, &sig);
+                                });
+                            }
+                        };
+                        ui.horizontal_top(|ui| {
+                            ui.add_space(11.0);
+                            if side {
+                                body(ui);
+                            } else {
+                                ui.vertical(|ui| body(ui));
+                            }
+                        });
+                    });
+                }
             }
             2 => {
                 if let Some(f) = &f {
@@ -1944,7 +2000,7 @@ impl App {
                 }
             }
             4 => {
-                let b: Vec<(String, String, Color32)> = x
+                let b: Vec<(String, String)> = x
                     .extra
                     .iter()
                     .map(|(k, v)| {
@@ -1952,10 +2008,17 @@ impl App {
                             Ok(t) if t > 1.0e9 && t < 2.5e9 && t.fract() == 0.0 => fmt_dt(t as i64, tz),
                             _ => v.clone(),
                         };
-                        (k.clone(), vv, MUTED)
+                        (k.clone(), vv)
                     })
                     .collect();
-                cell_strip(ui, b);
+                let maxh = (ui.ctx().screen_rect().height() * 0.42).max(220.0);
+                ui.add_space(4.0);
+                egui::ScrollArea::vertical().id_salt("allf_sc").max_height(maxh).auto_shrink([false, true]).show(ui, |ui| {
+                    ui.horizontal_top(|ui| {
+                        ui.add_space(11.0);
+                        ui.vertical(|ui| crate::razbor::all_fields(ui, &b));
+                    });
+                });
             }
             _ => {}
         }
