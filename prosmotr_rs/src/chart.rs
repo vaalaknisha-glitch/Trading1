@@ -50,6 +50,8 @@ pub struct Chart {
     ma: [Vec<f64>; 3],
     pub precision: usize,
     drag_dy: f32,
+    /// extra prices that must fit into the auto price scale (forecast lines)
+    pub extra_y: Vec<f64>,
 }
 
 impl Default for Chart {
@@ -72,6 +74,7 @@ impl Default for Chart {
             ma: [vec![], vec![], vec![]],
             precision: 4,
             drag_dy: 0.0,
+            extra_y: vec![],
         }
     }
 }
@@ -269,6 +272,12 @@ impl Chart {
             lo = lo.min(x.l);
             hi = hi.max(x.h);
         }
+        for &v in &self.extra_y {
+            if v.is_finite() && v > 0.0 {
+                lo = lo.min(v);
+                hi = hi.max(v);
+            }
+        }
         if lo > hi {
             return;
         }
@@ -304,6 +313,16 @@ impl Chart {
         let w = (self.plot.width().max(200.0)) as f64;
         self.bw = (w / (b - a).max(5.0)).clamp(0.3, 60.0);
         self.right = b;
+        self.auto_y = true;
+    }
+
+    /// show the time span [a, b] (unix seconds) across the plot
+    pub fn frame_range(&mut self, a: i64, b: i64) {
+        let la = self.lg_of(a as f64);
+        let lb = self.lg_of(b as f64);
+        let w = (self.plot.width().max(200.0)) as f64;
+        self.bw = (w / (lb - la).max(5.0)).clamp(0.3, 60.0);
+        self.right = lb;
         self.auto_y = true;
     }
 
