@@ -136,6 +136,8 @@ pub struct App {
     sel: Option<usize>,
     scroll_to: bool,
     st: Stats,
+    /// summary of a forecast version (events with «fc»)
+    fc_sum: Option<crate::prognoz::Sum>,
     chart: Chart,
     candles: HashMap<String, Arc<Vec<Bar>>>,
     candle_order: Vec<String>,
@@ -295,6 +297,7 @@ impl App {
             load_err: None,
             span_days: 1.0,
             has_nt: false,
+            fc_sum: None,
             xcols: vec![],
             multi_period: false,
             f: Filters::default(),
@@ -461,7 +464,7 @@ impl App {
         self.span_days = if b > a { ((b - a) as f64 / 86400.0).max(1.0) } else { 1.0 };
         self.has_nt = t.iter().any(|x| x.nt != 0);
         let mcols = self.cat.versions.iter().find(|v| v.key == self.trades_key).map(|v| v.cols.clone()).unwrap_or_default();
-        self.xcols = crate::razbor::list_cols(t, &mcols);
+        self.xcols = if t.iter().any(|x| x.fc.is_some()) && mcols.is_empty() { crate::prognoz::list_cols(t) } else { crate::razbor::list_cols(t, &mcols) };
         let mut pp = [false; 3];
         for x in t.iter() {
             pp[per(x.leg.t)] = true;
@@ -644,6 +647,7 @@ impl App {
         }
         }
         // statistics
+        self.fc_sum = crate::prognoz::summary(&rows, &t, &|x| crate::prognoz::fact(x, None));
         let mut st = Stats { n: rows.len(), ..Default::default() };
         if !rows.is_empty() {
             let n = rows.len() as f64;
@@ -1353,7 +1357,8 @@ impl App {
                     if v.title.ends_with("сделок)") || v.title.contains("сделок,") || v.n == 0 {
                         v.title.clone()
                     } else {
-                        format!("{}  ({} сделок)", v.title, v.n)
+                        let w = if v.title.to_lowercase().contains("прогноз") { "моментов" } else { "сделок" };
+                        format!("{}  ({} {})", v.title, v.n, w)
                     }
                 };
                 let cur_v = vers.iter().find(|v| v.key == self.version).map(|v| vlabel(v)).unwrap_or_else(|| self.version.clone());
@@ -1510,7 +1515,7 @@ impl App {
         egui::SidePanel::right("list").resizable(true).default_width(560.0).width_range(380.0..=900.0).frame(egui::Frame::new().fill(BG).inner_margin(egui::Margin::symmetric(10, 10)).stroke(Stroke::new(1.0, LINE))).show(ctx, |ui| {
             let total = self.trades.len();
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Сделки").font(bold(15.0)).color(TEXT));
+                ui.label(RichText::new(if self.fc_sum.is_some() { "Прогнозы" } else { "Сделки" }).font(bold(15.0)).color(TEXT));
                 ui.label(RichText::new(format!("{} из {}", self.st.n, total)).color(MUTED));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.label(RichText::new(format!("USDT на {} × плечо {}, после комиссии", self.s.margin, self.s.leverage)).size(11.0).color(FAINT));
@@ -1520,7 +1525,8 @@ impl App {
             // cards
             let w = ((ui.available_width() - 15.0) / 4.0).floor();
             let st = &self.st;
-            let mut cards: Vec<(String, String, String, Color32)> = vec![
+            let fc_cards = self.fc_sum.as_ref().map(crate::prognoz::summary_cards);
+            let mut cards: Vec<(String, String, String, Color32)> = if let Some(c) = fc_cards { c } else { vec![
                 ("Сделок".into(), format!("{}", st.n), format!("{:.2} в день · {:.0} в мес.", st.per_day, st.per_day * 30.4), TEXT),
                 ("Средняя".into(), signed(st.mean), "USDT на сделку".into(), pn(st.mean)),
                 ("Сумма".into(), signed(st.sum), "USDT".into(), pn(st.sum)),
@@ -1529,9 +1535,11 @@ impl App {
                 ("Стоп / тейк".into(), format!("{:.0} / {:.0} %", st.stops, st.takes), format!("по времени {:.0} %", st.time), TEXT),
                 ("Случайный вход".into(), st.rnd.map(signed).unwrap_or_else(|| "нет".into()), if st.rnd.is_some() { "средняя, для сравнения".into() } else { "не считался".into() }, st.rnd.map(pn).unwrap_or(MUTED)),
                 ("С половиной".into(), st.half.map(signed).unwrap_or_else(|| "—".into()), "средняя, USDT".into(), st.half.map(pn).unwrap_or(MUTED)),
-            ];
-            for (nm, k, m) in &st.periods {
-                cards.push((nm.clone(), if *k > 0 { signed(*m) } else { "нет".into() }, format!("{k} шт."), pn(*m)));
+            ] };
+            if self.fc_sum.is_none() {
+                for (nm, k, m) in &st.periods {
+                    cards.push((nm.clone(), if *k > 0 { signed(*m) } else { "нет".into() }, format!("{k} шт."), pn(*m)));
+                }
             }
             for chunk in cards.chunks(4) {
                 ui.horizontal(|ui| {
@@ -1568,6 +1576,8 @@ impl App {
         let mut clicked: Option<usize> = None;
         let mut sort_click: Option<u8> = None;
         let center = Layout::centered_and_justified(egui::Direction::LeftToRight);
+        // forecast version: no type / exit / money columns
+        let fcv = self.fc_sum.is_some();
         let mut tb = TableBuilder::new(ui)
             .striped(true)
             .resizable(true)
@@ -1576,10 +1586,13 @@ impl App {
             .column(Column::exact(40.0))
             .column(Column::initial(76.0).at_least(56.0))
             .column(Column::initial(104.0).at_least(90.0))
-            .column(Column::initial(56.0))
-            .column(Column::remainder().at_least(if self.xcols.is_empty() { 80.0 } else { 36.0 }).clip(true))
-            .column(Column::initial(96.0).at_least(56.0).clip(true))
-            .column(Column::initial(64.0).at_least(50.0));
+            .column(Column::initial(if fcv { 92.0 } else { 56.0 }).clip(true));
+        if !fcv {
+            tb = tb
+                .column(Column::remainder().at_least(if self.xcols.is_empty() { 80.0 } else { 36.0 }).clip(true))
+                .column(Column::initial(96.0).at_least(56.0).clip(true))
+                .column(Column::initial(64.0).at_least(50.0));
+        }
         if has_nt {
             tb = tb.column(Column::initial(44.0));
         }
@@ -1587,7 +1600,10 @@ impl App {
         for _ in &xcols {
             tb = tb.column(Column::initial(90.0).at_least(56.0).clip(true));
         }
-        tb = tb.column(Column::initial(62.0)).min_scrolled_height(0.0).max_scroll_height(f32::INFINITY);
+        if !fcv {
+            tb = tb.column(Column::initial(62.0));
+        }
+        tb = tb.min_scrolled_height(0.0).max_scroll_height(f32::INFINITY);
         if self.scroll_to {
             if let Some(s) = self.sel {
                 tb = tb.scroll_to_row(s, Some(Align::Center));
@@ -1610,18 +1626,22 @@ impl App {
         tb.header(26.0, |mut h| {
             h.col(|ui| hdr(ui, "№", 0));
             h.col(|ui| hdr(ui, "Монета", 1));
-            h.col(|ui| hdr(ui, "Вход", 2));
+            h.col(|ui| hdr(ui, if fcv { "Момент" } else { "Вход" }, 2));
             h.col(|ui| hdr(ui, "Сторона", 3));
-            h.col(|ui| hdr(ui, "Тип входа", 4));
-            h.col(|ui| hdr(ui, "Выход", 5));
-            h.col(|ui| hdr(ui, "USDT", 6));
+            if !fcv {
+                h.col(|ui| hdr(ui, "Тип входа", 4));
+                h.col(|ui| hdr(ui, "Выход", 5));
+                h.col(|ui| hdr(ui, "USDT", 6));
+            }
             if has_nt {
                 h.col(|ui| hdr(ui, "Кас.", 7));
             }
             for (j, (nm, _)) in xcols.iter().enumerate() {
                 h.col(|ui| hdr(ui, nm, 20 + j as u8));
             }
-            h.col(|ui| hdr(ui, "Оборот", 8));
+            if !fcv {
+                h.col(|ui| hdr(ui, "Оборот", 8));
+            }
         })
         .body(|body| {
             body.rows(28.0, self.rows.len(), |mut row| {
@@ -1636,10 +1656,19 @@ impl App {
                 row.col(|ui| lbl(ui, RichText::new(format!("{}", i + 1)).color(FAINT).size(12.0)));
                 row.col(|ui| lbl(ui, RichText::new(&x.sym).font(bold(13.0)).color(TEXT)));
                 row.col(|ui| lbl(ui, RichText::new(fmt_dt(x.leg.t, self.tz())).size(12.5).color(TEXT)));
-                row.col(|ui| lbl(ui, RichText::new(if x.side == 1 { "лонг" } else { "шорт" }).color(if x.side == 1 { GREEN } else { RED }).size(12.5)));
-                row.col(|ui| lbl(ui, RichText::new(&x.etype).size(12.0).color(MUTED)));
-                row.col(|ui| lbl(ui, RichText::new(why_short(&x.leg.why)).size(12.5).color(TEXT)));
-                row.col(|ui| lbl(ui, RichText::new(signed(u)).font(bold(13.0)).color(pn(u))));
+                if let Some(fc) = &x.fc {
+                    let (w, c) = crate::prognoz::side_word(fc);
+                    let w = if w.starts_with("нет") { "нет перевеса" } else { w };
+                    let c = if c == MUTED { FAINT } else { c };
+                    row.col(|ui| lbl(ui, RichText::new(w).color(c).size(12.0)));
+                } else {
+                    row.col(|ui| lbl(ui, RichText::new(if x.side == 1 { "лонг" } else { "шорт" }).color(if x.side == 1 { GREEN } else { RED }).size(12.5)));
+                }
+                if !fcv {
+                    row.col(|ui| lbl(ui, RichText::new(&x.etype).size(12.0).color(MUTED)));
+                    row.col(|ui| lbl(ui, RichText::new(why_short(&x.leg.why)).size(12.5).color(TEXT)));
+                    row.col(|ui| lbl(ui, RichText::new(signed(u)).font(bold(13.0)).color(pn(u))));
+                }
                 if has_nt {
                     row.col(|ui| lbl(ui, RichText::new(if x.nt != 0 { x.nt.to_string() } else { String::new() }).size(12.5)));
                 }
@@ -1649,7 +1678,9 @@ impl App {
                     let c = if txt.contains(" / ") { TEXT } else { c };
                     row.col(|ui| lbl(ui, RichText::new(txt).size(12.5).color(c)));
                 }
-                row.col(|ui| lbl(ui, RichText::new(qv.map(|v| format!("{:.0}", v)).unwrap_or_default()).size(12.0).color(MUTED)));
+                if !fcv {
+                    row.col(|ui| lbl(ui, RichText::new(qv.map(|v| format!("{:.0}", v)).unwrap_or_default()).size(12.0).color(MUTED)));
+                }
                 if row.response().clicked() {
                     clicked = Some(i);
                 }
@@ -1757,7 +1788,75 @@ impl App {
         });
     }
 
+    fn fc_fact(&self, x: &Trade) -> crate::prognoz::Fact {
+        let bars = if self.chart.sym == x.sym { Some(self.chart.base.as_slice()) } else { self.candles.get(&x.sym).map(|b| b.as_slice()) };
+        crate::prognoz::fact(x, bars)
+    }
+
+    fn info_fc(&mut self, ui: &mut egui::Ui, x: &Trade) {
+        let tz = self.tz();
+        let f = self.fc_fact(x);
+        cell_strip(ui, crate::prognoz::strip(x, &f, tz));
+        let mut tabs: Vec<(u8, &str)> = vec![(1, "Прогноз")];
+        if !x.extra.is_empty() {
+            tabs.push((4, "Все поля"));
+        }
+        if self.s.info_tab != 0 && !tabs.iter().any(|t| t.0 == self.s.info_tab) {
+            self.s.info_tab = 1;
+        }
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            for (id, nm) in &tabs {
+                let on = self.s.info_tab == *id;
+                if seg_button(ui, on, nm).on_hover_text(if on { "Щёлкни ещё раз, чтобы скрыть" } else { "Показать подробности" }).clicked() {
+                    self.s.info_tab = if on { 0 } else { *id };
+                    self.save_settings();
+                }
+            }
+            ui.add_space(10.0);
+            ui.label(RichText::new("щелчок по свече = прогноз, сделанный в тот момент").size(11.5).color(FAINT));
+        });
+        let maxh = (ui.ctx().screen_rect().height() * 0.42).max(220.0);
+        match self.s.info_tab {
+            1 => {
+                ui.add_space(4.0);
+                egui::ScrollArea::vertical().id_salt("fc_sc").max_height(maxh).auto_shrink([false, true]).show(ui, |ui| {
+                    ui.horizontal_top(|ui| {
+                        ui.add_space(11.0);
+                        ui.vertical(|ui| {
+                            crate::prognoz::table(ui, x, &f);
+                            if !x.src.is_empty() {
+                                ui.add_space(6.0);
+                                let w = ui.available_width().min(1100.0);
+                                ui.vertical(|ui| {
+                                    ui.set_max_width(w);
+                                    crate::razbor::signal_block(ui, &x.src);
+                                });
+                            }
+                        });
+                    });
+                });
+            }
+            4 => {
+                let b: Vec<(String, String)> = x.extra.clone();
+                ui.add_space(4.0);
+                egui::ScrollArea::vertical().id_salt("fc_allf").max_height(maxh).auto_shrink([false, true]).show(ui, |ui| {
+                    ui.horizontal_top(|ui| {
+                        ui.add_space(11.0);
+                        ui.vertical(|ui| crate::razbor::all_fields(ui, &b));
+                    });
+                });
+            }
+            _ => {}
+        }
+    }
+
     fn info_panel(&mut self, ui: &mut egui::Ui) {
+        if let Some(x) = self.cur_trade().filter(|x| x.fc.is_some()).cloned() {
+            self.info_fc(ui, &x);
+            return;
+        }
         let Some((x, y, rn)) = self.cur_leg() else { return };
         let tz = self.tz();
         let pct = |a: f64| if y.entry != 0.0 { (a / y.entry - 1.0) * 100.0 } else { 0.0 };
@@ -2204,8 +2303,13 @@ impl App {
             return;
         }
         if self.need_frame {
-            if let Some((_, y, _)) = self.cur_leg() {
-                self.chart.frame_trade(y.t, y.t_out);
+            if let Some((x, y, _)) = self.cur_leg() {
+                if x.fc.is_some() {
+                    // forecast: two days before the moment, the 24 h of the forecast and a little more
+                    self.chart.frame_range(y.t - 48 * 3600, y.t + 26 * 3600);
+                } else {
+                    self.chart.frame_trade(y.t, y.t_out);
+                }
             }
             self.need_frame = false;
         }
@@ -2271,17 +2375,37 @@ impl App {
                 }
             }
         }
+        let cur_fc = self.cur_trade().filter(|x| x.fc.is_some()).cloned();
+        let fc_fact = cur_fc.as_ref().map(|x| self.fc_fact(x));
+        self.chart.extra_y = match (&cur_fc, &fc_fact) {
+            (Some(x), Some(f)) => crate::prognoz::prices(x, f),
+            _ => vec![],
+        };
         self.chart.autoscale();
+        // forecast version: a click on a candle shows the forecast made at that moment
+        if cur_fc.is_some() && resp.clicked() && !used && self.ed.tool == Tool::None {
+            if let Some(bi) = hover.and_then(|h| if self.chart.plot.contains(h) { self.chart.bar_at_x(h.x) } else { None }) {
+                let tb = self.chart.bars[bi].t + self.chart.tf; // forecast made at the close of the clicked candle
+                let sym = self.chart.sym.clone();
+                let best = self.rows.iter().enumerate().filter(|(_, &j)| self.trades[j].sym == sym && self.trades[j].leg.t <= tb).max_by_key(|(_, &j)| self.trades[j].leg.t).map(|(i, _)| i);
+                if let Some(i) = best {
+                    self.sel = Some(i);
+                    self.scroll_to = true;
+                }
+            }
+        }
         // ----- paint -----
         self.chart.paint_grid_axes(&p, full);
         let plot_p = ui.painter_at(self.chart.plot);
-        if let Some((x, y, rn)) = self.cur_leg() {
+        if let Some((x, y, rn)) = self.cur_leg().filter(|c| c.0.fc.is_none()) {
             if self.s.ly_trade {
                 paint_trade_zones(&plot_p, &self.chart, &x, &y, rn);
             }
         }
         self.chart.paint_candles(&plot_p);
-        if let Some((x, y, rn)) = self.cur_leg() {
+        if let (Some(x), Some(f)) = (&cur_fc, &fc_fact) {
+            crate::prognoz::paint(&plot_p, &self.chart, x, f, self.tz());
+        } else if let Some((x, y, rn)) = self.cur_leg() {
             paint_trade(&plot_p, &self.chart, &x, &y, rn, self.usd(y.p), (self.s.ly_trade, self.s.ly_fig, self.s.ly_fx, self.s.ly_hz));
             if self.s.ly_trade {
                 paint_trade_axis(&p, &self.chart, &y);
@@ -2355,8 +2479,12 @@ impl App {
         // legend of program lines
         if let Some((tr, _, rn)) = self.cur_leg() {
             let mut x = x0;
-            let mut leg: Vec<(Color32, &str, bool)> = vec![(C_ENTRY, "вход", false), (C_STOP, "стоп", false), (C_TAKE, "тейк", false)];
-            if !rn {
+            let mut leg: Vec<(Color32, &str, bool)> = if tr.fc.is_some() {
+                vec![(crate::prognoz::C_FC, "сеть: обычно", false), (crate::prognoz::C_FC, "коридор плохо–хорошо", true), (crate::prognoz::C_FACT, "факт", false), (GREEN, "макс. вверх", false), (RED, "макс. вниз", false)]
+            } else {
+                vec![(C_ENTRY, "вход", false), (C_STOP, "стоп", false), (C_TAKE, "тейк", false)]
+            };
+            if !rn && tr.fc.is_none() {
                 if !tr.lines.is_empty() || tr.evl.is_some() {
                     leg.push((C_FIG, "линии фигуры / канала", false));
                 }

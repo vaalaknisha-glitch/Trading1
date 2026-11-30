@@ -34,6 +34,35 @@ pub struct Leg {
     pub tp: Vec<(i64, f64)>,
 }
 
+/// forecast made at moment t (price p0 = entry): prices at t + h[i]
+#[derive(Clone, Debug, Default)]
+pub struct Fc {
+    pub h: Vec<i64>,
+    pub mid: Vec<f64>,
+    pub lo: Vec<f64>,
+    pub hi: Vec<f64>,
+    pub mean: Vec<f64>,
+    pub up: Vec<f64>,
+    pub up2: Vec<f64>,
+    pub dn: Vec<f64>,
+    pub dn2: Vec<f64>,
+    pub pu: Vec<f64>,
+    pub fact: Vec<f64>,
+    pub fup: Vec<f64>,
+    pub fdn: Vec<f64>,
+}
+
+fn parse_fc(o: &serde_json::Map<String, Value>) -> Option<Fc> {
+    let Value::Object(c) = o.get("fc")? else { return None };
+    let v = |k: &str| -> Vec<f64> { arr(c, k).iter().map(|x| f(x).unwrap_or(f64::NAN)).collect() };
+    let h: Vec<i64> = arr(c, "h").iter().filter_map(f).map(|x| x as i64).collect();
+    let fc = Fc { mid: v("mid"), lo: v("lo"), hi: v("hi"), mean: v("mean"), up: v("up"), up2: v("up2"), dn: v("dn"), dn2: v("dn2"), pu: v("pu"), fact: v("fact"), fup: v("fup"), fdn: v("fdn"), h };
+    if fc.h.is_empty() || fc.mid.len() != fc.h.len() {
+        return None;
+    }
+    Some(fc)
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Trade {
     pub sym: String,
@@ -63,6 +92,8 @@ pub struct Trade {
     pub rnd: Option<Leg>,
     pub extra: Vec<(String, String)>,
     pub fx: Option<serde_json::Map<String, Value>>,
+    /// network forecast event (no trade): lines forward from t, see razbor/prognoz
+    pub fc: Option<Fc>,
     // derived
     pub etype: String,
     pub fig: String,
@@ -191,7 +222,7 @@ fn arr<'a>(o: &'a serde_json::Map<String, Value>, k: &str) -> &'a [Value] {
 const KNOWN: &[&str] = &[
     "sym", "typ", "src", "brk", "side", "t", "tn", "t_out", "entry", "stop", "t1", "take", "p", "q",
     "why", "ph", "wh", "txh", "en0", "p0", "w0", "ta", "a", "nt", "dur", "hgt", "fb", "qv", "lines",
-    "lv", "kas", "zn", "evl", "cl", "tp", "tk", "rnd", "anch", "after", "imp", "k",
+    "lv", "kas", "zn", "evl", "cl", "tp", "tk", "rnd", "anch", "after", "imp", "k", "fc",
 ];
 
 fn parse_leg(o: &serde_json::Map<String, Value>) -> Leg {
@@ -238,6 +269,7 @@ pub fn parse_trade(v: &Value, tz: i64) -> Option<Trade> {
         hgt: fo(o, "hgt"),
         qv: fo(o, "qv"),
         cl: fo(o, "cl"),
+        fc: parse_fc(o),
         ..Default::default()
     };
     for l in arr(o, "lines") {

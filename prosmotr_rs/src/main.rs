@@ -3,6 +3,7 @@ mod app;
 mod chart;
 mod data;
 mod draw;
+mod prognoz;
 mod razbor;
 mod theme;
 

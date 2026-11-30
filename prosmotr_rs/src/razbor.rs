@@ -372,3 +372,17 @@ pub fn list_cols(t: &[Trade], meta: &[(String, String)]) -> Vec<(String, Vec<(St
     });
     out
 }
+
+/// price with ~6 significant digits (0,005259 / 78216.0)
+pub fn g6(x: f64) -> String {
+    if x == 0.0 || !x.is_finite() {
+        return "0".into();
+    }
+    let d = (5 - x.abs().log10().floor() as i32).clamp(0, 10) as usize;
+    let s = format!("{:.*}", d, x);
+    if s.contains('.') {
+        s.trim_end_matches('0').trim_end_matches('.').to_string()
+    } else {
+        s
+    }
+}
