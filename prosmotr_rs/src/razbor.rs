@@ -283,10 +283,19 @@ pub fn all_fields(ui: &mut egui::Ui, rows: &[(String, String)]) {
     let grid = |ui: &mut egui::Ui, id: &str, part: &[(String, String)]| {
         ui.vertical(|ui| {
             ui.set_max_width(colw);
-            egui::Grid::new(id).striped(true).spacing(vec2(16.0, 5.0)).max_col_width(colw * 0.62).show(ui, |ui| {
+            egui::Grid::new(id).striped(true).spacing(vec2(16.0, 5.0)).max_col_width(colw * 0.56).show(ui, |ui| {
                 for (k, v) in part {
-                    ui.add(egui::Label::new(RichText::new(k).size(13.0).color(MUTED)).wrap());
+                    let k = match k.as_str() {
+                        "R" => "R (итог в стопах: результат / стоп)".to_string(),
+                        "exam" => "Экзамен (1 = сделка из экзамена)".to_string(),
+                        _ => k.clone(),
+                    };
                     ui.vertical(|ui| {
+                        ui.set_max_width(colw * 0.42);
+                        ui.add(egui::Label::new(RichText::new(k).size(13.0).color(MUTED)).wrap());
+                    });
+                    ui.vertical(|ui| {
+                        ui.set_max_width(colw * 0.55);
                         ui.spacing_mut().item_spacing.y = 1.0;
                         for l in v.split(';').map(|l| l.trim()).filter(|l| !l.is_empty()) {
                             ui.add(egui::Label::new(RichText::new(l).size(TXT).color(TEXT)).wrap());
@@ -335,14 +344,14 @@ pub fn list_cols(t: &[Trade], meta: &[(String, String)]) -> Vec<(String, Vec<(St
             out.push((title.to_string(), col));
         }
     };
-    add("Прогноз 24ч ↑ / ↓", &|x| {
+    add("Прогноз 24ч", &|x| {
         let (r, d) = (pick(x, "01", 2), pick(x, "02", 2));
         if r.is_none() && d.is_none() {
             return (String::new(), f64::NAN);
         }
         (format!("{} / {}", f2(r), f2(d)), pick(x, "03", 0).unwrap_or(f64::NAN))
     });
-    add("Факт 24ч ↑ / ↓", &|x| {
+    add("Факт 24ч", &|x| {
         let (r, d) = (pick(x, "11", 0), pick(x, "11", 1));
         if r.is_none() && d.is_none() {
             return (String::new(), f64::NAN);
@@ -353,11 +362,11 @@ pub fn list_cols(t: &[Trade], meta: &[(String, String)]) -> Vec<(String, Vec<(St
         let c = pick(x, "11", 2);
         (f2(c), c.unwrap_or(f64::NAN))
     });
-    add("Сильнее BTC прогн.", &|x| {
+    add("BTC± прогн.", &|x| {
         let c = pick(x, "09", 2);
         (f2(c), c.unwrap_or(f64::NAN))
     });
-    add("Сильнее BTC факт", &|x| {
+    add("BTC± факт", &|x| {
         let c = pick(x, "10", 0);
         (f2(c), c.unwrap_or(f64::NAN))
     });
