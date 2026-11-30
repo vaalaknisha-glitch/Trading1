@@ -248,32 +248,34 @@ pub fn table(ui: &mut egui::Ui, x: &Trade, f: &Fact) {
     let head = |ui: &mut egui::Ui, s: &str, c: Color32| {
         ui.label(RichText::new(s).font(bold(11.5)).color(c));
     };
+    // % from the price at the moment; the price itself on hover
     let cell = |ui: &mut egui::Ui, v: Option<f64>, c: Color32, strong: bool| {
         match v {
             Some(v) => {
-                let t = format!("{}  {}", g(v), spct(pct(p0, v)));
-                if strong {
-                    ui.label(RichText::new(t).font(bold(13.5)).color(c));
+                let t = spct(pct(p0, v));
+                let r = if strong {
+                    ui.label(RichText::new(t).font(bold(13.5)).color(c))
                 } else {
-                    ui.label(RichText::new(t).size(13.5).color(c));
-                }
+                    ui.label(RichText::new(t).size(13.5).color(c))
+                };
+                r.on_hover_text(format!("цена {}", g(v)));
             }
             None => {
                 ui.label(RichText::new("—").size(13.5).color(FAINT));
             }
         }
     };
-    ui.label(RichText::new("ГДЕ СЕТЬ ЖДЁТ ЦЕНУ И ЧТО БЫЛО НА ДЕЛЕ (цена и % от цены в момент прогноза)").font(bold(10.5)).color(FAINT));
-    egui::Grid::new(("fc_tab", x.leg.t, &x.sym)).striped(true).spacing(vec2(16.0, 4.0)).show(ui, |ui| {
+    ui.label(RichText::new("ГДЕ СЕТЬ ЖДЁТ ЦЕНУ И ЧТО БЫЛО НА ДЕЛЕ, % от цены в момент прогноза (цена — при наведении)").font(bold(10.5)).color(FAINT));
+    egui::Grid::new(("fc_tab", x.leg.t, &x.sym)).striped(true).spacing(vec2(11.0, 4.0)).show(ui, |ui| {
         head(ui, "ЧЕРЕЗ", FAINT);
         head(ui, "ПЛОХО", ACCENT);
         head(ui, "ОБЫЧНО", C_FC);
         head(ui, "ХОРОШО", ACCENT);
         head(ui, "ФАКТ", C_FACT);
         head(ui, "ШАНС РОСТА", FAINT);
-        head(ui, "МАКС. ВВЕРХ: СЕТЬ", GREEN);
+        head(ui, "ВВЕРХ МАКС.", GREEN);
         head(ui, "ФАКТ", C_FACT);
-        head(ui, "МАКС. ВНИЗ: СЕТЬ", RED);
+        head(ui, "ВНИЗ МАКС.", RED);
         head(ui, "ФАКТ", C_FACT);
         ui.end_row();
         for i in 0..fc.h.len() {
@@ -297,14 +299,9 @@ pub fn table(ui: &mut egui::Ui, x: &Trade, f: &Fact) {
             ui.end_row();
         }
     });
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        ui.label(RichText::new("Коридор «плохо … хорошо» на графике закрашен; по замыслу факт попадает в него 8 раз из 10. ").size(12.5).color(MUTED));
-        ui.label(RichText::new("Жёлтый факт").size(12.5).color(C_FACT));
-        ui.label(RichText::new(" = внутри коридора, ").size(12.5).color(MUTED));
-        ui.label(RichText::new("красный").size(12.5).color(RED));
-        ui.label(RichText::new(" = вне. Зелёные / красные метки на графике = максимум вверх / вниз по сети.").size(12.5).color(MUTED));
-    });
+    let w = (ui.clip_rect().right() - ui.cursor().left() - 10.0).max(200.0);
+    ui.set_max_width(w);
+    ui.add(egui::Label::new(RichText::new("Коридор «плохо … хорошо» на графике закрашен, по замыслу факт попадает в него 8 раз из 10. Факт жёлтый = внутри коридора, красный = вне. «Вверх / вниз макс.» = самая высокая / низкая цена за этот срок: сеть, рядом факт; на графике это зелёные / красные метки.").size(12.5).color(MUTED)).wrap());
 }
 
 // ---------------- version summary ----------------
@@ -379,7 +376,7 @@ pub fn list_cols(t: &[Trade]) -> Vec<(String, Vec<(String, f64)>)> {
     let i24 = |fc: &Fc| hi_of(fc, 86400);
     let mut out: Vec<(String, Vec<(String, f64)>)> = vec![];
     out.push((
-        "Шанс роста 24ч".into(),
+        "Рост 24ч, шанс".into(),
         t.iter().map(|x| x.fc.as_ref().and_then(|fc| i24(fc).and_then(|i| ok(fc.pu.get(i)))).map(|v| (format!("{:.0} %", v * 100.0), v - 0.5)).unwrap_or((String::new(), f64::NAN))).collect(),
     ));
     out.push((

@@ -1357,7 +1357,8 @@ impl App {
                     if v.title.ends_with("сделок)") || v.title.contains("сделок,") || v.n == 0 {
                         v.title.clone()
                     } else {
-                        format!("{}  ({} сделок)", v.title, v.n)
+                        let w = if v.title.to_lowercase().contains("прогноз") { "моментов" } else { "сделок" };
+                        format!("{}  ({} {})", v.title, v.n, w)
                     }
                 };
                 let cur_v = vers.iter().find(|v| v.key == self.version).map(|v| vlabel(v)).unwrap_or_else(|| self.version.clone());
@@ -1514,7 +1515,7 @@ impl App {
         egui::SidePanel::right("list").resizable(true).default_width(560.0).width_range(380.0..=900.0).frame(egui::Frame::new().fill(BG).inner_margin(egui::Margin::symmetric(10, 10)).stroke(Stroke::new(1.0, LINE))).show(ctx, |ui| {
             let total = self.trades.len();
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Сделки").font(bold(15.0)).color(TEXT));
+                ui.label(RichText::new(if self.fc_sum.is_some() { "Прогнозы" } else { "Сделки" }).font(bold(15.0)).color(TEXT));
                 ui.label(RichText::new(format!("{} из {}", self.st.n, total)).color(MUTED));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.label(RichText::new(format!("USDT на {} × плечо {}, после комиссии", self.s.margin, self.s.leverage)).size(11.0).color(FAINT));
@@ -1599,7 +1600,10 @@ impl App {
         for _ in &xcols {
             tb = tb.column(Column::initial(90.0).at_least(56.0).clip(true));
         }
-        tb = tb.column(Column::initial(62.0)).min_scrolled_height(0.0).max_scroll_height(f32::INFINITY);
+        if !fcv {
+            tb = tb.column(Column::initial(62.0));
+        }
+        tb = tb.min_scrolled_height(0.0).max_scroll_height(f32::INFINITY);
         if self.scroll_to {
             if let Some(s) = self.sel {
                 tb = tb.scroll_to_row(s, Some(Align::Center));
@@ -1623,7 +1627,7 @@ impl App {
             h.col(|ui| hdr(ui, "№", 0));
             h.col(|ui| hdr(ui, "Монета", 1));
             h.col(|ui| hdr(ui, if fcv { "Момент" } else { "Вход" }, 2));
-            h.col(|ui| hdr(ui, if fcv { "Сторона по сети" } else { "Сторона" }, 3));
+            h.col(|ui| hdr(ui, "Сторона", 3));
             if !fcv {
                 h.col(|ui| hdr(ui, "Тип входа", 4));
                 h.col(|ui| hdr(ui, "Выход", 5));
@@ -1635,7 +1639,9 @@ impl App {
             for (j, (nm, _)) in xcols.iter().enumerate() {
                 h.col(|ui| hdr(ui, nm, 20 + j as u8));
             }
-            h.col(|ui| hdr(ui, "Оборот", 8));
+            if !fcv {
+                h.col(|ui| hdr(ui, "Оборот", 8));
+            }
         })
         .body(|body| {
             body.rows(28.0, self.rows.len(), |mut row| {
@@ -1672,7 +1678,9 @@ impl App {
                     let c = if txt.contains(" / ") { TEXT } else { c };
                     row.col(|ui| lbl(ui, RichText::new(txt).size(12.5).color(c)));
                 }
-                row.col(|ui| lbl(ui, RichText::new(qv.map(|v| format!("{:.0}", v)).unwrap_or_default()).size(12.0).color(MUTED)));
+                if !fcv {
+                    row.col(|ui| lbl(ui, RichText::new(qv.map(|v| format!("{:.0}", v)).unwrap_or_default()).size(12.0).color(MUTED)));
+                }
                 if row.response().clicked() {
                     clicked = Some(i);
                 }
