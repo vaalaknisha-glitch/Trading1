@@ -3,6 +3,7 @@ mod app;
 mod chart;
 mod data;
 mod draw;
+mod razbor;
 mod theme;
 
 fn main() -> eframe::Result<()> {

@@ -16,6 +16,8 @@ pub struct Version {
     pub listed: bool,
     /// when the version file d/<key>.js was last written (unix seconds), for «новые сверху»
     pub mt: u64,
+    /// extra list columns from <key>.meta.json "cols": ["field", ...] or [["field", "title"], ...]
+    pub cols: Vec<(String, String)>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -441,6 +443,7 @@ pub fn load_catalog(root: &Path) -> Catalog {
                     title: if title.is_empty() { key.clone() } else { title },
                     desc: so(o, "d"),
                     n: io(o, "n").unwrap_or(0).max(0) as usize,
+                    cols: meta_cols(o),
                     key,
                     listed: true,
                 });
@@ -499,12 +502,28 @@ pub fn load_catalog(root: &Path) -> Catalog {
                 let g = so(&o, "g");
                 v.group = if g.is_empty() { group_of(&key, &v.title) } else { g };
                 v.n = io(&o, "n").unwrap_or(0).max(0) as usize;
+                v.cols = meta_cols(&o);
             }
         }
         seen.insert(key);
         versions.push(v);
     }
     Catalog { versions, qv, stamp: catalog_stamp(root) }
+}
+
+fn meta_cols(o: &serde_json::Map<String, Value>) -> Vec<(String, String)> {
+    arr(o, "cols")
+        .iter()
+        .filter_map(|c| match c {
+            Value::String(k) => Some((k.clone(), k.clone())),
+            Value::Array(a) if !a.is_empty() => {
+                let k = a[0].as_str()?.to_string();
+                let t = a.get(1).and_then(|v| v.as_str()).map(|t| t.to_string()).unwrap_or_else(|| k.clone());
+                Some((k, t))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// candles live in k5\<COIN> without the quote: «SOLUSDT» from some threads = «SOL»
