@@ -1577,7 +1577,7 @@ impl App {
             .column(Column::initial(76.0).at_least(56.0))
             .column(Column::initial(104.0).at_least(90.0))
             .column(Column::initial(56.0))
-            .column(Column::remainder().at_least(80.0).clip(true))
+            .column(Column::remainder().at_least(if self.xcols.is_empty() { 80.0 } else { 36.0 }).clip(true))
             .column(Column::initial(96.0).at_least(56.0).clip(true))
             .column(Column::initial(64.0).at_least(50.0));
         if has_nt {
@@ -1585,7 +1585,7 @@ impl App {
         }
         let xcols = self.xcols.clone();
         for _ in &xcols {
-            tb = tb.column(Column::initial(118.0).at_least(60.0).clip(true));
+            tb = tb.column(Column::initial(90.0).at_least(56.0).clip(true));
         }
         tb = tb.column(Column::initial(62.0)).min_scrolled_height(0.0).max_scroll_height(f32::INFINITY);
         if self.scroll_to {
