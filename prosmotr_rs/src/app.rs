@@ -141,6 +141,9 @@ pub struct App {
     chart: Chart,
     candles: HashMap<String, Arc<Vec<Bar>>>,
     candle_order: Vec<String>,
+    // newest file time of k5\<SYM> when its candles were read: a live job that rewrites the month file makes us re-read
+    k5_stamp: HashMap<String, u64>,
+    last_k5_check: Instant,
     candles_loading: Option<String>,
     no_candles: Option<String>,
     need_frame: bool,
@@ -199,6 +202,13 @@ fn strip_unc(p: PathBuf) -> PathBuf {
     } else {
         p
     }
+}
+
+/// newest modification time of the candle files of a coin (k5\<SYM>\*.js)
+fn k5_newest(root: &Path, sym: &str) -> u64 {
+    std::fs::read_dir(root.join("k5").join(sym))
+        .map(|rd| rd.flatten().map(|e| file_mtime(&e.path())).max().unwrap_or(0))
+        .unwrap_or(0)
 }
 
 fn file_mtime(p: &Path) -> u64 {
@@ -313,6 +323,8 @@ impl App {
             chart,
             candles: HashMap::new(),
             candle_order: vec![],
+            k5_stamp: HashMap::new(),
+            last_k5_check: Instant::now(),
             candles_loading: None,
             no_candles: None,
             need_frame: false,
@@ -717,6 +729,7 @@ impl App {
         let root = self.root.clone();
         let s = sym.to_string();
         let tx = self.tx.clone();
+        self.k5_stamp.insert(sym.to_string(), k5_newest(&self.root, sym));
         std::thread::spawn(move || {
             let b = load_symbol(&root, &s);
             let _ = tx.send(Msg::Candles(s, Arc::new(b)));
@@ -765,6 +778,18 @@ impl App {
             let new: Vec<String> = self.cat.versions.iter().filter(|v| !old.contains(&v.key)).map(|v| v.title.clone()).collect();
             if !new.is_empty() {
                 self.toast = Some((format!("Новая версия: {}", new.join(", ")), Instant::now()));
+            }
+        }
+        // fresh candles: once a minute look whether the candle files of the coin on the chart changed (live forecasts add candles)
+        if self.last_k5_check.elapsed().as_secs_f32() >= 60.0 && !self.chart.sym.is_empty() && self.candles_loading.is_none() {
+            self.last_k5_check = Instant::now();
+            let sym = self.chart.sym.clone();
+            let now = k5_newest(&self.root, &sym);
+            if let Some(&was) = self.k5_stamp.get(&sym) {
+                if now != was && now != 0 {
+                    self.candles.remove(&sym);
+                    self.ensure_candles(&sym);
+                }
             }
         }
         if !self.version.is_empty() && self.loading.is_none() {
