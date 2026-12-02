@@ -223,3 +223,23 @@ fn maska_po_sostoyaniyam() {
     g.shag(20, &r, &n); g.maska(&n, &mut m);   // стоит лимит на выход
     assert!(m[0] && m[1] && !m[20]);
 }
+
+#[test]
+fn rynok_ispolnyaetsya_po_otkrytiyu_sleduyushchej_minuty() {
+    // Решение принято на закрытии минуты 0 (цена 99). Вход обязан пройти по ОТКРЫТИЮ минуты 1 (100), а не по 99.
+    // То же для выхода: решение на закрытии минуты 2 (105), выход по открытию минуты 3 (103).
+    let n = Nastrojki::v1(10.0);
+    let mut c = ploskij(10, 100.0);
+    c[0] = (99.0, 99.0, 99.0, 99.0);
+    c[2] = (100.0, 105.0, 100.0, 105.0);
+    c[3] = (103.0, 103.0, 103.0, 103.0);
+    let r = rynok(&c);
+    let mut g = Igra::novaya(0, 0, &n); g.pisat_sdelki = true;
+    g.shag(2, &r, &n);
+    blizko(g.cena_vhod, 100.0 * 1.00025);
+    g.shag(0, &r, &n);
+    g.shag(1, &r, &n);
+    let sd = &g.sdelki[0];
+    blizko(sd.cena_vyhod, 103.0 * (1.0 - 0.00025));
+    assert_eq!(sd.i_vhod, 1); assert_eq!(sd.i_vyhod, 3);
+}

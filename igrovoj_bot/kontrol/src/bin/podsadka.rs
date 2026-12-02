@@ -1,6 +1,6 @@
 //! Проверка «подложенный простой сигнал»: на синтетическом рынке после всплеска объёма цена 10 минут идёт в сторону всплеска (покупки → вверх, продажи → вниз).
 //! Бот обязан это найти и заработать на экзамене (на данных, которых не видел). Не нашёл = ошибка в коде или учёбе.
-//! Запуск: podsadka [обновлений=150] [игр=1024] [сила=1.0] [плечо=10] [зерно=0] [энтропия=0.01] [lr=3e-4] [шагов=64] [склонность ждать=0] [мин. доля входов=0] [разогрев=0] [склонность к лимиткам=0] [вес подсказки=0.1]
+//! Запуск: podsadka [обновлений=150] [игр=1024] [сила=1.0] [плечо=10] [зерно=0] [энтропия=0.01] [lr=3e-4] [шагов=64] [склонность ждать=0] [мин. доля входов=0] [разогрев=0] [склонность к лимиткам=0] [вес подсказки=0.1] [минимум входов до обновления=0] [монет=8] [дней учёбы=20]
 use dannye::okna::Okna;
 use dannye::priznaki::MIN_I;
 use igra::Nastrojki;
@@ -16,28 +16,29 @@ fn main() {
     let dev = mozg::podgotovit_cuda();
     println!("устройство {dev:?}; обновлений {obn}, игр {n_igr}, сила подсадки {sila} сигм/мин, плечо {plecho}x, зерно {zerno}");
     println!("{}", dannye::priznaki::opisanie());
-    let dl_uch = 20 * 1440; let dl_ekz = 4 * 1440;
+    let dnej_uch = arg(16, 20.0) as usize;
+    let dl_uch = dnej_uch * 1440; let dl_ekz = 4 * 1440;
     let t = MIN_I + dl_uch + dl_ekz + 20;
-    let n_mon = 8;
+    let n_mon = arg(15, 8.0) as usize;
     let monety: Vec<_> = (0..n_mon).map(|k| sintetika::rynok(t, 100 + k as u64, sila, 10)).collect();
     let okna: Vec<Okna> = monety.iter().map(|m| Okna::novye(&m.rynok.open, &m.rynok.high, &m.rynok.low, &m.rynok.close, &m.q, &m.tbq, &m.liq_long, &m.liq_short)).collect();
     let mut n = Nastrojki::v1(plecho); n.dlina_igry = 240;
-    let dni: Vec<(usize, usize)> = (0..20).map(|d| (MIN_I + d * 1440, MIN_I + (d + 1) * 1440)).collect();
+    let dni: Vec<(usize, usize)> = (0..dnej_uch).map(|d| (MIN_I + d * 1440, MIN_I + (d + 1) * 1440)).collect();
     let okno = Okno { monety: (0..n_mon).collect(), dni: Okno::vesa_svezhesti(&dni, 3.0), konec: MIN_I + dl_uch };
     let nag = Nagrada { masshtab: 10.0, ..Nagrada::v1() };
-    let u = UchebaNastrojki { n_igr, paket_igr: (n_igr / 4).max(16), k_entropiya: arg(6, 0.01), lr: arg(7, 3e-4), shagov: arg(8, 64.0) as usize, min_vhodov: arg(10, 0.0), razogrev: arg(11, 0.0) as usize, k_hod: arg(13, 0.1), ..Default::default() };
+    let u = UchebaNastrojki { n_igr, paket_igr: (n_igr / 4).max(16), k_entropiya: arg(6, 0.01), lr: arg(7, 3e-4), shagov: arg(8, 64.0) as usize, min_vhodov: arg(10, 0.0), razogrev: arg(11, 0.0) as usize, k_hod: arg(13, 0.1), min_vhodov_do: arg(14, 0.0) as usize, ..Default::default() };
     println!("учёба: {u:?}");
     let mut uch = Uchenik::novyj(dev, mozg::MozgNastrojki { sklonnost_zhdat: arg(9, 0.0), sklonnost_limit: arg(12, 0.0), ..Default::default() }, u, zerno as i64);
     let mut sr = Sreda::ucheba(&monety, &okna, n.clone(), nag, okno, n_igr, zerno + 1);
-    let ekzamen = |uch: &Uchenik, zhadno: bool| {
+    let ekzamen = |uch: &Uchenik, zhadno: bool, videl: bool| {
         tch::manual_seed(4242); // экзамен с выбором по вероятности повторяем
-        // экзамен: 8 монет × 24 игры по 4 часа на невиданном куске
+        // экзамен: все монеты × 24 игры по 4 часа на невиданном куске (или на последних виденных днях)
         let (mut s_bot, mut s_sl, mut s_nich, mut sd, mut sm, mut k, mut dlit, mut val) = (0.0, 0.0, 0.0, 0u32, 0u32, 0u32, 0usize, 0.0);
         let (mut posle, mut longov, mut verno) = (0u32, 0u32, 0u32);
         let mut rng = Rng(999);
         for j in 0..(dl_ekz / 240) {
-            let i0 = MIN_I + dl_uch + j * 240;
-            let spisok: Vec<usize> = (0..n_mon).collect();
+            let i0 = if videl { MIN_I + dl_uch - dl_ekz - 240 + j * 240 } else { MIN_I + dl_uch + j * 240 };
+            let spisok: Vec<usize> = (0..n_mon.min(16)).collect(); // экзамен не больше чем на 16 монетах, чтобы не тормозить учёбу
             let mut ex = Sreda::ekzamen(&monety, &okna, n.clone(), nag, &spisok, i0);
             for g in uch.ekzamen(&mut ex, zhadno) {
                 let r = &monety[g.moneta].rynok;
@@ -66,13 +67,14 @@ fn main() {
     for ob in 1..=obn {
         let s = uch.obnovlenie(&mut sr);
         if ob % 10 == 0 || ob == 1 || ob == obn {
-            let e = ekzamen(&uch, true);
-            let v = ekzamen(&uch, false);
-            println!("{ob:4} | {:8.2} {:6.2} {:4} {:5.2} {:8.0} | {:8.2} {:8.2} {:6.2} {:6.2} {:3} {:6.1} {:7.2} | с выбором по вероятности: {:8.2} сл {:8.2} сд {:5.2} вал {:6.2} мин {:.1} после всплеска {:.2} из них по стороне {:.2} лонгов {:.2} | подсказка {:.3} | {:.0} с",
-                s.itog_sr, s.sdelok_na_igru, s.smertej, s.entropiya, s.shagov_v_sek, e.0, e.1, e.2, e.3, e.4, e.5, e.6, v.0, v.1, v.3, v.6, v.5, v.7, v.9, v.8, s.poterya_hod, t0.elapsed().as_secs_f64());
+            let e = ekzamen(&uch, true, false);
+            let v = ekzamen(&uch, false, false);
+            let w = ekzamen(&uch, false, true);
+            println!("{ob:4} | {:8.2} {:6.2} {:4} {:5.2} {:8.0} | {:8.2} {:8.2} {:6.2} {:6.2} {:3} {:6.1} {:7.2} | с выбором по вероятности: {:8.2} сл {:8.2} сд {:5.2} вал {:6.2} мин {:.1} после всплеска {:.2} из них по стороне {:.2} лонгов {:.2} | то же на виденных днях: {:8.2} сд {:5.2} | подсказка {:.3} | игра {:.2} с, мозг {:.2} с, учёба {:.2} с | {:.0} с",
+                s.itog_sr, s.sdelok_na_igru, s.smertej, s.entropiya, s.shagov_v_sek, e.0, e.1, e.2, e.3, e.4, e.5, e.6, v.0, v.1, v.3, v.6, v.5, v.7, v.9, v.8, w.0, w.3, s.poterya_hod, s.sek_igra, s.sek_mozg, s.sek_ucheba, t0.elapsed().as_secs_f64());
         }
     }
-    let e = ekzamen(&uch, false); // судим бота таким, каким он учился: с выбором по вероятности
+    let e = ekzamen(&uch, false, false); // судим бота таким, каким он учился: с выбором по вероятности
     let ok = e.0 > 0.0 && e.0 > e.1 + 1.0 && e.0 > e.2;
     println!("ИТОГ подсадки: бот {:+.2} $/игру, случайный {:+.2}, ничего {:+.2} → {}", e.0, e.1, e.2, if ok { "НАШЁЛ (проверка пройдена)" } else { "НЕ НАШЁЛ" });
 }

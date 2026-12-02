@@ -36,12 +36,16 @@ pub struct UchebaNastrojki {
     /// оценка положения и подсказки. Нужен, чтобы бот сначала научился видеть рынок, а уже потом решал, торговать ли.
     #[serde(default)]
     pub razogrev: usize,
+    /// До какого обновления действует требование `min_vhodov` (0 = всегда). После него бот сам решает, сколько торговать:
+    /// требование нужно только на время поиска, иначе вынужденные входы остаются в поведении и стоят комиссию.
+    #[serde(default)]
+    pub min_vhodov_do: usize,
 }
 
 impl Default for UchebaNastrojki {
     fn default() -> Self {
         Self { n_igr: 4096, shagov: 64, epoh: 2, paket_igr: 512, lr: 3e-4, gamma: 0.999, lambda: 0.95, klip: 0.2,
-               k_cennost: 0.5, k_entropiya: 0.01, k_hod: 0.1, l2: 1e-5, grad_norma: 0.5, min_vhodov: 0.0, k_aktivnost: 1.0, razogrev: 0 }
+               k_cennost: 0.5, k_entropiya: 0.01, k_hod: 0.1, l2: 1e-5, grad_norma: 0.5, min_vhodov: 0.0, k_aktivnost: 1.0, razogrev: 0, min_vhodov_do: 0 }
     }
 }
 
@@ -58,6 +62,9 @@ pub struct Svodka {
     pub poterya_cennost: f64,
     pub poterya_hod: f64,
     pub shagov_v_sek: f64,
+    pub sek_igra: f64,       // секунд на игру и сбор входов (процессор)
+    pub sek_mozg: f64,       // секунд на решения мозга при сборе опыта (видеокарта)
+    pub sek_ucheba: f64,     // секунд на обновление PPO (видеокарта)
 }
 
 pub struct Uchenik {
@@ -78,6 +85,9 @@ impl Uchenik {
         let opt = nn::Adam { wd: u.l2, ..Default::default() }.build(&vs, u.lr).expect("оптимизатор");
         Self { vs, mozg, opt, u, dev, pamyat: None, n_obn: 0 }
     }
+
+    /// Новая среда (новый день проката) = новые игры: память GRU прошлых игр к ним не относится.
+    pub fn sbros_pamyati(&mut self) { self.pamyat = None; }
 
     /// «Сжать и встряхнуть» веса (shrink and perturb) против застывания при непрерывном доучивании.
     pub fn szhat_i_vstryahnut(&mut self, szhatie: f64, shum: f64) {
@@ -109,9 +119,13 @@ impl Uchenik {
         let mut cz_v = vec![];
         sr.sbros_scheta();
         let mut vhodov = 0i64;
+        let (mut sek_igra, mut sek_mozg) = (0f64, 0f64);
         let n_vh = 2 + 4 * sr.n.otstupy.len() as i64; // действий «войти»: 2 по рынку + лимитки
         for _ in 0..t_len {
+            let t1 = std::time::Instant::now();
             sr.nablyudeniya(&mut buf, &mut mk, &mut cel_hod, &mut cel_znak, &mut est_hod);
+            sek_igra += t1.elapsed().as_secs_f64();
+            let t2 = std::time::Instant::now();
             let o = Tensor::from_slice(&buf).view([n as i64, N_VSEGO as i64]).to_device(dev);
             let m = Tensor::from_slice(&mk).view([n as i64, na as i64]).to_device(dev);
             let (a, lp, v, hn) = tch::no_grad(|| {
@@ -123,7 +137,10 @@ impl Uchenik {
             });
             let dejstviya: Vec<i64> = Vec::<i64>::try_from(a.to_device(Device::Cpu)).expect("действия");
             vhodov += dejstviya.iter().filter(|&&x| x >= 2 && x < 2 + n_vh).count() as i64;
+            sek_mozg += t2.elapsed().as_secs_f64();
+            let t3 = std::time::Instant::now();
             sr.shag(&dejstviya, &mut nagr, &mut konec);
+            sek_igra += t3.elapsed().as_secs_f64();
             let r = Tensor::from_slice(&nagr).to_device(dev);
             let d = Tensor::from_slice(&konec).to_kind(Kind::Float).to_device(dev);
             h = &hn * (1.0f64 - &d).unsqueeze(1); // конец игры = память с чистого листа
@@ -139,6 +156,7 @@ impl Uchenik {
             self.mozg.shag(&o, &h).cennost
         });
         self.pamyat = Some(h.detach());
+        let t_uch = std::time::Instant::now();
         // --- GAE ---
         let (g, lam) = (self.u.gamma, self.u.lambda);
         let mut adv_v: Vec<Tensor> = Vec::with_capacity(t_len);
@@ -190,7 +208,7 @@ impl Uchenik {
                 let greem = self.n_obn < self.u.razogrev;
                 let mut poterya = self.u.k_cennost * &poterya_v + self.u.k_hod * &poterya_h;
                 if !greem { poterya = poterya + &poterya_pi - self.u.k_entropiya * &ent; }
-                if self.u.min_vhodov > 0.0 && !greem {
+                if self.u.min_vhodov > 0.0 && !greem && (self.u.min_vhodov_do == 0 || self.n_obn < self.u.min_vhodov_do) {
                     // доля вероятности входа на минутах «свободен, ордера нет» (там разрешён вход по рынку, действие 2)
                     let mb = Tensor::stack(&m_v.iter().map(|z| z.index_select(0, &idx)).collect::<Vec<_>>(), 0);
                     let svoboden = mb.select(2, 2).to_kind(Kind::Float);
@@ -216,6 +234,7 @@ impl Uchenik {
             dolya_vhodov: vhodov as f64 / (n * t_len) as f64,
             entropiya: s_ent / k as f64, poterya_cennost: s_vl / k as f64, poterya_hod: s_hl / k as f64,
             shagov_v_sek: (n * t_len) as f64 / t_nach.elapsed().as_secs_f64(),
+            sek_igra, sek_mozg, sek_ucheba: t_uch.elapsed().as_secs_f64(),
         }
     }
 

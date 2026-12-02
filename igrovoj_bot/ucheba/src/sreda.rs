@@ -1,5 +1,5 @@
 //! Среда: тысячи игр одновременно на процессоре. Каждая игра = одна монета, свой депозит, одна сделка за раз.
-//! Старт новой игры: день выбирается с весом (свежие дни чаще), минута внутри дня и монета — случайно.
+//! Старт новой игры: день КОНЦА игры выбирается с весом (свежие дни чаще), минута внутри дня и монета — случайно.
 
 use dannye::okna::Okna;
 use dannye::priznaki::{self, MIN_I, N_RYNOK, N_VSEGO};
@@ -44,16 +44,19 @@ impl Okno {
         }).collect()
     }
 
-    /// Случайный старт игры: (монета, минута). Игра должна целиком уместиться до `konec`.
+    /// Случайный старт игры: (монета, минута). Вес дня относится к дню, в котором игра ЗАКАНЧИВАЕТСЯ:
+    /// выбирается день по весу, в нём случайная минута конца, старт = конец − длина игры. Так самый свежий день
+    /// (вчера) получает свой полный вес, а игра целиком лежит до `konec`. Старт не раньше первого дня окна.
     pub fn start(&self, rng: &mut Rng, dlina: usize) -> (usize, usize) {
         let summa: f64 = self.dni.iter().map(|d| d.2).sum();
+        let nach = self.dni[0].0.max(MIN_I);
         for _ in 0..1000 {
             let mut x = rng.dolya() * summa;
             let mut den = self.dni[self.dni.len() - 1];
             for d in &self.dni { if x < d.2 { den = *d; break; } x -= d.2; }
-            let i0 = den.0 + rng.do_n(den.1 - den.0);
-            if i0 >= MIN_I && i0 + dlina + 1 < self.konec {
-                return (self.monety[rng.do_n(self.monety.len())], i0);
+            let i_kon = den.0 + rng.do_n(den.1 - den.0);
+            if i_kon >= nach + dlina && i_kon + 1 < self.konec {
+                return (self.monety[rng.do_n(self.monety.len())], i_kon - dlina);
             }
         }
         panic!("окно учёбы слишком короткое: нет места для игры длиной {dlina} мин");
@@ -153,5 +156,26 @@ impl<'a> Sreda<'a> {
         for it in itogi {
             if it.konec { self.schet.igr += 1; self.schet.summa_itog += it.itog; self.schet.sdelok += it.sdelok as u64; if it.smert { self.schet.smertej += 1; } }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn vchera_poluchaet_svoj_ves() {
+        // 5 дней, игра = сутки, самый свежий день весит 3. Игры должны заканчиваться во «вчера» чаще всего и целиком лежать до konec.
+        let a = MIN_I;
+        let dni: Vec<(usize, usize)> = (0..5).map(|d| (a + d * 1440, a + (d + 1) * 1440)).collect();
+        let okno = Okno { monety: vec![0], dni: Okno::vesa_svezhesti(&dni, 3.0), konec: a + 5 * 1440 };
+        let mut rng = Rng(5);
+        let mut konec_v_dne = [0usize; 5];
+        for _ in 0..20000 {
+            let (_, i0) = okno.start(&mut rng, 1440);
+            assert!(i0 >= a && i0 + 1440 + 1 < okno.konec);
+            konec_v_dne[(i0 + 1440 - a) / 1440] += 1;
+        }
+        assert_eq!(konec_v_dne[0], 0); // в первом дне игра закончиться не может: ей негде начаться
+        assert!(konec_v_dne[4] as f64 > konec_v_dne[1] as f64 * 1.7, "{konec_v_dne:?}"); // вчера (вес 3) против второго дня (вес 1,5)
     }
 }
