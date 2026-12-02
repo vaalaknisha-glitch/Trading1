@@ -1,0 +1,16 @@
+[package]
+name = "cikl"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+tch = "=0.24.0"
+rayon = "1"
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+igra = { path = "../igra" }
+nagrada = { path = "../nagrada" }
+dannye = { path = "../dannye" }
+mozg = { path = "../mozg" }
+ucheba = { path = "../ucheba" }
+kontrol = { path = "../kontrol" }

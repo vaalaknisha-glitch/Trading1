@@ -1,0 +1,9 @@
+[package]
+name = "mozg"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+tch = "=0.24.0"
+dannye = { path = "../dannye" }
+serde = { version = "1", features = ["derive"] }

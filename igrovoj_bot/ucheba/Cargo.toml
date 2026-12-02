@@ -1,0 +1,13 @@
+[package]
+name = "ucheba"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+tch = "=0.24.0"
+rayon = "1"
+igra = { path = "../igra" }
+nagrada = { path = "../nagrada" }
+dannye = { path = "../dannye" }
+mozg = { path = "../mozg" }
+serde = { version = "1", features = ["derive"] }

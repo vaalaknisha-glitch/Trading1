@@ -1,0 +1,12 @@
+[package]
+name = "kontrol"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+tch = "=0.24.0"
+igra = { path = "../igra" }
+nagrada = { path = "../nagrada" }
+dannye = { path = "../dannye" }
+mozg = { path = "../mozg" }
+ucheba = { path = "../ucheba" }

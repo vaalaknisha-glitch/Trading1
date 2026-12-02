@@ -1,0 +1,9 @@
+[package]
+name = "dannye"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+igra = { path = "../igra" }
+flate2 = "1"
+zip = { version = "2", default-features = false, features = ["deflate"] }

@@ -1,0 +1,8 @@
+[package]
+name = "nagrada"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+igra = { path = "../igra" }
+serde = { version = "1", features = ["derive"] }

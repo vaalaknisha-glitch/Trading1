@@ -1,0 +1,67 @@
+# Прокат игрового бота v1, плечо 10x, зерно 0. Главный вариант Ивана (01:09 ПК 02.12):
+# учёба каждый день на ВСЕХ днях с 04.11 по вчера, свежие дни в 3 раза чаще старых; экзамен день за днём 11.11–30.11.
+nazvanie = "v1_10x_z0"
+papka = 'E:\VivaBook'
+sklejka = 'E:\VivaBook\history\m1_t4\sklejka_2026-12-01'
+bars = 'C:\Trading\TradeGuard\data\vivaly\bars'
+monety = 'E:\VivaBook\research\igrovoj_bot\log\spisok_igry.txt'
+vyhod = 'E:\VivaBook\research\igrovoj_bot\vyhod'
+dannye_s = "2026-10-17"     # запас 18 дней до учёбы под окна 12 часов × 32 свечи
+ucheba_s = "2026-11-04"
+ekzamen_s = "2026-11-11"
+ekzamen_po = "2026-11-30"
+okno_dnej = 0               # 0 = все дни с 04.11; вариант «последние 7 дней» = 7
+ves_svezhego = 3.0          # самый свежий день в 3 раза чаще самого старого; вариант «поровну» = 1.0
+obn_pervyj = 600            # обновлений перед первым экзаменом
+obn_v_den = 100             # обновлений перед каждым следующим днём
+zerno = 0
+szhatie = 1.0
+shum = 0.0
+zerkalo = false
+sluchajnyh = 20
+nagrada = "V1Dollary"
+masshtab = 10.0
+
+[igra]
+nazvanie = "v1_10x"
+depozit = 500.0
+marzha = 50.0
+plecho = 10.0
+taker = 0.001
+proskalzyvanie = 0.00025
+maker = 0.0005
+otstupy = [0.0, 0.0005, 0.001, 0.002]
+limit_zhizn = 15
+shtraf_sdelka = 0.01
+shtraf_prostoj = 0.01
+rost_prostoj = 1.0
+zapas_likvidacii = 0.005
+shtraf_smert = 500.0
+dlina_igry = 1440
+
+[ucheba]
+n_igr = 4096
+shagov = 64
+epoh = 2
+paket_igr = 1024
+lr = 0.0003
+gamma = 0.999
+lambda = 0.95
+klip = 0.2
+k_cennost = 0.5
+k_entropiya = 0.01
+k_hod = 0.1
+l2 = 0.00001
+grad_norma = 0.5
+min_vhodov = 0.0
+k_aktivnost = 1.0
+
+[mozg]
+kanaly = 32
+glaz = 64
+kniga = 64
+prochee = 32
+stvol = 256
+pamyat = 256
+n_dejstvij = 24
+sklonnost_zhdat = 0.0
