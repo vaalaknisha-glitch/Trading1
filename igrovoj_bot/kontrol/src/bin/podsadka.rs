@@ -1,6 +1,6 @@
 //! Проверка «подложенный простой сигнал»: на синтетическом рынке после всплеска объёма цена 10 минут идёт в сторону всплеска (покупки → вверх, продажи → вниз).
 //! Бот обязан это найти и заработать на экзамене (на данных, которых не видел). Не нашёл = ошибка в коде или учёбе.
-//! Запуск: podsadka [обновлений=150] [игр=1024] [сила=1.0] [плечо=10] [зерно=0] [энтропия=0.01] [lr=3e-4] [шагов=64] [склонность ждать=0] [мин. доля входов=0] [разогрев=0] [склонность к лимиткам=0] [вес подсказки=0.1] [минимум входов до обновления=0] [монет=8] [дней учёбы=20] [пакетов на проход=4] [половинная точность=0] [L2=1e-5] [зеркало=0] [нормировка ценности=0] [лестница комиссии, обновлений=0] [автостоп на обновлении=0] [LayerNorm=0]
+//! Запуск: podsadka [обновлений=150] [игр=1024] [сила=1.0] [плечо=10] [зерно=0] [энтропия=0.01] [lr=3e-4] [шагов=64] [склонность ждать=0] [мин. доля входов=0] [разогрев=0] [склонность к лимиткам=0] [вес подсказки=0.1] [минимум входов до обновления=0] [монет=8] [дней учёбы=20] [пакетов на проход=4] [половинная точность=0] [L2=1e-5] [зеркало=0] [нормировка ценности=0] [лестница комиссии, обновлений=0] [автостоп на обновлении=0] [LayerNorm=0] [длина игры, минут=240]
 use dannye::okna::Okna;
 use dannye::priznaki::MIN_I;
 use igra::Nastrojki;
@@ -17,7 +17,8 @@ fn main() {
     println!("устройство {dev:?}; обновлений {obn}, игр {n_igr}, сила подсадки {sila} сигм/мин, плечо {plecho}x, зерно {zerno}");
     println!("{}", dannye::priznaki::opisanie());
     let dnej_uch = arg(16, 20.0) as usize;
-    let dl_uch = dnej_uch * 1440; let dl_ekz = 4 * 1440;
+    let dl_igry = arg(25, 240.0) as usize; // длина игры, минут (в прокате 1440 = сутки)
+    let dl_uch = dnej_uch * 1440; let dl_ekz = if dl_igry > 240 { 8 * dl_igry } else { 4 * 1440 };
     let t = MIN_I + dl_uch + dl_ekz + 20;
     let n_mon = arg(15, 8.0) as usize;
     let mut monety: Vec<_> = (0..n_mon).map(|k| sintetika::rynok(t, 100 + k as u64, sila, 10)).collect();
@@ -35,7 +36,7 @@ fn main() {
         println!("ЗЕРКАЛО: цена вверх ногами, покупки и продажи поменяны местами");
     }
     let okna: Vec<Okna> = monety.iter().map(|m| Okna::novye(&m.rynok.open, &m.rynok.high, &m.rynok.low, &m.rynok.close, &m.q, &m.tbq, &m.liq_long, &m.liq_short)).collect();
-    let mut n = Nastrojki::v1(plecho); n.dlina_igry = 240;
+    let mut n = Nastrojki::v1(plecho); n.dlina_igry = dl_igry as u32;
     let dni: Vec<(usize, usize)> = (0..dnej_uch).map(|d| (MIN_I + d * 1440, MIN_I + (d + 1) * 1440)).collect();
     let okno = Okno { monety: (0..n_mon).collect(), dni: Okno::vesa_svezhesti(&dni, 3.0), konec: MIN_I + dl_uch };
     let nag = Nagrada { masshtab: 10.0, ..Nagrada::v1() };
@@ -52,8 +53,8 @@ fn main() {
         // все игры экзамена одной партией: (монета, старт) для каждого куска по 4 часа
         let n_ekz = n_mon.min(16); // экзамен не больше чем на 16 монетах, чтобы не тормозить учёбу
         let mut starty: Vec<(usize, usize)> = Vec::new();
-        for j in 0..(dl_ekz / 240) {
-            let i0 = if videl { MIN_I + dl_uch - dl_ekz - 240 + j * 240 } else { MIN_I + dl_uch + j * 240 };
+        for j in 0..(dl_ekz / dl_igry) {
+            let i0 = if videl { MIN_I + dl_uch - dl_ekz - dl_igry + j * dl_igry } else { MIN_I + dl_uch + j * dl_igry };
             for m in 0..n_ekz { starty.push((m, i0)); }
         }
         let mut ex = Sreda::ekzamen_starty(&monety, &okna, n.clone(), nag, &starty);
@@ -73,7 +74,7 @@ fn main() {
                     if vverh == (s.storona > 0) { verno += 1; }
                 }
             }
-            for _ in 0..5 { s_sl += po_planu(r, &n, i0, &sluchajnyj_plan(&plan, i0, 240, &mut rng)).itog / 5.0; }
+            for _ in 0..5 { s_sl += po_planu(r, &n, i0, &sluchajnyj_plan(&plan, i0, dl_igry, &mut rng)).itog / 5.0; }
             s_nich += nichego(r, &n, i0).itog;
         }
         let kf = k as f64;
