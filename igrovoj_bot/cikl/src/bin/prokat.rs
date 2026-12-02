@@ -44,6 +44,10 @@ fn main() {
     writeln!(f_dni, "den,rezhim,moneta,itog,smert,sdelok,minut_v_sdelke,valovoj,komissiya,funding,shtraf_sdelki,longov,nichego,sluch_sr,sluch_smertej,vsegda_long,vsegda_short,proshlaya_nedelya,hod_dnya_pct,hod_nedeli_pct,oborot_sutki,likvidacij,prosadka_usd,prosadka_pct,sluch_likvidacij,sluch_prosadka_usd").unwrap();
     let mut f_sd = fs::File::create(vyhod.join("sdelki.csv")).unwrap();
     writeln!(f_sd, "den,rezhim,moneta,storona,t_vhod,t_vyhod,cena_vhod,cena_vyhod,vhod_limit,poziciya,valovoj,komissiya,funding,shtraf,chistyj,mfe,mae,prichina").unwrap();
+    let mut uch_l = Uchenik::novyj(dev, p.mozg.clone(), p.ucheba.clone(), p.zerno as i64 + 55555);
+    let mut f_st = if p.storozh { let mut f = fs::File::create(vyhod.join("storozh.csv")).unwrap();
+        writeln!(f, "den_ekzamena,otlozhennyj_den,obnovlenie,bot,sluchajnyj,nichego,sdelok_na_monetu,smertej").unwrap(); Some(f) } else { None };
+    let shag_st = if p.storozh_shag > 0 { p.storozh_shag } else { 10 };
     let spisok: Vec<usize> = (0..monety.len()).collect();
     let mut rng = Rng(p.zerno + 777);
     let mut pervyj = true;
@@ -52,15 +56,19 @@ fn main() {
         let d_str = den(t0 + i_den as i64 * 60);
         // --- окно учёбы: дни до дня экзамена ---
         let nach = if p.okno_dnej > 0 { i_uch.max(i_den.saturating_sub(p.okno_dnej * 1440)) } else { i_uch };
-        let dni: Vec<(usize, usize)> = (nach..i_den).step_by(1440).map(|a| (a, a + 1440)).collect();
-        let okno = Okno { monety: spisok.clone(), dni: Okno::vesa_svezhesti(&dni, p.ves_svezhego), konec: i_den };
+        // сторож: последний день перед экзаменом в учёбу не идёт (и подсказка «ход за 15 мин» в него не заглядывает)
+        let i_kon = if p.storozh { i_den - 1440 } else { i_den };
+        let dni: Vec<(usize, usize)> = (nach..i_kon).step_by(1440).map(|a| (a, a + 1440)).collect();
+        let okno = Okno { monety: spisok.clone(), dni: Okno::vesa_svezhesti(&dni, p.ves_svezhego), konec: i_kon };
+        if p.s_nulya { uch = Uchenik::novyj(dev, p.mozg.clone(), p.ucheba.clone(), (p.zerno * 1000 + i_den as u64) as i64); }
         let mut n_uch = n.clone();
         if let Some(dl) = p.dlina_igry_ucheba { n_uch.dlina_igry = dl; }
         let kuski = n_uch.dlina_igry < n.dlina_igry;
         let mut sr = Sreda::ucheba(&monety, &okna, n_uch.clone(), nag, okno, p.ucheba.n_igr, p.zerno * 1000 + i_den as u64);
         if kuski { sr = sr.kuskami_sutok(n.dlina_igry); }
         uch.sbros_pamyati(); // новые игры нового дня: память прошлых игр к ним не относится
-        let n_obn = if pervyj { p.obn_pervyj } else { p.obn_v_den };
+        let n_obn = if pervyj && !p.s_nulya { p.obn_pervyj } else { p.obn_v_den };
+        let (mut st_luchshij, mut st_obn, mut st_stroka) = (f64::NEG_INFINITY, 0usize, String::new());
         pervyj = false;
         let mut posl = Default::default();
         for ob in 1..=n_obn {
@@ -68,17 +76,45 @@ fn main() {
             writeln!(f_uch, "{d_str},{ob},{:.5},{},{},{:.3},{:.3},{:.5},{:.4},{:.5},{:.5},{:.0}", s.nagrada_shag, s.igr_koncheno, s.smertej, s.itog_sr, s.sdelok_na_igru,
                 s.dolya_vhodov, s.entropiya, s.poterya_cennost, s.poterya_hod, s.shagov_v_sek).unwrap();
             posl = s;
+            if p.storozh && (ob % shag_st == 0 || ob == n_obn) {
+                // замер на отложенном дне: бот по вероятности с одним и тем же зерном, случайный с теми же длинами сделок
+                tch::manual_seed((p.zerno * 100_000 + i_kon as u64) as i64);
+                let mut ex = Sreda::ekzamen(&monety, &okna, n.clone(), nag, &spisok, i_kon);
+                let igry = uch.ekzamen(&mut ex, false);
+                let mut rng_s = Rng(p.zerno + 4242);
+                let (mut b, mut sl, mut ni, mut sd, mut sm) = (0.0, 0.0, 0.0, 0u32, 0u32);
+                for g in &igry {
+                    let r = &monety[g.moneta].rynok;
+                    b += g.kapital(r) - n.depozit; sd += g.n_sdelok; if !g.zhiv { sm += 1; }
+                    let plan = plan_iz_igry(g);
+                    for _ in 0..5 { sl += po_planu(r, &n, i_kon, &sluchajnyj_plan(&plan, i_kon, n.dlina_igry as usize, &mut rng_s)).itog / 5.0; }
+                    ni += nichego(r, &n, i_kon).itog;
+                }
+                let km = igry.len() as f64;
+                writeln!(f_st.as_mut().unwrap(), "{d_str},{},{ob},{:.4},{:.4},{:.4},{:.2},{sm}", den(t0 + i_kon as i64 * 60), b / km, sl / km, ni / km, sd as f64 / km).unwrap();
+                f_st.as_mut().unwrap().flush().unwrap();
+                if b / km > st_luchshij {
+                    st_luchshij = b / km; st_obn = ob;
+                    st_stroka = format!(" | сторож: лучший на отложенном дне {:+.2} (случайный {:+.2}) на обн {ob}", b / km, sl / km);
+                    uch.vs.save(vyhod.join("mozg_storozh.ot")).expect("сохранение мозга сторожа");
+                }
+                tch::manual_seed((p.zerno * 7919 + i_den as u64 * 31 + ob as u64) as i64); // учёба после замера идёт со своим, каждый раз новым зерном
+            }
         }
+        if p.storozh { uch_l.vs.load(vyhod.join("mozg_storozh.ot")).expect("мозг сторожа"); let _ = st_obn; }
         if p.szhatie < 1.0 || p.shum > 0.0 { uch.szhat_i_vstryahnut(p.szhatie, p.shum); }
         uch.vs.save(vyhod.join(format!("mozg_{d_str}.ot"))).expect("сохранение мозга");
         // --- экзамен: замороженный мозг, следующий день, каждая монета с депозитом ---
         // Два режима: «veroyatnost» (бот такой, каким учился: действие выбирается по вероятности, зерно фиксировано)
         // и «zhadno» (всегда самое вероятное действие). Главный = тот, с которым пройдена проверка «подложенный сигнал».
         let mut stroka = String::new();
-        for (rezhim, zhadno, neuch) in [("veroyatnost", false, false), ("zhadno", true, false), ("sluch_knopki", false, true)] {
+        let rezhimy: Vec<(&str, bool, u8)> = if p.storozh { vec![("veroyatnost", false, 0), ("zhadno", true, 0), ("sluch_knopki", false, 1), ("storozh_luchshij", false, 2), ("storozh_zhadno", true, 2)] }
+            else { vec![("veroyatnost", false, 0), ("zhadno", true, 0), ("sluch_knopki", false, 1)] };
+        stroka += &st_stroka;
+        for (rezhim, zhadno, kto) in rezhimy {
             tch::manual_seed((p.zerno * 100_000 + i_den as u64) as i64);
             let mut ex = Sreda::ekzamen(&monety, &okna, n.clone(), nag, &spisok, i_den);
-            let igry = if neuch { uch0.ekzamen(&mut ex, zhadno) } else { uch.ekzamen(&mut ex, zhadno) };
+            let igry = match kto { 1 => uch0.ekzamen(&mut ex, zhadno), 2 => uch_l.ekzamen(&mut ex, zhadno), _ => uch.ekzamen(&mut ex, zhadno) };
             let (mut s_itog, mut s_sm, mut s_sd, mut s_nich, mut s_sl) = (0.0, 0u32, 0u32, 0.0, 0.0);
             for g in &igry {
                 let m = &monety[g.moneta];

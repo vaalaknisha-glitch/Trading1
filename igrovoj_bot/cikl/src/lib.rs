@@ -38,4 +38,13 @@ pub struct Prokat {
     /// Файл «монета,тик» (шаг цены из exchangeInfo): цены лимиток и рыночного исполнения ставятся на сетку тика.
     #[serde(default)]
     pub tiki: Option<String>,
+    /// П13, сторож: последний день перед экзаменом не учим, а меряем на нём бота каждые `storozh_shag` обновлений
+    /// (storozh.csv); мозг с лучшим итогом на отложенном дне сдаёт экзамен отдельной строкой «storozh_luchshij».
+    #[serde(default)]
+    pub storozh: bool,
+    #[serde(default)]
+    pub storozh_shag: usize,
+    /// П13: каждый день учить новый мозг с нуля (`obn_v_den` обновлений) вместо продолжения вчерашнего.
+    #[serde(default)]
+    pub s_nulya: bool,
 }
