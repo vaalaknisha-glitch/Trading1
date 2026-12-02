@@ -1,6 +1,6 @@
 //! Проверка «подложенный простой сигнал»: на синтетическом рынке после всплеска объёма цена 10 минут идёт в сторону всплеска (покупки → вверх, продажи → вниз).
 //! Бот обязан это найти и заработать на экзамене (на данных, которых не видел). Не нашёл = ошибка в коде или учёбе.
-//! Запуск: podsadka [обновлений=150] [игр=1024] [сила=1.0] [плечо=10] [зерно=0] [энтропия=0.01] [lr=3e-4] [шагов=64] [склонность ждать=0] [мин. доля входов=0] [разогрев=0] [склонность к лимиткам=0] [вес подсказки=0.1] [минимум входов до обновления=0] [монет=8] [дней учёбы=20]
+//! Запуск: podsadka [обновлений=150] [игр=1024] [сила=1.0] [плечо=10] [зерно=0] [энтропия=0.01] [lr=3e-4] [шагов=64] [склонность ждать=0] [мин. доля входов=0] [разогрев=0] [склонность к лимиткам=0] [вес подсказки=0.1] [минимум входов до обновления=0] [монет=8] [дней учёбы=20] [пакетов на проход=4] [половинная точность=0] [L2=1e-5] [зеркало=0]
 use dannye::okna::Okna;
 use dannye::priznaki::MIN_I;
 use igra::Nastrojki;
@@ -20,15 +20,28 @@ fn main() {
     let dl_uch = dnej_uch * 1440; let dl_ekz = 4 * 1440;
     let t = MIN_I + dl_uch + dl_ekz + 20;
     let n_mon = arg(15, 8.0) as usize;
-    let monety: Vec<_> = (0..n_mon).map(|k| sintetika::rynok(t, 100 + k as u64, sila, 10)).collect();
+    let mut monety: Vec<_> = (0..n_mon).map(|k| sintetika::rynok(t, 100 + k as u64, sila, 10)).collect();
+    if arg(20, 0.0) > 0.0 {
+        // зеркало: цена вверх ногами (1/цена), покупки и продажи меняются местами. Проверка, нет ли в коде перекоса сторон.
+        for m in monety.iter_mut() {
+            let r = &mut m.rynok;
+            for i in 0..r.close.len() {
+                let (o, h, l, c) = (r.open[i], r.high[i], r.low[i], r.close[i]);
+                r.open[i] = 1e4 / o; r.close[i] = 1e4 / c; r.high[i] = 1e4 / l; r.low[i] = 1e4 / h;
+                m.tbq[i] = m.q[i] - m.tbq[i];
+            }
+            std::mem::swap(&mut m.liq_long, &mut m.liq_short);
+        }
+        println!("ЗЕРКАЛО: цена вверх ногами, покупки и продажи поменяны местами");
+    }
     let okna: Vec<Okna> = monety.iter().map(|m| Okna::novye(&m.rynok.open, &m.rynok.high, &m.rynok.low, &m.rynok.close, &m.q, &m.tbq, &m.liq_long, &m.liq_short)).collect();
     let mut n = Nastrojki::v1(plecho); n.dlina_igry = 240;
     let dni: Vec<(usize, usize)> = (0..dnej_uch).map(|d| (MIN_I + d * 1440, MIN_I + (d + 1) * 1440)).collect();
     let okno = Okno { monety: (0..n_mon).collect(), dni: Okno::vesa_svezhesti(&dni, 3.0), konec: MIN_I + dl_uch };
     let nag = Nagrada { masshtab: 10.0, ..Nagrada::v1() };
-    let u = UchebaNastrojki { n_igr, paket_igr: (n_igr / 4).max(16), k_entropiya: arg(6, 0.01), lr: arg(7, 3e-4), shagov: arg(8, 64.0) as usize, min_vhodov: arg(10, 0.0), razogrev: arg(11, 0.0) as usize, k_hod: arg(13, 0.1), min_vhodov_do: arg(14, 0.0) as usize, ..Default::default() };
+    let u = UchebaNastrojki { n_igr, paket_igr: (n_igr / arg(17, 4.0) as usize).max(16), k_entropiya: arg(6, 0.01), lr: arg(7, 3e-4), shagov: arg(8, 64.0) as usize, min_vhodov: arg(10, 0.0), razogrev: arg(11, 0.0) as usize, k_hod: arg(13, 0.1), min_vhodov_do: arg(14, 0.0) as usize, l2: arg(19, 1e-5), ..Default::default() };
     println!("учёба: {u:?}");
-    let mut uch = Uchenik::novyj(dev, mozg::MozgNastrojki { sklonnost_zhdat: arg(9, 0.0), sklonnost_limit: arg(12, 0.0), ..Default::default() }, u, zerno as i64);
+    let mut uch = Uchenik::novyj(dev, mozg::MozgNastrojki { sklonnost_zhdat: arg(9, 0.0), sklonnost_limit: arg(12, 0.0), polovinnaya: arg(18, 0.0) > 0.0, ..Default::default() }, u, zerno as i64);
     let mut sr = Sreda::ucheba(&monety, &okna, n.clone(), nag, okno, n_igr, zerno + 1);
     let ekzamen = |uch: &Uchenik, zhadno: bool, videl: bool| {
         tch::manual_seed(4242); // экзамен с выбором по вероятности повторяем
@@ -36,28 +49,32 @@ fn main() {
         let (mut s_bot, mut s_sl, mut s_nich, mut sd, mut sm, mut k, mut dlit, mut val) = (0.0, 0.0, 0.0, 0u32, 0u32, 0u32, 0usize, 0.0);
         let (mut posle, mut longov, mut verno) = (0u32, 0u32, 0u32);
         let mut rng = Rng(999);
+        // все игры экзамена одной партией: (монета, старт) для каждого куска по 4 часа
+        let n_ekz = n_mon.min(16); // экзамен не больше чем на 16 монетах, чтобы не тормозить учёбу
+        let mut starty: Vec<(usize, usize)> = Vec::new();
         for j in 0..(dl_ekz / 240) {
             let i0 = if videl { MIN_I + dl_uch - dl_ekz - 240 + j * 240 } else { MIN_I + dl_uch + j * 240 };
-            let spisok: Vec<usize> = (0..n_mon.min(16)).collect(); // экзамен не больше чем на 16 монетах, чтобы не тормозить учёбу
-            let mut ex = Sreda::ekzamen(&monety, &okna, n.clone(), nag, &spisok, i0);
-            for g in uch.ekzamen(&mut ex, zhadno) {
-                let r = &monety[g.moneta].rynok;
-                s_bot += g.kapital(r) - n.depozit; sd += g.n_sdelok; if !g.zhiv { sm += 1; } k += 1;
-                let plan = plan_iz_igry(&g);
-                dlit += plan.iter().map(|p| p.2).sum::<usize>();
-                val += g.sdelki.iter().map(|s| s.valovoj).sum::<f64>();
-                let (q, tbq) = (&monety[g.moneta].q, &monety[g.moneta].tbq);
-                for s in &g.sdelki {
-                    if s.storona > 0 { longov += 1; }
-                    if let Some(d) = (1..=3).find(|&d| q[s.i_vhod - d] > 3.2e5) {
-                        posle += 1;
-                        let vverh = tbq[s.i_vhod - d] / q[s.i_vhod - d] > 0.5;
-                        if vverh == (s.storona > 0) { verno += 1; }
-                    }
+            for m in 0..n_ekz { starty.push((m, i0)); }
+        }
+        let mut ex = Sreda::ekzamen_starty(&monety, &okna, n.clone(), nag, &starty);
+        for g in uch.ekzamen(&mut ex, zhadno) {
+            let i0 = g.i0;
+            let r = &monety[g.moneta].rynok;
+            s_bot += g.kapital(r) - n.depozit; sd += g.n_sdelok; if !g.zhiv { sm += 1; } k += 1;
+            let plan = plan_iz_igry(&g);
+            dlit += plan.iter().map(|p| p.2).sum::<usize>();
+            val += g.sdelki.iter().map(|s| s.valovoj).sum::<f64>();
+            let (q, tbq) = (&monety[g.moneta].q, &monety[g.moneta].tbq);
+            for s in &g.sdelki {
+                if s.storona > 0 { longov += 1; }
+                if let Some(d) = (1..=3).find(|&d| q[s.i_vhod - d] > 3.2e5) {
+                    posle += 1;
+                    let vverh = tbq[s.i_vhod - d] / q[s.i_vhod - d] > 0.5;
+                    if vverh == (s.storona > 0) { verno += 1; }
                 }
-                for _ in 0..5 { s_sl += po_planu(r, &n, i0, &sluchajnyj_plan(&plan, i0, 240, &mut rng)).itog / 5.0; }
-                s_nich += nichego(r, &n, i0).itog;
             }
+            for _ in 0..5 { s_sl += po_planu(r, &n, i0, &sluchajnyj_plan(&plan, i0, 240, &mut rng)).itog / 5.0; }
+            s_nich += nichego(r, &n, i0).itog;
         }
         let kf = k as f64;
         (s_bot / kf, s_sl / kf, s_nich / kf, sd as f64 / kf, sm, if sd > 0 { dlit as f64 / sd as f64 } else { 0.0 }, if sd > 0 { val / sd as f64 } else { 0.0 }, if sd > 0 { posle as f64 / sd as f64 } else { 0.0 }, if sd > 0 { longov as f64 / sd as f64 } else { 0.0 }, if posle > 0 { verno as f64 / posle as f64 } else { 0.0 })

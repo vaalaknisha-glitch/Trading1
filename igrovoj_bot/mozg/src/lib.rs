@@ -29,11 +29,15 @@ pub struct MozgNastrojki {
     /// в начале учёбы бот пробует вход по рынку так же часто, как все лимитки одной стороны вместе. 0 = все действия поровну.
     #[serde(default)]
     pub sklonnost_limit: f64,
+    /// Половинная точность (autocast) для «глаз» сети: свёртки и линейные слои. Память GRU, головы и потери в полной точности.
+    /// Включать только после сверки на подсадке с полной точностью.
+    #[serde(default)]
+    pub polovinnaya: bool,
 }
 
 impl Default for MozgNastrojki {
     fn default() -> Self {
-        Self { kanaly: 32, glaz: 64, kniga: 64, prochee: 32, stvol: 256, pamyat: 256, n_dejstvij: 24, sklonnost_zhdat: 0.0, sklonnost_limit: 0.0 }
+        Self { kanaly: 32, glaz: 64, kniga: 64, prochee: 32, stvol: 256, pamyat: 256, n_dejstvij: 24, sklonnost_zhdat: 0.0, sklonnost_limit: 0.0, polovinnaya: false }
     }
 }
 
@@ -106,6 +110,11 @@ impl Mozg {
 
     /// Части 1–3: вход [B, N_VSEGO] → признаки ствола [B, stvol].
     pub fn glaza(&self, x: &Tensor) -> Tensor {
+        if self.n.polovinnaya { return tch::autocast(true, || self.glaza_polnye(x)).to_kind(Kind::Float); }
+        self.glaza_polnye(x)
+    }
+
+    fn glaza_polnye(&self, x: &Tensor) -> Tensor {
         let b = x.size()[0];
         let n_tf = TFS.len() as i64;
         let (sv, su, lq, kg) = (N_SVECHI as i64, N_SUTKI as i64, N_LIQ as i64, N_KNIGA as i64);
