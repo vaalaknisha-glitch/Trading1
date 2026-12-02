@@ -64,7 +64,9 @@ fn main() {
             for m in 0..n_ekz { starty.push((m, i0)); }
         }
         let mut ex = Sreda::ekzamen_starty(&monety, &okna, n_e.clone(), nag, &starty);
-        for g in uch.ekzamen(&mut ex, zhadno) {
+        let (igry_e, st) = uch.ekzamen_hod(&mut ex, zhadno, &|m, i| (1..=3).any(|d| monety[m].q[i - d] > 3.2e5));
+        if !zhadno && !videl { println!("   подсказка знака хода 15 мин: все минуты {:.3} ({}), после всплеска {:.3} ({})", st[1] as f64 / st[0].max(1) as f64, st[0], st[3] as f64 / st[2].max(1) as f64, st[2]); }
+        for g in igry_e {
             let i0 = g.i0;
             let r = &monety[g.moneta].rynok;
             s_bot += g.kapital(r) - n_e.depozit; sd += g.n_sdelok; if !g.zhiv { sm += 1; } k += 1;

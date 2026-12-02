@@ -276,7 +276,12 @@ impl Uchenik {
 
     /// Экзамен: замороженный мозг играет заданные игры от начала до конца. `zhadno` = всегда самое вероятное действие.
     /// Возвращает сыгранные игры (со сделками).
-    pub fn ekzamen(&self, sr: &mut Sreda, zhadno: bool) -> Vec<igra::Igra> {
+    pub fn ekzamen(&self, sr: &mut Sreda, zhadno: bool) -> Vec<igra::Igra> { self.ekzamen_hod(sr, zhadno, &|_, _| false).0 }
+
+    /// Экзамен + проверка подсказки «ход за 15 мин со знаком»: [минут всего, знак верен, минут по условию `f(монета, минута)`, знак верен].
+    /// Подсказка в игре не используется, это только измерение: видит ли мозг направление.
+    pub fn ekzamen_hod(&self, sr: &mut Sreda, zhadno: bool, f: &dyn Fn(usize, usize) -> bool) -> (Vec<igra::Igra>, [u64; 4]) {
+        let mut st = [0u64; 4];
         let (n, na) = (sr.igry.len(), sr.n.n_dejstvij());
         let dev = self.dev;
         let mut buf = vec![0f32; n * N_VSEGO];
@@ -292,16 +297,23 @@ impl Uchenik {
             sr.nablyudeniya(&mut buf, &mut mk, &mut c, &mut cz, &mut e);
             let o = Tensor::from_slice(&buf).view([n as i64, N_VSEGO as i64]).to_device(dev);
             let m = Tensor::from_slice(&mk).view([n as i64, na as i64]).to_device(dev);
-            let (a, hn) = tch::no_grad(|| {
+            let (a, hn, zn_t) = tch::no_grad(|| {
                 let out = self.mozg.shag(&o, &h);
                 let lg = s_maskoj(&out.logits, &m);
                 let a = if zhadno { lg.argmax(-1, false) } else { lg.softmax(-1, Kind::Float).multinomial(1, true).squeeze_dim(1) };
-                (a, out.pamyat)
+                (a, out.pamyat, out.hod.select(1, 1))
             });
             h = hn;
+            let zn: Vec<f32> = Vec::<f32>::try_from(zn_t.to_kind(Kind::Float).to_device(Device::Cpu)).expect("подсказка");
+            for (k, g) in sr.igry.iter().enumerate() {
+                if !e[k] || cz[k] == 0.0 { continue; }
+                let verno = (zn[k] > 0.0) == (cz[k] > 0.0);
+                st[0] += 1; if verno { st[1] += 1; }
+                if f(g.moneta, g.i) { st[2] += 1; if verno { st[3] += 1; } }
+            }
             let dejstviya: Vec<i64> = Vec::<i64>::try_from(a.to_device(Device::Cpu)).expect("действия");
             sr.shag(&dejstviya, &mut nagr, &mut konec);
         }
-        sr.igry.clone()
+        (sr.igry.clone(), st)
     }
 }
