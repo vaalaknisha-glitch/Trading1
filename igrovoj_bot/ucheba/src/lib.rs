@@ -1,0 +1,252 @@
+//! Учёба игрового бота: PPO с памятью (GRU), тысячи копий игры одновременно.
+//! Игра считается на процессоре (rayon, все ядра), мозг на видеокарте (tch-rs).
+
+pub mod sintetika;
+pub mod sreda;
+
+use dannye::priznaki::N_VSEGO;
+use mozg::{s_maskoj, Mozg, MozgNastrojki};
+use serde::{Deserialize, Serialize};
+use sreda::Sreda;
+use tch::nn::{self, OptimizerConfig};
+use tch::{Device, Kind, Tensor};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct UchebaNastrojki {
+    pub n_igr: usize,        // копий игры одновременно
+    pub shagov: usize,       // минут в одном сборе опыта
+    pub epoh: usize,         // проходов по собранному опыту
+    pub paket_igr: usize,    // игр в одном пакете обучения
+    pub lr: f64,
+    pub gamma: f64,
+    pub lambda: f64,
+    pub klip: f64,
+    pub k_cennost: f64,
+    pub k_entropiya: f64,
+    pub k_hod: f64,          // вес подсказки «размер хода за 15 мин»
+    pub l2: f64,
+    pub grad_norma: f64,
+    /// Минимальная доля минут «свободен», на которых бот в учёбе пробует войти (0 = без требования).
+    /// Где именно пробовать, бот выбирает сам. Нужна, чтобы бот не ушёл в «не торговать совсем» раньше, чем найдёт, где входить.
+    #[serde(default)]
+    pub min_vhodov: f64,
+    #[serde(default)]
+    pub k_aktivnost: f64,
+    /// Разогрев: столько первых обновлений бот играет как на старте (поведение не меняется), учатся только
+    /// оценка положения и подсказки. Нужен, чтобы бот сначала научился видеть рынок, а уже потом решал, торговать ли.
+    #[serde(default)]
+    pub razogrev: usize,
+}
+
+impl Default for UchebaNastrojki {
+    fn default() -> Self {
+        Self { n_igr: 4096, shagov: 64, epoh: 2, paket_igr: 512, lr: 3e-4, gamma: 0.999, lambda: 0.95, klip: 0.2,
+               k_cennost: 0.5, k_entropiya: 0.01, k_hod: 0.1, l2: 1e-5, grad_norma: 0.5, min_vhodov: 0.0, k_aktivnost: 1.0, razogrev: 0 }
+    }
+}
+
+/// Сводка одного обновления.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Svodka {
+    pub nagrada_shag: f64,   // средняя награда за шаг
+    pub igr_koncheno: u64,
+    pub smertej: u64,
+    pub itog_sr: f64,        // средний итог законченной игры сверх депозита, $
+    pub sdelok_na_igru: f64,
+    pub dolya_vhodov: f64,   // доля шагов с действием «войти»
+    pub entropiya: f64,
+    pub poterya_cennost: f64,
+    pub poterya_hod: f64,
+    pub shagov_v_sek: f64,
+}
+
+pub struct Uchenik {
+    pub vs: nn::VarStore,
+    pub mozg: Mozg,
+    pub opt: nn::Optimizer,
+    pub u: UchebaNastrojki,
+    pub dev: Device,
+    pamyat: Option<Tensor>,
+    pub n_obn: usize,
+}
+
+impl Uchenik {
+    pub fn novyj(dev: Device, mn: MozgNastrojki, u: UchebaNastrojki, zerno: i64) -> Self {
+        tch::manual_seed(zerno);
+        let vs = nn::VarStore::new(dev);
+        let mozg = Mozg::novyj(&vs.root(), mn);
+        let opt = nn::Adam { wd: u.l2, ..Default::default() }.build(&vs, u.lr).expect("оптимизатор");
+        Self { vs, mozg, opt, u, dev, pamyat: None, n_obn: 0 }
+    }
+
+    /// «Сжать и встряхнуть» веса (shrink and perturb) против застывания при непрерывном доучивании.
+    pub fn szhat_i_vstryahnut(&mut self, szhatie: f64, shum: f64) {
+        tch::no_grad(|| {
+            for mut v in self.vs.trainable_variables() {
+                let n = Tensor::randn_like(&v) * shum;
+                let nv = &v * szhatie + n;
+                v.copy_(&nv);
+            }
+        });
+    }
+
+    /// Одно обновление: сбор `shagov` минут опыта во всех играх + обучение PPO.
+    pub fn obnovlenie(&mut self, sr: &mut Sreda) -> Svodka {
+        let t_nach = std::time::Instant::now();
+        let (n, t_len, na) = (sr.igry.len(), self.u.shagov, sr.n.n_dejstvij());
+        let dev = self.dev;
+        let mut buf = vec![0f32; n * N_VSEGO];
+        let mut mk = vec![false; n * na];
+        let mut cel_hod = vec![0f32; n];
+        let mut cel_znak = vec![0f32; n];
+        let mut est_hod = vec![false; n];
+        let mut nagr = vec![0f32; n];
+        let mut konec = vec![false; n];
+        let mut h = self.pamyat.take().unwrap_or_else(|| self.mozg.pustaya_pamyat(n as i64, dev));
+        let h0 = h.shallow_clone();
+        let (mut o_v, mut m_v, mut a_v, mut lp_v, mut v_v, mut r_v, mut d_v, mut ch_v, mut eh_v) =
+            (vec![], vec![], vec![], vec![], vec![], vec![], vec![], vec![], vec![]);
+        let mut cz_v = vec![];
+        sr.sbros_scheta();
+        let mut vhodov = 0i64;
+        let n_vh = 2 + 4 * sr.n.otstupy.len() as i64; // действий «войти»: 2 по рынку + лимитки
+        for _ in 0..t_len {
+            sr.nablyudeniya(&mut buf, &mut mk, &mut cel_hod, &mut cel_znak, &mut est_hod);
+            let o = Tensor::from_slice(&buf).view([n as i64, N_VSEGO as i64]).to_device(dev);
+            let m = Tensor::from_slice(&mk).view([n as i64, na as i64]).to_device(dev);
+            let (a, lp, v, hn) = tch::no_grad(|| {
+                let out = self.mozg.shag(&o, &h);
+                let lg = s_maskoj(&out.logits, &m).log_softmax(-1, Kind::Float);
+                let a = lg.exp().multinomial(1, true);
+                let lp = lg.gather(1, &a, false).squeeze_dim(1);
+                (a.squeeze_dim(1), lp, out.cennost, out.pamyat)
+            });
+            let dejstviya: Vec<i64> = Vec::<i64>::try_from(a.to_device(Device::Cpu)).expect("действия");
+            vhodov += dejstviya.iter().filter(|&&x| x >= 2 && x < 2 + n_vh).count() as i64;
+            sr.shag(&dejstviya, &mut nagr, &mut konec);
+            let r = Tensor::from_slice(&nagr).to_device(dev);
+            let d = Tensor::from_slice(&konec).to_kind(Kind::Float).to_device(dev);
+            h = &hn * (1.0f64 - &d).unsqueeze(1); // конец игры = память с чистого листа
+            o_v.push(o); m_v.push(m); a_v.push(a); lp_v.push(lp); v_v.push(v); r_v.push(r); d_v.push(d);
+            ch_v.push(Tensor::from_slice(&cel_hod).to_device(dev));
+            cz_v.push(Tensor::from_slice(&cel_znak).to_device(dev));
+            eh_v.push(Tensor::from_slice(&est_hod).to_kind(Kind::Float).to_device(dev));
+        }
+        // ценность состояния после последнего шага
+        sr.nablyudeniya(&mut buf, &mut mk, &mut cel_hod, &mut cel_znak, &mut est_hod);
+        let v_posl = tch::no_grad(|| {
+            let o = Tensor::from_slice(&buf).view([n as i64, N_VSEGO as i64]).to_device(dev);
+            self.mozg.shag(&o, &h).cennost
+        });
+        self.pamyat = Some(h.detach());
+        // --- GAE ---
+        let (g, lam) = (self.u.gamma, self.u.lambda);
+        let mut adv_v: Vec<Tensor> = Vec::with_capacity(t_len);
+        let mut posl = Tensor::zeros([n as i64], (Kind::Float, dev));
+        for t in (0..t_len).rev() {
+            let v_sled = if t == t_len - 1 { &v_posl } else { &v_v[t + 1] };
+            let zhiv: Tensor = 1.0f64 - &d_v[t]; // игра кончилась (сутки или смерть): будущего нет, итог уже в награде
+            let delta = &r_v[t] + g * v_sled * &zhiv - &v_v[t];
+            posl = delta + g * lam * &zhiv * &posl;
+            adv_v.push(posl.shallow_clone());
+        }
+        adv_v.reverse();
+        let adv = Tensor::stack(&adv_v, 0);
+        let ret = &adv + Tensor::stack(&v_v, 0);
+        let adv = (&adv - adv.mean(Kind::Float)) / (adv.std(false) + 1e-8);
+        // --- обучение: пакеты по играм, память разворачивается по времени (BPTT) ---
+        let (mut s_ent, mut s_vl, mut s_hl, mut k) = (0.0, 0.0, 0.0, 0);
+        for _ in 0..self.u.epoh {
+            let perest = Tensor::randperm(n as i64, (Kind::Int64, dev));
+            let mut nach = 0i64;
+            while nach < n as i64 {
+                let dl = (self.u.paket_igr as i64).min(n as i64 - nach);
+                let idx = perest.narrow(0, nach, dl);
+                nach += dl;
+                let mut hh = h0.index_select(0, &idx);
+                let (mut lg_v, mut vv, mut hv) = (vec![], vec![], vec![]);
+                for t in 0..t_len {
+                    let out = self.mozg.shag(&o_v[t].index_select(0, &idx), &hh);
+                    lg_v.push(s_maskoj(&out.logits, &m_v[t].index_select(0, &idx)).log_softmax(-1, Kind::Float));
+                    vv.push(out.cennost); hv.push(out.hod);
+                    hh = &out.pamyat * (1.0f64 - d_v[t].index_select(0, &idx)).unsqueeze(1);
+                }
+                let lg = Tensor::stack(&lg_v, 0); // [T, B, A]
+                let vyb = |x: &Vec<Tensor>| Tensor::stack(&x.iter().map(|z| z.index_select(0, &idx)).collect::<Vec<_>>(), 0);
+                let (a, lp0) = (vyb(&a_v), vyb(&lp_v));
+                let advb = adv.index_select(1, &idx);
+                let retb = ret.index_select(1, &idx);
+                let lp = lg.gather(2, &a.unsqueeze(2), false).squeeze_dim(2);
+                let otn = (&lp - &lp0).exp();
+                let p1 = &otn * &advb;
+                let p2 = otn.clamp(1.0 - self.u.klip, 1.0 + self.u.klip) * &advb;
+                let poterya_pi = -p1.minimum(&p2).mean(Kind::Float);
+                let v = Tensor::stack(&vv, 0);
+                let poterya_v = (&v - &retb).pow_tensor_scalar(2).mean(Kind::Float);
+                let ent = -(lg.exp() * lg.clamp_min(-30.0)).sum_dim_intlist(-1, false, Kind::Float).mean(Kind::Float);
+                let (ch, cz, eh) = (vyb(&ch_v), vyb(&cz_v), vyb(&eh_v));
+                let cel = Tensor::stack(&[ch, cz], 2); // [T, B, 2]: размер хода и ход со знаком
+                let poterya_h = ((Tensor::stack(&hv, 0) - &cel).pow_tensor_scalar(2).sum_dim_intlist(-1, false, Kind::Float) * &eh).sum(Kind::Float) / (eh.sum(Kind::Float) + 1.0);
+                let greem = self.n_obn < self.u.razogrev;
+                let mut poterya = self.u.k_cennost * &poterya_v + self.u.k_hod * &poterya_h;
+                if !greem { poterya = poterya + &poterya_pi - self.u.k_entropiya * &ent; }
+                if self.u.min_vhodov > 0.0 && !greem {
+                    // доля вероятности входа на минутах «свободен, ордера нет» (там разрешён вход по рынку, действие 2)
+                    let mb = Tensor::stack(&m_v.iter().map(|z| z.index_select(0, &idx)).collect::<Vec<_>>(), 0);
+                    let svoboden = mb.select(2, 2).to_kind(Kind::Float);
+                    let p_vhod = lg.narrow(2, 2, n_vh).exp().sum_dim_intlist(-1, false, Kind::Float);
+                    let sr_vhod = (&p_vhod * &svoboden).sum(Kind::Float) / (svoboden.sum(Kind::Float) + 1.0);
+                    let nehv: Tensor = ((self.u.min_vhodov - sr_vhod) / self.u.min_vhodov).relu();
+                    poterya = poterya + self.u.k_aktivnost * nehv.pow_tensor_scalar(2);
+                }
+                self.opt.zero_grad();
+                poterya.backward();
+                self.opt.clip_grad_norm(self.u.grad_norma);
+                self.opt.step();
+                s_ent += ent.double_value(&[]); s_vl += poterya_v.double_value(&[]); s_hl += poterya_h.double_value(&[]); k += 1;
+            }
+        }
+        self.n_obn += 1;
+        let sch = &sr.schet;
+        Svodka {
+            nagrada_shag: Tensor::stack(&r_v, 0).mean(Kind::Float).double_value(&[]),
+            igr_koncheno: sch.igr, smertej: sch.smertej,
+            itog_sr: if sch.igr > 0 { sch.summa_itog / sch.igr as f64 } else { 0.0 },
+            sdelok_na_igru: if sch.igr > 0 { sch.sdelok as f64 / sch.igr as f64 } else { 0.0 },
+            dolya_vhodov: vhodov as f64 / (n * t_len) as f64,
+            entropiya: s_ent / k as f64, poterya_cennost: s_vl / k as f64, poterya_hod: s_hl / k as f64,
+            shagov_v_sek: (n * t_len) as f64 / t_nach.elapsed().as_secs_f64(),
+        }
+    }
+
+    /// Экзамен: замороженный мозг играет заданные игры от начала до конца. `zhadno` = всегда самое вероятное действие.
+    /// Возвращает сыгранные игры (со сделками).
+    pub fn ekzamen(&self, sr: &mut Sreda, zhadno: bool) -> Vec<igra::Igra> {
+        let (n, na) = (sr.igry.len(), sr.n.n_dejstvij());
+        let dev = self.dev;
+        let mut buf = vec![0f32; n * N_VSEGO];
+        let mut mk = vec![false; n * na];
+        let (mut c, mut cz, mut e) = (vec![0f32; n], vec![0f32; n], vec![false; n]);
+        let mut nagr = vec![0f32; n];
+        let mut konec = vec![false; n];
+        let mut h = self.mozg.pustaya_pamyat(n as i64, dev);
+        sr.avtosbros = false;
+        for g in sr.igry.iter_mut() { g.pisat_sdelki = true; }
+        for _ in 0..sr.n.dlina_igry {
+            if sr.igry.iter().all(|g| sr.konchena(g)) { break; }
+            sr.nablyudeniya(&mut buf, &mut mk, &mut c, &mut cz, &mut e);
+            let o = Tensor::from_slice(&buf).view([n as i64, N_VSEGO as i64]).to_device(dev);
+            let m = Tensor::from_slice(&mk).view([n as i64, na as i64]).to_device(dev);
+            let (a, hn) = tch::no_grad(|| {
+                let out = self.mozg.shag(&o, &h);
+                let lg = s_maskoj(&out.logits, &m);
+                let a = if zhadno { lg.argmax(-1, false) } else { lg.softmax(-1, Kind::Float).multinomial(1, true).squeeze_dim(1) };
+                (a, out.pamyat)
+            });
+            h = hn;
+            let dejstviya: Vec<i64> = Vec::<i64>::try_from(a.to_device(Device::Cpu)).expect("действия");
+            sr.shag(&dejstviya, &mut nagr, &mut konec);
+        }
+        sr.igry.clone()
+    }
+}
