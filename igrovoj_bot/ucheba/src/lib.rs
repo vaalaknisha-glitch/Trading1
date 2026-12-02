@@ -81,6 +81,9 @@ pub struct Uchenik {
     pub n_obn: usize,
     /// Скользящий разброс доходов (для нормировки ценности); 1.0, если нормировка выключена.
     pub sigma_dohoda: f64,
+    /// П14: на экзамене вход разрешён, только если вероятность «не ждать» у свободного бота не ниже порога;
+    /// тогда берётся самая вероятная кнопка входа. None = обычный экзамен.
+    pub porog_vhoda: Option<f64>,
 }
 
 impl Uchenik {
@@ -89,7 +92,7 @@ impl Uchenik {
         let vs = nn::VarStore::new(dev);
         let mozg = Mozg::novyj(&vs.root(), mn);
         let opt = nn::Adam { wd: u.l2, ..Default::default() }.build(&vs, u.lr).expect("оптимизатор");
-        Self { vs, mozg, opt, u, dev, pamyat: None, n_obn: 0, sigma_dohoda: 1.0 }
+        Self { vs, mozg, opt, u, dev, pamyat: None, n_obn: 0, sigma_dohoda: 1.0, porog_vhoda: None }
     }
 
     /// Новая среда (новый день проката) = новые игры: память GRU прошлых игр к ним не относится.
@@ -297,11 +300,11 @@ impl Uchenik {
             sr.nablyudeniya(&mut buf, &mut mk, &mut c, &mut cz, &mut e);
             let o = Tensor::from_slice(&buf).view([n as i64, N_VSEGO as i64]).to_device(dev);
             let m = Tensor::from_slice(&mk).view([n as i64, na as i64]).to_device(dev);
-            let (a, hn, zn_t) = tch::no_grad(|| {
+            let (a, hn, zn_t, ver_t) = tch::no_grad(|| {
                 let out = self.mozg.shag(&o, &h);
                 let lg = s_maskoj(&out.logits, &m);
                 let a = if zhadno { lg.argmax(-1, false) } else { lg.softmax(-1, Kind::Float).multinomial(1, true).squeeze_dim(1) };
-                (a, out.pamyat, out.hod.select(1, 1))
+                (a, out.pamyat, out.hod.select(1, 1), lg.softmax(-1, Kind::Float))
             });
             h = hn;
             let zn: Vec<f32> = Vec::<f32>::try_from(zn_t.to_kind(Kind::Float).to_device(Device::Cpu)).expect("подсказка");
@@ -311,7 +314,18 @@ impl Uchenik {
                 st[0] += 1; if verno { st[1] += 1; }
                 if f(g.moneta, g.i) { st[2] += 1; if verno { st[3] += 1; } }
             }
-            let dejstviya: Vec<i64> = Vec::<i64>::try_from(a.to_device(Device::Cpu)).expect("действия");
+            let mut dejstviya: Vec<i64> = Vec::<i64>::try_from(a.to_device(Device::Cpu)).expect("действия");
+            if let Some(por) = self.porog_vhoda {
+                let ver: Vec<f32> = Vec::<f32>::try_from(ver_t.to_kind(Kind::Float).flatten(0, -1).to_device(Device::Cpu)).expect("вероятности");
+                for k in 0..n {
+                    if !mk[k * na + 2] { continue; } // вход сейчас невозможен (в сделке или стоит лимитка)
+                    let v = &ver[k * na..(k + 1) * na];
+                    if (1.0 - v[0] as f64) < por { dejstviya[k] = 0; continue; }
+                    let mut luch = 2;
+                    for j in 2..na { if mk[k * na + j] && v[j] > v[luch] { luch = j; } }
+                    dejstviya[k] = luch as i64;
+                }
+            } else { let _ = &ver_t; }
             sr.shag(&dejstviya, &mut nagr, &mut konec);
         }
         (sr.igry.clone(), st)
