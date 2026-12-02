@@ -147,8 +147,23 @@ impl Uchenik {
             let t3 = std::time::Instant::now();
             sr.shag(&dejstviya, &mut nagr, &mut konec);
             sek_igra += t3.elapsed().as_secs_f64();
-            let r = Tensor::from_slice(&nagr).to_device(dev);
+            let mut r = Tensor::from_slice(&nagr).to_device(dev);
             let d = Tensor::from_slice(&konec).to_kind(Kind::Float).to_device(dev);
+            // v1б: обрыв куска суточной игры не конец игры. Будущее оборванного положения = ценность этого положения
+            // (с памятью после шага): добавляется к награде последней минуты куска, как v_sled при zhiv = 1.
+            if sr.sutki > 0 {
+                let idx: Vec<i64> = sr.obr.iter().enumerate().filter(|(_, &x)| x).map(|(k, _)| k as i64).collect();
+                if !idx.is_empty() {
+                    let mut ob = Vec::with_capacity(idx.len() * N_VSEGO);
+                    for &k in &idx { ob.extend_from_slice(&sr.obs_obr[k as usize * N_VSEGO..(k as usize + 1) * N_VSEGO]); }
+                    let it = Tensor::from_slice(&idx).to_device(dev);
+                    let v_obr = tch::no_grad(|| {
+                        let oo = Tensor::from_slice(&ob).view([idx.len() as i64, N_VSEGO as i64]).to_device(dev);
+                        self.mozg.shag(&oo, &hn.index_select(0, &it)).cennost * self.sigma_dohoda
+                    });
+                    r = r.index_add(0, &it, &(v_obr.to_kind(Kind::Float) * self.u.gamma));
+                }
+            }
             h = &hn * (1.0f64 - &d).unsqueeze(1); // конец игры = память с чистого листа
             o_v.push(o); m_v.push(m); a_v.push(a); lp_v.push(lp); v_v.push(v); r_v.push(r); d_v.push(d);
             ch_v.push(Tensor::from_slice(&cel_hod).to_device(dev));

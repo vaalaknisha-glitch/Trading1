@@ -117,7 +117,7 @@ fn main() {
         }
     }
     let _ = writeln!(txt, "\nФандинг: ненулевых минут по минуте суток UTC (минута: сколько): {po_minute:?}; положительных {f_pl}, отрицательных {f_mi}");
-    let _ = writeln!(txt, "половина обычного спреда по монетам (б.п.): {}", monety.iter().map(|m| format!("{} {:.2}", m.rynok.imya, m.rynok.pol_spreda * 1e4)).collect::<Vec<_>>().join(", "));
+    let _ = writeln!(txt, "половина обычного спреда и тик по монетам (б.п.): {}", monety.iter().map(|m| format!("{} {:.2} тик {:.3}", m.rynok.imya, m.rynok.pol_spreda * 1e4, m.rynok.tik / m.rynok.close[m.rynok.close.len() - 1] * 1e4)).collect::<Vec<_>>().join(", "));
     fs::write(kuda.join("audit_liq_fund.txt"), &txt).unwrap();
     println!("{txt}");
 }

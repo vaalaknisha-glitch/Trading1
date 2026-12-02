@@ -30,9 +30,27 @@ pub struct Rynok {
     pub ask: Vec<f64>,
     /// Половина обычного спреда монеты (доля цены): замена, когда снимка стакана в минуте нет.
     pub pol_spreda: f64,
+    /// Шаг цены монеты (тик). 0 = без сетки (синтетика, зеркало).
+    pub tik: f64,
 }
 
 impl Rynok {
+    /// Цена на сетке тика: `vverh` = округлить вверх, иначе вниз. Допуск на неточность записи цены (f32 в стакане).
+    pub fn na_setku(&self, cena: f64, vverh: bool) -> f64 {
+        if !(self.tik > 0.0) { return cena; }
+        let k = cena / self.tik;
+        let dop = 1e-3 + 2e-7 * k;
+        (if vverh { (k - dop).ceil() } else { (k + dop).floor() }) * self.tik
+    }
+    /// Цена лимитки: своя сторона стакана ± отступ, на сетке тика в худшую для исполнения сторону (покупка вниз, продажа вверх).
+    pub fn cena_limita(&self, i: usize, storona: i8, otstup: f64) -> f64 {
+        self.na_setku(self.svoya_storona(i, storona) * (1.0 - storona as f64 * otstup), storona < 0)
+    }
+    /// Цена рыночного исполнения: база ± проскальзывание, на сетке тика в худшую сторону (покупка вверх, продажа вниз).
+    pub fn cena_rynka(&self, baza: f64, storona: i8, proskalzyvanie: f64) -> f64 {
+        self.na_setku(baza * (1.0 + storona as f64 * proskalzyvanie), storona > 0)
+    }
+
     pub fn len(&self) -> usize {
         self.close.len()
     }
@@ -63,6 +81,10 @@ pub struct Nastrojki {
     /// 0,5 цента при 5x, 0,1 цента при 1x).
     pub shtraf_sdelka_dolya: f64,
     pub shtraf_prostoj: f64,
+    /// Штраф простоя как доля позиции за час (Иван 02.12 06:16 ПК: 0,002 % позиции в час = 1 цент при 10x, 0,5 при 5x,
+    /// 0,1 при 1x; рост прежний). Если больше 0, заменяет `shtraf_prostoj` в долларах.
+    #[serde(default)]
+    pub shtraf_prostoj_dolya: f64,
     pub rost_prostoj: f64,
     pub zapas_likvidacii: f64,
     pub shtraf_smert: f64,
@@ -84,6 +106,7 @@ impl Nastrojki {
             limit_zhizn: 15,
             shtraf_sdelka_dolya: 0.00002,
             shtraf_prostoj: 0.01,
+            shtraf_prostoj_dolya: 0.00002,
             rost_prostoj: 1.0,
             zapas_likvidacii: 0.005,
             shtraf_smert: 500.0,
@@ -110,7 +133,8 @@ impl Nastrojki {
     }
     /// Штраф за одну минуту простоя, если бот уже стоит без сделки `minut` минут.
     pub fn shtraf_prostoj_min(&self, minut: u32) -> f64 {
-        self.shtraf_prostoj / 60.0 * (1.0 + self.rost_prostoj * minut as f64 / 60.0)
+        let chas = if self.shtraf_prostoj_dolya > 0.0 { self.poziciya() * self.shtraf_prostoj_dolya } else { self.shtraf_prostoj };
+        chas / 60.0 * (1.0 + self.rost_prostoj * minut as f64 / 60.0)
     }
 }
 
@@ -198,6 +222,8 @@ pub struct Shag {
     pub smert: bool,
     pub konec: bool, // игра кончилась (смерть или сутки)
     pub zakryta: bool,
+    /// v1б: кусок суточной игры оборвался (это не конец игры: позиция не закрыта, будущее оценивает ценность положения).
+    pub obryv: bool,
 }
 
 /// Одна игра: одна монета, свой депозит, одна сделка за раз.
@@ -225,6 +251,16 @@ pub struct Igra {
     pub pisat_sdelki: bool,
     /// Сколько сделок закрыто за игру (считается всегда, даже без записи сделок).
     pub n_sdelok: u32,
+    /// v1б, учёба кусками суток: сколько минут «суточной игры» уже прошло до старта куска (0 = обычная игра).
+    pub sdvig: u32,
+    /// Полная длина игры, от которой считается вход «осталось игры» (0 = `Nastrojki::dlina_igry`).
+    pub dlina_polnaya: u32,
+    /// Баланс на старте (в куске суток может быть не равен депозиту).
+    pub balans0: f64,
+    /// Риск (Иван 02.12 06:16 ПК): пик капитала внутри игры, наибольшая просадка от пика ($) и число ликвидаций.
+    pub pik: f64,
+    pub prosadka: f64,
+    pub n_likv: u32,
 }
 
 impl Igra {
@@ -232,7 +268,7 @@ impl Igra {
         Self {
             moneta, i: i0, i0, balans: n.depozit, storona: 0, cena_vhod: 0.0, poziciya: 0.0, v_sdelke_min: 0,
             prostoj_min: 0, order: None, zhiv: true, i_vhod: 0, vhod_limit: false, kom: 0.0, fund: 0.0, mfe: 0.0,
-            mae: 0.0, sdelki: Vec::new(), pisat_sdelki: false, n_sdelok: 0,
+            mae: 0.0, sdelki: Vec::new(), pisat_sdelki: false, n_sdelok: 0, sdvig: 0, dlina_polnaya: 0, balans0: n.depozit, pik: n.depozit, prosadka: 0.0, n_likv: 0,
         }
     }
 
@@ -311,6 +347,7 @@ impl Igra {
             let cena = self.cena_vhod * (1.0 - self.storona as f64 * n.porog_likvidacii());
             self.mae = self.mae.min(-n.porog_likvidacii());
             self.zakryt(cena, 0.0, Prichina::Likvidaciya, i, Some(-n.marzha));
+            self.n_likv += 1;
             return true;
         }
         false
@@ -343,7 +380,7 @@ impl Igra {
                 if self.storona == 0 && self.order.is_none() {
                     let ot = n.otstupy[otstup];
                     self.order = Some(Order { storona, vyhod: false, otstup: ot, sledovat,
-                        cena: r.svoya_storona(i, storona) * (1.0 - storona as f64 * ot), ostalos: n.limit_zhizn });
+                        cena: r.cena_limita(i, storona, ot), ostalos: n.limit_zhizn });
                 }
             }
             Dejstvie::LimitVyhod { otstup } => {
@@ -351,23 +388,23 @@ impl Igra {
                     let ot = n.otstupy[otstup];
                     let st = -self.storona; // продать лонг выше цены, откупить шорт ниже
                     self.order = Some(Order { storona: st, vyhod: true, otstup: ot, sledovat: false,
-                        cena: r.svoya_storona(i, st) * (1.0 - st as f64 * ot), ostalos: n.limit_zhizn });
+                        cena: r.cena_limita(i, st, ot), ostalos: n.limit_zhizn });
                 }
             }
         }
         // лимит со следованием: переставить на тот же отступ от последней цены (кроме минуты постановки)
         if let Some(ord) = self.order.as_mut() {
             if ord.sledovat && ord.ostalos < n.limit_zhizn {
-                ord.cena = r.svoya_storona(i, ord.storona) * (1.0 - ord.storona as f64 * ord.otstup);
+                ord.cena = r.cena_limita(i, ord.storona, ord.otstup);
             }
         }
         // --- 1) рынок ---
         if rynok_vyhod {
-            let cena = o * (1.0 - self.storona as f64 * n.proskalzyvanie);
+            let cena = r.cena_rynka(o, -self.storona, n.proskalzyvanie);
             self.zakryt(cena, n.taker, Prichina::Bot, j, None);
         }
         if let Some(st) = rynok_vhod {
-            let cena = o * (1.0 + st as f64 * n.proskalzyvanie);
+            let cena = r.cena_rynka(o, st, n.proskalzyvanie);
             self.otkryt(st, cena, n.taker, false, n, j);
             otkryl = true;
         }
@@ -382,7 +419,7 @@ impl Igra {
             // лимит оказался «за рынком» уже на открытии минуты (покупка выше цены открытия, продажа ниже):
             // в жизни он исполнился бы сразу встречной заявкой, то есть как рыночный: цена открытия, комиссия тейкера, проскальзывание
             let za_rynkom = if ord.storona > 0 { ord.cena > o } else { ord.cena < o };
-            let cena_r = o * (1.0 + ord.storona as f64 * n.proskalzyvanie);
+            let cena_r = r.cena_rynka(o, ord.storona, n.proskalzyvanie);
             if ord.vyhod {
                 if self.storona == 0 {
                     self.order = None; // позиции уже нет (ликвидация)
@@ -427,6 +464,11 @@ impl Igra {
         }
         self.balans -= shtraf;
         self.i = j;
+        {
+            let k = self.kapital(r);
+            if k > self.pik { self.pik = k; }
+            if self.pik - k > self.prosadka { self.prosadka = self.pik - k; }
+        }
         // --- 6) смерть ---
         let kap = self.kapital(r);
         if kap <= 0.0 || (self.storona == 0 && self.balans < n.marzha) {
@@ -436,10 +478,14 @@ impl Igra {
             self.zhiv = false;
             out.smert = true;
             out.konec = true;
+        } else if (j - self.i0) as u32 >= n.dlina_igry && self.dlina_polnaya > 0 && self.sdvig + n.dlina_igry < self.dlina_polnaya {
+            // --- 7а) обрыв куска суточной игры (v1б, только учёба): позицию и лимит не трогаем, игра просто перестаёт наблюдаться
+            out.konec = true;
+            out.obryv = true;
         } else if (j - self.i0) as u32 >= n.dlina_igry {
             // --- 7) конец суток ---
             if self.storona != 0 {
-                let cena = c * (1.0 - self.storona as f64 * n.proskalzyvanie);
+                let cena = r.cena_rynka(c, -self.storona, n.proskalzyvanie);
                 self.zakryt(cena, n.taker, Prichina::KonecIgry, j, None);
             }
             self.order = None;

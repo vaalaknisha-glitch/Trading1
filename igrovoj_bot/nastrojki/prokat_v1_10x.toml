@@ -36,6 +36,7 @@ otstupy = [0.0, 0.0005, 0.001, 0.002]
 limit_zhizn = 15
 shtraf_sdelka_dolya = 0.00002   # доля позиции за минуту в сделке (Иван 02.12: 1 цент при 10x, 0,5 при 5x, 0,1 при 1x)
 shtraf_prostoj = 0.01
+shtraf_prostoj_dolya = 0.00002   # доля позиции за час простоя (Иван 02.12 06:16 ПК): 1 цент при 10x, 0,5 при 5x, 0,1 при 1x
 rost_prostoj = 1.0
 zapas_likvidacii = 0.005
 shtraf_smert = 500.0

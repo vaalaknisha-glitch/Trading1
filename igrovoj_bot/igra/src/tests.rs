@@ -305,3 +305,65 @@ fn shtraf_v_sdelke_ot_razmera_pozicii() {
     blizko(Nastrojki::v1(5.0).shtraf_sdelka(), 0.005);
     blizko(Nastrojki::v1(1.0).shtraf_sdelka(), 0.001);
 }
+
+/// v1б: кусок суточной игры обрывается, а не кончается: позиция остаётся открытой, сделки нет, флаг обрыва стоит.
+/// Последний кусок суток (сдвиг + длина = сутки) кончается по правилам: позиция закрывается.
+#[test]
+fn obryv_kuska_ne_zakryvaet_poziciyu() {
+    let r = rynok(&ploskij(30, 100.0));
+    let mut n = Nastrojki::v1(10.0);
+    n.dlina_igry = 5;
+    let mut g = Igra::novaya(0, 2, &n);
+    g.pisat_sdelki = true; g.dlina_polnaya = 20; g.sdvig = 3;
+    g.shag(2, &r, &n); // лонг по рынку
+    let mut posl = Shag::default();
+    for _ in 0..4 { posl = g.shag(0, &r, &n); }
+    assert!(posl.konec && posl.obryv && !posl.smert);
+    assert_eq!(g.storona, 1);
+    assert!(g.sdelki.is_empty());
+    let mut g = Igra::novaya(0, 2, &n);
+    g.pisat_sdelki = true; g.dlina_polnaya = 20; g.sdvig = 15;
+    g.shag(2, &r, &n);
+    for _ in 0..4 { posl = g.shag(0, &r, &n); }
+    assert!(posl.konec && !posl.obryv);
+    assert_eq!(g.storona, 0);
+    assert_eq!(g.sdelki.len(), 1);
+}
+
+/// Сетка тика: лимитка покупки округляется вниз, продажи вверх; рыночная покупка вверх, продажа вниз; без тика цены не меняются.
+#[test]
+fn ceny_na_setke_tika() {
+    let mut r = rynok(&ploskij(10, 100.03));
+    r.pol_spreda = 0.0;
+    blizko(r.cena_limita(3, 1, 0.0005), 100.03 * (1.0 - 0.0005));
+    r.tik = 0.1;
+    blizko(r.cena_limita(3, 1, 0.0005), 99.9);   // 99.979985 -> вниз
+    blizko(r.cena_limita(3, -1, 0.0005), 100.1); // 100.080015 -> вверх
+    blizko(r.cena_rynka(100.03, 1, 0.00025), 100.1);
+    blizko(r.cena_rynka(100.03, -1, 0.00025), 100.0);
+    blizko(r.na_setku(100.0, true), 100.0); blizko(r.na_setku(100.0, false), 100.0); // цена на сетке не сдвигается
+    let n = Nastrojki::v1(10.0);
+    let mut g = Igra::novaya(0, 2, &n); g.pisat_sdelki = true;
+    g.shag(2, &r, &n); g.shag(1, &r, &n);
+    let s = g.sdelki.last().unwrap();
+    blizko(s.cena_vhod, 100.1); blizko(s.cena_vyhod, 100.0);
+}
+
+/// Штраф простоя от размера позиции (Иван 02.12 06:16 ПК): первый час 1 цент при 10x, 0,5 цента при 5x, 0,1 цента при 1x; рост прежний.
+#[test]
+fn shtraf_prostoya_ot_razmera_pozicii() {
+    for (plecho, chas) in [(10.0, 0.01), (5.0, 0.005), (1.0, 0.001)] {
+        let n = Nastrojki::v1(plecho);
+        blizko(n.shtraf_prostoj_min(0) * 60.0, chas);
+        blizko(n.shtraf_prostoj_min(120) * 60.0, chas * 3.0); // после 2 часов простоя ставка втрое
+    }
+    // просадка и ликвидации считаются
+    let mut c = ploskij(6, 100.0); c[3] = (100.0, 100.0, 95.0, 95.0); c[4] = (95.0, 95.0, 80.0, 80.0);
+    let r = rynok(&c); let n = Nastrojki::v1(10.0);
+    let mut g = Igra::novaya(0, 0, &n);
+    g.shag(2, &r, &n); g.shag(0, &r, &n); g.shag(0, &r, &n);
+    assert!(g.prosadka > 24.0 && g.prosadka < 27.0, "{}", g.prosadka); // 5 % против при 500 $ позиции = 25 $ + комиссия и штрафы
+    g.shag(0, &r, &n);
+    assert_eq!(g.n_likv, 1);
+    assert!(g.prosadka >= 50.0);
+}

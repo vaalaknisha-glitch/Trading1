@@ -19,6 +19,8 @@ pub struct Itog {
     pub itog: f64, // капитал в конце − депозит, $
     pub smert: bool,
     pub sdelok: u32,
+    pub prosadka: f64, // наибольшая просадка от пика капитала внутри игры, $
+    pub likv: u32,
 }
 
 /// Сыграть игру с минуты `i0` по плану сделок: (минута решения о входе, сторона, сколько минут держать).
@@ -42,7 +44,7 @@ pub fn po_planu(r: &Rynok, n: &Nastrojki, i0: usize, plan: &[Hod]) -> Itog {
     // контроль играет по рынку; за каждую сторону, которую бот прошёл лимиткой, возвращаем разницу в цене исполнения
     let skidka = n.poziciya() * ((n.taker - n.maker) + n.proskalzyvanie);
     let vozvrat: f64 = plan.iter().take(g.n_sdelok as usize).map(|p| p.3 as f64 * skidka).sum();
-    Itog { itog: g.kapital(r) - n.depozit + vozvrat, smert, sdelok: g.n_sdelok }
+    Itog { itog: g.kapital(r) - n.depozit + vozvrat, smert, sdelok: g.n_sdelok, prosadka: g.prosadka, likv: g.n_likv }
 }
 
 /// «Ничего не делать» за одну игру.

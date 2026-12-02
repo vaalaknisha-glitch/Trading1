@@ -62,6 +62,8 @@ pub fn npz_massiv(arh: &mut zip::ZipArchive<fs::File>, imya: &str) -> Rez<Vec<f6
 /// Сырые минутки: время (сек), o, h, l, c, оборот $, оборот покупок $.
 #[derive(Default, Clone)]
 pub struct Minutki {
+    /// Шаг цены (минимальная разница между ценами минуток склейки); 0 = не определён.
+    pub tik: f64,
     pub t: Vec<i64>,
     pub o: Vec<f64>,
     pub h: Vec<f64>,
@@ -80,7 +82,8 @@ pub fn minutki_sklejka(put: &Path, t_ot: i64) -> Rez<Minutki> {
     let rez = |a: &mut zip::ZipArchive<fs::File>, k: &str| -> Rez<Vec<f64>> { Ok(npz_massiv(a, k)?[n0..].to_vec()) };
     let (o, h, l, c, v, q, tb) = (rez(&mut a, "o")?, rez(&mut a, "h")?, rez(&mut a, "l")?, rez(&mut a, "c")?, rez(&mut a, "v")?, rez(&mut a, "q")?, rez(&mut a, "tb")?);
     let tbq = (0..q.len()).map(|i| if v[i] > 0.0 { tb[i] / v[i] * q[i] } else { 0.0 }).collect();
-    Ok(Minutki { t: t[n0..].iter().map(|&x| x as i64).collect(), o, h, l, c, q, tbq })
+    let tik = 0.0; // тик задаётся файлом из exchangeInfo (см. cikl::zagruzka), по минуткам он ненадёжен
+    Ok(Minutki { tik, t: t[n0..].iter().map(|&x| x as i64).collect(), o, h, l, c, q, tbq })
 }
 
 /// Минутки одного дня из записи бота Vivaly (строка = минута суток). `den0` = начало дня, секунды UTC.
@@ -190,6 +193,7 @@ pub fn sobrat(imya: &str, chasti: &[Minutki], t0: i64, t1: i64, fund: &[(i64, f6
     let n = ((t1 - t0) / 60) as usize;
     let mut m = Moneta::default();
     m.rynok.imya = imya.to_string();
+    m.rynok.tik = chasti.first().map(|c| c.tik).unwrap_or(0.0);
     m.rynok.t = (0..n).map(|i| t0 + i as i64 * 60).collect();
     let (mut o, mut h, mut l, mut c) = (vec![f64::NAN; n], vec![f64::NAN; n], vec![f64::NAN; n], vec![f64::NAN; n]);
     m.q = vec![0.0; n]; m.tbq = vec![0.0; n];
@@ -264,7 +268,7 @@ mod tests {
 
     #[test]
     fn sborka_zapolnyaet_propuski_proshlym() {
-        let ch = Minutki { t: vec![0, 60, 180], o: vec![1.0, 2.0, 4.0], h: vec![1.5, 2.5, 4.5], l: vec![0.5, 1.5, 3.5], c: vec![1.2, 2.2, 4.2],
+        let ch = Minutki { tik: 0.0, t: vec![0, 60, 180], o: vec![1.0, 2.0, 4.0], h: vec![1.5, 2.5, 4.5], l: vec![0.5, 1.5, 3.5], c: vec![1.2, 2.2, 4.2],
                            q: vec![10.0, 20.0, 40.0], tbq: vec![5.0, 30.0, 10.0] };
         let mut ch2 = ch.clone(); ch2.t = (0..200).map(|i| i * 60).collect();
         for v in [&mut ch2.o, &mut ch2.h, &mut ch2.l, &mut ch2.c, &mut ch2.q, &mut ch2.tbq] { *v = vec![7.0; 200]; }
