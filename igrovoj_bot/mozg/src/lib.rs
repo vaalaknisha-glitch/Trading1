@@ -33,11 +33,14 @@ pub struct MozgNastrojki {
     /// Включать только после сверки на подсадке с полной точностью.
     #[serde(default)]
     pub polovinnaya: bool,
+    /// Нормировка слоя (LayerNorm) в стволе: на входе ствола (блоки разного масштаба) и на его выходе перед памятью.
+    #[serde(default)]
+    pub sloj_norma: bool,
 }
 
 impl Default for MozgNastrojki {
     fn default() -> Self {
-        Self { kanaly: 32, glaz: 64, kniga: 64, prochee: 32, stvol: 256, pamyat: 256, n_dejstvij: 24, sklonnost_zhdat: 0.0, sklonnost_limit: 0.0, polovinnaya: false }
+        Self { kanaly: 32, glaz: 64, kniga: 64, prochee: 32, stvol: 256, pamyat: 256, n_dejstvij: 24, sklonnost_zhdat: 0.0, sklonnost_limit: 0.0, polovinnaya: false, sloj_norma: false }
     }
 }
 
@@ -60,6 +63,7 @@ pub struct Mozg {
     kn2: nn::Linear,
     pr: nn::Linear,
     stvol: nn::Linear,
+    ln: Option<(nn::LayerNorm, nn::LayerNorm)>,
     gru: nn::GRU,
     pi: nn::Linear,
     v: nn::Linear,
@@ -97,6 +101,7 @@ impl Mozg {
             kn2: nn::linear(p / "kn2", 32 * KB as i64, n.kniga, Default::default()),
             pr: nn::linear(p / "pr", (N_SUTKI + N_LIQ + 1 + N_SOST) as i64, n.prochee, Default::default()),
             stvol: nn::linear(p / "stvol", vhod_stvola, n.stvol, Default::default()),
+            ln: if n.sloj_norma { Some((nn::layer_norm(p / "ln1", vec![vhod_stvola], Default::default()), nn::layer_norm(p / "ln2", vec![n.stvol], Default::default()))) } else { None },
             gru: nn::gru(p / "gru", n.stvol, n.pamyat, Default::default()),
             pi,
             v: nn::linear(p / "v", n.pamyat, 1, Default::default()),
@@ -131,7 +136,11 @@ impl Mozg {
         // прочее: сутки, ликвидации, флаг стакана, состояние
         let p = Tensor::cat(&[x.narrow(1, sv, su + lq), flag.shallow_clone(), x.narrow(1, sv + su + lq + kg, N_SOST as i64)], 1);
         let p = self.pr.forward(&p).relu();
-        self.stvol.forward(&Tensor::cat(&[s, k, p], 1)).relu()
+        let z = Tensor::cat(&[s, k, p], 1);
+        match &self.ln {
+            Some((l1, l2)) => self.stvol.forward(&z.apply(l1)).apply(l2).relu(),
+            None => self.stvol.forward(&z).relu(),
+        }
     }
 
     /// Один шаг: вход [B, N_VSEGO], память [B, pamyat].
