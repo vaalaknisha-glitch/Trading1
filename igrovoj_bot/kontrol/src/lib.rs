@@ -3,10 +3,15 @@
 //!   - случайный бот с тем же числом и той же длиной сделок (момент и сторона случайны);
 //!   - всегда лонг / всегда шорт на тех же моментах;
 //!   - «направление прошлой недели» на тех же моментах.
-//! Все считаются тем же кодом игры (крейт igra), по рынку, с теми же комиссиями и штрафами.
+//! Все считаются тем же кодом игры (крейт igra) с теми же штрафами. Комиссия контрольной сделки = как у сделки бота:
+//! если бот вошёл или вышел лимиткой (0,05 % и без проскальзывания), контрольная сделка платит столько же. Иначе бот
+//! выигрывал бы у контроля просто за счёт дешёвых лимиток, а не за счёт выбора момента.
 
 use igra::{Igra, Nastrojki, Rynok};
 use ucheba::sreda::Rng;
+
+/// Один ход плана: (минута решения о входе, сторона, сколько минут держать, сколько сторон сделки бот прошёл лимиткой: 0, 1 или 2).
+pub type Hod = (usize, i8, usize, u8);
 
 /// Итог одной контрольной игры.
 #[derive(Clone, Copy, Debug, Default)]
@@ -17,7 +22,7 @@ pub struct Itog {
 }
 
 /// Сыграть игру с минуты `i0` по плану сделок: (минута решения о входе, сторона, сколько минут держать).
-pub fn po_planu(r: &Rynok, n: &Nastrojki, i0: usize, plan: &[(usize, i8, usize)]) -> Itog {
+pub fn po_planu(r: &Rynok, n: &Nastrojki, i0: usize, plan: &[Hod]) -> Itog {
     let mut g = Igra::novaya(0, i0, n);
     let mut k = 0;
     let mut vyhod = usize::MAX;
@@ -34,37 +39,41 @@ pub fn po_planu(r: &Rynok, n: &Nastrojki, i0: usize, plan: &[(usize, i8, usize)]
         let sh = g.shag(a, r, n);
         if sh.konec { smert = sh.smert; break; }
     }
-    Itog { itog: g.kapital(r) - n.depozit, smert, sdelok: g.n_sdelok }
+    // контроль играет по рынку; за каждую сторону, которую бот прошёл лимиткой, возвращаем разницу в цене исполнения
+    let skidka = n.poziciya() * ((n.taker - n.maker) + n.proskalzyvanie);
+    let vozvrat: f64 = plan.iter().take(g.n_sdelok as usize).map(|p| p.3 as f64 * skidka).sum();
+    Itog { itog: g.kapital(r) - n.depozit + vozvrat, smert, sdelok: g.n_sdelok }
 }
 
 /// «Ничего не делать» за одну игру.
 pub fn nichego(r: &Rynok, n: &Nastrojki, i0: usize) -> Itog { po_planu(r, n, i0, &[]) }
 
 /// План сделок бота из сыгранной игры: (минута решения, сторона, минут в сделке).
-pub fn plan_iz_igry(g: &Igra) -> Vec<(usize, i8, usize)> {
-    g.sdelki.iter().map(|s| (s.i_vhod.saturating_sub(1), s.storona, s.i_vyhod.saturating_sub(s.i_vhod).max(1))).collect()
+pub fn plan_iz_igry(g: &Igra) -> Vec<Hod> {
+    g.sdelki.iter().map(|s| (s.i_vhod.saturating_sub(1), s.storona, s.i_vyhod.saturating_sub(s.i_vhod).max(1),
+        s.vhod_limit as u8 + (s.prichina == igra::Prichina::Limit) as u8)).collect()
 }
 
 /// Случайный бот: то же число сделок и те же длины, моменты и стороны случайны (без пересечений).
-pub fn sluchajnyj_plan(plan: &[(usize, i8, usize)], i0: usize, dlina: usize, rng: &mut Rng) -> Vec<(usize, i8, usize)> {
+pub fn sluchajnyj_plan(plan: &[Hod], i0: usize, dlina: usize, rng: &mut Rng) -> Vec<Hod> {
     let zanyato: usize = plan.iter().map(|p| p.2 + 2).sum();
     let svobodno = dlina.saturating_sub(zanyato + 2);
     let mut otstupy: Vec<usize> = (0..plan.len()).map(|_| rng.do_n(svobodno + 1)).collect();
     otstupy.sort();
-    let mut dliny: Vec<usize> = plan.iter().map(|p| p.2).collect();
+    let mut dliny: Vec<(usize, u8)> = plan.iter().map(|p| (p.2, p.3)).collect(); // длина и тип сделки переставляются вместе
     for k in (1..dliny.len()).rev() { let j = rng.do_n(k + 1); dliny.swap(k, j); }
     let mut out = Vec::new();
     let mut sdvig = 0;
     for (k, &o) in otstupy.iter().enumerate() {
-        out.push((i0 + o + sdvig, if rng.dolya() < 0.5 { 1 } else { -1 }, dliny[k]));
-        sdvig += dliny[k] + 2;
+        out.push((i0 + o + sdvig, if rng.dolya() < 0.5 { 1 } else { -1 }, dliny[k].0, dliny[k].1));
+        sdvig += dliny[k].0 + 2;
     }
     out
 }
 
 /// Тот же план с одной стороной (всегда лонг / всегда шорт / сторона по функции).
-pub fn so_storonoj(plan: &[(usize, i8, usize)], f: impl Fn(usize) -> i8) -> Vec<(usize, i8, usize)> {
-    plan.iter().map(|&(i, _, d)| (i, f(i), d)).collect()
+pub fn so_storonoj(plan: &[Hod], f: impl Fn(usize) -> i8) -> Vec<Hod> {
+    plan.iter().map(|&(i, _, d, l)| (i, f(i), d, l)).collect()
 }
 
 #[cfg(test)]
@@ -85,14 +94,23 @@ mod tests {
     fn long_na_roste_luchshe_shorta() {
         let mut n = Nastrojki::v1(10.0); n.dlina_igry = 120;
         let r = rynok(200);
-        let plan = vec![(5usize, 1i8, 30usize), (60, 1, 20)];
+        let plan = vec![(5usize, 1i8, 30usize, 0u8), (60, 1, 20, 0)];
         let l = po_planu(&r, &n, 0, &plan);
         let s = po_planu(&r, &n, 0, &so_storonoj(&plan, |_| -1));
         assert_eq!(l.sdelok, 2); assert!(l.itog > 0.0 && s.itog < 0.0 && l.itog > s.itog);
     }
     #[test]
+    fn kontrol_platit_kak_bot_za_limitki() {
+        // та же сделка, но бот прошёл обе стороны лимиткой: контроль получает назад (0,1 − 0,05 + 0,025) % × 500 $ × 2 = 0,75 $
+        let mut n = Nastrojki::v1(10.0); n.dlina_igry = 120;
+        let r = rynok(200);
+        let a = po_planu(&r, &n, 0, &[(5, 1, 30, 0)]);
+        let b = po_planu(&r, &n, 0, &[(5, 1, 30, 2)]);
+        assert!((b.itog - a.itog - 0.75).abs() < 1e-9, "{}", b.itog - a.itog);
+    }
+    #[test]
     fn sluchajnyj_plan_bez_peresechenij() {
-        let plan = vec![(0usize, 1i8, 10usize), (0, 1, 30), (0, -1, 5)];
+        let plan = vec![(0usize, 1i8, 10usize, 0u8), (0, 1, 30, 2), (0, -1, 5, 1)];
         let mut rng = Rng(3);
         for _ in 0..200 {
             let p = sluchajnyj_plan(&plan, 1000, 240, &mut rng);

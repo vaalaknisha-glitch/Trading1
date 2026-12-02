@@ -127,8 +127,13 @@ impl Mozg {
     /// Один шаг: вход [B, N_VSEGO], память [B, pamyat].
     pub fn shag(&self, x: &Tensor, pamyat: &Tensor) -> Vyhod {
         debug_assert_eq!(x.size()[1], N_VSEGO as i64);
-        let z = self.glaza(x);
-        let st = self.gru.step(&z, &nn::GRUState(pamyat.unsqueeze(0)));
+        self.shag_z(&self.glaza(x), pamyat)
+    }
+
+    /// Тот же шаг, но «глаза» уже посчитаны (z = glaza(x)). В учёбе глаза считаются сразу на много минут одним пакетом:
+    /// результат тот же, видеокарта работает без простоев.
+    pub fn shag_z(&self, z: &Tensor, pamyat: &Tensor) -> Vyhod {
+        let st = self.gru.step(z, &nn::GRUState(pamyat.unsqueeze(0)));
         let h = st.0.squeeze_dim(0);
         Vyhod {
             logits: self.pi.forward(&h),
