@@ -9,6 +9,7 @@
 pub mod chtenie;
 pub mod okna;
 pub mod priznaki;
+pub mod sek;
 
 use igra::Rynok;
 
