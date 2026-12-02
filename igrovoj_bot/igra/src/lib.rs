@@ -85,6 +85,10 @@ pub struct Nastrojki {
     /// 0,1 при 1x; рост прежний). Если больше 0, заменяет `shtraf_prostoj` в долларах.
     #[serde(default)]
     pub shtraf_prostoj_dolya: f64,
+    /// Учёба кусками суток без обрыва: в конце куска позиция закрывается как в конце игры (схема подсадки pb1).
+    /// false = обрыв куска с оценкой остатка (схема pb2, Н2).
+    #[serde(default)]
+    pub bez_obryva: bool,
     pub rost_prostoj: f64,
     pub zapas_likvidacii: f64,
     pub shtraf_smert: f64,
@@ -107,6 +111,7 @@ impl Nastrojki {
             shtraf_sdelka_dolya: 0.00002,
             shtraf_prostoj: 0.01,
             shtraf_prostoj_dolya: 0.00002,
+            bez_obryva: false,
             rost_prostoj: 1.0,
             zapas_likvidacii: 0.005,
             shtraf_smert: 500.0,
@@ -478,7 +483,7 @@ impl Igra {
             self.zhiv = false;
             out.smert = true;
             out.konec = true;
-        } else if (j - self.i0) as u32 >= n.dlina_igry && self.dlina_polnaya > 0 && self.sdvig + n.dlina_igry < self.dlina_polnaya {
+        } else if (j - self.i0) as u32 >= n.dlina_igry && !n.bez_obryva && self.dlina_polnaya > 0 && self.sdvig + n.dlina_igry < self.dlina_polnaya {
             // --- 7а) обрыв куска суточной игры (v1б, только учёба): позицию и лимит не трогаем, игра просто перестаёт наблюдаться
             out.konec = true;
             out.obryv = true;

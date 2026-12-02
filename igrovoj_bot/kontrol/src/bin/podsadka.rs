@@ -38,7 +38,7 @@ fn main() {
         println!("ЗЕРКАЛО: цена вверх ногами, покупки и продажи поменяны местами");
     }
     let okna: Vec<Okna> = monety.iter().map(|m| Okna::novye(&m.rynok.open, &m.rynok.high, &m.rynok.low, &m.rynok.close, &m.q, &m.tbq, &m.liq_long, &m.liq_short)).collect();
-    let mut n = Nastrojki::v1(plecho); n.dlina_igry = dl_igry as u32;
+    let mut n = Nastrojki::v1(plecho); n.dlina_igry = dl_igry as u32; n.bez_obryva = arg(28, 0.0) > 0.0;
     let mut n_e = n.clone(); n_e.dlina_igry = dl_e as u32;
     if dl_e != dl_igry { println!("УЧЁБА на играх {dl_igry} мин, ЭКЗАМЕН на играх {dl_e} мин"); }
     let dni: Vec<(usize, usize)> = (0..dnej_uch).map(|d| (MIN_I + d * 1440, MIN_I + (d + 1) * 1440)).collect();

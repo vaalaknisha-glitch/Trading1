@@ -367,3 +367,19 @@ fn shtraf_prostoya_ot_razmera_pozicii() {
     assert_eq!(g.n_likv, 1);
     assert!(g.prosadka >= 50.0);
 }
+
+/// Настройка bez_obryva: кусок суточной игры кончается как обычная игра, позиция закрывается (схема подсадки pb1).
+#[test]
+fn bez_obryva_kusok_zakryvaet_poziciyu() {
+    let r = rynok(&ploskij(30, 100.0));
+    let mut n = Nastrojki::v1(10.0);
+    n.dlina_igry = 5; n.bez_obryva = true;
+    let mut g = Igra::novaya(0, 2, &n);
+    g.pisat_sdelki = true; g.dlina_polnaya = 20; g.sdvig = 3;
+    g.shag(2, &r, &n);
+    let mut posl = Shag::default();
+    for _ in 0..4 { posl = g.shag(0, &r, &n); }
+    assert!(posl.konec && !posl.obryv);
+    assert_eq!(g.storona, 0);
+    assert_eq!(g.sdelki.len(), 1);
+}
