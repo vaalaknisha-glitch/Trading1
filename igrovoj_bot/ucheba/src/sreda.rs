@@ -103,6 +103,17 @@ impl<'a> Sreda<'a> {
         Self { monety, okna, sost: vec![Sostoyanie::default(); k], n, nag, igry, rng: vec![Rng(1); k], okno, avtosbros: false, schet: Schet::default() }
     }
 
+    /// Среда для экзамена одной партией: игры с произвольными (монета, минута старта). Все игры идут одновременно,
+    /// видеокарта считает их одним пакетом. Результат каждой игры тот же, что при игре по отдельности.
+    pub fn ekzamen_starty(monety: &'a [Moneta], okna: &'a [Okna], n: Nastrojki, nag: Nagrada, starty: &[(usize, usize)]) -> Self {
+        let igry: Vec<Igra> = starty.iter().map(|&(m, i0)| Igra::novaya(m, i0, &n)).collect();
+        let k = igry.len();
+        let i_min = starty.iter().map(|s| s.1).min().unwrap_or(0);
+        let i_max = starty.iter().map(|s| s.1).max().unwrap_or(0);
+        let okno = Okno { monety: starty.iter().map(|s| s.0).collect(), dni: vec![(i_min, i_min + 1, 1.0)], konec: i_max + n.dlina_igry as usize + 2 };
+        Self { monety, okna, sost: vec![Sostoyanie::default(); k], n, nag, igry, rng: vec![Rng(1); k], okno, avtosbros: false, schet: Schet::default() }
+    }
+
     pub fn sbros_scheta(&mut self) { self.schet = Schet::default(); }
 
     pub fn konchena(&self, g: &Igra) -> bool { !g.zhiv || (g.i - g.i0) as u32 >= self.n.dlina_igry }
