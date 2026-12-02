@@ -40,12 +40,16 @@ pub struct UchebaNastrojki {
     /// требование нужно только на время поиска, иначе вынужденные входы остаются в поведении и стоят комиссию.
     #[serde(default)]
     pub min_vhodov_do: usize,
+    /// Нормировка ценности: сеть предсказывает доход в единицах его скользящего разброса, ошибка Хубера.
+    /// Нужна, чтобы ошибка ценности не забивала сигнал поведения в общем стволе (градиент обрезается общий).
+    #[serde(default)]
+    pub norm_cennost: bool,
 }
 
 impl Default for UchebaNastrojki {
     fn default() -> Self {
         Self { n_igr: 4096, shagov: 64, epoh: 2, paket_igr: 512, lr: 3e-4, gamma: 0.999, lambda: 0.95, klip: 0.2,
-               k_cennost: 0.5, k_entropiya: 0.01, k_hod: 0.1, l2: 1e-5, grad_norma: 0.5, min_vhodov: 0.0, k_aktivnost: 1.0, razogrev: 0, min_vhodov_do: 0 }
+               k_cennost: 0.5, k_entropiya: 0.01, k_hod: 0.1, l2: 1e-5, grad_norma: 0.5, min_vhodov: 0.0, k_aktivnost: 1.0, razogrev: 0, min_vhodov_do: 0, norm_cennost: false }
     }
 }
 
@@ -75,6 +79,8 @@ pub struct Uchenik {
     pub dev: Device,
     pamyat: Option<Tensor>,
     pub n_obn: usize,
+    /// Скользящий разброс доходов (для нормировки ценности); 1.0, если нормировка выключена.
+    pub sigma_dohoda: f64,
 }
 
 impl Uchenik {
@@ -83,7 +89,7 @@ impl Uchenik {
         let vs = nn::VarStore::new(dev);
         let mozg = Mozg::novyj(&vs.root(), mn);
         let opt = nn::Adam { wd: u.l2, ..Default::default() }.build(&vs, u.lr).expect("оптимизатор");
-        Self { vs, mozg, opt, u, dev, pamyat: None, n_obn: 0 }
+        Self { vs, mozg, opt, u, dev, pamyat: None, n_obn: 0, sigma_dohoda: 1.0 }
     }
 
     /// Новая среда (новый день проката) = новые игры: память GRU прошлых игр к ним не относится.
@@ -133,7 +139,7 @@ impl Uchenik {
                 let lg = s_maskoj(&out.logits, &m).log_softmax(-1, Kind::Float);
                 let a = lg.exp().multinomial(1, true);
                 let lp = lg.gather(1, &a, false).squeeze_dim(1);
-                (a.squeeze_dim(1), lp, out.cennost, out.pamyat)
+                (a.squeeze_dim(1), lp, out.cennost * self.sigma_dohoda, out.pamyat)
             });
             let dejstviya: Vec<i64> = Vec::<i64>::try_from(a.to_device(Device::Cpu)).expect("действия");
             vhodov += dejstviya.iter().filter(|&&x| x >= 2 && x < 2 + n_vh).count() as i64;
@@ -153,7 +159,7 @@ impl Uchenik {
         sr.nablyudeniya(&mut buf, &mut mk, &mut cel_hod, &mut cel_znak, &mut est_hod);
         let v_posl = tch::no_grad(|| {
             let o = Tensor::from_slice(&buf).view([n as i64, N_VSEGO as i64]).to_device(dev);
-            self.mozg.shag(&o, &h).cennost
+            self.mozg.shag(&o, &h).cennost * self.sigma_dohoda
         });
         self.pamyat = Some(h.detach());
         let t_uch = std::time::Instant::now();
@@ -171,6 +177,11 @@ impl Uchenik {
         adv_v.reverse();
         let adv = Tensor::stack(&adv_v, 0);
         let ret = &adv + Tensor::stack(&v_v, 0);
+        if self.u.norm_cennost {
+            let sd = ret.std(false).double_value(&[]).max(1e-6);
+            self.sigma_dohoda = if self.n_obn == 0 { sd } else { 0.99 * self.sigma_dohoda + 0.01 * sd };
+        }
+        let sig = self.sigma_dohoda;
         let adv = (&adv - adv.mean(Kind::Float)) / (adv.std(false) + 1e-8);
         // --- обучение: пакеты по играм, память разворачивается по времени (BPTT) ---
         let (mut s_ent, mut s_vl, mut s_hl, mut k) = (0.0, 0.0, 0.0, 0);
@@ -200,7 +211,9 @@ impl Uchenik {
                 let p2 = otn.clamp(1.0 - self.u.klip, 1.0 + self.u.klip) * &advb;
                 let poterya_pi = -p1.minimum(&p2).mean(Kind::Float);
                 let v = Tensor::stack(&vv, 0);
-                let poterya_v = (&v - &retb).pow_tensor_scalar(2).mean(Kind::Float);
+                let poterya_v = if self.u.norm_cennost {
+                    v.smooth_l1_loss(&(&retb / sig), tch::Reduction::Mean, 1.0)
+                } else { (&v - &retb).pow_tensor_scalar(2).mean(Kind::Float) };
                 let ent = -(lg.exp() * lg.clamp_min(-30.0)).sum_dim_intlist(-1, false, Kind::Float).mean(Kind::Float);
                 let (ch, cz, eh) = (vyb(&ch_v), vyb(&cz_v), vyb(&eh_v));
                 let cel = Tensor::stack(&[ch, cz], 2); // [T, B, 2]: размер хода и ход со знаком

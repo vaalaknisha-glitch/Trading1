@@ -1,6 +1,6 @@
 //! Проверка «подложенный простой сигнал»: на синтетическом рынке после всплеска объёма цена 10 минут идёт в сторону всплеска (покупки → вверх, продажи → вниз).
 //! Бот обязан это найти и заработать на экзамене (на данных, которых не видел). Не нашёл = ошибка в коде или учёбе.
-//! Запуск: podsadka [обновлений=150] [игр=1024] [сила=1.0] [плечо=10] [зерно=0] [энтропия=0.01] [lr=3e-4] [шагов=64] [склонность ждать=0] [мин. доля входов=0] [разогрев=0] [склонность к лимиткам=0] [вес подсказки=0.1] [минимум входов до обновления=0] [монет=8] [дней учёбы=20] [пакетов на проход=4] [половинная точность=0] [L2=1e-5] [зеркало=0]
+//! Запуск: podsadka [обновлений=150] [игр=1024] [сила=1.0] [плечо=10] [зерно=0] [энтропия=0.01] [lr=3e-4] [шагов=64] [склонность ждать=0] [мин. доля входов=0] [разогрев=0] [склонность к лимиткам=0] [вес подсказки=0.1] [минимум входов до обновления=0] [монет=8] [дней учёбы=20] [пакетов на проход=4] [половинная точность=0] [L2=1e-5] [зеркало=0] [нормировка ценности=0]
 use dannye::okna::Okna;
 use dannye::priznaki::MIN_I;
 use igra::Nastrojki;
@@ -39,7 +39,7 @@ fn main() {
     let dni: Vec<(usize, usize)> = (0..dnej_uch).map(|d| (MIN_I + d * 1440, MIN_I + (d + 1) * 1440)).collect();
     let okno = Okno { monety: (0..n_mon).collect(), dni: Okno::vesa_svezhesti(&dni, 3.0), konec: MIN_I + dl_uch };
     let nag = Nagrada { masshtab: 10.0, ..Nagrada::v1() };
-    let u = UchebaNastrojki { n_igr, paket_igr: (n_igr / arg(17, 4.0) as usize).max(16), k_entropiya: arg(6, 0.01), lr: arg(7, 3e-4), shagov: arg(8, 64.0) as usize, min_vhodov: arg(10, 0.0), razogrev: arg(11, 0.0) as usize, k_hod: arg(13, 0.1), min_vhodov_do: arg(14, 0.0) as usize, l2: arg(19, 1e-5), ..Default::default() };
+    let u = UchebaNastrojki { n_igr, paket_igr: (n_igr / arg(17, 4.0) as usize).max(16), k_entropiya: arg(6, 0.01), lr: arg(7, 3e-4), shagov: arg(8, 64.0) as usize, min_vhodov: arg(10, 0.0), razogrev: arg(11, 0.0) as usize, k_hod: arg(13, 0.1), min_vhodov_do: arg(14, 0.0) as usize, l2: arg(19, 1e-5), norm_cennost: arg(21, 0.0) > 0.0, ..Default::default() };
     println!("учёба: {u:?}");
     let mut uch = Uchenik::novyj(dev, mozg::MozgNastrojki { sklonnost_zhdat: arg(9, 0.0), sklonnost_limit: arg(12, 0.0), polovinnaya: arg(18, 0.0) > 0.0, ..Default::default() }, u, zerno as i64);
     let mut sr = Sreda::ucheba(&monety, &okna, n.clone(), nag, okno, n_igr, zerno + 1);
