@@ -81,7 +81,7 @@ mod tests {
     use super::*;
     fn rynok(n: usize) -> Rynok {
         let p: Vec<f64> = (0..n).map(|i| 100.0 * (1.0 + 0.0005 * i as f64)).collect();
-        Rynok { imya: "T".into(), t: (0..n as i64).map(|k| k * 60).collect(), open: p.clone(), high: p.clone(), low: p.clone(), close: p, funding: vec![0.0; n] }
+        Rynok { imya: "T".into(), t: (0..n as i64).map(|k| k * 60).collect(), open: p.clone(), high: p.clone(), low: p.clone(), close: p, funding: vec![0.0; n], ..Default::default() }
     }
     #[test]
     fn nichego_stoit_tolko_prostoj() {

@@ -15,6 +15,8 @@ use std::path::{Path, PathBuf};
 
 /// Чисел в одном минутном снимке стакана: 10 уровней × (отступ, объём) × 2 стороны + поток покупок, продаж, число сделок.
 pub const KN: usize = 43;
+/// Сырой минутный снимок: KN чисел для входа бота + лучшая цена покупателей и продавцов (для исполнения лимиток).
+pub const KS: usize = KN + 2;
 const UROVNI: usize = 10;
 const ZAPIS_KNIGI: usize = 200;
 
@@ -136,7 +138,7 @@ fn prochitat_mozhet_gz(p: &Path) -> Rez<Vec<u8>> {
 
 /// Сырые секундные записи стакана дня → минутные снимки (последняя запись минуты + потоки за минуту).
 /// Возвращает (минута UTC, 43 сырых числа: отступы б.п., объёмы $, покупки $, продажи $, сделки).
-pub fn kniga_dnya(fajly: &[PathBuf]) -> Rez<Vec<(i64, [f32; KN])>> {
+pub fn kniga_dnya(fajly: &[PathBuf]) -> Rez<Vec<(i64, [f32; KS])>> {
     let mut zap: Vec<(f64, usize, usize)> = Vec::new(); // (t, файл, смещение)
     let mut buf: Vec<Vec<u8>> = Vec::new();
     for (fi, p) in fajly.iter().enumerate() {
@@ -149,24 +151,29 @@ pub fn kniga_dnya(fajly: &[PathBuf]) -> Rez<Vec<(i64, [f32; KN])>> {
     }
     zap.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
     let f4 = |b: &[u8], o: usize| f32::from_le_bytes(b[o..o + 4].try_into().unwrap());
-    let mut out: Vec<(i64, [f32; KN])> = Vec::new();
+    let mut out: Vec<(i64, [f32; KS])> = Vec::new();
     for (t, fi, o) in zap {
         let b = &buf[fi][o..o + ZAPIS_KNIGI];
         let m = (t / 60.0).floor() as i64;
-        if out.last().map(|x| x.0 != m).unwrap_or(true) { out.push((m, [0.0; KN])); }
+        if out.last().map(|x| x.0 != m).unwrap_or(true) { out.push((m, [0.0; KS])); }
         let x = &mut out.last_mut().unwrap().1;
         for j in 0..4 * UROVNI { let v = f4(b, 16 + j * 4); x[j] = if v.is_finite() { v } else { 0.0 }; } // последний снимок минуты
+        let mid = f64::from_le_bytes(b[8..16].try_into().unwrap());
+        if mid.is_finite() && mid > 0.0 && x[0] <= 0.0 && x[2 * UROVNI] >= 0.0 {
+            x[KN] = (mid * (1.0 + x[0] as f64 / 1e4)) as f32; x[KN + 1] = (mid * (1.0 + x[2 * UROVNI] as f64 / 1e4)) as f32;
+        }
         for j in 0..3 { let v = f4(b, 176 + j * 4); if v.is_finite() { x[4 * UROVNI + j] += v; } }          // потоки суммируются
     }
     Ok(out)
 }
 
 /// Нормировка сырого минутного снимка: отступы в долях 20 б.п., объёмы и потоки в логарифме от среднего оборота минуты.
-pub fn normirovat_knigu(x: &[f32; KN], q_min: f64) -> [f32; KN] {
+pub fn normirovat_knigu(x: &[f32; KS], q_min: f64) -> [f32; KN] {
     let mut y = [0f32; KN];
     let q = q_min.max(1.0);
     for j in 0..UROVNI {
-        y[j] = (x[j] / 20.0).clamp(0.0, 10.0);
+        // отступы покупателей в записи отрицательные (ниже середины): берём модуль, иначе признак всегда 0
+        y[j] = (x[j].abs() / 20.0).clamp(0.0, 10.0);
         y[UROVNI + j] = ((1.0 + x[UROVNI + j] as f64 / q).ln() as f32).min(10.0);
         y[2 * UROVNI + j] = (x[2 * UROVNI + j] / 20.0).clamp(0.0, 10.0);
         y[3 * UROVNI + j] = ((1.0 + x[3 * UROVNI + j] as f64 / q).ln() as f32).min(10.0);
@@ -179,7 +186,7 @@ pub fn normirovat_knigu(x: &[f32; KN], q_min: f64) -> [f32; KN] {
 
 /// Собрать `Moneta` на сетке минут [t0, t1) (секунды UTC, кратно 60). Пропуски минут = прошлое закрытие, оборот 0.
 pub fn sobrat(imya: &str, chasti: &[Minutki], t0: i64, t1: i64, fund: &[(i64, f64)], liq: Option<&Vec<(i64, f32, f32)>>,
-              liq_ot: i64, kniga: &[(i64, [f32; KN])]) -> Rez<Moneta> {
+              liq_ot: i64, kniga: &[(i64, [f32; KS])]) -> Rez<Moneta> {
     let n = ((t1 - t0) / 60) as usize;
     let mut m = Moneta::default();
     m.rynok.imya = imya.to_string();
@@ -222,6 +229,20 @@ pub fn sobrat(imya: &str, chasti: &[Minutki], t0: i64, t1: i64, fund: &[(i64, f6
             kn.est[i] = true;
         }
         m.kniga = Some(kn);
+        // лучшие цены сторон на конец минуты (для лимиток) и половина обычного спреда монеты
+        m.rynok.bid = vec![f64::NAN; n]; m.rynok.ask = vec![f64::NAN; n];
+        let mut sp: Vec<f64> = Vec::new();
+        for (mi, x) in kniga {
+            let t = mi * 60;
+            if t < t0 || t >= t1 { continue; }
+            let (bd, ak) = (x[KN] as f64, x[KN + 1] as f64);
+            if bd > 0.0 && ak >= bd {
+                let i = ((t - t0) / 60) as usize;
+                m.rynok.bid[i] = bd; m.rynok.ask[i] = ak;
+                sp.push((ak - bd) / (ak + bd));
+            }
+        }
+        if !sp.is_empty() { sp.sort_by(|a, b| a.partial_cmp(b).unwrap()); m.rynok.pol_spreda = sp[sp.len() / 2]; }
     }
     Ok(m)
 }

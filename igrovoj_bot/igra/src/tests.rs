@@ -10,6 +10,7 @@ fn rynok(c: &[(f64, f64, f64, f64)]) -> Rynok {
         low: c.iter().map(|x| x.2).collect(),
         close: c.iter().map(|x| x.3).collect(),
         funding: vec![0.0; c.len()],
+        ..Default::default()
     }
 }
 fn ploskij(n: usize, p: f64) -> Vec<(f64, f64, f64, f64)> { vec![(p, p, p, p); n] }
@@ -179,7 +180,7 @@ fn konec_sutok_zakryvaet_poziciyu() {
     for _ in 0..4 { konec = g.shag(0, &r, &n).konec; }
     assert!(konec); assert_eq!(g.storona, 0);
     assert_eq!(g.sdelki[0].prichina, Prichina::KonecIgry);
-    blizko(g.sdelki[0].shtraf, 0.05);
+    blizko(g.sdelki[0].shtraf, 0.025); // 5x: 0,5 цента × 5 минут (правило 02.12: доля позиции)
 }
 
 #[test]
@@ -242,4 +243,65 @@ fn rynok_ispolnyaetsya_po_otkrytiyu_sleduyushchej_minuty() {
     let sd = &g.sdelki[0];
     blizko(sd.cena_vyhod, 103.0 * (1.0 - 0.00025));
     assert_eq!(sd.i_vhod, 1); assert_eq!(sd.i_vyhod, 3);
+}
+
+#[test]
+fn limit_stavitsya_ot_svoej_storony_stakana() {
+    // последняя сделка 100 прошла по продавцам (ask 100, bid 99.9). Лимит-покупка с отступом 0 встаёт в bid 99.9, а не в 100;
+    // лимит-продажа встаёт в ask. Без снимка стакана: последняя цена ∓ половина обычного спреда монеты.
+    let n = Nastrojki::v1(5.0);
+    let mut r = rynok(&ploskij(10, 100.0));
+    r.bid = vec![99.9; 10]; r.ask = vec![100.0; 10];
+    let mut g = Igra::novaya(0, 0, &n);
+    g.shag(4, &r, &n);            // лимит лонг, отступ №0 = 0
+    blizko(g.order.unwrap().cena, 99.9);
+    g.shag(0, &r, &n);            // цена стоит на 100: покупка по 99.9 не исполнена (раньше исполнялась бы только при лоу < 100)
+    assert_eq!(g.storona, 0);
+    let mut g = Igra::novaya(0, 0, &n);
+    g.shag(12, &r, &n);           // лимит шорт, отступ 0: в ask
+    blizko(g.order.unwrap().cena, 100.0);
+    // без стакана: половина спреда 0.02 % → покупка от 99.98, продажа от 100.02
+    let mut r2 = rynok(&ploskij(10, 100.0)); r2.pol_spreda = 0.0002;
+    let mut g = Igra::novaya(0, 0, &n);
+    g.shag(4, &r2, &n); blizko(g.order.unwrap().cena, 99.98);
+    let mut g = Igra::novaya(0, 0, &n);
+    g.shag(12, &r2, &n); blizko(g.order.unwrap().cena, 100.02);
+}
+
+#[test]
+fn limit_za_rynkom_ispolnyaetsya_kak_rynochnyj() {
+    // лимит-покупка стоит на 100, следующая минута открылась на 99.5 (ниже лимита): в жизни это сразу сделка со встречной
+    // заявкой. Исполнение по цене открытия с проскальзыванием и комиссией тейкера, а не по 100 как мейкер.
+    let n = Nastrojki::v1(5.0);
+    let mut c = ploskij(10, 100.0);
+    c[1] = (99.5, 99.6, 99.4, 99.5);
+    let r = rynok(&c);
+    let mut g = Igra::novaya(0, 0, &n);
+    g.shag(4, &r, &n);            // лимит лонг от 100 (стакана нет, спред 0), исполнение в минуте 1
+    assert_eq!(g.storona, 1);
+    blizko(g.cena_vhod, 99.5 * (1.0 + n.proskalzyvanie));
+    blizko(g.kom, 250.0 * n.taker);
+    // выход: лимит-продажа от 99.5, минута открылась на 100 (выше лимита) → продажа по открытию как рыночная
+    let mut c = ploskij(10, 100.0);
+    c[1] = (100.0, 100.0, 99.4, 99.5);
+    c[2] = (99.5, 99.5, 99.5, 99.5);
+    c[3] = (100.0, 100.0, 100.0, 100.0);
+    let r = rynok(&c);
+    let mut g = Igra::novaya(0, 0, &n); g.pisat_sdelki = true;
+    g.shag(2, &r, &n);            // лонг по рынку в минуте 1
+    g.shag(20, &r, &n);           // решение в конце минуты 1 (цена 99.5): лимит-продажа, отступ 0 → 99.5; минута 2 стоит на 99.5, не исполнен
+    assert_eq!(g.storona, 1);
+    g.shag(0, &r, &n);            // минута 3 открылась на 100 > 99.5
+    assert_eq!(g.storona, 0);
+    let sd = g.sdelki.last().unwrap();
+    blizko(sd.cena_vyhod, 100.0 * (1.0 - n.proskalzyvanie));
+    assert_eq!(sd.prichina, Prichina::Bot);
+}
+
+#[test]
+fn shtraf_v_sdelke_ot_razmera_pozicii() {
+    // Иван 02.12 03:55 ПК: 0,002 % позиции в минуту. 10x (позиция 500 $) = ровно 1 цент, 5x = 0,5 цента, 1x = 0,1 цента.
+    blizko(Nastrojki::v1(10.0).shtraf_sdelka(), 0.01);
+    blizko(Nastrojki::v1(5.0).shtraf_sdelka(), 0.005);
+    blizko(Nastrojki::v1(1.0).shtraf_sdelka(), 0.001);
 }
