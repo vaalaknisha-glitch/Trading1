@@ -18,7 +18,9 @@ fn main() {
     println!("{}", dannye::priznaki::opisanie());
     let dnej_uch = arg(16, 20.0) as usize;
     let dl_igry = arg(25, 240.0) as usize; // длина игры, минут (в прокате 1440 = сутки)
-    let dl_uch = dnej_uch * 1440; let dl_ekz = if dl_igry > 240 { 8 * dl_igry } else { 4 * 1440 };
+    // длина игры на ЭКЗАМЕНЕ (v1б: учёба на играх 240 минут, экзамен сутками по правилу Ивана); 0 = как на учёбе
+    let dl_e = { let x = arg(26, 0.0) as usize; if x > 0 { x } else { dl_igry } };
+    let dl_uch = dnej_uch * 1440; let dl_ekz = if dl_e > 240 { 8 * dl_e } else { 4 * 1440 };
     let t = MIN_I + dl_uch + dl_ekz + 20;
     let n_mon = arg(15, 8.0) as usize;
     let mut monety: Vec<_> = (0..n_mon).map(|k| sintetika::rynok(t, 100 + k as u64, sila, 10)).collect();
@@ -36,7 +38,9 @@ fn main() {
         println!("ЗЕРКАЛО: цена вверх ногами, покупки и продажи поменяны местами");
     }
     let okna: Vec<Okna> = monety.iter().map(|m| Okna::novye(&m.rynok.open, &m.rynok.high, &m.rynok.low, &m.rynok.close, &m.q, &m.tbq, &m.liq_long, &m.liq_short)).collect();
-    let mut n = Nastrojki::v1(plecho); n.dlina_igry = dl_igry as u32;
+    let mut n = Nastrojki::v1(plecho); n.dlina_igry = dl_igry as u32; n.bez_obryva = arg(28, 0.0) > 0.0;
+    let mut n_e = n.clone(); n_e.dlina_igry = dl_e as u32;
+    if dl_e != dl_igry { println!("УЧЁБА на играх {dl_igry} мин, ЭКЗАМЕН на играх {dl_e} мин"); }
     let dni: Vec<(usize, usize)> = (0..dnej_uch).map(|d| (MIN_I + d * 1440, MIN_I + (d + 1) * 1440)).collect();
     let okno = Okno { monety: (0..n_mon).collect(), dni: Okno::vesa_svezhesti(&dni, 3.0), konec: MIN_I + dl_uch };
     let nag = Nagrada { masshtab: 10.0, ..Nagrada::v1() };
@@ -44,6 +48,8 @@ fn main() {
     println!("учёба: {u:?}");
     let mut uch = Uchenik::novyj(dev, mozg::MozgNastrojki { sklonnost_zhdat: arg(9, 0.0), sklonnost_limit: arg(12, 0.0), polovinnaya: arg(18, 0.0) > 0.0, sloj_norma: arg(24, 0.0) > 0.0, ..Default::default() }, u, zerno as i64);
     let mut sr = Sreda::ucheba(&monety, &okna, n.clone(), nag, okno, n_igr, zerno + 1);
+    // аргумент 27 = 1: учёба кусками суточной игры (вход «осталось игры» от суток, накопленный простой, баланс не ровно депозит)
+    if arg(27, 0.0) > 0.0 && dl_e > dl_igry { sr = sr.kuskami_sutok(dl_e as u32); println!("КУСКИ СУТОК: вход «осталось игры» считается от {dl_e} мин"); }
     let ekzamen = |uch: &Uchenik, zhadno: bool, videl: bool| {
         tch::manual_seed(4242); // экзамен с выбором по вероятности повторяем
         // экзамен: все монеты × 24 игры по 4 часа на невиданном куске (или на последних виденных днях)
@@ -53,15 +59,17 @@ fn main() {
         // все игры экзамена одной партией: (монета, старт) для каждого куска по 4 часа
         let n_ekz = n_mon.min(16); // экзамен не больше чем на 16 монетах, чтобы не тормозить учёбу
         let mut starty: Vec<(usize, usize)> = Vec::new();
-        for j in 0..(dl_ekz / dl_igry) {
-            let i0 = if videl { MIN_I + dl_uch - dl_ekz - dl_igry + j * dl_igry } else { MIN_I + dl_uch + j * dl_igry };
+        for j in 0..(dl_ekz / dl_e) {
+            let i0 = if videl { MIN_I + dl_uch - dl_ekz - dl_e + j * dl_e } else { MIN_I + dl_uch + j * dl_e };
             for m in 0..n_ekz { starty.push((m, i0)); }
         }
-        let mut ex = Sreda::ekzamen_starty(&monety, &okna, n.clone(), nag, &starty);
-        for g in uch.ekzamen(&mut ex, zhadno) {
+        let mut ex = Sreda::ekzamen_starty(&monety, &okna, n_e.clone(), nag, &starty);
+        let (igry_e, st) = uch.ekzamen_hod(&mut ex, zhadno, &|m, i| (1..=3).any(|d| monety[m].q[i - d] > 3.2e5));
+        if !zhadno && !videl { println!("   подсказка знака хода 15 мин: все минуты {:.3} ({}), после всплеска {:.3} ({})", st[1] as f64 / st[0].max(1) as f64, st[0], st[3] as f64 / st[2].max(1) as f64, st[2]); }
+        for g in igry_e {
             let i0 = g.i0;
             let r = &monety[g.moneta].rynok;
-            s_bot += g.kapital(r) - n.depozit; sd += g.n_sdelok; if !g.zhiv { sm += 1; } k += 1;
+            s_bot += g.kapital(r) - n_e.depozit; sd += g.n_sdelok; if !g.zhiv { sm += 1; } k += 1;
             let plan = plan_iz_igry(&g);
             dlit += plan.iter().map(|p| p.2).sum::<usize>();
             val += g.sdelki.iter().map(|s| s.valovoj).sum::<f64>();
@@ -74,8 +82,8 @@ fn main() {
                     if vverh == (s.storona > 0) { verno += 1; }
                 }
             }
-            for _ in 0..5 { s_sl += po_planu(r, &n, i0, &sluchajnyj_plan(&plan, i0, dl_igry, &mut rng)).itog / 5.0; }
-            s_nich += nichego(r, &n, i0).itog;
+            for _ in 0..5 { s_sl += po_planu(r, &n_e, i0, &sluchajnyj_plan(&plan, i0, dl_e, &mut rng)).itog / 5.0; }
+            s_nich += nichego(r, &n_e, i0).itog;
         }
         let kf = k as f64;
         (s_bot / kf, s_sl / kf, s_nich / kf, sd as f64 / kf, sm, if sd > 0 { dlit as f64 / sd as f64 } else { 0.0 }, if sd > 0 { val / sd as f64 } else { 0.0 }, if sd > 0 { posle as f64 / sd as f64 } else { 0.0 }, if sd > 0 { longov as f64 / sd as f64 } else { 0.0 }, if posle > 0 { verno as f64 / posle as f64 } else { 0.0 })

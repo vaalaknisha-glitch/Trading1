@@ -82,6 +82,24 @@ pub struct Sreda<'a> {
     pub okno: Okno,
     pub avtosbros: bool,
     pub schet: Schet,
+    /// v1б: игра учёбы = кусок суточной игры такой длины (минут); 0 = выключено.
+    pub sutki: u32,
+    /// v1б: какие игры на последнем шаге оборвались (кусок суток) и вход их положения в момент обрыва (для оценки будущего).
+    pub obr: Vec<bool>,
+    pub obs_obr: Vec<f32>,
+}
+
+/// v1б: превратить новую игру в кусок суточной игры (Управление 02.12 05:55 ПК): случайное место внутри суток
+/// (вход «осталось игры» как на экзамене), у половины кусков уже накопленный простой и баланс не ровно депозит,
+/// чтобы бот видел положения, которые встретит на суточном экзамене. Правила игры не меняются.
+pub fn kusok_sutok(g: &mut Igra, rng: &mut Rng, n: &Nastrojki, sutki: u32) {
+    if sutki <= n.dlina_igry { return; }
+    // шестая часть кусков = настоящее начало суток, шестая = настоящий конец (с закрытием по правилам), остальные внутри
+    let x = rng.dolya();
+    let sdvig = if x < 1.0 / 6.0 { 0 } else if x < 2.0 / 6.0 { sutki - n.dlina_igry } else { rng.do_n((sutki - n.dlina_igry) as usize + 1) as u32 };
+    g.sdvig = sdvig; g.dlina_polnaya = sutki;
+    if sdvig > 0 && rng.dolya() < 0.5 { g.prostoj_min = rng.do_n(sdvig as usize + 1) as u32; }
+    if sdvig > 0 && rng.dolya() < 0.5 { g.balans = n.depozit * (0.8 + 0.24 * rng.dolya()); g.balans0 = g.balans; }
 }
 
 struct Itog { konec: bool, smert: bool, itog: f64, sdelok: u32 }
@@ -92,7 +110,16 @@ impl<'a> Sreda<'a> {
         let mut rng: Vec<Rng> = (0..n_igr).map(|k| Rng(zerno.wrapping_mul(1_000_003).wrapping_add(k as u64 * 7919 + 1))).collect();
         let dl = n.dlina_igry as usize;
         let igry = rng.iter_mut().map(|r| { let (m, i0) = okno.start(r, dl); Igra::novaya(m, i0, &n) }).collect();
-        Self { monety, okna, sost: vec![Sostoyanie::default(); n_igr], n, nag, igry, rng, okno, avtosbros: true, schet: Schet::default() }
+        Self { monety, okna, sost: vec![Sostoyanie::default(); n_igr], n, nag, igry, rng, okno, avtosbros: true, schet: Schet::default(), sutki: 0, obr: vec![false; n_igr], obs_obr: Vec::new() }
+    }
+
+    /// v1б: игры учёбы = куски суточной игры длиной `sutki` минут.
+    pub fn kuskami_sutok(mut self, sutki: u32) -> Self {
+        self.sutki = sutki;
+        self.obs_obr = vec![0.0; self.igry.len() * N_VSEGO];
+        let n = self.n.clone();
+        for (g, r) in self.igry.iter_mut().zip(self.rng.iter_mut()) { kusok_sutok(g, r, &n, sutki); }
+        self
     }
 
     /// Среда для экзамена: по одной игре на монету с минуты `i0` (начало дня).
@@ -100,7 +127,7 @@ impl<'a> Sreda<'a> {
         let igry: Vec<Igra> = spisok.iter().map(|&m| Igra::novaya(m, i0, &n)).collect();
         let k = igry.len();
         let okno = Okno { monety: spisok.to_vec(), dni: vec![(i0, i0 + 1, 1.0)], konec: i0 + n.dlina_igry as usize + 2 };
-        Self { monety, okna, sost: vec![Sostoyanie::default(); k], n, nag, igry, rng: vec![Rng(1); k], okno, avtosbros: false, schet: Schet::default() }
+        Self { monety, okna, sost: vec![Sostoyanie::default(); k], n, nag, igry, rng: vec![Rng(1); k], okno, avtosbros: false, schet: Schet::default(), sutki: 0, obr: vec![false; k], obs_obr: Vec::new() }
     }
 
     /// Среда для экзамена одной партией: игры с произвольными (монета, минута старта). Все игры идут одновременно,
@@ -111,7 +138,7 @@ impl<'a> Sreda<'a> {
         let i_min = starty.iter().map(|s| s.1).min().unwrap_or(0);
         let i_max = starty.iter().map(|s| s.1).max().unwrap_or(0);
         let okno = Okno { monety: starty.iter().map(|s| s.0).collect(), dni: vec![(i_min, i_min + 1, 1.0)], konec: i_max + n.dlina_igry as usize + 2 };
-        Self { monety, okna, sost: vec![Sostoyanie::default(); k], n, nag, igry, rng: vec![Rng(1); k], okno, avtosbros: false, schet: Schet::default() }
+        Self { monety, okna, sost: vec![Sostoyanie::default(); k], n, nag, igry, rng: vec![Rng(1); k], okno, avtosbros: false, schet: Schet::default(), sutki: 0, obr: vec![false; k], obs_obr: Vec::new() }
     }
 
     pub fn sbros_scheta(&mut self) { self.schet = Schet::default(); }
@@ -143,10 +170,15 @@ impl<'a> Sreda<'a> {
 
     /// Шаг всех игр. Законченная игра при `avtosbros` сразу заменяется новой со случайного старта.
     pub fn shag(&mut self, dejstviya: &[i64], nagrady: &mut [f32], koncy: &mut [bool]) {
-        let (monety, n, nag, okno, avto, dl) = (self.monety, &self.n, &self.nag, &self.okno, self.avtosbros, self.n.dlina_igry);
+        let (monety, n, nag, okno, avto, dl, sutki) = (self.monety, &self.n, &self.nag, &self.okno, self.avtosbros, self.n.dlina_igry, self.sutki);
+        let okna = self.okna;
+        if self.obs_obr.is_empty() { self.obs_obr = vec![0.0; if sutki > 0 { self.igry.len() * N_VSEGO } else { self.igry.len() }]; }
+        let shir = if sutki > 0 { N_VSEGO } else { 1 };
         let itogi: Vec<Itog> = self.igry.par_iter_mut().zip(self.sost.par_iter_mut()).zip(self.rng.par_iter_mut())
             .zip(dejstviya.par_iter().zip(nagrady.par_iter_mut().zip(koncy.par_iter_mut())))
-            .map(|(((g, s), rng), (&a, (r, k)))| {
+            .zip(self.obr.par_iter_mut().zip(self.obs_obr.par_chunks_mut(shir)))
+            .map(|((((g, s), rng), (&a, (r, k))), (ob, oo))| {
+                *ob = false;
                 if !g.zhiv || (g.i - g.i0) as u32 >= dl {
                     *r = 0.0; *k = true;
                     return Itog { konec: false, smert: false, itog: 0.0, sdelok: 0 };
@@ -156,10 +188,17 @@ impl<'a> Sreda<'a> {
                 let sh = g.shag(a as usize, ryn, n);
                 *r = nag.schitat(&sh, kap0, n, s);
                 *k = sh.konec;
-                let it = Itog { konec: sh.konec, smert: sh.smert, itog: g.kapital(ryn) - n.depozit, sdelok: g.n_sdelok };
+                let it = Itog { konec: sh.konec, smert: sh.smert, itog: g.kapital(ryn) - g.balans0, sdelok: g.n_sdelok };
+                if sh.obryv && sutki > 0 {
+                    // вход положения в момент обрыва: по нему учёба оценит будущее вместо «конца игры»
+                    *ob = true;
+                    priznaki::rynok(&monety[g.moneta], &okna[g.moneta], g.i, &mut oo[..N_RYNOK]);
+                    priznaki::sostoyanie(g, ryn, n, &mut oo[N_RYNOK..]);
+                }
                 if sh.konec && avto {
                     let (m, i0) = okno.start(rng, dl as usize);
                     *g = Igra::novaya(m, i0, n);
+                    if sutki > 0 { kusok_sutok(g, rng, n, sutki); }
                     *s = Sostoyanie::default();
                 }
                 it

@@ -97,7 +97,9 @@ pub fn sostoyanie(g: &Igra, r: &Rynok, n: &Nastrojki, out: &mut [f32]) {
         None => { out[5..10].fill(0.0); }
     }
     out[10] = ogr((g.balans / n.depozit - 1.0) * 5.0, 5.0);
-    out[11] = 1.0 - (g.i - g.i0) as f32 / n.dlina_igry as f32;
+    // «осталось игры»: в куске суток (v1б) считается от полных суток, как на экзамене
+    let polnaya = if g.dlina_polnaya > 0 { g.dlina_polnaya } else { n.dlina_igry };
+    out[11] = 1.0 - ((g.i - g.i0) as u32 + g.sdvig) as f32 / polnaya as f32;
 }
 
 /// Описание входа для отчёта.

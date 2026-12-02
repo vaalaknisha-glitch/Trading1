@@ -30,6 +30,7 @@ fn zapisat_kesh(put: &Path, v: &[(i64, [f32; KS])]) {
 pub fn zerkalo(m: &mut Moneta) {
     let c0 = m.rynok.close[0];
     let k = c0 * c0;
+    m.rynok.tik = 0.0; // в перевёрнутой цене сетки тика нет
     for i in 0..m.rynok.close.len() {
         let (h, l) = (m.rynok.high[i], m.rynok.low[i]);
         m.rynok.open[i] = k / m.rynok.open[i]; m.rynok.close[i] = k / m.rynok.close[i];
@@ -65,6 +66,12 @@ pub fn vse(p: &Prokat) -> Result<(Vec<Moneta>, i64), String> {
     }
     let kesh = PathBuf::from(&p.vyhod).join("..").join("kesh");
     let _ = std::fs::create_dir_all(&kesh);
+    let tiki: HashMap<String, f64> = match &p.tiki {
+        Some(f) => std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?.lines()
+            .filter_map(|l| { let mut x = l.split(','); Some((x.next()?.trim().to_string(), x.next()?.trim().parse().ok()?)) }).collect(),
+        None => HashMap::new(),
+    };
+    if p.tiki.is_some() { for im in &imena { if !tiki.contains_key(im) { return Err(format!("нет тика монеты {im}")); } } }
     let rez: Vec<Result<Moneta, String>> = imena.par_iter().map(|im| {
         let skl = chtenie::minutki_sklejka(&PathBuf::from(&p.sklejka).join(format!("{im}.npz")), t0)?;
         let konec_skl = skl.t.last().copied().unwrap_or(t0);
@@ -93,6 +100,7 @@ pub fn vse(p: &Prokat) -> Result<(Vec<Moneta>, i64), String> {
             }
         };
         let mut m = chtenie::sobrat(im, &chasti, t0, t1, &fund, liq.get(im), liq_ot, &kniga)?;
+        m.rynok.tik = tiki.get(im).copied().unwrap_or(0.0);
         if p.zerkalo { zerkalo(&mut m); }
         Ok(m)
     }).collect();

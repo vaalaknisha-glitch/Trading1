@@ -1,3 +1,4 @@
+import time
 # -*- coding: utf-8 -*-
 """Переигровка сделок экзамена игрового бота по тикам (Иван 02.12.2026 05:05 ПК, задание Управления).
 Решения бота не меняются: переоценивается только ИСПОЛНЕНИЕ тех же действий.
@@ -331,8 +332,13 @@ DOP = ["vhod_tik_a", "vhod_tik_b", "vyhod_tik_a", "vyhod_tik_b", "t_vhod_tik", "
 
 def den_gotov(vyhod, den, monety):
     """сделки дня (обе игры) и строки dni.csv; None, если день ещё не дописан"""
-    dni = [r for r in csv.DictReader(open(os.path.join(vyhod, "dni.csv"), encoding="utf-8")) if r["den"] == den]
+    f_dni = os.path.join(vyhod, "dni.csv")
+    vse = list(csv.DictReader(open(f_dni, encoding="utf-8")))
+    dni = [r for r in vse if r["den"] == den]
     if len(dni) < 2 * len(monety):
+        return None
+    # режимов бывает больше двух (sluch_knopki, kuski240): день готов, когда начат следующий день или файл не меняется 3 минуты
+    if not any(r["den"] > den for r in vse) and time.time() - os.path.getmtime(f_dni) < 180:
         return None
     sd = [r for r in csv.DictReader(open(os.path.join(vyhod, "sdelki.csv"), encoding="utf-8")) if r["den"] == den]
     return dni, sd
