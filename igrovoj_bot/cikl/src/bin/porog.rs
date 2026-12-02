@@ -48,7 +48,7 @@ fn main() {
             tch::manual_seed((p.zerno * 100_000 + i_den as u64) as i64);
             let mut ex = Sreda::ekzamen(&monety, &okna, n.clone(), nag, &spisok, i_den);
             let igry = uch.ekzamen(&mut ex, false);
-            let rezhim = format!("p{por:.2}");
+            let rezhim = format!("p{por}");
             let (mut s_it, mut s_sd, mut s_sl) = (0.0, 0u32, 0.0);
             for g in &igry {
                 let r = &monety[g.moneta].rynok;
