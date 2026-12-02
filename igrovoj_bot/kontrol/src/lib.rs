@@ -81,7 +81,7 @@ mod tests {
     use super::*;
     fn rynok(n: usize) -> Rynok {
         let p: Vec<f64> = (0..n).map(|i| 100.0 * (1.0 + 0.0005 * i as f64)).collect();
-        Rynok { imya: "T".into(), t: (0..n as i64).map(|k| k * 60).collect(), open: p.clone(), high: p.clone(), low: p.clone(), close: p, funding: vec![0.0; n] }
+        Rynok { imya: "T".into(), t: (0..n as i64).map(|k| k * 60).collect(), open: p.clone(), high: p.clone(), low: p.clone(), close: p, funding: vec![0.0; n], ..Default::default() }
     }
     #[test]
     fn nichego_stoit_tolko_prostoj() {
@@ -119,5 +119,32 @@ mod tests {
             for w in p.windows(2) { assert!(w[0].0 + w[0].2 + 2 <= w[1].0); }
             assert!(p[0].0 >= 1000 && p[2].0 + p[2].2 < 1240);
         }
+    }
+}
+
+#[cfg(test)]
+mod orakul {
+    use super::*;
+    /// «Всезнайка» на подсаженном рынке: лонг после всплеска вверх и шорт после всплеска вниз
+    /// должны зарабатывать одинаково. Если нет, в игре перекос сторон.
+    #[test]
+    fn orakul_long_i_short_ravny() {
+        let m = ucheba::sintetika::rynok(200_000, 7, 1.0, 10);
+        let mut n = Nastrojki::v1(10.0); n.dlina_igry = 60;
+        let (mut sl, mut ss, mut nl, mut ns) = (0.0, 0.0, 0u32, 0u32);
+        let baza = nichego(&m.rynok, &n, 1000).itog;
+        for i in 1000..199_000 {
+            if m.q[i] > 5.0e5 * 0.9 * 1.0 && m.q[i] > 4.0e5 {
+                let vverh = m.tbq[i] > m.q[i] * 0.5;
+                let st: i8 = if vverh { 1 } else { -1 };
+                let it = po_planu(&m.rynok, &n, i - 5, &[(i, st, 9, 0)]).itog - baza;
+                if vverh { sl += it; nl += 1 } else { ss += it; ns += 1 }
+            }
+        }
+        let (a, b) = (sl / nl as f64, ss / ns as f64);
+        println!("оракул: лонг {a:.3} $ ({nl}), шорт {b:.3} $ ({ns})");
+        assert!(nl > 500 && ns > 500);
+        assert!((a - b).abs() < 0.35, "перекос сторон: лонг {a}, шорт {b}");
+        assert!(a > 1.0 && b > 1.0);
     }
 }

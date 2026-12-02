@@ -33,11 +33,14 @@ pub struct MozgNastrojki {
     /// Включать только после сверки на подсадке с полной точностью.
     #[serde(default)]
     pub polovinnaya: bool,
+    /// Нормировка слоя (LayerNorm) в стволе: на входе ствола (блоки разного масштаба) и на его выходе перед памятью.
+    #[serde(default)]
+    pub sloj_norma: bool,
 }
 
 impl Default for MozgNastrojki {
     fn default() -> Self {
-        Self { kanaly: 32, glaz: 64, kniga: 64, prochee: 32, stvol: 256, pamyat: 256, n_dejstvij: 24, sklonnost_zhdat: 0.0, sklonnost_limit: 0.0, polovinnaya: false }
+        Self { kanaly: 32, glaz: 64, kniga: 64, prochee: 32, stvol: 256, pamyat: 256, n_dejstvij: 24, sklonnost_zhdat: 0.0, sklonnost_limit: 0.0, polovinnaya: false, sloj_norma: false }
     }
 }
 
@@ -60,6 +63,7 @@ pub struct Mozg {
     kn2: nn::Linear,
     pr: nn::Linear,
     stvol: nn::Linear,
+    ln: Option<(nn::LayerNorm, nn::LayerNorm)>,
     gru: nn::GRU,
     pi: nn::Linear,
     v: nn::Linear,
@@ -79,10 +83,11 @@ impl Mozg {
         let cc = nn::ConvConfig { padding: 1, ..Default::default() };
         let n_tf = TFS.len() as i64;
         let vhod_stvola = n_tf * n.glaz + n.kniga + n.prochee;
-        let pi_cfg = nn::LinearConfig { ws_init: nn::Init::Randn { mean: 0.0, stdev: 0.01 }, ..Default::default() };
+        let pi_cfg = nn::LinearConfig { ws_init: nn::Init::Const(0.0) /* с нуля: на старте лонг и шорт строго поровну */, ..Default::default() };
         let pi = nn::linear(p / "pi", n.pamyat, n.n_dejstvij, pi_cfg);
         tch::no_grad(|| {
             if let Some(b) = &pi.bs {
+                let _ = b.shallow_clone().fill_(0.0); // веса и смещения кнопок с нуля: случайный старт давал до 13 % перекоса лонг/шорт
                 if n.sklonnost_zhdat != 0.0 { let _ = b.narrow(0, 0, 1).fill_(n.sklonnost_zhdat); }
                 let n_lim = (n.n_dejstvij - 4) / 5 * 4; // лимитки на вход: действия 4 .. 4 + n_lim
                 if n.sklonnost_limit != 0.0 { let _ = b.narrow(0, 4, n_lim).fill_(n.sklonnost_limit); }
@@ -96,6 +101,7 @@ impl Mozg {
             kn2: nn::linear(p / "kn2", 32 * KB as i64, n.kniga, Default::default()),
             pr: nn::linear(p / "pr", (N_SUTKI + N_LIQ + 1 + N_SOST) as i64, n.prochee, Default::default()),
             stvol: nn::linear(p / "stvol", vhod_stvola, n.stvol, Default::default()),
+            ln: if n.sloj_norma { Some((nn::layer_norm(p / "ln1", vec![vhod_stvola], Default::default()), nn::layer_norm(p / "ln2", vec![n.stvol], Default::default()))) } else { None },
             gru: nn::gru(p / "gru", n.stvol, n.pamyat, Default::default()),
             pi,
             v: nn::linear(p / "v", n.pamyat, 1, Default::default()),
@@ -130,7 +136,11 @@ impl Mozg {
         // прочее: сутки, ликвидации, флаг стакана, состояние
         let p = Tensor::cat(&[x.narrow(1, sv, su + lq), flag.shallow_clone(), x.narrow(1, sv + su + lq + kg, N_SOST as i64)], 1);
         let p = self.pr.forward(&p).relu();
-        self.stvol.forward(&Tensor::cat(&[s, k, p], 1)).relu()
+        let z = Tensor::cat(&[s, k, p], 1);
+        match &self.ln {
+            Some((l1, l2)) => self.stvol.forward(&z.apply(l1)).apply(l2).relu(),
+            None => self.stvol.forward(&z).relu(),
+        }
     }
 
     /// Один шаг: вход [B, N_VSEGO], память [B, pamyat].
@@ -195,5 +205,23 @@ mod tests {
         let mt = Tensor::from_slice(&mk).view([2, 24]);
         let a = s_maskoj(&lg, &mt).argmax(1, false);
         assert_eq!(Vec::<i64>::try_from(a).unwrap(), vec![0, 5]);
+    }
+
+    /// На старте кнопки лонг и шорт должны быть равновероятны (разница весов ~0,01): перекоса в мозге нет.
+    #[test]
+    fn start_long_i_short_porovnu() {
+        for zerno in 0..5 {
+            tch::manual_seed(zerno);
+            let dev = Device::Cpu;
+            let vs = nn::VarStore::new(dev);
+            let m = Mozg::novyj(&vs.root(), MozgNastrojki { sklonnost_zhdat: 4.0, sklonnost_limit: -2.08, ..Default::default() });
+            let x = Tensor::randn([512, N_VSEGO as i64], (Kind::Float, dev));
+            let p = m.shag(&x, &m.pustaya_pamyat(512, dev)).logits.softmax(-1, Kind::Float).mean_dim(Some(&[0i64][..]), false, Kind::Float);
+            let v: Vec<f32> = Vec::try_from(p).unwrap();
+            let (lr, sr) = (v[2], v[3]);
+            let (ll, sl): (f32, f32) = (v[4..12].iter().sum(), v[12..20].iter().sum());
+            println!("зерно {zerno}: ждать {:.4}, лонг рынок {lr:.5}, шорт рынок {sr:.5}, лонг лимитки {ll:.5}, шорт лимитки {sl:.5}", v[0]);
+            assert!((lr / sr - 1.0).abs() < 0.03 && (ll / sl - 1.0).abs() < 0.03);
+        }
     }
 }

@@ -1,27 +1,27 @@
 //! Загрузка всех монет игры с диска ПК в память (минутки + ликвидации + фандинг + стакан).
 use crate::vremya::{den, sekundy};
 use crate::Prokat;
-use dannye::chtenie::{self, Minutki, KN};
+use dannye::chtenie::{self, Minutki, KN, KS};
 use dannye::Moneta;
 use rayon::prelude::*;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-fn kesh_knigi(put: &Path) -> Option<Vec<(i64, [f32; KN])>> {
+fn kesh_knigi(put: &Path) -> Option<Vec<(i64, [f32; KS])>> {
     let mut b = Vec::new();
     std::fs::File::open(put).ok()?.read_to_end(&mut b).ok()?;
-    let zap = 8 + KN * 4;
+    let zap = 8 + KS * 4;
     if b.len() % zap != 0 { return None; }
     Some(b.chunks_exact(zap).map(|c| {
-        let mut x = [0f32; KN];
-        for j in 0..KN { x[j] = f32::from_le_bytes(c[8 + j * 4..12 + j * 4].try_into().unwrap()); }
+        let mut x = [0f32; KS];
+        for j in 0..KS { x[j] = f32::from_le_bytes(c[8 + j * 4..12 + j * 4].try_into().unwrap()); }
         (i64::from_le_bytes(c[..8].try_into().unwrap()), x)
     }).collect())
 }
 
-fn zapisat_kesh(put: &Path, v: &[(i64, [f32; KN])]) {
-    let mut b = Vec::with_capacity(v.len() * (8 + KN * 4));
+fn zapisat_kesh(put: &Path, v: &[(i64, [f32; KS])]) {
+    let mut b = Vec::with_capacity(v.len() * (8 + KS * 4));
     for (m, x) in v { b.extend(m.to_le_bytes()); for y in x { b.extend(y.to_le_bytes()); } }
     if let Ok(mut f) = std::fs::File::create(put) { let _ = f.write_all(&b); }
 }
@@ -38,6 +38,7 @@ pub fn zerkalo(m: &mut Moneta) {
         m.rynok.funding[i] = -m.rynok.funding[i];
     }
     std::mem::swap(&mut m.liq_long, &mut m.liq_short);
+    for i in 0..m.rynok.bid.len() { let (b, a) = (m.rynok.bid[i], m.rynok.ask[i]); m.rynok.bid[i] = k / a; m.rynok.ask[i] = k / b; }
     if let Some(kn) = m.kniga.as_mut() {
         for z in kn.x.chunks_exact_mut(KN) {
             for j in 0..20 { z.swap(j, 20 + j); } // биды ↔ аски
@@ -76,7 +77,7 @@ pub fn vse(p: &Prokat) -> Result<(Vec<Moneta>, i64), String> {
         }
         let fund = chtenie::funding(&papka.join("history").join("funding").join(format!("{im}.csv"))).unwrap_or_default();
         // стакан: кеш минутных снимков по монете
-        let kf = kesh.join(format!("kniga_{im}_{}_{}.bin", p.dannye_s, p.ekzamen_po));
+        let kf = kesh.join(format!("kniga2_{im}_{}_{}.bin", p.dannye_s, p.ekzamen_po));
         let kniga = match kesh_knigi(&kf) {
             Some(k) => k,
             None => {
