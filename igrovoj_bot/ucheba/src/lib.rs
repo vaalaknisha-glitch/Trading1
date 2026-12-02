@@ -212,10 +212,18 @@ impl Uchenik {
                     // доля вероятности входа на минутах «свободен, ордера нет» (там разрешён вход по рынку, действие 2)
                     let mb = Tensor::stack(&m_v.iter().map(|z| z.index_select(0, &idx)).collect::<Vec<_>>(), 0);
                     let svoboden = mb.select(2, 2).to_kind(Kind::Float);
-                    let p_vhod = lg.narrow(2, 2, n_vh).exp().sum_dim_intlist(-1, false, Kind::Float);
-                    let sr_vhod = (&p_vhod * &svoboden).sum(Kind::Float) / (svoboden.sum(Kind::Float) + 1.0);
-                    let nehv: Tensor = ((self.u.min_vhodov - sr_vhod) / self.u.min_vhodov).relu();
-                    poterya = poterya + self.u.k_aktivnost * nehv.pow_tensor_scalar(2);
+                    // требование отдельно на каждую сторону (половина минимума на лонги, половина на шорты):
+                    // иначе бот находит одну сторону первой и вторую уже не пробует (прогоны Ж и И: только шорты)
+                    let pe = lg.narrow(2, 2, n_vh).exp();
+                    let nl = (n_vh - 2) / 2;
+                    let p_long = pe.select(2, 0) + pe.narrow(2, 2, nl).sum_dim_intlist(-1, false, Kind::Float);
+                    let p_short = pe.select(2, 1) + pe.narrow(2, 2 + nl, nl).sum_dim_intlist(-1, false, Kind::Float);
+                    let pol = self.u.min_vhodov / 2.0;
+                    for p_st in [p_long, p_short] {
+                        let sr = (&p_st * &svoboden).sum(Kind::Float) / (svoboden.sum(Kind::Float) + 1.0);
+                        let nehv: Tensor = ((pol - sr) / pol).relu();
+                        poterya = poterya + self.u.k_aktivnost * nehv.pow_tensor_scalar(2);
+                    }
                 }
                 self.opt.zero_grad();
                 poterya.backward();

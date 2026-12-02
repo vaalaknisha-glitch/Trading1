@@ -121,3 +121,30 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod orakul {
+    use super::*;
+    /// «Всезнайка» на подсаженном рынке: лонг после всплеска вверх и шорт после всплеска вниз
+    /// должны зарабатывать одинаково. Если нет, в игре перекос сторон.
+    #[test]
+    fn orakul_long_i_short_ravny() {
+        let m = ucheba::sintetika::rynok(200_000, 7, 1.0, 10);
+        let mut n = Nastrojki::v1(10.0); n.dlina_igry = 60;
+        let (mut sl, mut ss, mut nl, mut ns) = (0.0, 0.0, 0u32, 0u32);
+        let baza = nichego(&m.rynok, &n, 1000).itog;
+        for i in 1000..199_000 {
+            if m.q[i] > 5.0e5 * 0.9 * 1.0 && m.q[i] > 4.0e5 {
+                let vverh = m.tbq[i] > m.q[i] * 0.5;
+                let st: i8 = if vverh { 1 } else { -1 };
+                let it = po_planu(&m.rynok, &n, i - 5, &[(i, st, 9, 0)]).itog - baza;
+                if vverh { sl += it; nl += 1 } else { ss += it; ns += 1 }
+            }
+        }
+        let (a, b) = (sl / nl as f64, ss / ns as f64);
+        println!("оракул: лонг {a:.3} $ ({nl}), шорт {b:.3} $ ({ns})");
+        assert!(nl > 500 && ns > 500);
+        assert!((a - b).abs() < 0.35, "перекос сторон: лонг {a}, шорт {b}");
+        assert!(a > 1.0 && b > 1.0);
+    }
+}
