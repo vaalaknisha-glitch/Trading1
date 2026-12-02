@@ -111,37 +111,47 @@ fn korr(a: impl Iterator<Item = (f64, f64)> + Clone) -> f64 {
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
-    let tekst = fs::read_to_string(&a[1]).expect("файл настроек");
-    let p: Prokat = toml::from_str(&tekst).expect("разбор настроек");
     let arg = |k: usize, d: f64| a.get(k).map(|x| x.parse().expect("число")).unwrap_or(d);
     let (epoh, paket, lr, proverka) = (arg(3, 8.0) as usize, arg(4, 4096.0) as usize, arg(5, 3e-4), arg(6, 0.0) > 0.5);
-    let vyhod = PathBuf::from(&p.vyhod).join(if proverka { "potolok_proverka" } else { "potolok" });
-    fs::create_dir_all(&vyhod).unwrap();
     let dev = mozg::podgotovit_cuda();
     let t_nach = Instant::now();
-    let (monety, t0) = zagruzka::vse(&p).expect("загрузка данных");
+    // П15: «sintetika» вместо файла настроек = синтетический рынок подсадки (после всплеска объёма цена 10 минут идёт в его сторону):
+    // potolok sintetika <сила, сигм в минуту> [эпох] [пакет] [lr] [0] [монет 53] [дней учёбы 20]; последний день учёбы = отложенный, экзамен 8 суток
+    let sint = a[1] == "sintetika";
+    let (monety, t0, n, mozg_n, zerno, i_uch, i_otl, i_po, vyhod, opis): (Vec<dannye::Moneta>, i64, Nastrojki, mozg::MozgNastrojki, u64, usize, usize, usize, PathBuf, String) = if sint {
+        let (sila, n_mon, dnej) = (arg(2, 0.5), arg(7, 53.0) as usize, arg(8, 20.0) as usize);
+        let t = MIN_I + (dnej + 8) * 1440 + 20;
+        let monety: Vec<_> = (0..n_mon).into_par_iter().map(|k| ucheba::sintetika::rynok(t, 100 + k as u64, sila, 10)).collect();
+        (monety, 0, Nastrojki::v1(10.0), mozg::MozgNastrojki::default(), 0, MIN_I, MIN_I + (dnej - 1) * 1440, MIN_I + (dnej + 7) * 1440,
+            PathBuf::from(format!("vyhod_potolok_sintetika_{sila}")), format!("синтетика, сила {sila} сигм в минуту, учёба {} суток", dnej - 1))
+    } else {
+        let tekst = fs::read_to_string(&a[1]).expect("файл настроек");
+        let p: Prokat = toml::from_str(&tekst).expect("разбор настроек");
+        let (monety, t0) = zagruzka::vse(&p).expect("загрузка данных");
+        let idx = |d: &str| ((sekundy(d) - t0) / 60) as usize;
+        let v = PathBuf::from(&p.vyhod).join(if proverka { "potolok_proverka" } else { "potolok" });
+        (monety, t0, p.igra.clone(), p.mozg.clone(), p.zerno, idx(&p.ucheba_s), idx(&a[2]), idx(&p.ekzamen_po), v, format!("{}..{}", p.ucheba_s, a[2]))
+    };
+    fs::create_dir_all(&vyhod).unwrap();
     let okna: Vec<Okna> = monety.iter().map(|m| Okna::novye(&m.rynok.open, &m.rynok.high, &m.rynok.low, &m.rynok.close, &m.q, &m.tbq, &m.liq_long, &m.liq_short)).collect();
-    let idx = |d: &str| ((sekundy(d) - t0) / 60) as usize;
-    let (i_uch, i_otl, i_po) = (idx(&p.ucheba_s), idx(&a[2]), idx(&p.ekzamen_po));
     let i_ekz = i_otl + 1440;
     assert!(i_uch >= MIN_I);
-    let n = p.igra.clone();
     let dlina = monety[0].rynok.len();
     let nabor = |s: usize, po: usize| -> Vec<(u32, u32)> { (0..monety.len() as u32).flat_map(|m| (s..po.min(dlina - VPERED - 1)).map(move |i| (m, i as u32))).collect() };
     let mut uch = nabor(i_uch, i_otl - VPERED); // ответы учёбы не заглядывают в отложенный день
     let otl = nabor(i_otl, i_ekz - VPERED);     // ответы отложенного дня не заглядывают в экзамен
     let ekz = nabor(i_ekz, i_po + 1440);
-    println!("потолок: устройство {dev:?}, монет {}, учёба {} точек ({}..{}), отложенный день {} точек, экзамен {} точек, загрузка {:.0} с, проверка {proverka}",
-        monety.len(), uch.len(), p.ucheba_s, a[2], otl.len(), ekz.len(), t_nach.elapsed().as_secs_f64());
-    tch::manual_seed(p.zerno as i64);
+    println!("потолок: устройство {dev:?}, монет {}, учёба {} точек ({}), отложенный день {} точек, экзамен {} точек, загрузка {:.0} с, проверка {proverka}",
+        monety.len(), uch.len(), opis, otl.len(), ekz.len(), t_nach.elapsed().as_secs_f64());
+    tch::manual_seed(zerno as i64);
     let vs = nn::VarStore::new(dev);
-    let set = Set { mozg: Mozg::novyj(&(vs.root() / "mozg"), p.mozg.clone()), g1: nn::linear(vs.root() / "g1", p.mozg.stvol, 128, Default::default()),
+    let set = Set { mozg: Mozg::novyj(&(vs.root() / "mozg"), mozg_n.clone()), g1: nn::linear(vs.root() / "g1", mozg_n.stvol, 128, Default::default()),
         g2: nn::linear(vs.root() / "g2", 128, NC as i64, Default::default()) };
     let mut opt = nn::Adam { wd: 1e-5, ..Default::default() }.build(&vs, lr).expect("оптимизатор");
     // срез ответов для потерь: ±2 % на 15 мин, ±4 % на 60 мин (редкие выбросы не должны править учёбой); оценка идёт по несрезанным
     let srez: Vec<f32> = (0..NC).map(|c| if c < 4 { 2.0 } else { 4.0 }).collect();
     let srez_t = Tensor::from_slice(&srez).to_device(dev);
-    let mut rng = Rng(p.zerno + 4242);
+    let mut rng = Rng(zerno + 4242);
     let mut buf = Vec::new();
     let (mut luchshaya, mut luchshaya_ep) = (f64::INFINITY, 0usize);
     let f_mozg = vyhod.join("potolok.ot");
@@ -183,6 +193,12 @@ fn main() {
     // пороги «самые уверенные 1 % и 0,1 %» с отложенного дня
     let (pr_o, _, _) = prognoz(&set, dev, &monety, &okna, &n, &otl, proverka);
     let kvantil = |c: usize, q: f64| -> f32 { let mut v: Vec<f32> = (0..otl.len()).map(|k| pr_o[k * NC + c]).collect(); v.sort_by(|a, b| a.partial_cmp(b).unwrap()); v[((v.len() - 1) as f64 * q) as usize] };
+    // простое правило для сравнения: лонг после самого сильного падения за 60 минут, шорт после самого сильного роста (пороги тоже с отложенного дня)
+    let hod60 = |m: u32, i: u32| -> f32 { let ok = &okna[m as usize]; (ok.ln_c[i as usize] - ok.ln_c[i as usize - 60]) * 100.0 };
+    let kv_hod = |q: f64| -> f32 { let mut v: Vec<f32> = otl.iter().map(|&(m, i)| hod60(m, i)).collect(); v.sort_by(|a, b| a.partial_cmp(b).unwrap()); v[((v.len() - 1) as f64 * q) as usize] };
+    let (pad1, pad01, rost1, rost01) = (kv_hod(0.01), kv_hod(0.001), kv_hod(0.99), kv_hod(0.999));
+    let mut f_t = fs::File::create(vyhod.join("uverennye.csv")).unwrap();
+    writeln!(f_t, "otvet,moneta,minuta,den,prognoz,fakt,ispolnen,hod60_pct,samye_01").unwrap();
     let mut f = fs::File::create(vyhod.join("potolok.csv")).unwrap();
     writeln!(f, "nabor,otvet,otbor,minut,dolya_minut,ispolneno_dolya,fakt_na_minutu,fakt_na_sdelku,fakt_na_sdelku_so_shtrafom,dolya_plusovyh_sdelok,dnej_v_pluse,dnej,sdelok_na_monetu_v_den,svyaz").unwrap();
     for (imya, tochki, i_s) in [("отложенный день", &otl, i_otl), ("экзамен", &ekz, i_ekz)] {
@@ -192,12 +208,22 @@ fn main() {
         for c in 0..NC {
             let shtraf = if c < 4 { 15.0 } else { 60.0 } * n.shtraf_sdelka_dolya * 100.0;
             let sv = korr((0..tochki.len()).map(|k| (pr[k * NC + c] as f64, y[k * NC + c] as f64)));
-            let otbory: [(&str, f32); 4] = [("все минуты (случайный вход)", f32::NEG_INFINITY), ("прогноз больше 0", 0.0), ("самые уверенные 1 %", kvantil(c, 0.99)), ("самые уверенные 0,1 %", kvantil(c, 0.999))];
-            for (ot, por) in otbory {
+            let (k1, k01) = (kvantil(c, 0.99), kvantil(c, 0.999));
+            if imya == "экзамен" {
+                for k in 0..tochki.len() { if pr[k * NC + c] > k1 {
+                    let (m, i) = tochki[k];
+                    writeln!(f_t, "{},{},{},{},{:.5},{:.5},{},{:.4},{}", IMENA[c], monety[m as usize].rynok.imya, i, (i as usize - i_s) / 1440, pr[k * NC + c], y[k * NC + c], isp[k * NC + c] as u8, hod60(m, i), (pr[k * NC + c] > k01) as u8).unwrap();
+                } }
+            }
+            let long = c % 2 == 0;
+            let otbory: [(&str, f32, u8); 6] = [("все минуты (случайный вход)", f32::NEG_INFINITY, 0), ("прогноз больше 0", 0.0, 0), ("самые уверенные 1 %", k1, 0), ("самые уверенные 0,1 %", k01, 0),
+                (if long { "правило: падение 60 мин, 1 %" } else { "правило: рост 60 мин, 1 %" }, if long { pad1 } else { rost1 }, 1), (if long { "правило: падение 60 мин, 0,1 %" } else { "правило: рост 60 мин, 0,1 %" }, if long { pad01 } else { rost01 }, 1)];
+            for (ot, por, vid) in otbory {
                 let (mut k_min, mut k_sd, mut s, mut pl) = (0usize, 0usize, 0.0, 0usize);
                 let mut po_dnyam = vec![(0.0f64, 0usize); n_dnej];
                 for k in 0..tochki.len() {
-                    if pr[k * NC + c] > por {
+                    let beru = if vid == 0 { pr[k * NC + c] > por } else { let h = hod60(tochki[k].0, tochki[k].1); if long { h < por } else { h > por } };
+                    if beru {
                         k_min += 1;
                         if isp[k * NC + c] {
                             let v = y[k * NC + c] as f64;
@@ -208,7 +234,7 @@ fn main() {
                 }
                 let sd = k_sd.max(1) as f64;
                 let (dn_pl, dn) = (po_dnyam.iter().filter(|x| x.1 > 0 && x.0 > 0.0).count(), po_dnyam.iter().filter(|x| x.1 > 0).count());
-                println!("{:<16} {:<28} минут {:>8} ({:>7.3} %), исполнено {:>5.1} %, на сделку {:+.4} % позиции (со штрафом времени {:+.4}), плюсовых {:>4.1} %, дней в плюсе {dn_pl} из {dn}, сделок на монету в день {:.2}, связь {sv:+.3}",
+                println!("{:<16} {:<30} минут {:>8} ({:>7.3} %), исполнено {:>5.1} %, на сделку {:+.4} % позиции (со штрафом времени {:+.4}), плюсовых {:>4.1} %, дней в плюсе {dn_pl} из {dn}, сделок на монету в день {:.2}, связь {sv:+.3}",
                     IMENA[c], ot, k_min, 100.0 * k_min as f64 / tochki.len() as f64, 100.0 * k_sd as f64 / k_min.max(1) as f64, s / sd, s / sd - shtraf, 100.0 * pl as f64 / sd,
                     k_sd as f64 / monety.len() as f64 / n_dnej as f64);
                 writeln!(f, "{imya},{},{ot},{k_min},{:.6},{:.4},{:.5},{:.5},{:.5},{:.4},{dn_pl},{dn},{:.3},{sv:.4}", IMENA[c], k_min as f64 / tochki.len() as f64, k_sd as f64 / k_min.max(1) as f64,
